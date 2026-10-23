@@ -16,6 +16,7 @@ from typing import Any, Callable
 import numpy as np
 
 from . import shots, teams
+from .ball import OUTSIDE_MARGIN, BallPicker, distance_outside
 from .detect import KINDS, Detector
 from .frames import read_frames
 from .pitch import LENGTH, WIDTH, Calibration, PitchModel, calibrate
@@ -56,6 +57,7 @@ def analyze(path: Path, models: Models, fps: float = 5.0, duration: float | None
             progress: Callable[[float], None] | None = None) -> dict[str, Any]:
     started = time.monotonic()
     tracker = Tracker()
+    ball_picker = BallPicker()
     motion = CameraMotion()
     prev_hist = None
     samples: list[dict[str, Any]] = []
@@ -72,6 +74,7 @@ def analyze(path: Path, models: Models, fps: float = 5.0, duration: float | None
         if cut:
             tracker.reset()
             motion.reset()
+            ball_picker.reset()
             last_cal = None
 
         det = models.detector(frame)
@@ -117,16 +120,23 @@ def analyze(path: Path, models: Models, fps: float = 5.0, duration: float | None
                         color_refs.append((len(samples), len(sample["objs"]) - 1))
             balls = det.of("ball")
             if len(balls):
-                bx = (balls.boxes[0, 0] + balls.boxes[0, 2]) / 2
-                by = (balls.boxes[0, 1] + balls.boxes[0, 3]) / 2
-                pos = cal.to_pitch(np.array([[bx, by]]))[0] if cal is not None else None
-                sample["ball"] = [_r(bx / WORK_W), _r(by / WORK_H), _r(float(balls.scores[0]), 2),
-                                  [_r(pos[0], 2), _r(pos[1], 2)] if pos is not None else None]
+                centres = np.stack([(balls.boxes[:, 0] + balls.boxes[:, 2]) / 2, (balls.boxes[:, 1] + balls.boxes[:, 3]) / 2], 1)
+                on_pitch_balls = cal.to_pitch(centres) if cal is not None else None
+                k = ball_picker.pick(t, balls.scores, on_pitch_balls)
+                if k is not None:
+                    (bx, by), pos = centres[k], on_pitch_balls[k] if on_pitch_balls is not None else None
+                    sample["ball"] = [_r(bx / WORK_W), _r(by / WORK_H), _r(float(balls.scores[k]), 2),
+                                      [_r(pos[0], 2), _r(pos[1], 2)] if pos is not None else None]
+                    if pos is None and len(balls) > 1:
+                        # Chosen blind: the backfill can re-check them once the pitch is known.
+                        sample["_balls"] = [[_r(x / WORK_W), _r(y / WORK_H), _r(float(c), 2)] for (x, y), c in zip(centres, balls.scores)]
         samples.append(sample)
         if progress and total:
             progress(min(0.95, t / total * 0.95))
 
     _backfill_calibration(samples, cameras, fps)
+    for s in samples:
+        s.pop("_balls", None)
     team_model = teams.fit(np.array(colors)) if colors else None
     _assign_teams(samples, team_model, colors, color_refs)
     if progress:
@@ -138,6 +148,7 @@ def analyze(path: Path, models: Models, fps: float = 5.0, duration: float | None
         "teams": {"colors_bgr": team_model.bgr() if team_model else None},
         "samples": samples,
         "elapsed": round(time.monotonic() - started, 1),
+        "spare_balls": ball_picker.rejected,
     }
 
 
@@ -160,9 +171,14 @@ def _backfill_calibration(samples: list[dict[str, Any]], cameras: list[np.ndarra
             px, py = cal.to_pitch(np.array([[(x1 + x2) / 2 * WORK_W, y2 * WORK_H]]))[0]
             obj[7] = [_r(px, 2), _r(py, 2)] if -5 <= px <= LENGTH + 5 and -5 <= py <= WIDTH + 5 else None
         if s["ball"]:
-            bx, by = s["ball"][0] * WORK_W, s["ball"][1] * WORK_H
-            px, py = cal.to_pitch(np.array([[bx, by]]))[0]
-            s["ball"][3] = [_r(px, 2), _r(py, 2)]
+            cands = s.get("_balls") or [s["ball"][:3]]
+            pts = cal.to_pitch(np.array([[x * WORK_W, y * WORK_H] for x, y, _ in cands]))
+            inside = [j for j, p in enumerate(pts) if distance_outside(p) <= OUTSIDE_MARGIN]
+            if inside:
+                j = max(inside, key=lambda j: cands[j][2])
+                s["ball"] = [*cands[j], [_r(pts[j][0], 2), _r(pts[j][1], 2)]]
+            else:
+                s["ball"] = None   # only balls off the pitch: spare balls
 
 
 def _assign_teams(samples: list[dict[str, Any]], model: teams.TeamModel | None,
@@ -227,6 +243,7 @@ def summary(result: dict[str, Any]) -> dict[str, Any]:
         "analysable": len(analysable),
         "calibrated": sum(1 for s in analysable if "H" in s),
         "with_ball": sum(1 for s in analysable if s["ball"]),
+        "spare_balls": result.get("spare_balls", 0),
         "positions": sum(1 for o in objs if o[7]),
         "detections": len(objs),
         "tracks": len(tracks),

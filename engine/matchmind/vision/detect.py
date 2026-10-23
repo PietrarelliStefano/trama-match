@@ -10,6 +10,7 @@ import numpy as np
 from .onnx import letterbox, nms, session
 
 KINDS = ("player", "goalkeeper", "referee", "ball")
+MAX_BALLS = 5
 
 
 @dataclass
@@ -54,11 +55,12 @@ class Detector:
         keep = (kinds >= 0) & (scores >= np.where(ball, self.ball_conf, self.conf))
         boxes, scores, kinds = boxes[keep], scores[keep], kinds[keep]
         if out.shape[-1] != 6 and len(boxes):
-            # Class-agnostic NMS for people; the ball keeps only its best candidate.
+            # Class-agnostic NMS for people. Several ball candidates are kept: spare
+            # balls by the touchline look the same, the pipeline picks the one in play.
             people = kinds != KINDS.index("ball")
             idx_people = np.where(people)[0][nms(boxes[people], scores[people], self.iou)]
             idx_ball = np.where(~people)[0]
-            idx_ball = idx_ball[scores[idx_ball].argsort()[::-1][:1]]
+            idx_ball = idx_ball[nms(boxes[idx_ball], scores[idx_ball], self.iou)][:MAX_BALLS]
             sel = np.concatenate([idx_people, idx_ball])
             boxes, scores, kinds = boxes[sel], scores[sel], kinds[sel]
         corners = lb.to_frame(boxes.reshape(-1, 2, 2)).reshape(-1, 4) if len(boxes) else np.zeros((0, 4), np.float32)

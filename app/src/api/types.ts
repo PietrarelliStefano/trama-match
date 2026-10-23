@@ -158,6 +158,8 @@ export interface AnalysisStats {
   positions: number;
   detections: number;
   tracks: number;
+  /** Ball candidates discarded as spare balls or off the pitch. */
+  spare_balls?: number;
   shots: Record<string, number>;
   elapsed: number;
 }

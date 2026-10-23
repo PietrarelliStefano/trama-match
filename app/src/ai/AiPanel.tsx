@@ -104,7 +104,7 @@ function Reliability({ info }: { info: AnalysisInfo }) {
         </div>
       ))}
       <p className="muted ai-note">
-        {s.analysable} campioni di gioco su {s.samples} · {s.tracks} tracce · {s.elapsed ? `${Math.round(s.elapsed / 60)} min` : ""}
+        {s.analysable} campioni di gioco su {s.samples} · {s.tracks} tracce{s.spare_balls ? ` · ${s.spare_balls} rilevamenti di palloni fuori campo scartati` : ""}{s.elapsed ? ` · ${Math.round(s.elapsed / 60)} min` : ""}
       </p>
     </div>
   );

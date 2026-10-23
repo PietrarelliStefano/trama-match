@@ -151,3 +151,46 @@ def test_team_map_and_attack_direction(client, media_dir, tmp_path):
     out = client.patch(base, json={"team_map": {"0": "home", "1": "away"}}).json()
     assert out["team_map"] == {"0": "home", "1": "away"}
     assert client.patch(base, json={"team_map": {"0": "home"}, "home_attacks": "up"}).status_code == 422
+
+
+def test_spare_balls_by_the_touchline_are_ignored():
+    from matchmind.vision.ball import BallPicker
+
+    picker = BallPicker()
+    spare = [60.0, 69.5]          # beyond the touchline
+    on_line = [30.0, 0.4]         # lying on the line, waiting for a throw-in
+    chosen = []
+    for i in range(15):
+        t = i * 0.2
+        in_play = [40.0 + 2 * i, 30.0]  # moving ball
+        # The spare balls are detected with more confidence than the ball in play.
+        k = picker.pick(t, np.array([0.9, 0.8, 0.5]), np.array([spare, on_line, in_play]))
+        chosen.append(k)
+    assert chosen[0] == 1 or chosen[0] == 2   # at first the ball on the line cannot be told apart
+    assert all(k == 2 for k in chosen[10:])
+    assert picker.rejected > 0
+
+
+def test_still_ball_at_a_corner_or_free_kick_is_kept():
+    from matchmind.vision.ball import BallPicker
+
+    picker = BallPicker()
+    for i in range(15):
+        assert picker.pick(i * 0.2, np.array([0.6]), np.array([[104.5, 0.5]])) == 0   # corner kick
+    picker = BallPicker()
+    for i in range(15):
+        assert picker.pick(i * 0.2, np.array([0.6]), np.array([[80.0, 30.0]])) == 0   # free kick
+
+
+def test_backfill_drops_balls_off_the_pitch():
+    H = np.linalg.inv(CAMERA)
+    off = image_of(np.array([[50.0, 75.0]]))[0] / [pipeline.WORK_W, pipeline.WORK_H]
+    on = image_of(np.array([[50.0, 30.0]]))[0] / [pipeline.WORK_W, pipeline.WORK_H]
+    samples = [
+        {"t": 0.0, "shot": "campo_largo", "cut": True, "q": 0, "objs": [],
+         "ball": [off[0], off[1], 0.9, None], "_balls": [[off[0], off[1], 0.9], [on[0], on[1], 0.4]]},
+        {"t": 0.2, "shot": "campo_largo", "cut": False, "q": 0.8, "objs": [], "ball": None, "H": list((H / H[2, 2]).ravel())},
+    ]
+    still = np.array([[1, 0, 0], [0, 1, 0]], np.float32)
+    pipeline._backfill_calibration(samples, [still] * 2, fps=5)
+    assert samples[0]["ball"][3] == pytest.approx([50.0, 30.0], abs=0.05)
