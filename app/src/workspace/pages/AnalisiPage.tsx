@@ -19,6 +19,8 @@ import { AiPanel, teamColors } from "../../ai/AiPanel";
 import { DetectionOverlay } from "../../ai/DetectionOverlay";
 import { HeatmapDialog } from "../../ai/HeatmapDialog";
 import { useVideoAnalysis } from "../../ai/useVideoAnalysis";
+import { attackDirection } from "../../ai/ai";
+import { TopDownView, topDownSnapshot } from "../../ai/TopDownView";
 import { formatTime } from "../../lib/format";
 import "../../analysis/Analysis.css";
 import "./AnalisiPage.css";
@@ -108,6 +110,8 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
   const [tab, setTab] = useState<"codes" | "list" | "ai">("codes");
   const [dialog, setDialog] = useState<"" | "players" | "export" | "editor" | "heatmap">("");
   const [showDetections, setShowDetections] = useState(false);
+  const [view, setView] = useState<"video" | "top" | "pip">("video");
+  const [teamRight, setTeamRight] = useState(false);
   const analysis = useVideoAnalysis(project.id, video.id);
   const [playlist, setPlaylist] = useState<{ items: TagEvent[]; index: number } | null>(null);
   const [duration, setDuration] = useState(video.duration);
@@ -300,6 +304,19 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
   }, [store, book, selected, groups, activeGroup, playlist, update, remove, play, ctx, getTime, select, tagMoment, tagEvent]);
 
   const clip = playlist ? playlist.items[playlist.index] : null;
+  const topData = analysis.data && analysis.info ? { data: analysis.data, teamMap: analysis.info.team_map } : null;
+  // Optionally turn the pitch so that the analysed team always attacks to the right.
+  const mirror = !!topData && teamRight && attackDirection(topData.data, topData.teamMap, team) === "left";
+  const snapshot = () => {
+    if (!topData) return;
+    const t = getTime();
+    const minute = matchMinute(video, t);
+    const url = topDownSnapshot({ ...topData, project, mirror, t, label: minute ? `${minute} · ${formatTime(t)}` : formatTime(t) });
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${project.home_name}-${project.away_name}_${formatTime(t).replace(/:/g, "-")}.png`.replace(/\s+/g, "_");
+    a.click();
+  };
   const switchTeam = async () => onChange(await api.updateProject(project.id, { analysis_team: opponent }));
 
   return (
@@ -322,6 +339,20 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
             <span className="muted">⇄</span>
           </button>
           <LiveClock getTime={getTime} video={video} />
+          {topData && (
+            <div className="view-mode" role="tablist" aria-label="Vista">
+              {([["video", "Video"], ["top", "Dall'alto"], ["pip", "Video + campo"]] as const).map(([v, label]) => (
+                <button key={v} role="tab" aria-selected={view === v} className={view === v ? "active" : ""} onClick={() => setView(v)}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+          {topData && view !== "video" && (
+            <button className="btn ghost sm" onClick={snapshot} title="Salva la vista dall'alto di questo istante come immagine PNG">
+              Fermo immagine
+            </button>
+          )}
           <div className="analisi-actions">
             <SaveState saving={state.saving} error={state.error} onRetry={() => store.retry()} />
             <button className="btn ghost sm" onClick={() => store.undo()} disabled={!state.canUndo} title="Annulla (⌘Z)">↶</button>
@@ -344,7 +375,10 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
             }}
             overlay={
               <>
-                {showDetections && analysis.data && analysis.info && (
+                {topData && view !== "video" && (
+                  <TopDownView {...topData} colors={colors} mirror={mirror} getTime={getTime} pip={view === "pip"} />
+                )}
+                {showDetections && view !== "top" && analysis.data && analysis.info && (
                   <DetectionOverlay
                     data={analysis.data}
                     teamMap={analysis.info.team_map}
@@ -404,6 +438,9 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
               analysis={analysis}
               overlay={showDetections}
               onOverlay={setShowDetections}
+              teamRight={teamRight}
+              onTeamRight={setTeamRight}
+              teamName={teamNames[team]}
               onHeatmap={() => setDialog("heatmap")}
               getTime={getTime}
             />

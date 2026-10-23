@@ -194,3 +194,30 @@ def test_backfill_drops_balls_off_the_pitch():
     still = np.array([[1, 0, 0], [0, 1, 0]], np.float32)
     pipeline._backfill_calibration(samples, [still] * 2, fps=5)
     assert samples[0]["ball"][3] == pytest.approx([50.0, 30.0], abs=0.05)
+
+
+def test_refine_on_lines_fixes_a_rough_calibration():
+    import cv2
+
+    from matchmind.vision import lines
+
+    # Synthetic broadcast frame: green grass with the painted lines seen through CAMERA.
+    frame = np.full((720, 1280, 3), (40, 140, 50), np.uint8)
+    pts = image_of(lines.MODEL)
+    for (a, b), (pa, pb) in zip(zip(lines.MODEL[:-1], lines.MODEL[1:]), zip(pts[:-1], pts[1:])):
+        if np.hypot(*(b - a)) < 1.5:  # consecutive points of the same line
+            cv2.line(frame, tuple(int(v) for v in pa), tuple(int(v) for v in pb), (235, 235, 235), 2)
+    true_H = np.linalg.inv(CAMERA)
+    # Off by ~25 px (a couple of metres) with a slight rotation.
+    rough = np.array([[1.0, 0.03, 25.0], [-0.02, 1.0, -18.0], [0, 0, 1]]) @ CAMERA
+    rough_H = np.linalg.inv(rough)
+    out = lines.refine(rough_H / rough_H[2, 2], frame)
+    assert out is not None
+    H, score = out
+    assert score > 0.6
+    probe = np.array([[16.5, 14.0], [52.5, 34.0], [88.5, 54.0]])
+    got = Calibration(H=H, inliers=10, error_m=0).to_pitch(image_of(probe))
+    assert np.allclose(got, probe, atol=0.5)
+    # Already right: stays right.
+    again = lines.refine(true_H / true_H[2, 2], frame)
+    assert again is not None and again[1] >= score - 0.05

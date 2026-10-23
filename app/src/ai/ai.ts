@@ -136,3 +136,110 @@ export function reliability(info: AnalysisInfo): { calibrated: number; ball: num
     positioned: (s.positions ?? 0) / s.detections,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Top-down replay: smooth positions between samples (5 per second).
+
+interface TrackPoint {
+  t: number;
+  x: number;
+  y: number;
+}
+
+export interface TopDownIndex {
+  tracks: Map<number, { team: number; kind: number; pts: TrackPoint[] }>;
+  ball: TrackPoint[];
+  cuts: number[];
+  fps: number;
+}
+
+export interface TopDownItem {
+  id: number;
+  team: number;
+  kind: number;
+  x: number;
+  y: number;
+  /** Out of the picture: last place it was seen. */
+  ghost: boolean;
+  trail: [number, number][];
+}
+
+/** Longest gap bridged by interpolation, and how long an unseen player is still shown. */
+export const BRIDGE_S = 1.2;
+export const GHOST_S = 4;
+
+export function buildTopDown(data: AnalysisData): TopDownIndex {
+  const tracks: TopDownIndex["tracks"] = new Map();
+  const ball: TrackPoint[] = [];
+  const cuts: number[] = [];
+  for (const s of data.samples) {
+    if (s.cut) cuts.push(s.t);
+    for (const [id, kind, team, , , , , pos] of s.objs) {
+      if (!pos || !id) continue;
+      let tr = tracks.get(id);
+      if (!tr) tracks.set(id, (tr = { team, kind, pts: [] }));
+      tr.pts.push({ t: s.t, x: pos[0], y: pos[1] });
+    }
+    const b = s.ball?.[3];
+    if (b) ball.push({ t: s.t, x: b[0], y: b[1] });
+  }
+  return { tracks, ball, cuts, fps: data.fps };
+}
+
+function cutBetween(cuts: number[], a: number, b: number): boolean {
+  return cuts.some((c) => c > a && c <= b);
+}
+
+/** Index of the last point with t <= time (-1 if none). */
+function lastBefore(pts: TrackPoint[], time: number): number {
+  let lo = 0;
+  let hi = pts.length - 1;
+  let found = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (pts[mid].t <= time) {
+      found = mid;
+      lo = mid + 1;
+    } else hi = mid - 1;
+  }
+  return found;
+}
+
+function pointAt(pts: TrackPoint[], cuts: number[], time: number, ghostFor: number): { x: number; y: number; ghost: boolean; i: number } | null {
+  const i = lastBefore(pts, time);
+  if (i < 0) return null;
+  const a = pts[i];
+  const b = pts[i + 1];
+  if (b && b.t - a.t <= BRIDGE_S && !cutBetween(cuts, a.t, b.t)) {
+    const k = (time - a.t) / (b.t - a.t || 1);
+    return { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, ghost: false, i };
+  }
+  const age = time - a.t;
+  const seen = age <= 0.6; // still within the sample it was seen in
+  if (seen) return { x: a.x, y: a.y, ghost: false, i };
+  if (age <= ghostFor && !cutBetween(cuts, a.t, time)) return { x: a.x, y: a.y, ghost: true, i };
+  return null;
+}
+
+/** Players and ball at time t, with the trail of the last `trail` seconds. */
+export function topDownAt(index: TopDownIndex, time: number, trail = 2): { items: TopDownItem[]; ball: TopDownItem | null } {
+  const items: TopDownItem[] = [];
+  const trailOf = (pts: TrackPoint[], i: number, now: { x: number; y: number }): [number, number][] => {
+    const out: [number, number][] = [];
+    for (let j = i; j >= 0 && time - pts[j].t <= trail; j--) {
+      if (j < i && (pts[j + 1].t - pts[j].t > BRIDGE_S || cutBetween(index.cuts, pts[j].t, pts[j + 1].t))) break;
+      out.push([pts[j].x, pts[j].y]);
+    }
+    out.reverse();
+    out.push([now.x, now.y]);
+    return out;
+  };
+  for (const [id, tr] of index.tracks) {
+    const p = pointAt(tr.pts, index.cuts, time, GHOST_S);
+    if (!p) continue;
+    items.push({ id, team: tr.team, kind: tr.kind, x: p.x, y: p.y, ghost: p.ghost, trail: p.ghost ? [] : trailOf(tr.pts, p.i, p) });
+  }
+  const bp = pointAt(index.ball, index.cuts, time, 0.6);
+  const ball = bp ? { id: 0, team: -2, kind: 3, x: bp.x, y: bp.y, ghost: bp.ghost, trail: trailOf(index.ball, bp.i, bp) } : null;
+  return { items, ball };
+}

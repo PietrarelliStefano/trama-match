@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AnalysisData, AnalysisObject } from "../api/types";
-import { attackDirection, heatGrid, reliability, sampleAt, sideOf, smooth } from "./ai";
+import { attackDirection, buildTopDown, heatGrid, reliability, sampleAt, sideOf, smooth, topDownAt } from "./ai";
 
 const obj = (team: number, pos: [number, number] | null): AnalysisObject => [1, 0, team, 0.1, 0.1, 0.2, 0.3, pos];
 
@@ -61,5 +61,40 @@ describe("attack direction", () => {
     const d = data();
     expect(attackDirection(d, { "0": "home", "1": "away", home_attacks: "right" }, "home")).toBe("right");
     expect(attackDirection(d, { "0": "home", "1": "away", home_attacks: "right" }, "away")).toBe("left");
+  });
+});
+
+describe("top-down replay", () => {
+  const track = (id: number, x: number): AnalysisObject => [id, 0, 0, 0, 0, 0, 0, [x, 30]];
+  function moving(): AnalysisData {
+    // Player 1 runs 1 m per sample, then leaves the picture after t = 0.8; player 2 appears after a cut.
+    const samples = [0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.2, 1.4, 1.6, 6, 6.2].map((t, i) => ({
+      t, shot: "campo_largo" as const, cut: t === 6, q: 0.8,
+      ball: t <= 0.4 ? ([0.5, 0.5, 0.9, [50 + i, 34]] as [number, number, number, [number, number]]) : null,
+      objs: t <= 0.8 ? [track(1, 10 + i)] : t >= 6 ? [track(2, 70)] : [],
+    }));
+    return { version: 1, fps: 5, pitch: [105, 68], teams: { colors_bgr: null }, samples };
+  }
+
+  it("interpolates between samples and draws a trail", () => {
+    const idx = buildTopDown(moving());
+    const { items, ball } = topDownAt(idx, 0.3);
+    expect(items).toHaveLength(1);
+    expect(items[0].x).toBeCloseTo(11.5);
+    expect(items[0].ghost).toBe(false);
+    expect(items[0].trail[0][0]).toBe(10);
+    expect(items[0].trail.at(-1)![0]).toBeCloseTo(11.5);
+    expect(ball?.x).toBeCloseTo(51.5);
+  });
+
+  it("keeps an unseen player faded for a while, never across a cut", () => {
+    const idx = buildTopDown(moving());
+    const later = topDownAt(idx, 2.5).items;
+    expect(later).toHaveLength(1);
+    expect(later[0]).toMatchObject({ id: 1, x: 14, ghost: true });
+    expect(topDownAt(idx, 5).items).toHaveLength(0);
+    const afterCut = topDownAt(idx, 6.1).items;
+    expect(afterCut.map((i) => i.id)).toEqual([2]);
+    expect(topDownAt(idx, 1.5).ball).toBeNull();
   });
 });

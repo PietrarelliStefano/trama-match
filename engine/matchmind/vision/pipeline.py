@@ -15,11 +15,11 @@ from typing import Any, Callable
 
 import numpy as np
 
-from . import shots, teams
+from . import lines, shots, teams
 from .ball import OUTSIDE_MARGIN, BallPicker, distance_outside
 from .detect import KINDS, Detector
 from .frames import read_frames
-from .pitch import LENGTH, WIDTH, Calibration, PitchModel, calibrate
+from .pitch import LENGTH, VERTICES, WIDTH, Calibration, PitchModel, calibrate
 from .track import CameraMotion, Tracker
 
 FORMAT_VERSION = 1
@@ -31,6 +31,8 @@ ANALYSABLE = (shots.WIDE, shots.MEDIUM)
 
 
 PROPAGATE_FOR = 8.0  # seconds a calibration can be carried by camera motion alone
+MIN_ALIGN = 0.3      # share of the visible pitch lines matched for a refined calibration to be kept
+KEYPOINTS_EVERY = 1.0  # s: keypoints are checked at least this often, even while the lines hold
 
 
 def propagate(cal: Calibration, camera: np.ndarray, age: float) -> Calibration:
@@ -38,7 +40,58 @@ def propagate(cal: Calibration, camera: np.ndarray, age: float) -> Calibration:
     A = np.vstack([camera, [0, 0, 1]]).astype(np.float64)
     H = cal.H @ np.linalg.inv(A)
     decay = max(0.0, 1 - age / PROPAGATE_FOR)
-    return Calibration(H=H / H[2, 2], inliers=int(cal.inliers * decay), error_m=cal.error_m + 0.15 * age)
+    align = cal.align * decay if cal.align is not None else None
+    return Calibration(H=H / H[2, 2], inliers=int(cal.inliers * decay), error_m=cal.error_m + 0.15 * age, align=align)
+
+
+def _h(v: float) -> float:
+    """Homography entry: significant digits, the perspective terms are tiny."""
+    return float(f"{float(v):.7g}")
+
+
+class Calibrator:
+    """Per-frame calibration: keypoints for a first guess, then fitted on the painted lines.
+
+    While the lines keep matching, each frame starts from the previous one moved
+    by the camera motion, and the keypoint model only runs every few seconds.
+    """
+
+    def __init__(self, pitch: PitchModel):
+        self.pitch = pitch
+        self.last: tuple[float, Calibration] | None = None   # last good calibration
+        self.last_keypoints = -1e9
+
+    def reset(self) -> None:
+        self.last = None
+
+    def __call__(self, t: float, frame: np.ndarray, camera: np.ndarray) -> Calibration | None:
+        mask = lines.line_mask(frame)
+        cal: Calibration | None = None
+        moved = propagate(self.last[1], camera, t - self.last[0]) if self.last and t - self.last[0] <= PROPAGATE_FOR else None
+        if moved is not None and self.last[1].align is not None and t - self.last[0] <= 1.0:
+            r = lines.refine(moved.H, frame, None, mask, passes=1)
+            if r is not None and r[1] >= MIN_ALIGN:
+                cal = Calibration(H=r[0], inliers=10, error_m=0.0, align=r[1])
+        if cal is None or t - self.last_keypoints >= KEYPOINTS_EVERY:
+            self.last_keypoints = t
+            kp = self.pitch.keypoints(frame)
+            found = calibrate(kp) if kp is not None else None
+            if found is not None:
+                vis = kp.conf >= 0.5
+                r = lines.refine(found.H, frame, (VERTICES[vis], kp.xy[vis]), mask)
+                if r is not None and r[1] >= MIN_ALIGN:
+                    found = Calibration(H=r[0], inliers=found.inliers, error_m=found.error_m, align=r[1])
+                if cal is None or (found.align or 0) > (cal.align or 0):
+                    cal = found
+        if cal is not None:
+            self.last = (t, cal)
+            return cal
+        if moved is not None:
+            # Too few landmarks and lines in view: follow the last good
+            # calibration with the camera motion, trusting it less over time.
+            self.last = (self.last[0], moved)
+            return moved
+        return None
 
 
 @dataclass
@@ -63,7 +116,7 @@ def analyze(path: Path, models: Models, fps: float = 5.0, duration: float | None
     samples: list[dict[str, Any]] = []
     colors: list[np.ndarray] = []
     color_refs: list[tuple[int, int]] = []   # (sample index, object index) of each colour
-    last_cal: tuple[float, Calibration] | None = None
+    calibrator = Calibrator(models.pitch)
     cameras: list[np.ndarray] = []           # camera motion into each sample
     total = duration or 0
 
@@ -75,19 +128,11 @@ def analyze(path: Path, models: Models, fps: float = 5.0, duration: float | None
             tracker.reset()
             motion.reset()
             ball_picker.reset()
-            last_cal = None
+            calibrator.reset()
 
         det = models.detector(frame)
         camera = motion.update(frame, det.boxes)
-        kp = models.pitch.keypoints(frame)
-        cal = calibrate(kp) if kp is not None else None
-        if cal is not None:
-            last_cal = (t, cal)
-        elif last_cal is not None and t - last_cal[0] <= PROPAGATE_FOR:
-            # Too few landmarks in view (e.g. midfield): follow the last good
-            # calibration with the camera motion, trusting it less over time.
-            cal = propagate(last_cal[1], camera, t - last_cal[0])
-            last_cal = (last_cal[0], cal)
+        cal = calibrator(t, frame, camera)
 
         people = np.isin(det.kinds, list(PERSON | {REFEREE}))
         heights = det.boxes[people, 3] - det.boxes[people, 1]
@@ -97,7 +142,7 @@ def analyze(path: Path, models: Models, fps: float = 5.0, duration: float | None
         sample: dict[str, Any] = {"t": _r(t), "shot": shot, "cut": cut, "q": _r(cal.quality, 2) if cal else 0, "objs": [], "ball": None}
         cameras.append(camera)
         if cal is not None and analysable:
-            sample["H"] = [_r(v, 6) for v in cal.H.ravel()]
+            sample["H"] = [_h(v) for v in cal.H.ravel()]
 
         if analysable:
             person_idx = np.where(people)[0]
@@ -162,7 +207,7 @@ def _backfill_calibration(samples: list[dict[str, Any]], cameras: list[np.ndarra
         A = np.vstack([cameras[i + 1], [0, 0, 1]]).astype(np.float64)
         H = np.array(nxt["H"], dtype=np.float64).reshape(3, 3) @ A  # pixels of i → pixels of i+1 → pitch
         H /= H[2, 2]
-        s["H"] = [_r(v, 6) for v in H.ravel()]
+        s["H"] = [_h(v) for v in H.ravel()]
         s["back"] = nxt.get("back", 0) + 1
         s["q"] = _r(max(0.0, nxt["q"] * (1 - 1 / max(limit, 1))), 2)
         cal = Calibration(H=H, inliers=0, error_m=0)

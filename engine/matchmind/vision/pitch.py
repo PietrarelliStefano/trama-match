@@ -70,6 +70,7 @@ class Calibration:
     H: np.ndarray
     inliers: int
     error_m: float       # mean reprojection error of the inliers, in metres
+    align: float | None = None  # share of the visible pitch lines matched, after refining on the lines
 
     def to_pitch(self, points: np.ndarray) -> np.ndarray:
         pts = np.asarray(points, dtype=np.float32).reshape(-1, 1, 2)
@@ -81,7 +82,9 @@ class Calibration:
 
     @property
     def quality(self) -> float:
-        """0..1: many inliers and a small error mean a reliable calibration."""
+        """0..1: lines matched (when refined), otherwise many inliers and a small error."""
+        if self.align is not None:
+            return float(min(1.0, max(0.0, (self.align - 0.2) / 0.4)))
         return float(min(1.0, self.inliers / 10) * max(0.0, 1 - self.error_m / 3))
 
 

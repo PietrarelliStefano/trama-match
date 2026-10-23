@@ -1,6 +1,6 @@
 /** Drawing a 105×68 pitch, players and heat maps on a canvas. */
 import type { AnalysisInfo, AnalysisSample, TeamSide } from "../api/types";
-import { PITCH_LENGTH, PITCH_WIDTH, sideOf } from "./ai";
+import { PITCH_LENGTH, PITCH_WIDTH, sideOf, type TopDownItem } from "./ai";
 
 export interface PitchFrame {
   /** pixels per metre */
@@ -96,5 +96,63 @@ export function drawHeat(ctx: CanvasRenderingContext2D, f: PitchFrame, grid: Flo
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
   ctx.drawImage(off, f.ox, f.oy, PITCH_LENGTH * f.k, PITCH_WIDTH * f.k);
+  ctx.restore();
+}
+
+const REFEREE = "#d94fd1";
+const UNKNOWN = "#b8bec6";
+
+function itemColor(item: TopDownItem, map: AnalysisInfo["team_map"], colors: Record<TeamSide, string>): string {
+  if (item.team === -3) return REFEREE;
+  const side = sideOf([item.id, item.kind, item.team, 0, 0, 0, 0, null], map);
+  return side ? colors[side] : UNKNOWN;
+}
+
+/** Top-down replay frame: trails, players (faded when out of the picture), ball. */
+export function drawTopDown(
+  ctx: CanvasRenderingContext2D, f: PitchFrame, frame: { items: TopDownItem[]; ball: TopDownItem | null },
+  map: AnalysisInfo["team_map"], colors: Record<TeamSide, string>, mirror = false,
+) {
+  const X = (x: number) => f.ox + (mirror ? PITCH_LENGTH - x : x) * f.k;
+  const Y = (y: number) => f.oy + (mirror ? PITCH_WIDTH - y : y) * f.k;
+  const r = Math.max(4, f.k * 1.15);
+  ctx.save();
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  const trail = (item: TopDownItem, color: string, width: number) => {
+    if (item.trail.length < 2) return;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.globalAlpha = 0.45;
+    ctx.beginPath();
+    item.trail.forEach(([x, y], i) => (i ? ctx.lineTo(X(x), Y(y)) : ctx.moveTo(X(x), Y(y))));
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  };
+  for (const item of frame.items) trail(item, itemColor(item, map, colors), Math.max(1.5, f.k * 0.35));
+  if (frame.ball) trail(frame.ball, "#ffffff", Math.max(1, f.k * 0.25));
+  // Ghosts first, so players in the picture stay on top.
+  const ordered = [...frame.items].sort((a, b) => Number(b.ghost) - Number(a.ghost));
+  for (const item of ordered) {
+    const referee = item.team === -3;
+    ctx.globalAlpha = item.ghost ? 0.3 : 1;
+    ctx.beginPath();
+    ctx.arc(X(item.x), Y(item.y), referee ? r * 0.75 : r, 0, Math.PI * 2);
+    ctx.fillStyle = itemColor(item, map, colors);
+    ctx.fill();
+    ctx.lineWidth = Math.max(1, f.k * 0.22);
+    ctx.strokeStyle = "rgba(0,0,0,0.75)";
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+  if (frame.ball) {
+    ctx.beginPath();
+    ctx.arc(X(frame.ball.x), Y(frame.ball.y), Math.max(3, r * 0.55), 0, Math.PI * 2);
+    ctx.fillStyle = "#ffffff";
+    ctx.fill();
+    ctx.lineWidth = Math.max(1, f.k * 0.2);
+    ctx.strokeStyle = "#111111";
+    ctx.stroke();
+  }
   ctx.restore();
 }

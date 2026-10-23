@@ -10,6 +10,9 @@ interface Props {
   analysis: VideoAnalysis;
   overlay: boolean;
   onOverlay: (on: boolean) => void;
+  teamRight: boolean;
+  onTeamRight: (on: boolean) => void;
+  teamName: string;
   onHeatmap: () => void;
   getTime: () => number;
 }
@@ -20,7 +23,7 @@ export function teamColors(project: Project): Record<TeamSide, string> {
   return { home: project.home_color, away: project.away_color };
 }
 
-export function AiPanel({ project, analysis, overlay, onOverlay, onHeatmap, getTime }: Props) {
+export function AiPanel({ project, analysis, overlay, onOverlay, teamRight, onTeamRight, teamName, onHeatmap, getTime }: Props) {
   const { ai, info, data, error } = analysis;
   const running = info?.status === "pending" || info?.status === "running";
 
@@ -76,6 +79,10 @@ export function AiPanel({ project, analysis, overlay, onOverlay, onHeatmap, getT
           <label className="ai-toggle">
             <input type="checkbox" checked={overlay} onChange={(e) => onOverlay(e.target.checked)} />
             Mostra i rilevamenti sul video
+          </label>
+          <label className="ai-toggle" title="Vale per la vista dall'alto e per i fermi immagine">
+            <input type="checkbox" checked={teamRight} onChange={(e) => onTeamRight(e.target.checked)} />
+            Vista dall'alto: {teamName} attacca verso destra
           </label>
           <MiniPitch project={project} data={data} info={info} getTime={getTime} onChange={(m) => void analysis.setTeamMap(m)} />
           <button className="btn" onClick={onHeatmap}>Heat map…</button>
