@@ -12,7 +12,8 @@ Applicazione per la video analisi calcistica: tagging manuale e assistito dall'A
 | 0 | Fondamenta: gare, import video con riproduzione immediata, salvataggio | ✅ completata |
 | 1 | Gara + Analisi manuale: rose, pulsantiera doppia, timeline, descrittori, export XML/CSV | ✅ completata |
 | 2 | Editor (montaggio, fermo immagine, rallenty, dissolvenze, grafiche base) + Export video | ✅ completata |
-| 3 | Visione: campo, giocatori, tracking, heat map | prossima (servono video reali) |
+| 3 | Visione: campo, giocatori, tracking, heat map | 🟡 prima parte (pre-analisi, mini-campo, heat map) |
+| 4 | Proposte di tag dall'AI con coda di revisione | da fare |
 
 ## Avvio sul Mac
 
@@ -26,6 +27,18 @@ cd MatchMind
 ```
 
 Al primo avvio lo script prepara il motore e l'interfaccia (qualche minuto), poi apre MatchMind nel browser su http://127.0.0.1:8765. Usa Chrome o Safari.
+
+### Pre-analisi AI (facoltativa)
+
+Una volta sola, con la connessione attiva (circa 15 minuti; poi funziona offline):
+
+```bash
+./scripts/install-ai.sh
+```
+
+Scarica due modelli aperti (rilevamento di giocatori, arbitro e pallone; punti del campo) e li converte per ONNX Runtime in `~/MatchMind/models`. Lo strumento di conversione resta in una cartella temporanea e viene cancellato alla fine. Sul Mac i modelli girano con Core ML (GPU e Neural Engine).
+
+Nella pagina Analisi, scheda **AI**: avvia la pre-analisi, controlla l'affidabilità, associa i colori delle maglie alle squadre, mostra i rilevamenti sul video, il mini-campo e le heat map.
 
 I dati delle gare sono salvati in `~/MatchMind/progetti` (una cartella per gara). I video restano dove sono: MatchMind ne salva solo il percorso.
 

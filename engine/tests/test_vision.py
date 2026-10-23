@@ -1,0 +1,153 @@
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from matchmind.jobs import guess_team_map
+from matchmind.vision import pipeline, teams
+from matchmind.vision.pitch import LENGTH, VERTICES, WIDTH, Calibration, PitchKeypoints, calibrate
+from matchmind.vision.track import CameraMotion, Tracker, warp_boxes
+
+# A plausible broadcast view: pitch metres → image pixels.
+CAMERA = np.array([[14.0, -4.0, 120.0], [0.5, 7.5, 160.0], [0.0004, -0.002, 1.0]])
+
+
+def image_of(points: np.ndarray, H: np.ndarray = CAMERA) -> np.ndarray:
+    p = np.c_[points, np.ones(len(points))] @ H.T
+    return p[:, :2] / p[:, 2:]
+
+
+def keypoints(visible: list[int], noise: float = 0.0) -> PitchKeypoints:
+    xy = image_of(VERTICES)
+    xy = xy + np.random.default_rng(0).normal(0, noise, xy.shape)
+    conf = np.zeros(len(VERTICES), np.float32)
+    conf[visible] = 0.9
+    return PitchKeypoints(xy=xy.astype(np.float32), conf=conf, score=0.9)
+
+
+def test_pitch_landmarks_are_symmetric():
+    assert VERTICES.shape == (29, 2)
+    left, right = VERTICES[[1, 2, 6, 10]], VERTICES[[17, 18, 22, 26]]
+    assert np.allclose(left[:, 0] + right[:, 0], LENGTH)
+    assert np.allclose(left[:, 1], right[:, 1])
+    assert VERTICES[15].tolist() == [LENGTH / 2, WIDTH / 2]
+
+
+def test_calibration_recovers_pitch_positions():
+    cal = calibrate(keypoints([0, 1, 2, 3, 4, 5, 6, 7, 8, 10], noise=0.5))
+    assert cal is not None and cal.inliers >= 8 and cal.error_m < 0.3
+    spot = image_of(np.array([[11.0, 34.0]]))
+    assert np.allclose(cal.to_pitch(spot), [[11.0, 34.0]], atol=0.3)
+    assert cal.quality > 0.7
+
+
+def test_degenerate_landmarks_are_rejected():
+    # Only the halfway line and the field centre: all collinear.
+    assert calibrate(keypoints([11, 12, 13, 14, 15])) is None
+    # Too few points.
+    assert calibrate(keypoints([0, 1, 2])) is None
+
+
+def test_calibration_propagates_with_camera_motion():
+    cal = Calibration(H=np.linalg.inv(CAMERA), inliers=10, error_m=0.1)
+    pan = np.array([[1, 0, -40], [0, 1, 5]], np.float32)  # image moved 40 px left
+    moved = pipeline.propagate(cal, pan, age=1.0)
+    point = image_of(np.array([[30.0, 20.0]]))
+    assert np.allclose(moved.to_pitch(point + [-40, 5]), [[30.0, 20.0]], atol=0.05)
+    assert moved.quality < cal.quality
+
+
+def test_tracker_keeps_ids_through_a_pan():
+    tracker = Tracker()
+    boxes = np.array([[100, 300, 130, 380], [400, 320, 430, 400], [700, 310, 730, 390]], np.float32)
+    scores = np.array([0.9, 0.9, 0.9])
+    first = tracker.update(0.0, boxes, scores)
+    pan = np.array([[1, 0, -60], [0, 1, 0]], np.float32)
+    # Camera pans 60 px and players run ~25 px: still the same people.
+    moved = warp_boxes(boxes, pan) + np.array([25, 0, 25, 0], np.float32)
+    second = tracker.update(0.2, moved[::-1].copy(), scores, pan)
+    assert list(second) == list(first[::-1])
+    assert len(set(first)) == 3
+
+
+def test_tracker_resets_on_cut_and_creates_new_tracks():
+    tracker = Tracker()
+    box = np.array([[100, 300, 130, 380]], np.float32)
+    a = tracker.update(0.0, box, np.array([0.9]))
+    tracker.reset()
+    b = tracker.update(0.2, box, np.array([0.9]))
+    assert a[0] != b[0]
+    weak = tracker.update(0.4, box + 2, np.array([0.3]))  # weak detection keeps the track
+    assert weak[0] == b[0]
+
+
+def test_camera_motion_identity_without_texture():
+    motion = CameraMotion()
+    flat = np.full((120, 200, 3), 90, np.uint8)
+    motion.update(flat, np.zeros((0, 4)))
+    assert np.allclose(motion.update(flat, np.zeros((0, 4))), [[1, 0, 0], [0, 1, 0]])
+
+
+def test_team_colours_split_two_kits_and_flag_outliers():
+    rng = np.random.default_rng(1)
+    blue = rng.normal([150, 120, 90], 4, (60, 3))
+    dark = rng.normal([40, 128, 128], 4, (60, 3))
+    model = teams.fit(np.vstack([blue, dark]))
+    assert model is not None
+    labels, conf = model.assign(np.array([[150, 120, 90], [40, 128, 128], [200, 40, 210]], np.float32))
+    assert labels[0] != labels[1] and labels[2] == -1
+    assert conf[0] > 0.5
+
+
+def test_guess_team_map_follows_match_colours():
+    sky_blue, black = [230, 170, 90], [30, 30, 30]  # BGR
+    assert guess_team_map([sky_blue, black], "#5aa9e6", "#111111") == {"0": "home", "1": "away"}
+    assert guess_team_map([black, sky_blue], "#5aa9e6", "#111111") == {"0": "away", "1": "home"}
+    assert guess_team_map(None, "#000000", "#ffffff") == {"0": "home", "1": "away"}
+
+
+def test_backfill_and_summary():
+    H = np.linalg.inv(CAMERA)
+    feet = image_of(np.array([[20.0, 30.0]]))[0] / [pipeline.WORK_W, pipeline.WORK_H]
+    def sample(t, with_h):
+        s = {"t": t, "shot": "campo_largo", "cut": t == 0, "q": 0.8 if with_h else 0, "ball": None,
+             "objs": [[1, 0, 0, feet[0] - 0.01, feet[1] - 0.05, feet[0] + 0.01, feet[1], None]]}
+        if with_h:
+            s["H"] = list((H / H[2, 2]).ravel())
+            s["objs"][0][7] = [20.0, 30.0]
+        return s
+    samples = [sample(0.0, False), sample(0.2, False), sample(0.4, True)]
+    still = np.array([[1, 0, 0], [0, 1, 0]], np.float32)
+    pipeline._backfill_calibration(samples, [still] * 3, fps=5)
+    assert all("H" in s for s in samples)
+    assert samples[0]["objs"][0][7] == pytest.approx([20.0, 30.0], abs=0.05)
+    stats = pipeline.summary({"samples": samples, "fps": 5, "elapsed": 1.0})
+    assert stats["calibrated"] == 3 and stats["positions"] == 3 and stats["tracks"] == 1
+    grid = pipeline.heatmap(samples, team=0)
+    assert grid.sum() == 3 and grid[29:31, 19:21].sum() == 3  # rounding may land in a neighbouring cell
+
+
+def test_analysis_api_without_models(client, media_dir):
+    project = client.post("/api/projects", json={"home_name": "A", "away_name": "B"}).json()
+    video = client.post(f"/api/projects/{project['id']}/videos", json={"path": str(media_dir / "partita.mp4")}).json()
+    assert client.get("/api/ai/status").json()["installed"] is False
+    base = f"/api/projects/{project['id']}/videos/{video['id']}/analysis"
+    assert client.post(base).status_code == 409
+    assert client.get(base).json() is None
+    assert client.get(base + "/data").status_code == 404
+
+
+def test_team_map_and_attack_direction(client, media_dir, tmp_path):
+    from matchmind.store import ProjectStore
+
+    project = client.post("/api/projects", json={"home_name": "A", "away_name": "B"}).json()
+    video = client.post(f"/api/projects/{project['id']}/videos", json={"path": str(media_dir / "partita.mp4")}).json()
+    store = ProjectStore(tmp_path / "home" / "progetti")
+    store.start_analysis(project["id"], video["id"])
+    store.set_analysis_state(project["id"], video["id"], status="done", progress=1.0)
+    base = f"/api/projects/{project['id']}/videos/{video['id']}/analysis"
+    out = client.patch(base, json={"team_map": {"0": "away", "1": "home"}, "home_attacks": "left"}).json()
+    assert out["team_map"] == {"0": "away", "1": "home", "home_attacks": "left"}
+    out = client.patch(base, json={"team_map": {"0": "home", "1": "away"}}).json()
+    assert out["team_map"] == {"0": "home", "1": "away"}
+    assert client.patch(base, json={"team_map": {"0": "home"}, "home_attacks": "up"}).status_code == 422

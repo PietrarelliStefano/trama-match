@@ -358,6 +358,56 @@ class ProjectStore:
             row["plan"] = plan
         return row
 
+    # -- AI analysis -----------------------------------------------------
+    def analysis_path(self, project_id: str, video_id: str) -> Path:
+        return self.cache_dir(project_id) / "analysis" / f"{video_id}.json.gz"
+
+    def get_analysis(self, project_id: str, video_id: str) -> dict[str, Any] | None:
+        self.get_video(project_id, video_id)
+        with self._closing(project_id) as conn:
+            row = conn.execute("SELECT * FROM analysis WHERE video_id=?", (video_id,)).fetchone()
+        if row is None:
+            return None
+        out = dict(row)
+        out["stats"] = json.loads(out["stats"] or "{}")
+        out["team_map"] = json.loads(out["team_map"] or "{}")
+        out["has_data"] = self.analysis_path(project_id, video_id).is_file()
+        return out
+
+    def start_analysis(self, project_id: str, video_id: str) -> None:
+        self.get_video(project_id, video_id)
+        with self._closing(project_id) as conn, conn:
+            conn.execute(
+                "INSERT INTO analysis(video_id, status, progress, error, created_at) VALUES(?, 'pending', 0, '', ?) "
+                "ON CONFLICT(video_id) DO UPDATE SET status='pending', progress=0, error='', finished_at=NULL",
+                (video_id, _now()),
+            )
+
+    def set_analysis_state(self, project_id: str, video_id: str, *, status: str, progress: float | None = None,
+                           error: str = "", stats: dict[str, Any] | None = None,
+                           team_map: dict[str, str] | None = None) -> None:
+        finished = _now() if status in ("done", "error") else None
+        with self._closing(project_id) as conn, conn:
+            conn.execute(
+                "UPDATE analysis SET status=?, progress=COALESCE(?, progress), error=?, "
+                "stats=COALESCE(?, stats), team_map=COALESCE(?, team_map), finished_at=COALESCE(?, finished_at) "
+                "WHERE video_id=?",
+                (status, progress, error, json.dumps(stats) if stats is not None else None,
+                 json.dumps(team_map) if team_map is not None else None, finished, video_id),
+            )
+
+    def set_team_map(self, project_id: str, video_id: str, team_map: dict[str, str]) -> None:
+        with self._closing(project_id) as conn, conn:
+            conn.execute("UPDATE analysis SET team_map=? WHERE video_id=?", (json.dumps(team_map), video_id))
+
+    def interrupted_analyses(self) -> list[tuple[str, str]]:
+        found = []
+        for project in self.list_projects():
+            with self._closing(project["id"]) as conn:
+                for row in conn.execute("SELECT video_id FROM analysis WHERE status IN ('pending', 'running')"):
+                    found.append((project["id"], row["video_id"]))
+        return found
+
     # -- helpers ---------------------------------------------------------
     def _closing(self, project_id: str):
         return db.opened(self._db_path(project_id))

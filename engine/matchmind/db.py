@@ -115,6 +115,19 @@ MIGRATIONS: list[str] = [
         finished_at  TEXT
     );
     """,
+    # v4: AI pre-analysis (phase 3)
+    """
+    CREATE TABLE analysis (
+        video_id     TEXT PRIMARY KEY REFERENCES video(id) ON DELETE CASCADE,
+        status       TEXT NOT NULL DEFAULT 'pending',
+        progress     REAL NOT NULL DEFAULT 0,
+        error        TEXT NOT NULL DEFAULT '',
+        stats        TEXT NOT NULL DEFAULT '{}',
+        team_map     TEXT NOT NULL DEFAULT '{}',
+        created_at   TEXT NOT NULL,
+        finished_at  TEXT
+    );
+    """,
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)

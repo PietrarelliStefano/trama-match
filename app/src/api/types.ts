@@ -142,3 +142,57 @@ export interface ExportJob {
   created_at: string;
   finished_at: string | null;
 }
+
+export interface AiStatus {
+  installed: boolean;
+  folder: string;
+  sources?: Record<string, string>;
+}
+
+export interface AnalysisStats {
+  samples: number;
+  fps: number;
+  analysable: number;
+  calibrated: number;
+  with_ball: number;
+  positions: number;
+  detections: number;
+  tracks: number;
+  shots: Record<string, number>;
+  elapsed: number;
+}
+
+export interface AnalysisInfo {
+  video_id: string;
+  status: "pending" | "running" | "done" | "error";
+  progress: number;
+  error: string;
+  stats: Partial<AnalysisStats>;
+  /** Shirt colour cluster ("0" / "1") → team. */
+  team_map: Partial<Record<"0" | "1", TeamSide>> & { home_attacks?: "left" | "right" };
+  has_data: boolean;
+  created_at: string;
+  finished_at: string | null;
+}
+
+/** [track id, kind (0 player, 1 goalkeeper, 2 referee), team (0/1, -1 unknown, -3 referee), x1, y1, x2, y2, pitch position] */
+export type AnalysisObject = [number, number, number, number, number, number, number, [number, number] | null];
+
+export interface AnalysisSample {
+  t: number;
+  shot: "campo_largo" | "campo_medio" | "primo_piano" | "altro";
+  cut: boolean;
+  q: number;
+  H?: number[];
+  objs: AnalysisObject[];
+  /** [x, y (0..1), confidence, pitch position] */
+  ball: [number, number, number, [number, number] | null] | null;
+}
+
+export interface AnalysisData {
+  version: number;
+  fps: number;
+  pitch: [number, number];
+  teams: { colors_bgr: [number, number, number][] | null };
+  samples: AnalysisSample[];
+}

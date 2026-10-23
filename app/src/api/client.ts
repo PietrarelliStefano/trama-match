@@ -1,5 +1,5 @@
 import type {
-  EventOps, ExportJob, FsListing, Health, Part, Player, Project, ProjectInput, ProjectSummary, Sequence, TagEvent, TeamSide, Video,
+  AiStatus, AnalysisData, AnalysisInfo, EventOps, ExportJob, FsListing, Health, Part, Player, Project, ProjectInput, ProjectSummary, Sequence, TagEvent, TeamSide, Video,
 } from "./types";
 
 export class ApiError extends Error {
@@ -83,6 +83,19 @@ export const api = {
     request<void>("POST", `/api/projects/${enc(projectId)}/exports/${enc(id)}/reveal`),
   exportFileUrl: (projectId: string, id: string, index: number) =>
     `/api/projects/${enc(projectId)}/exports/${enc(id)}/file/${index}`,
+
+  aiStatus: () => request<AiStatus>("GET", "/api/ai/status"),
+  getAnalysis: (projectId: string, videoId: string) =>
+    request<AnalysisInfo | null>("GET", `/api/projects/${enc(projectId)}/videos/${enc(videoId)}/analysis`),
+  startAnalysis: (projectId: string, videoId: string) =>
+    request<AnalysisInfo>("POST", `/api/projects/${enc(projectId)}/videos/${enc(videoId)}/analysis`),
+  setTeamMap: (projectId: string, videoId: string, team_map: AnalysisInfo["team_map"]) =>
+    request<AnalysisInfo>("PATCH", `/api/projects/${enc(projectId)}/videos/${enc(videoId)}/analysis`, {
+      team_map: { "0": team_map["0"], "1": team_map["1"] },
+      home_attacks: team_map.home_attacks ?? null,
+    }),
+  analysisData: (projectId: string, videoId: string) =>
+    request<AnalysisData>("GET", `/api/projects/${enc(projectId)}/videos/${enc(videoId)}/analysis/data`),
 
   browse: (path?: string) => request<FsListing>("GET", `/api/fs${path ? `?path=${enc(path)}` : ""}`),
 };

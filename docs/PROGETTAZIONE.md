@@ -487,6 +487,13 @@ Le fasi 1-2 danno subito uno strumento utilizzabile. La fase 3 è la più incert
 - **Fase 0, 1 e 2 completate.**
 - Della fase 2 restano fuori, da riprendere: la **lente d'ingrandimento** (serve comporre i pixel del video, non solo una sovrimpressione) e il **movimento delle grafiche nel tempo** (oggi le grafiche hanno dissolvenze in entrata e in uscita, ma non si spostano durante la clip). Le grafiche agganciate ai giocatori arrivano con la fase 3 (tracking).
 - Le grafiche appartengono a una singola clip: si spostano con lei quando si riordina il montaggio.
+- **Fase 3, prima parte completata** (provata sulla clip TV Napoli–Frosinone, 55 s):
+  - modelli: rilevamento `mobadam/football-player-detection` (Apache-2.0: giocatori, portieri, arbitri, pallone) e punti del campo `Adit-jain/Soccana_Keypoint` (29 punti); installati con `scripts/install-ai.sh`, convertiti in ONNX, Core ML sul Mac;
+  - pipeline a 5 campioni al secondo su fotogrammi 1280×720: cambi di inquadratura, tipo di inquadratura (campo largo / medio / primo piano / altro), omografia con RANSAC e controlli di plausibilità, compensazione del movimento di camera, propagazione della calibrazione in avanti (fino a 8 s) e all'indietro, tracking, squadre dai colori delle maglie;
+  - risultato sulla clip: campo riconosciuto nel 96% dei campioni di gioco, 96% dei giocatori posizionati in metri, pallone nell'87%;
+  - interfaccia: scheda AI in Analisi con avanzamento, affidabilità, maglie → squadre (scambiabili), direzione d'attacco (stimata dalle posizioni medie, confermabile con un clic), rilevamenti sopra il video, mini-campo sincronizzato, heat map per squadra con PNG.
+  - Limiti noti: il portiere viene spesso visto come giocatore e l'arbitro talvolta finisce in una squadra; i replay non sono ancora riconosciuti; la velocità sul M1 Pro va misurata (in cloud, 4 core CPU: circa 4 minuti per 55 s di video).
+- **Prossimi passi (fase 3-4)**: portiere dedotto (colore anomalo vicino alla porta), riconoscimento dei replay, heat map filtrate per momenti taggati (FP/FNP…), proposte di tag dall'AI con coda di revisione.
 
 ## 11. Rischi principali
 

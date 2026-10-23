@@ -15,6 +15,10 @@ import { FLAGS } from "../../analysis/codebook";
 import { keyForCode, openMoment, pressEvent, pressMoment, resize, toggleLabel, type TagContext } from "../../analysis/tagging";
 import { Timeline } from "../../analysis/Timeline";
 import { VideoPlayer, type PlayerHandle } from "../../components/VideoPlayer";
+import { AiPanel, teamColors } from "../../ai/AiPanel";
+import { DetectionOverlay } from "../../ai/DetectionOverlay";
+import { HeatmapDialog } from "../../ai/HeatmapDialog";
+import { useVideoAnalysis } from "../../ai/useVideoAnalysis";
 import { formatTime } from "../../lib/format";
 import "../../analysis/Analysis.css";
 import "./AnalisiPage.css";
@@ -101,14 +105,17 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
   const [players, setPlayers] = useState<Player[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [activeGroup, setActiveGroup] = useState(0);
-  const [tab, setTab] = useState<"codes" | "list">("codes");
-  const [dialog, setDialog] = useState<"" | "players" | "export" | "editor">("");
+  const [tab, setTab] = useState<"codes" | "list" | "ai">("codes");
+  const [dialog, setDialog] = useState<"" | "players" | "export" | "editor" | "heatmap">("");
+  const [showDetections, setShowDetections] = useState(false);
+  const analysis = useVideoAnalysis(project.id, video.id);
   const [playlist, setPlaylist] = useState<{ items: TagEvent[]; index: number } | null>(null);
   const [duration, setDuration] = useState(video.duration);
 
   const book = useMemo(() => buildCodebook(settings), [settings]);
   const opponent = other(team);
   const teamNames = { home: project.home_name, away: project.away_name };
+  const colors = useMemo(() => teamColors(project), [project]);
 
   useEffect(() => {
     api.getCodebook().then((s) => setSettings(s as CodebookSettings)).catch(() => undefined);
@@ -336,14 +343,25 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
               if (!playing) lastTagged.current = null;
             }}
             overlay={
-              clip && (
-                <div className="clip-banner" onClick={(e) => e.stopPropagation()}>
-                  <span>
-                    Clip {playlist!.index + 1}/{playlist!.items.length} · {readEvent(clip, team, book).name}
-                  </span>
-                  <button className="btn ghost sm" onClick={() => setPlaylist(null)}>Esci (Esc)</button>
-                </div>
-              )
+              <>
+                {showDetections && analysis.data && analysis.info && (
+                  <DetectionOverlay
+                    data={analysis.data}
+                    teamMap={analysis.info.team_map}
+                    colors={colors}
+                    aspect={video.width && video.height ? video.width / video.height : 16 / 9}
+                    getTime={getTime}
+                  />
+                )}
+                {clip && (
+                  <div className="clip-banner" onClick={(e) => e.stopPropagation()}>
+                    <span>
+                      Clip {playlist!.index + 1}/{playlist!.items.length} · {readEvent(clip, team, book).name}
+                    </span>
+                    <button className="btn ghost sm" onClick={() => setPlaylist(null)}>Esci (Esc)</button>
+                  </div>
+                )}
+              </>
             }
           />
         </div>
@@ -373,10 +391,22 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
           <button role="tab" aria-selected={tab === "list"} className={`side-tab${tab === "list" ? " active" : ""}`} onClick={() => setTab("list")}>
             Eventi <span className="muted tabular">{videoEvents.length}</span>
           </button>
+          <button role="tab" aria-selected={tab === "ai"} className={`side-tab${tab === "ai" ? " active" : ""}`} onClick={() => setTab("ai")}>
+            AI{(analysis.info?.status === "pending" || analysis.info?.status === "running") && <span className="muted tabular"> {Math.round(analysis.info.progress * 100)}%</span>}
+          </button>
         </div>
         <div className="side-body">
           {!state.loaded ? (
             <div className="ws-center"><div className="spinner" /></div>
+          ) : tab === "ai" ? (
+            <AiPanel
+              project={project}
+              analysis={analysis}
+              overlay={showDetections}
+              onOverlay={setShowDetections}
+              onHeatmap={() => setDialog("heatmap")}
+              getTime={getTime}
+            />
           ) : tab === "codes" ? (
             <CodeWindow
               book={book}
@@ -458,6 +488,9 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
           currentVideoId={video.id}
           onClose={() => setDialog("")}
         />
+      )}
+      {dialog === "heatmap" && analysis.data && analysis.info && (
+        <HeatmapDialog project={project} data={analysis.data} info={analysis.info} initialSide={team} onClose={() => setDialog("")} />
       )}
       {dialog === "editor" && (
         <CodebookEditor

@@ -30,6 +30,12 @@ App di video analisi calcistica per un match analyst (uso personale, Mac M1 Pro 
 - Coordinate delle grafiche normalizzate sul fotogramma 16:9; i video con altro formato vengono centrati con bande nere, uguale in anteprima ed export.
 - Layout: nelle griglie, i figli che contengono timeline o elementi larghi vogliono `min-width: 0` e colonne `minmax(0, 1fr)`, altrimenti si allargano all'infinito.
 
+## Visione (fase 3)
+- `engine/matchmind/vision/`: `pitch.py` (29 punti del campo, calibrazione), `detect.py`, `track.py`, `teams.py`, `shots.py`, `pipeline.py` (analisi → JSON gzip in `cache/analysis/<video>.json.gz`), `models.py` (modelli in `$MATCHMIND_HOME/models` con `models.json`).
+- Oggetti di un campione: `[track, kind, team, x1, y1, x2, y2, [x m, y m] | null]` (box normalizzato; team 0/1 = cluster maglia, -1 ignoto, -3 arbitro). Il cluster diventa squadra solo tramite `team_map` (+ `home_attacks` facoltativo).
+- Interfaccia in `app/src/ai/`: `ai.ts` (logica pura testata), `pitchCanvas.ts`, `AiPanel.tsx`, `DetectionOverlay.tsx`, `HeatmapDialog.tsx`, `useVideoAnalysis.ts`.
+- I modelli non sono nel repo: `scripts/install-ai.sh`. Senza modelli l'API risponde 409 e l'interfaccia spiega come installarli.
+
 ## Comandi
 - Test motore: `engine/.venv/bin/pytest -q engine`
 - Test e build interfaccia: `cd app && npm test && npm run build` (`tsc -b` per i tipi)

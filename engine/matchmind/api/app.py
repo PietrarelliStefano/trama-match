@@ -133,6 +133,12 @@ class OutputIn(BaseModel):
     audio: bool = True
 
 
+class TeamMapIn(BaseModel):
+    team_map: dict[Literal["0", "1"], Literal["home", "away"]]
+    # Goal the home team attacks in this video, when the analyst confirmed it.
+    home_attacks: Literal["left", "right"] | None = None
+
+
 class ExportIn(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     mode: Literal["sequence", "clips"]
@@ -152,7 +158,7 @@ def default_export_folder(settings: Settings, project_name: str) -> Path:
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or load_settings()
     store = ProjectStore(settings.projects_dir)
-    jobs = JobRunner(store)
+    jobs = JobRunner(store, settings.home)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -348,6 +354,47 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if sys.platform != "darwin":
             raise HTTPException(501, f"Apri la cartella: {os.path.dirname(target)}")
         subprocess.Popen(["open", "-R", target])
+
+    # -- AI pre-analysis ---------------------------------------------------
+    @app.get("/api/ai/status")
+    def ai_status() -> dict[str, Any]:
+        from ..vision import models as vision_models
+
+        return vision_models.describe(settings.home)
+
+    @app.post("/api/projects/{project_id}/videos/{video_id}/analysis", status_code=202)
+    def start_analysis(project_id: str, video_id: str) -> dict[str, Any] | None:
+        from ..vision import models as vision_models
+
+        if not vision_models.describe(settings.home)["installed"]:
+            raise HTTPException(409, "Modelli AI non installati: esegui scripts/install-ai.sh dalla cartella di MatchMind")
+        current = store.get_analysis(project_id, video_id)
+        if current and current["status"] in ("pending", "running"):
+            return current
+        jobs.enqueue_analysis(project_id, video_id)
+        return store.get_analysis(project_id, video_id)
+
+    @app.get("/api/projects/{project_id}/videos/{video_id}/analysis")
+    def get_analysis(project_id: str, video_id: str) -> dict[str, Any] | None:
+        return store.get_analysis(project_id, video_id)
+
+    @app.patch("/api/projects/{project_id}/videos/{video_id}/analysis")
+    def set_team_map(project_id: str, video_id: str, body: TeamMapIn) -> dict[str, Any] | None:
+        if store.get_analysis(project_id, video_id) is None:
+            raise HTTPException(404, "Analisi non trovata")
+        team_map: dict[str, str] = dict(body.team_map)
+        if body.home_attacks:
+            team_map["home_attacks"] = body.home_attacks
+        store.set_team_map(project_id, video_id, team_map)
+        return store.get_analysis(project_id, video_id)
+
+    @app.get("/api/projects/{project_id}/videos/{video_id}/analysis/data")
+    def analysis_data(project_id: str, video_id: str) -> FileResponse:
+        path = store.analysis_path(project_id, video_id)
+        if not path.is_file():
+            raise HTTPException(404, "Analisi non disponibile")
+        # Already gzip-compressed JSON: the browser decompresses it.
+        return FileResponse(path, media_type="application/json", headers={"Content-Encoding": "gzip"})
 
     # -- user settings -----------------------------------------------------
     codebook_path = settings.home / "pulsantiera.json"

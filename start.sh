@@ -17,7 +17,13 @@ command -v npm >/dev/null || { echo "Serve Node.js 20 o successivo ('brew instal
 if [ ! -x engine/.venv/bin/python ]; then
   echo "Preparo il motore…"
   "$PY" -m venv engine/.venv
-  engine/.venv/bin/pip install -q -e engine
+fi
+if [ ! -f engine/.venv/.installed ] || [ engine/pyproject.toml -nt engine/.venv/.installed ]; then
+  echo "Aggiorno le librerie del motore…"
+  engine/.venv/bin/pip install -q -e engine && touch engine/.venv/.installed
+fi
+if [ ! -f "${MATCHMIND_HOME:-$HOME/MatchMind}/models/models.json" ]; then
+  echo "Nota: i modelli AI non sono installati. Per la pre-analisi esegui una volta ./scripts/install-ai.sh"
 fi
 
 if [ ! -f app/dist/index.html ] || [ -n "$(find app/src app/index.html -newer app/dist/index.html -print -quit)" ]; then
