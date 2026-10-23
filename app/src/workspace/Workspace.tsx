@@ -3,6 +3,8 @@ import { formatDate } from "../lib/format";
 import { navigate, PAGES, type Page } from "../lib/router";
 import { PitchMark } from "../screens/ProjectsScreen";
 import { AnalisiPage } from "./pages/AnalisiPage";
+import { EditorPage } from "./pages/EditorPage";
+import { ExportPage } from "./pages/ExportPage";
 import { GaraPage } from "./pages/GaraPage";
 import { PlaceholderPage } from "./pages/PlaceholderPage";
 import { useProject } from "./useProject";
@@ -81,16 +83,8 @@ export function Workspace({ projectId, page }: Props) {
         )}
         {project && page === "gara" && <GaraPage project={project} onChange={setProject} reload={reload} />}
         {project && page === "analisi" && <AnalisiPage project={project} onChange={setProject} goToGara={() => go("gara")} />}
-        {project && page === "editor" && (
-          <PlaceholderPage title="Editor" phase="fase 2">
-            Qui troverai solo le clip taggate in Analisi: le monti in sequenza, aggiungi tagli, fermi immagine e grafiche.
-          </PlaceholderPage>
-        )}
-        {project && page === "export" && (
-          <PlaceholderPage title="Export" phase="fase 2">
-            Esporti la sequenza completa o le singole clip, con le grafiche aggiunte nell'Editor.
-          </PlaceholderPage>
-        )}
+        {project && page === "editor" && <EditorPage project={project} goTo={go} />}
+        {project && page === "export" && <ExportPage project={project} />}
         {project && page === "report" && (
           <PlaceholderPage title="Report" phase="fase 7">
             Report PDF sulla squadra con dati online, probabili formazioni, dati dal video e sintesi scritta dall'AI.

@@ -17,12 +17,15 @@ function readLastDir(): string | undefined {
 
 interface FileBrowserProps {
   title: string;
+  /** "folder" picks the open folder instead of a video file. */
+  mode?: "file" | "folder";
+  initialPath?: string;
   onPick: (path: string) => void;
   onClose: () => void;
 }
 
 /** Picks a video by real path: the engine references the file, it never copies it. */
-export function FileBrowser({ title, onPick, onClose }: FileBrowserProps) {
+export function FileBrowser({ title, mode = "file", initialPath, onPick, onClose }: FileBrowserProps) {
   const [listing, setListing] = useState<FsListing | null>(null);
   const [error, setError] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
@@ -48,8 +51,8 @@ export function FileBrowser({ title, onPick, onClose }: FileBrowserProps) {
   }, []);
 
   useEffect(() => {
-    void open(readLastDir(), true);
-  }, [open]);
+    void open(initialPath ?? readLastDir(), true);
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const pick = (path: string) => {
     onPick(path);
@@ -65,9 +68,15 @@ export function FileBrowser({ title, onPick, onClose }: FileBrowserProps) {
           <button className="btn" onClick={onClose}>
             Annulla
           </button>
-          <button className="btn primary" disabled={!selected} onClick={() => selected && pick(selected)}>
-            Aggiungi video
-          </button>
+          {mode === "folder" ? (
+            <button className="btn primary" disabled={!listing} onClick={() => listing && pick(listing.path)}>
+              Usa questa cartella
+            </button>
+          ) : (
+            <button className="btn primary" disabled={!selected} onClick={() => selected && pick(selected)}>
+              Aggiungi video
+            </button>
+          )}
         </>
       }
     >
@@ -115,8 +124,9 @@ export function FileBrowser({ title, onPick, onClose }: FileBrowserProps) {
               <li key={entry.path}>
                 <button
                   className={`fb-row${selected === entry.path ? " selected" : ""}`}
-                  onClick={() => (entry.is_dir ? void open(entry.path) : setSelected(entry.path))}
-                  onDoubleClick={() => !entry.is_dir && pick(entry.path)}
+                  onClick={() => (entry.is_dir ? void open(entry.path) : mode === "file" && setSelected(entry.path))}
+                  onDoubleClick={() => !entry.is_dir && mode === "file" && pick(entry.path)}
+                  disabled={!entry.is_dir && mode === "folder"}
                   role="option"
                   aria-selected={selected === entry.path}
                 >
@@ -129,10 +139,12 @@ export function FileBrowser({ title, onPick, onClose }: FileBrowserProps) {
               </li>
             ))}
           </ul>
-          <p className="muted fb-hint">
-            Il video resta dov'è: MatchMind salva solo il percorso, quindi non serve spazio aggiuntivo e l'apertura è
-            immediata.
-          </p>
+          {mode === "file" && (
+            <p className="muted fb-hint">
+              Il video resta dov'è: MatchMind salva solo il percorso, quindi non serve spazio aggiuntivo e l'apertura è
+              immediata.
+            </p>
+          )}
         </div>
       </div>
     </Dialog>

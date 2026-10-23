@@ -138,22 +138,38 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
     setActiveGroup(0);
   }, []);
 
+  // While the video plays the inspector stays closed (the code window keeps
+  // all its room); the last tag is selected as soon as the video is paused.
+  const lastTagged = useRef<string | null>(null);
+  const afterTag = useCallback(
+    (id: string | null) => {
+      if (player.current && !player.current.isPaused()) {
+        lastTagged.current = id;
+        select(null);
+      } else {
+        lastTagged.current = null;
+        select(id);
+      }
+    },
+    [select],
+  );
+
   const tagMoment = useCallback(
     (code: MomentCode, shift: boolean) => {
       const res = pressMoment(ctx(), code, shift);
       store.apply(res.ops);
-      select(res.select);
+      afterTag(res.select);
     },
-    [ctx, store, select],
+    [ctx, store, afterTag],
   );
 
   const tagEvent = useCallback(
     (code: EventCode, shift: boolean) => {
       const res = pressEvent(ctx(), code, shift);
       store.apply(res.ops);
-      select(res.select);
+      afterTag(res.select);
     },
-    [ctx, store, select],
+    [ctx, store, afterTag],
   );
 
   const update = useCallback(
@@ -313,6 +329,12 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
             src={api.streamUrl(project.id, video)}
             fps={video.fps}
             onDurationChange={(d) => d > 0 && setDuration(d)}
+            onPlayingChange={(playing) => {
+              if (!playing && lastTagged.current && store.events.some((e) => e.id === lastTagged.current)) {
+                select(lastTagged.current);
+              }
+              if (!playing) lastTagged.current = null;
+            }}
             overlay={
               clip && (
                 <div className="clip-banner" onClick={(e) => e.stopPropagation()}>

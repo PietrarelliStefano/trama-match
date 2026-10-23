@@ -1,0 +1,239 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { formatTime } from "../lib/format";
+import { GRAPHIC_LABELS } from "./graphics";
+import { itemLength, type Graphic, type Placed } from "./model";
+import "./SequenceTimeline.css";
+
+const MAX_PPS = 120;
+const TICK_STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600];
+
+interface Props {
+  placed: Placed[];
+  total: number;
+  colors: Map<string, string>;
+  stale: Set<string>;
+  getTime: () => number;
+  selectedItemId: string | null;
+  selectedGraphicId: string | null;
+  onSeek: (t: number) => void;
+  onSelectItem: (id: string | null) => void;
+  onSelectGraphic: (id: string | null) => void;
+  onMove: (from: number, to: number) => void;
+  onTrim: (id: string, edge: "start" | "end", delta: number) => void;
+}
+
+interface Lane {
+  graphic: Graphic;
+  start: number;
+  end: number;
+  lane: number;
+}
+
+/** Graphics as bars in sequence time, stacked so overlapping ones stay visible. */
+function graphicLanes(placed: Placed[]): { bars: Lane[]; lanes: number } {
+  const bars: Lane[] = [];
+  const ends: number[] = [];
+  const all = placed
+    .flatMap((p) => p.item.graphics.map((g) => ({ graphic: g, start: p.start + g.start, end: Math.min(p.end, p.start + g.start + g.duration) })))
+    .sort((a, b) => a.start - b.start);
+  for (const bar of all) {
+    let lane = ends.findIndex((e) => e <= bar.start + 0.01);
+    if (lane < 0) {
+      lane = ends.length;
+      ends.push(0);
+    }
+    ends[lane] = bar.end;
+    bars.push({ ...bar, lane });
+  }
+  return { bars, lanes: Math.max(1, ends.length) };
+}
+
+export function SequenceTimeline(props: Props) {
+  const { placed, total, colors, stale, getTime, selectedItemId, selectedGraphicId } = props;
+  const scroll = useRef<HTMLDivElement>(null);
+  const inner = useRef<HTMLDivElement>(null);
+  const playhead = useRef<HTMLDivElement>(null);
+  const [zoom, setZoom] = useState(0);
+  const [width, setWidth] = useState(800);
+  const [drag, setDragState] = useState<{ index: number; dx: number; target: number } | null>(null);
+  const dragRef = useRef(drag);
+  const setDrag = (d: typeof drag) => {
+    dragRef.current = d;
+    setDragState(d);
+  };
+  const [trim, setTrim] = useState<{ id: string; edge: "start" | "end"; delta: number } | null>(null);
+
+  const span = Math.max(total, 10);
+  // Content stays narrower than the box at "fit", so no scrollbar can resize it again.
+  const fit = Math.max(1, (width - 40) / span);
+  const pps = fit * Math.pow(Math.max(MAX_PPS / fit, 1), zoom);
+  const content = span * pps;
+  const { bars, lanes } = useMemo(() => graphicLanes(placed), [placed]);
+
+  useLayoutEffect(() => {
+    const el = scroll.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setWidth(el.clientWidth));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  useEffect(() => {
+    let raf = 0;
+    const tick = () => {
+      if (playhead.current) playhead.current.style.transform = `translateX(${getTime() * pps}px)`;
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [getTime, pps]);
+
+  const timeAt = (clientX: number) => {
+    const r = inner.current!.getBoundingClientRect();
+    return Math.max(0, Math.min(total, (clientX - r.left) / pps));
+  };
+
+  const scrub = (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    props.onSeek(timeAt(e.clientX));
+    const move = (m: PointerEvent) => props.onSeek(timeAt(m.clientX));
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+
+  const startItemDrag = (e: React.PointerEvent, p: Placed) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    const handle = (e.target as HTMLElement).dataset.edge as "start" | "end" | undefined;
+    const x0 = e.clientX;
+    if (handle) {
+      const move = (m: PointerEvent) => setTrim({ id: p.item.id, edge: handle, delta: (m.clientX - x0) / pps });
+      const up = (m: PointerEvent) => {
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", up);
+        setTrim(null);
+        const delta = (m.clientX - x0) / pps;
+        if (Math.abs(delta) > 0.01) props.onTrim(p.item.id, handle, delta);
+      };
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
+      return;
+    }
+    let moved = false;
+    const move = (m: PointerEvent) => {
+      const dx = m.clientX - x0;
+      if (!moved && Math.abs(dx) < 5) return;
+      moved = true;
+      const x = (p.start + (p.end - p.start) / 2) * pps + dx;
+      let target = placed.findIndex((q) => x < ((q.start + q.end) / 2) * pps);
+      if (target < 0) target = placed.length;
+      setDrag({ index: p.index, dx, target });
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      const d = dragRef.current;
+      setDrag(null);
+      if (d) {
+        const to = d.target > d.index ? d.target - 1 : d.target;
+        if (to !== d.index) props.onMove(d.index, to);
+      }
+      if (!moved) {
+        props.onSelectItem(p.item.id);
+        props.onSeek(p.start + 0.001);
+      }
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+
+  const ticks = useMemo(() => {
+    const step = TICK_STEPS.find((s) => s * pps >= 70) ?? 900;
+    const out = [];
+    for (let t = 0; t <= span; t += step) out.push(t);
+    return out;
+  }, [pps, span]);
+
+  return (
+    <div className="st">
+      <div className="st-tools">
+        <span className="muted tabular">
+          {placed.length} elementi · {formatTime(total)}
+        </span>
+        <div className="st-zoom">
+          <button className="btn ghost sm" onClick={() => setZoom(0)} disabled={zoom === 0}>Adatta</button>
+          <input id="st-zoom" type="range" min={0} max={1} step={0.01} value={zoom} onChange={(e) => setZoom(Number(e.target.value))} aria-label="Zoom" />
+        </div>
+      </div>
+      <div className="st-scroll" ref={scroll}>
+        <div className="st-inner" ref={inner} style={{ width: content + 16 }}>
+          <div className="st-ruler" onPointerDown={scrub}>
+            {ticks.map((t) => (
+              <div key={t} className="st-tick" style={{ left: t * pps }}>
+                <span>{formatTime(t)}</span>
+              </div>
+            ))}
+          </div>
+          <div className="st-lane st-video" onPointerDown={scrub}>
+            <span className="st-lane-label">V1</span>
+            {placed.map((p) => {
+              const length = itemLength(p.item);
+              let left = p.start * pps;
+              let w = length * pps;
+              if (trim && trim.id === p.item.id) {
+                if (trim.edge === "start") {
+                  left += trim.delta * pps;
+                  w -= trim.delta * pps;
+                } else w += trim.delta * pps;
+              }
+              const dragging = drag?.index === p.index;
+              return (
+                <div
+                  key={p.item.id}
+                  className={`st-item${p.item.kind === "freeze" ? " freeze" : ""}${p.item.id === selectedItemId ? " selected" : ""}${dragging ? " dragging" : ""}`}
+                  style={{ left, width: Math.max(4, w), transform: dragging ? `translateX(${drag.dx}px)` : undefined, "--c": colors.get(p.item.id) ?? "#6b7480" } as CSSProperties}
+                  onPointerDown={(e) => startItemDrag(e, p)}
+                  title={`${p.item.label} · ${formatTime(length)}`}
+                >
+                  {p.overlapIn > 0 && <span className="st-dissolve" style={{ width: p.overlapIn * pps }} />}
+                  <span className="st-item-label">
+                    {stale.has(p.item.id) && <b className="st-stale" title="Il tag d'origine è cambiato">!</b>}
+                    {p.item.kind === "freeze" ? "❚❚ " : ""}
+                    {p.item.label}
+                  </span>
+                  <span className="st-item-len tabular">{length.toFixed(1).replace(".", ",")} s</span>
+                  <span className="st-trim" data-edge="start" />
+                  <span className="st-trim end" data-edge="end" />
+                </div>
+              );
+            })}
+            {drag && <div className="st-drop" style={{ left: (placed[drag.target]?.start ?? total) * pps }} />}
+          </div>
+          <div className="st-lane st-graphics" style={{ height: 8 + lanes * 22 }} onPointerDown={scrub}>
+            <span className="st-lane-label">G</span>
+            {bars.map((b) => (
+              <button
+                key={b.graphic.id}
+                className={`st-gbar${b.graphic.id === selectedGraphicId ? " selected" : ""}`}
+                style={{ left: b.start * pps, width: Math.max(6, (b.end - b.start) * pps), top: 4 + b.lane * 22, "--c": b.graphic.color } as CSSProperties}
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  props.onSelectGraphic(b.graphic.id);
+                  props.onSeek(b.start + 0.001);
+                }}
+                title={GRAPHIC_LABELS[b.graphic.type]}
+              >
+                {GRAPHIC_LABELS[b.graphic.type]}
+              </button>
+            ))}
+          </div>
+          <div className="st-playhead" ref={playhead} />
+        </div>
+      </div>
+    </div>
+  );
+}

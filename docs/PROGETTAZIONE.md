@@ -482,6 +482,12 @@ Le fasi 1-2 danno subito uno strumento utilizzabile. La fase 3 è la più incert
 
 ---
 
+### Stato delle fasi (aggiornato)
+
+- **Fase 0, 1 e 2 completate.**
+- Della fase 2 restano fuori, da riprendere: la **lente d'ingrandimento** (serve comporre i pixel del video, non solo una sovrimpressione) e il **movimento delle grafiche nel tempo** (oggi le grafiche hanno dissolvenze in entrata e in uscita, ma non si spostano durante la clip). Le grafiche agganciate ai giocatori arrivano con la fase 3 (tracking).
+- Le grafiche appartengono a una singola clip: si spostano con lei quando si riordina il montaggio.
+
 ## 11. Rischi principali
 
 | Rischio | Impatto | Mitigazione |

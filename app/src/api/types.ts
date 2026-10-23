@@ -120,3 +120,25 @@ export interface EventOps {
   upsert: TagEvent[];
   delete: string[];
 }
+
+export interface Sequence {
+  id: string;
+  name: string;
+  doc: unknown;
+  position: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ExportJob {
+  id: string;
+  name: string;
+  mode: "sequence" | "clips";
+  status: "pending" | "running" | "done" | "error";
+  progress: number;
+  folder: string;
+  outputs: string[];
+  error: string;
+  created_at: string;
+  finished_at: string | null;
+}

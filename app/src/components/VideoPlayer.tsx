@@ -23,6 +23,7 @@ interface VideoPlayerProps {
   /** Shown over the picture (e.g. the clip being played). */
   overlay?: ReactNode;
   onDurationChange?: (seconds: number) => void;
+  onPlayingChange?: (playing: boolean) => void;
 }
 
 function isTyping(target: EventTarget | null): boolean {
@@ -31,7 +32,7 @@ function isTyping(target: EventTarget | null): boolean {
 }
 
 export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function VideoPlayer(
-  { src, fps, shortcuts = true, emptyMessage = "Nessun video", onTimeChange, overlay, onDurationChange },
+  { src, fps, shortcuts = true, emptyMessage = "Nessun video", onTimeChange, overlay, onDurationChange, onPlayingChange },
   ref,
 ) {
   const video = useRef<HTMLVideoElement>(null);
@@ -147,8 +148,14 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
               onDurationChange?.(e.currentTarget.duration);
               e.currentTarget.playbackRate = speed;
             }}
-            onPlay={() => setPlaying(true)}
-            onPause={() => setPlaying(false)}
+            onPlay={() => {
+              setPlaying(true);
+              onPlayingChange?.(true);
+            }}
+            onPause={() => {
+              setPlaying(false);
+              onPlayingChange?.(false);
+            }}
             onTimeUpdate={(e) => {
               if (!playing) {
                 setTime(e.currentTarget.currentTime);

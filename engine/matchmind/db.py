@@ -90,6 +90,31 @@ MIGRATIONS: list[str] = [
     );
     CREATE INDEX event_video ON event(video_id, t_start);
     """,
+    # v3: editor and export (phase 2)
+    """
+    -- A sequence is edited as one JSON document (clips, freezes, graphics).
+    CREATE TABLE sequence (
+        id          TEXT PRIMARY KEY,
+        name        TEXT NOT NULL,
+        doc         TEXT NOT NULL DEFAULT '{"version": 1, "items": []}',
+        position    INTEGER NOT NULL DEFAULT 0,
+        created_at  TEXT NOT NULL,
+        updated_at  TEXT NOT NULL
+    );
+    CREATE TABLE export_job (
+        id           TEXT PRIMARY KEY,
+        name         TEXT NOT NULL,
+        mode         TEXT NOT NULL,
+        status       TEXT NOT NULL DEFAULT 'pending',
+        progress     REAL NOT NULL DEFAULT 0,
+        folder       TEXT NOT NULL,
+        outputs      TEXT NOT NULL DEFAULT '[]',
+        error        TEXT NOT NULL DEFAULT '',
+        plan         TEXT NOT NULL,
+        created_at   TEXT NOT NULL,
+        finished_at  TEXT
+    );
+    """,
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)

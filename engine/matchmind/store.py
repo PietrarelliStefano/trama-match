@@ -258,6 +258,106 @@ class ProjectStore:
         out["updated_at"] = row["updated_at"]
         return out
 
+    # -- sequences (editor) ---------------------------------------------
+    def list_sequences(self, project_id: str) -> list[dict[str, Any]]:
+        with self._closing(project_id) as conn:
+            rows = conn.execute("SELECT * FROM sequence ORDER BY position, created_at").fetchall()
+        return [self._sequence_out(dict(r)) for r in rows]
+
+    def get_sequence(self, project_id: str, sequence_id: str) -> dict[str, Any]:
+        with self._closing(project_id) as conn:
+            row = conn.execute("SELECT * FROM sequence WHERE id=?", (sequence_id,)).fetchone()
+        if row is None:
+            raise NotFound(sequence_id)
+        return self._sequence_out(dict(row))
+
+    def create_sequence(self, project_id: str, name: str, doc: dict[str, Any] | None = None) -> dict[str, Any]:
+        sequence_id = _new_id()
+        now = _now()
+        with self._closing(project_id) as conn, conn:
+            position = conn.execute("SELECT COALESCE(MAX(position) + 1, 0) FROM sequence").fetchone()[0]
+            conn.execute(
+                "INSERT INTO sequence(id, name, doc, position, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?)",
+                (sequence_id, name, json.dumps(doc or {"version": 1, "items": []}, ensure_ascii=False), position, now, now),
+            )
+            self.touch(conn)
+        return self.get_sequence(project_id, sequence_id)
+
+    def update_sequence(self, project_id: str, sequence_id: str, name: str | None, doc: dict[str, Any] | None) -> dict[str, Any]:
+        self.get_sequence(project_id, sequence_id)
+        with self._closing(project_id) as conn, conn:
+            if name is not None:
+                conn.execute("UPDATE sequence SET name=?, updated_at=? WHERE id=?", (name, _now(), sequence_id))
+            if doc is not None:
+                conn.execute("UPDATE sequence SET doc=?, updated_at=? WHERE id=?",
+                             (json.dumps(doc, ensure_ascii=False), _now(), sequence_id))
+            self.touch(conn)
+        return self.get_sequence(project_id, sequence_id)
+
+    def delete_sequence(self, project_id: str, sequence_id: str) -> None:
+        self.get_sequence(project_id, sequence_id)
+        with self._closing(project_id) as conn, conn:
+            conn.execute("DELETE FROM sequence WHERE id=?", (sequence_id,))
+            self.touch(conn)
+
+    @staticmethod
+    def _sequence_out(row: dict[str, Any]) -> dict[str, Any]:
+        row["doc"] = json.loads(row["doc"] or "{}")
+        return row
+
+    # -- export jobs -----------------------------------------------------
+    def create_export(self, project_id: str, name: str, mode: str, folder: str, plan: dict[str, Any]) -> dict[str, Any]:
+        export_id = _new_id()
+        with self._closing(project_id) as conn, conn:
+            conn.execute(
+                "INSERT INTO export_job(id, name, mode, folder, plan, created_at) VALUES(?, ?, ?, ?, ?, ?)",
+                (export_id, name, mode, folder, json.dumps(plan, ensure_ascii=False), _now()),
+            )
+        return self.get_export(project_id, export_id)
+
+    def get_export(self, project_id: str, export_id: str, with_plan: bool = False) -> dict[str, Any]:
+        with self._closing(project_id) as conn:
+            row = conn.execute("SELECT * FROM export_job WHERE id=?", (export_id,)).fetchone()
+        if row is None:
+            raise NotFound(export_id)
+        return self._export_out(dict(row), with_plan)
+
+    def list_exports(self, project_id: str) -> list[dict[str, Any]]:
+        with self._closing(project_id) as conn:
+            rows = conn.execute("SELECT * FROM export_job ORDER BY created_at DESC").fetchall()
+        return [self._export_out(dict(r), False) for r in rows]
+
+    def set_export_state(self, project_id: str, export_id: str, *, status: str, progress: float | None = None,
+                         outputs: list[str] | None = None, error: str = "") -> None:
+        finished = _now() if status in ("done", "error") else None
+        with self._closing(project_id) as conn, conn:
+            conn.execute(
+                "UPDATE export_job SET status=?, progress=COALESCE(?, progress), "
+                "outputs=COALESCE(?, outputs), error=?, finished_at=COALESCE(?, finished_at) WHERE id=?",
+                (status, progress, json.dumps(outputs) if outputs is not None else None, error, finished, export_id),
+            )
+
+    def delete_export(self, project_id: str, export_id: str) -> None:
+        self.get_export(project_id, export_id)
+        with self._closing(project_id) as conn, conn:
+            conn.execute("DELETE FROM export_job WHERE id=?", (export_id,))
+
+    def interrupted_exports(self) -> list[tuple[str, str]]:
+        found = []
+        for project in self.list_projects():
+            with self._closing(project["id"]) as conn:
+                for row in conn.execute("SELECT id FROM export_job WHERE status IN ('pending', 'running')"):
+                    found.append((project["id"], row["id"]))
+        return found
+
+    @staticmethod
+    def _export_out(row: dict[str, Any], with_plan: bool) -> dict[str, Any]:
+        row["outputs"] = json.loads(row["outputs"] or "[]")
+        plan = json.loads(row.pop("plan") or "{}")
+        if with_plan:
+            row["plan"] = plan
+        return row
+
     # -- helpers ---------------------------------------------------------
     def _closing(self, project_id: str):
         return db.opened(self._db_path(project_id))

@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
+import os
+import re
+import subprocess
+import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
@@ -86,6 +92,61 @@ class EventIn(BaseModel):
 class EventBatch(BaseModel):
     upsert: list[EventIn] = []
     delete: list[str] = []
+
+
+class SequenceIn(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    doc: dict[str, Any] | None = None
+
+
+class SequencePatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    doc: dict[str, Any] | None = None
+
+
+class OverlayIn(BaseModel):
+    start: float = Field(ge=0)
+    end: float = Field(ge=0)
+    file: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}\.png$")
+
+
+class ExportItemIn(BaseModel):
+    kind: Literal["clip", "freeze"]
+    video_id: str
+    name: str = ""
+    src_in: float = Field(default=0, ge=0)
+    src_out: float = Field(default=0, ge=0)
+    speed: float = Field(default=1, gt=0.05, le=4)
+    at: float = Field(default=0, ge=0)
+    duration: float = Field(default=0, ge=0, le=600)
+    transition: Literal["cut", "dissolve"] = "cut"
+    transition_duration: float = Field(default=0, ge=0, le=5)
+    overlays: list[OverlayIn] = []
+
+
+class OutputIn(BaseModel):
+    width: int = Field(default=1920, ge=320, le=3840)
+    height: int = Field(default=1080, ge=180, le=2160)
+    fps: int = Field(default=25, ge=10, le=60)
+    codec: Literal["h264", "hevc"] = "h264"
+    quality: Literal["alta", "media"] = "alta"
+    audio: bool = True
+
+
+class ExportIn(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    mode: Literal["sequence", "clips"]
+    folder: str = ""
+    output: OutputIn = OutputIn()
+    items: list[ExportItemIn] = Field(min_length=1, max_length=500)
+    # PNG layers drawn by the interface, base64 encoded, keyed by file name.
+    files: dict[str, str] = {}
+
+
+def default_export_folder(settings: Settings, project_name: str) -> Path:
+    movies = Path.home() / "Movies"
+    base = movies / "MatchMind" if movies.is_dir() else settings.home / "export"
+    return base / (re.sub(r'[\\/:*?"<>|]+', " ", project_name).strip() or "Gara")
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -206,6 +267,87 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 raise HTTPException(422, "La fine di un evento non può precedere l'inizio")
         store.apply_events(project_id, [e.model_dump() for e in body.upsert], body.delete)
         return {"upserted": len(body.upsert), "deleted": len(body.delete)}
+
+    # -- sequences (editor) ------------------------------------------------
+    @app.get("/api/projects/{project_id}/sequences")
+    def list_sequences(project_id: str) -> list[dict[str, Any]]:
+        return store.list_sequences(project_id)
+
+    @app.post("/api/projects/{project_id}/sequences", status_code=201)
+    def create_sequence(project_id: str, body: SequenceIn) -> dict[str, Any]:
+        return store.create_sequence(project_id, body.name.strip(), body.doc)
+
+    @app.put("/api/projects/{project_id}/sequences/{sequence_id}")
+    def update_sequence(project_id: str, sequence_id: str, body: SequencePatch) -> dict[str, Any]:
+        return store.update_sequence(project_id, sequence_id, body.name, body.doc)
+
+    @app.delete("/api/projects/{project_id}/sequences/{sequence_id}", status_code=204)
+    def delete_sequence(project_id: str, sequence_id: str) -> None:
+        store.delete_sequence(project_id, sequence_id)
+
+    # -- exports -----------------------------------------------------------
+    @app.get("/api/projects/{project_id}/export-folder")
+    def export_folder(project_id: str) -> dict[str, str]:
+        project = store.get_project(project_id, with_videos=False)
+        return {"folder": str(default_export_folder(settings, project["name"]))}
+
+    @app.get("/api/projects/{project_id}/exports")
+    def list_exports(project_id: str) -> list[dict[str, Any]]:
+        return store.list_exports(project_id)
+
+    @app.post("/api/projects/{project_id}/exports", status_code=202)
+    def create_export(project_id: str, body: ExportIn) -> dict[str, Any]:
+        project = store.get_project(project_id)
+        video_ids = {v["id"] for v in project["videos"]}
+        for item in body.items:
+            if item.video_id not in video_ids:
+                raise HTTPException(422, "Un video della sequenza non fa più parte della gara")
+            if item.kind == "clip" and item.src_out <= item.src_in:
+                raise HTTPException(422, "Una clip ha la fine prima dell'inizio")
+            if item.kind == "freeze" and item.duration <= 0:
+                raise HTTPException(422, "Un fermo immagine ha durata zero")
+            for overlay in item.overlays:
+                if overlay.file not in body.files:
+                    raise HTTPException(422, f"Grafica mancante: {overlay.file}")
+        folder = Path(body.folder).expanduser() if body.folder else default_export_folder(settings, project["name"])
+        if not folder.is_absolute():
+            raise HTTPException(422, "La cartella di destinazione deve essere un percorso completo")
+        plan = body.model_dump(exclude={"files", "folder"})
+        job = store.create_export(project_id, body.name, body.mode, str(folder), plan)
+        workdir = store.cache_dir(project_id) / "export" / job["id"]
+        workdir.mkdir(parents=True, exist_ok=True)
+        try:
+            for name, data in body.files.items():
+                if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}\.png", name):
+                    raise HTTPException(422, f"Nome di file non valido: {name}")
+                (workdir / name).write_bytes(base64.b64decode(data, validate=True))
+        except binascii.Error as exc:
+            store.delete_export(project_id, job["id"])
+            raise HTTPException(422, "Grafica non leggibile") from exc
+        jobs.enqueue_export(project_id, job["id"])
+        return job
+
+    @app.delete("/api/projects/{project_id}/exports/{export_id}", status_code=204)
+    def delete_export(project_id: str, export_id: str) -> None:
+        """Removes the entry from the list; exported files are kept."""
+        store.delete_export(project_id, export_id)
+
+    @app.get("/api/projects/{project_id}/exports/{export_id}/file/{index}")
+    def export_file(project_id: str, export_id: str, index: int) -> FileResponse:
+        job = store.get_export(project_id, export_id)
+        if index < 0 or index >= len(job["outputs"]) or not Path(job["outputs"][index]).is_file():
+            raise HTTPException(404, "File non trovato")
+        path = Path(job["outputs"][index])
+        return FileResponse(path, media_type="video/mp4", filename=path.name)
+
+    @app.post("/api/projects/{project_id}/exports/{export_id}/reveal", status_code=204)
+    def reveal_export(project_id: str, export_id: str) -> None:
+        """Show the exported file in Finder (macOS only)."""
+        job = store.get_export(project_id, export_id)
+        target = job["outputs"][0] if job["outputs"] else job["folder"]
+        if sys.platform != "darwin":
+            raise HTTPException(501, f"Apri la cartella: {os.path.dirname(target)}")
+        subprocess.Popen(["open", "-R", target])
 
     # -- user settings -----------------------------------------------------
     codebook_path = settings.home / "pulsantiera.json"

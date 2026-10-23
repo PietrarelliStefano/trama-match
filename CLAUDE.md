@@ -23,6 +23,13 @@ App di video analisi calcistica per un match analyst (uso personale, Mac M1 Pro 
 - Ogni azione utente = un batch di ops (`AnalysisStore`): applicato subito in locale, salvato in ordine, annullabile come un passo.
 - Momenti: segmenti continui ed esclusivi; quello in registrazione ha `end == start`.
 
+## Editor ed export (fase 2)
+- `app/src/editor/`: `model.ts` (sequenza = documento JSON con clip, fermi immagine e grafiche agganciate alla clip), `graphics.ts` (disegno su canvas, unico per anteprima ed export), `plan.ts` (piano di render: livelli PNG solo quando la grafica cambia), `Viewer.tsx` (due `<video>` alternati + canvas), `SequenceTimeline.tsx`.
+- Le sequenze si salvano intere (`PUT /sequences/{id}`), con annulla/ripeti lato interfaccia.
+- `engine/matchmind/render.py`: ogni elemento → segmento uniforme con grafiche (ffmpeg), poi unione (copia se solo stacchi, `xfade`/`acrossfade` con dissolvenze). Un export fallito non lascia file a metà.
+- Coordinate delle grafiche normalizzate sul fotogramma 16:9; i video con altro formato vengono centrati con bande nere, uguale in anteprima ed export.
+- Layout: nelle griglie, i figli che contengono timeline o elementi larghi vogliono `min-width: 0` e colonne `minmax(0, 1fr)`, altrimenti si allargano all'infinito.
+
 ## Comandi
 - Test motore: `engine/.venv/bin/pytest -q engine`
 - Test e build interfaccia: `cd app && npm test && npm run build` (`tsc -b` per i tipi)

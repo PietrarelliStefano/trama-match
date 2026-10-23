@@ -1,4 +1,6 @@
-import type { EventOps, FsListing, Health, Part, Player, Project, ProjectInput, ProjectSummary, TagEvent, TeamSide, Video } from "./types";
+import type {
+  EventOps, ExportJob, FsListing, Health, Part, Player, Project, ProjectInput, ProjectSummary, Sequence, TagEvent, TeamSide, Video,
+} from "./types";
 
 export class ApiError extends Error {
   constructor(
@@ -64,6 +66,23 @@ export const api = {
 
   getCodebook: () => request<Record<string, unknown>>("GET", "/api/settings/codebook"),
   saveCodebook: (body: object) => request<Record<string, unknown>>("PUT", "/api/settings/codebook", body),
+
+  listSequences: (projectId: string) => request<Sequence[]>("GET", `/api/projects/${enc(projectId)}/sequences`),
+  createSequence: (projectId: string, name: string, doc?: unknown) =>
+    request<Sequence>("POST", `/api/projects/${enc(projectId)}/sequences`, { name, doc }),
+  updateSequence: (projectId: string, id: string, patch: { name?: string; doc?: unknown }) =>
+    request<Sequence>("PUT", `/api/projects/${enc(projectId)}/sequences/${enc(id)}`, patch),
+  deleteSequence: (projectId: string, id: string) =>
+    request<void>("DELETE", `/api/projects/${enc(projectId)}/sequences/${enc(id)}`),
+
+  exportFolder: (projectId: string) => request<{ folder: string }>("GET", `/api/projects/${enc(projectId)}/export-folder`),
+  listExports: (projectId: string) => request<ExportJob[]>("GET", `/api/projects/${enc(projectId)}/exports`),
+  createExport: (projectId: string, body: object) => request<ExportJob>("POST", `/api/projects/${enc(projectId)}/exports`, body),
+  deleteExport: (projectId: string, id: string) => request<void>("DELETE", `/api/projects/${enc(projectId)}/exports/${enc(id)}`),
+  revealExport: (projectId: string, id: string) =>
+    request<void>("POST", `/api/projects/${enc(projectId)}/exports/${enc(id)}/reveal`),
+  exportFileUrl: (projectId: string, id: string, index: number) =>
+    `/api/projects/${enc(projectId)}/exports/${enc(id)}/file/${index}`,
 
   browse: (path?: string) => request<FsListing>("GET", `/api/fs${path ? `?path=${enc(path)}` : ""}`),
 };
