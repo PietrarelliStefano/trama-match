@@ -1,4 +1,4 @@
-# Regista: pulsantiera predefinita
+# MatchMind: pulsantiera predefinita
 
 > Stato: **v1 approvata**, da rivedere con l'uso. Fa parte della progettazione ([PROGETTAZIONE.md](PROGETTAZIONE.md)).
 

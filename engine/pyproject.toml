@@ -1,0 +1,25 @@
+[project]
+name = "matchmind-engine"
+version = "0.1.0"
+description = "Motore locale di MatchMind: progetti, video, analisi ed export"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "httpx2>=2"]
+
+[project.scripts]
+matchmind-engine = "matchmind.main:run"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["matchmind*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

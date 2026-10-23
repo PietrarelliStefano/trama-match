@@ -1,0 +1,333 @@
+import { useEffect, useRef, useState } from "react";
+import { api } from "../../api/client";
+import { PART_LABELS, type Part, type Project, type ProjectInput, type Video } from "../../api/types";
+import { ConfirmDialog } from "../../components/Dialog";
+import { FileBrowser } from "../../components/FileBrowser";
+import { VideoPlayer, type PlayerHandle } from "../../components/VideoPlayer";
+import { formatBytes, formatDuration, formatTime, resolutionLabel } from "../../lib/format";
+import "./GaraPage.css";
+
+interface Props {
+  project: Project;
+  onChange: (project: Project) => void;
+  reload: () => Promise<void>;
+}
+
+const PART_ORDER = Object.keys(PART_LABELS) as Part[];
+
+function nextPart(videos: Video[]): Part {
+  const used = new Set(videos.map((v) => v.part));
+  return PART_ORDER.find((p) => !used.has(p)) ?? "ALTRO";
+}
+
+export function GaraPage({ project, onChange, reload }: Props) {
+  const [picking, setPicking] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [error, setError] = useState("");
+  const [selectedId, setSelectedId] = useState<string | null>(project.videos[0]?.id ?? null);
+  const [removing, setRemoving] = useState<Video | null>(null);
+  const player = useRef<PlayerHandle>(null);
+
+  const selected = project.videos.find((v) => v.id === selectedId) ?? project.videos[0] ?? null;
+
+  useEffect(() => {
+    if (!selectedId && project.videos[0]) setSelectedId(project.videos[0].id);
+  }, [project.videos, selectedId]);
+
+  const run = async (fn: () => Promise<unknown>) => {
+    setError("");
+    try {
+      await fn();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+    await reload();
+  };
+
+  const addVideo = async (path: string) => {
+    setPicking(false);
+    setAdding(true);
+    await run(async () => {
+      const video = await api.addVideo(project.id, path, nextPart(project.videos));
+      setSelectedId(video.id);
+    });
+    setAdding(false);
+  };
+
+  return (
+    <div className="page gara">
+      <div className="gara-side">
+        <MatchInfo project={project} onSaved={onChange} />
+
+        <section className="panel">
+          <div className="panel-head">
+            <h2>Video della partita</h2>
+            <button className="btn primary sm" onClick={() => setPicking(true)} disabled={adding}>
+              {adding ? "Analisi del file…" : "Aggiungi video"}
+            </button>
+          </div>
+          <div className="panel-body">
+            {error && <div className="notice error">{error}</div>}
+            {project.videos.length === 0 && (
+              <p className="muted gara-empty">
+                Collega il file della partita, anche diviso per tempi. Il video viene letto dal suo percorso, senza copie.
+              </p>
+            )}
+            <ul className="video-list">
+              {project.videos.map((v) => (
+                <li key={v.id}>
+                  <VideoRow
+                    video={v}
+                    selected={selected?.id === v.id}
+                    onSelect={() => setSelectedId(v.id)}
+                    onPart={(part) => run(() => api.updateVideo(project.id, v.id, { part }))}
+                    onRetry={() => run(() => api.retryProxy(project.id, v.id))}
+                    onRemove={() => setRemoving(v)}
+                  />
+                </li>
+              ))}
+            </ul>
+          </div>
+        </section>
+      </div>
+
+      <section className="gara-preview">
+        <div className="gara-player">
+          <VideoPlayer
+            ref={player}
+            src={selected?.ready ? api.streamUrl(project.id, selected) : null}
+            fps={selected?.fps ?? 25}
+            emptyMessage={
+              !selected
+                ? "Aggiungi un video per vederlo qui."
+                : selected.missing
+                  ? "Il file non si trova più nel percorso salvato."
+                  : "Il video è in preparazione: sarà riproducibile tra poco."
+            }
+          />
+        </div>
+        {selected?.ready && (
+          <div className="kickoff panel">
+            <div>
+              <div className="eyebrow">Calcio d'inizio · {PART_LABELS[selected.part]}</div>
+              <div className="kickoff-value mono">
+                {selected.kickoff_offset == null ? (
+                  <span className="muted">non impostato</span>
+                ) : (
+                  formatTime(selected.kickoff_offset, selected.fps)
+                )}
+              </div>
+            </div>
+            <p className="muted kickoff-help">
+              Porta il video al fischio d'inizio e premi "Imposta qui": il minuto di gioco sarà calcolato da questo punto.
+            </p>
+            <div className="kickoff-actions">
+              {selected.kickoff_offset != null && (
+                <button className="btn sm" onClick={() => player.current?.seek(selected.kickoff_offset ?? 0)}>
+                  Vai
+                </button>
+              )}
+              <button
+                className="btn sm primary"
+                onClick={() => {
+                  const t = Math.round((player.current?.currentTime() ?? 0) * 1000) / 1000;
+                  void run(() => api.updateVideo(project.id, selected.id, { kickoff_offset: t }));
+                }}
+              >
+                Imposta qui
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {picking && <FileBrowser title="Scegli il video della partita" onPick={addVideo} onClose={() => setPicking(false)} />}
+      {removing && (
+        <ConfirmDialog
+          title="Rimuovi video"
+          message={
+            <>
+              Rimuovere <b>{removing.file_name}</b> dalla gara? Il file originale non viene cancellato.
+            </>
+          }
+          confirmLabel="Rimuovi"
+          onCancel={() => setRemoving(null)}
+          onConfirm={() => {
+            const target = removing;
+            setRemoving(null);
+            if (selectedId === target.id) setSelectedId(null);
+            void run(() => api.deleteVideo(project.id, target.id));
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function VideoRow({
+  video,
+  selected,
+  onSelect,
+  onPart,
+  onRetry,
+  onRemove,
+}: {
+  video: Video;
+  selected: boolean;
+  onSelect: () => void;
+  onPart: (part: Part) => void;
+  onRetry: () => void;
+  onRemove: () => void;
+}) {
+  const details = [
+    formatDuration(video.duration),
+    resolutionLabel(video.width, video.height),
+    video.fps ? `${String(video.fps).replace(".", ",")} fps` : "",
+    video.video_codec.toUpperCase(),
+    formatBytes(video.size_bytes),
+  ].filter(Boolean);
+
+  return (
+    <div className={`video-row${selected ? " selected" : ""}`} onClick={onSelect}>
+      <div className="video-row-top">
+        <select
+          id={`part-${video.id}`}
+          className="select part-select"
+          value={video.part}
+          onClick={(e) => e.stopPropagation()}
+          onChange={(e) => onPart(e.target.value as Part)}
+          aria-label="Parte di gara"
+        >
+          {PART_ORDER.map((p) => (
+            <option key={p} value={p}>
+              {PART_LABELS[p]}
+            </option>
+          ))}
+        </select>
+        <VideoStatus video={video} onRetry={onRetry} />
+        <button
+          className="btn ghost sm video-remove"
+          onClick={(e) => {
+            e.stopPropagation();
+            onRemove();
+          }}
+        >
+          Rimuovi
+        </button>
+      </div>
+      <div className="video-name" title={video.path}>
+        {video.file_name}
+      </div>
+      <div className="video-details muted tabular">{details.join(" · ")}</div>
+      {(video.proxy_status === "running" || video.proxy_status === "pending") && (
+        <div className="progress" aria-label="Preparazione">
+          <i style={{ width: `${Math.round(video.proxy_progress * 100)}%` }} />
+        </div>
+      )}
+      {video.proxy_status === "error" && <div className="video-error">{video.proxy_error}</div>}
+    </div>
+  );
+}
+
+function VideoStatus({ video, onRetry }: { video: Video; onRetry: () => void }) {
+  if (video.missing && !video.ready) return <span className="badge danger">File non trovato</span>;
+  if (video.proxy_status === "error")
+    return (
+      <span className="video-status">
+        <span className="badge danger">Errore</span>
+        <button
+          className="btn ghost sm"
+          onClick={(e) => {
+            e.stopPropagation();
+            onRetry();
+          }}
+        >
+          Riprova
+        </button>
+      </span>
+    );
+  if (video.proxy_status === "pending") return <span className="badge warn">In coda</span>;
+  if (video.proxy_status === "running")
+    return <span className="badge warn tabular">In preparazione {Math.round(video.proxy_progress * 100)}%</span>;
+  return <span className="badge ok">Pronto</span>;
+}
+
+/** Match details, saved when a field loses focus. */
+function MatchInfo({ project, onSaved }: { project: Project; onSaved: (p: Project) => void }) {
+  const [form, setForm] = useState<ProjectInput>(project);
+  const [state, setState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+
+  useEffect(() => setForm(project), [project]);
+
+  const save = async (patch: Partial<ProjectInput>) => {
+    const changed = Object.entries(patch).some(([k, v]) => project[k as keyof ProjectInput] !== v);
+    if (!changed) return;
+    if ((patch.home_name ?? "x").trim() === "" || (patch.away_name ?? "x").trim() === "") {
+      setForm(project);
+      return;
+    }
+    setState("saving");
+    try {
+      onSaved(await api.updateProject(project.id, patch));
+      setState("saved");
+    } catch {
+      setState("error");
+    }
+  };
+
+  const text = (key: keyof ProjectInput, label: string, type = "text") => (
+    <label className="field">
+      <span>{label}</span>
+      <input
+        id={`mi-${key}`}
+        className="input"
+        type={type}
+        value={form[key] ?? ""}
+        onChange={(e) => setForm((f) => ({ ...f, [key]: e.target.value }))}
+        onBlur={(e) => void save({ [key]: e.target.value })}
+      />
+    </label>
+  );
+
+  const color = (key: "home_color" | "away_color") => (
+    <input
+      id={`mi-${key}`}
+      type="color"
+      className="color-input"
+      value={form[key]}
+      onChange={(e) => {
+        setForm((f) => ({ ...f, [key]: e.target.value }));
+        void save({ [key]: e.target.value });
+      }}
+      aria-label="Colore maglia"
+    />
+  );
+
+  return (
+    <section className="panel">
+      <div className="panel-head">
+        <h2>Dati gara</h2>
+        <span className="muted save-state" aria-live="polite">
+          {state === "saving" && "Salvataggio…"}
+          {state === "saved" && "Salvato"}
+          {state === "error" && "Non salvato: riprova"}
+        </span>
+      </div>
+      <div className="panel-body">
+        <div className="team-row">
+          {text("home_name", "Squadra di casa")}
+          {color("home_color")}
+        </div>
+        <div className="team-row">
+          {text("away_name", "Squadra ospite")}
+          {color("away_color")}
+        </div>
+        <div className="two-col">
+          {text("competition", "Competizione")}
+          {text("match_date", "Data", "date")}
+        </div>
+        {text("venue", "Stadio")}
+      </div>
+    </section>
+  );
+}

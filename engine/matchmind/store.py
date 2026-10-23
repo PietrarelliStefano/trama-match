@@ -1,0 +1,196 @@
+"""Project storage: one folder per match, holding `project.db` and a cache.
+
+The original video files are referenced by path and never copied or
+modified; deleting a project only removes MatchMind's own folder.
+"""
+
+from __future__ import annotations
+
+import shutil
+import sqlite3
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from . import db
+from .media import ProbeResult
+
+PROJECT_FIELDS = ("name", "competition", "match_date", "venue",
+                  "home_name", "away_name", "home_color", "away_color")
+VIDEO_FIELDS = ("part", "position", "kickoff_offset")
+PARTS = ("1T", "2T", "1TS", "2TS", "RIG", "ALTRO")
+
+
+class NotFound(Exception):
+    pass
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _new_id() -> str:
+    return uuid.uuid4().hex[:12]
+
+
+def default_name(home: str, away: str) -> str:
+    return f"{home} – {away}"
+
+
+class ProjectStore:
+    def __init__(self, projects_dir: Path):
+        self.root = projects_dir
+        self.root.mkdir(parents=True, exist_ok=True)
+
+    # -- paths -----------------------------------------------------------
+    def project_dir(self, project_id: str) -> Path:
+        if not project_id.isalnum():
+            raise NotFound(project_id)
+        return self.root / project_id
+
+    def cache_dir(self, project_id: str) -> Path:
+        return self.project_dir(project_id) / "cache"
+
+    def _db_path(self, project_id: str) -> Path:
+        path = self.project_dir(project_id) / "project.db"
+        if not path.is_file():
+            raise NotFound(project_id)
+        return path
+
+    # -- projects --------------------------------------------------------
+    def create_project(self, data: dict[str, Any]) -> dict[str, Any]:
+        project_id = _new_id()
+        folder = self.project_dir(project_id)
+        (folder / "cache").mkdir(parents=True)
+        now = _now()
+        row = {field: data.get(field) or "" for field in PROJECT_FIELDS}
+        row["home_name"] = row["home_name"].strip() or "Casa"
+        row["away_name"] = row["away_name"].strip() or "Ospite"
+        row["name"] = row["name"].strip() or default_name(row["home_name"], row["away_name"])
+        row["home_color"] = row["home_color"] or "#3b82f6"
+        row["away_color"] = row["away_color"] or "#f97316"
+        with db.opened(folder / "project.db") as conn, conn:
+            conn.execute(
+                f"INSERT INTO project(id, {', '.join(PROJECT_FIELDS)}, created_at, updated_at) "
+                f"VALUES(?, {', '.join('?' for _ in PROJECT_FIELDS)}, ?, ?)",
+                (project_id, *(row[f] for f in PROJECT_FIELDS), now, now),
+            )
+        return self.get_project(project_id)
+
+    def list_projects(self) -> list[dict[str, Any]]:
+        projects = []
+        for folder in self.root.iterdir():
+            if not (folder / "project.db").is_file():
+                continue
+            try:
+                projects.append(self.get_project(folder.name, with_videos=False))
+            except (NotFound, sqlite3.DatabaseError, RuntimeError):
+                continue  # unreadable folder: skip rather than break the list
+        projects.sort(key=lambda p: p["updated_at"], reverse=True)
+        return projects
+
+    def get_project(self, project_id: str, with_videos: bool = True) -> dict[str, Any]:
+        with self._closing(project_id) as conn:
+            row = conn.execute("SELECT * FROM project").fetchone()
+            if row is None:
+                raise NotFound(project_id)
+            project = dict(row)
+            videos = [self._video_out(dict(v)) for v in conn.execute(
+                "SELECT * FROM video ORDER BY position, created_at")]
+        project["video_count"] = len(videos)
+        project["duration"] = round(sum(v["duration"] for v in videos), 3)
+        if with_videos:
+            project["videos"] = videos
+        return project
+
+    def update_project(self, project_id: str, data: dict[str, Any]) -> dict[str, Any]:
+        changes = {k: v for k, v in data.items() if k in PROJECT_FIELDS and v is not None}
+        if changes:
+            with self._closing(project_id) as conn, conn:
+                sets = ", ".join(f"{k}=?" for k in changes)
+                conn.execute(f"UPDATE project SET {sets}, updated_at=?",
+                             (*changes.values(), _now()))
+        return self.get_project(project_id)
+
+    def delete_project(self, project_id: str) -> None:
+        self._db_path(project_id)  # raises NotFound
+        shutil.rmtree(self.project_dir(project_id))
+
+    def touch(self, conn: sqlite3.Connection) -> None:
+        conn.execute("UPDATE project SET updated_at=?", (_now(),))
+
+    # -- videos ----------------------------------------------------------
+    def add_video(self, project_id: str, path: Path, part: str, info: ProbeResult) -> dict[str, Any]:
+        video_id = _new_id()
+        with self._closing(project_id) as conn, conn:
+            position = conn.execute("SELECT COALESCE(MAX(position) + 1, 0) FROM video").fetchone()[0]
+            conn.execute(
+                "INSERT INTO video(id, path, part, position, duration, fps, width, height, "
+                "video_codec, audio_codec, container, size_bytes, playable, proxy_status, created_at) "
+                "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (video_id, str(path), part, position, info.duration, info.fps, info.width,
+                 info.height, info.video_codec, info.audio_codec, info.container,
+                 info.size_bytes, int(info.playable),
+                 "none" if info.playable else "pending", _now()),
+            )
+            self.touch(conn)
+        return self.get_video(project_id, video_id)
+
+    def get_video(self, project_id: str, video_id: str) -> dict[str, Any]:
+        with self._closing(project_id) as conn:
+            row = conn.execute("SELECT * FROM video WHERE id=?", (video_id,)).fetchone()
+        if row is None:
+            raise NotFound(video_id)
+        return self._video_out(dict(row))
+
+    def update_video(self, project_id: str, video_id: str, data: dict[str, Any]) -> dict[str, Any]:
+        changes = {k: v for k, v in data.items() if k in VIDEO_FIELDS}
+        self.get_video(project_id, video_id)
+        if changes:
+            with self._closing(project_id) as conn, conn:
+                sets = ", ".join(f"{k}=?" for k in changes)
+                conn.execute(f"UPDATE video SET {sets} WHERE id=?", (*changes.values(), video_id))
+                self.touch(conn)
+        return self.get_video(project_id, video_id)
+
+    def set_proxy_state(self, project_id: str, video_id: str, *, status: str,
+                        progress: float | None = None, path: str | None = None,
+                        error: str = "") -> None:
+        with self._closing(project_id) as conn, conn:
+            conn.execute(
+                "UPDATE video SET proxy_status=?, proxy_progress=COALESCE(?, proxy_progress), "
+                "proxy_path=COALESCE(?, proxy_path), proxy_error=? WHERE id=?",
+                (status, progress, path, error, video_id),
+            )
+
+    def delete_video(self, project_id: str, video_id: str) -> None:
+        video = self.get_video(project_id, video_id)
+        with self._closing(project_id) as conn, conn:
+            conn.execute("DELETE FROM video WHERE id=?", (video_id,))
+            self.touch(conn)
+        if video["proxy_path"]:
+            Path(video["proxy_path"]).unlink(missing_ok=True)
+
+    def pending_proxies(self) -> list[tuple[str, str]]:
+        """Proxies interrupted by a shutdown, to resume at startup."""
+        todo = []
+        for project in self.list_projects():
+            with self._closing(project["id"]) as conn:
+                for row in conn.execute(
+                        "SELECT id FROM video WHERE proxy_status IN ('pending', 'running')"):
+                    todo.append((project["id"], row["id"]))
+        return todo
+
+    # -- helpers ---------------------------------------------------------
+    def _closing(self, project_id: str):
+        return db.opened(self._db_path(project_id))
+
+    @staticmethod
+    def _video_out(row: dict[str, Any]) -> dict[str, Any]:
+        row["playable"] = bool(row["playable"])
+        row["missing"] = not Path(row["path"]).is_file()
+        row["file_name"] = Path(row["path"]).name
+        proxy_ok = row["proxy_status"] == "done" and Path(row["proxy_path"]).is_file()
+        row["ready"] = (row["playable"] and not row["missing"]) or proxy_ok
+        return row

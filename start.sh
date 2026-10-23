@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Avvia MatchMind: prepara il motore e l'interfaccia (solo la prima volta) e apre il browser.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+command -v ffmpeg >/dev/null || { echo "Serve ffmpeg: installalo con 'brew install ffmpeg'."; exit 1; }
+# Il python3 di sistema sul Mac può essere vecchio (3.9): cerca una versione adatta.
+PY=""
+for candidate in python3.13 python3.12 python3.11 python3; do
+  if command -v "$candidate" >/dev/null && "$candidate" -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
+    PY="$candidate"; break
+  fi
+done
+[ -n "$PY" ] || { echo "Serve Python 3.11 o successivo ('brew install python@3.12')."; exit 1; }
+command -v npm >/dev/null || { echo "Serve Node.js 20 o successivo ('brew install node')."; exit 1; }
+
+if [ ! -x engine/.venv/bin/python ]; then
+  echo "Preparo il motore…"
+  "$PY" -m venv engine/.venv
+  engine/.venv/bin/pip install -q -e engine
+fi
+
+if [ ! -f app/dist/index.html ] || [ -n "$(find app/src app/index.html -newer app/dist/index.html -print -quit)" ]; then
+  echo "Preparo l'interfaccia…"
+  (cd app && npm install --silent && npm run build --silent)
+fi
+
+PORT="${MATCHMIND_PORT:-8765}"
+URL="http://127.0.0.1:${PORT}"
+( sleep 1.5; command -v open >/dev/null && open "$URL" || true ) &
+echo "MatchMind è su $URL (Ctrl+C per chiudere)"
+exec engine/.venv/bin/python -m matchmind.main

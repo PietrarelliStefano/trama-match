@@ -1,4 +1,4 @@
-# Regista: documento di progettazione
+# MatchMind: documento di progettazione
 
 > Stato: **v1.0 approvata**. Le decisioni ancora aperte (sezione 13) non bloccano l'avvio delle fasi 0-2.
 > Ultimo aggiornamento: 23 ottobre 2026
@@ -7,7 +7,7 @@
 
 ## 1. Obiettivo
 
-**Regista** è un'applicazione per il **match analyst calcistico**. Il nome gioca sul doppio significato: il regista è chi in campo organizza il gioco e, nel video, chi monta le immagini.
+**MatchMind** è un'applicazione per il **match analyst calcistico**.
 
 Raccoglie in un unico posto tutto il flusso di lavoro:
 
@@ -425,7 +425,7 @@ Scelte e motivazioni:
 Struttura del repository (prevista):
 
 ```
-regista/
+matchmind/
 ├── docs/            progettazione, decisioni, guide
 ├── app/             interfaccia (React + TypeScript)
 ├── engine/          motore Python
@@ -504,7 +504,7 @@ Le fasi 1-2 danno subito uno strumento utilizzabile. La fase 3 è la più incert
 
 | # | Decisione | Esito |
 |---|---|---|
-| 1 | Nome dell'app | **Regista** |
+| 1 | Nome dell'app | **MatchMind** (app e repository) |
 | 2 | Analisi | una squadra di riferimento per volta, con **tagging a doppia prospettiva** |
 | 3 | Pagine | Gara · Analisi · Editor · Export · Report |
 | 4 | RAM del Mac | **16 GB** |
@@ -519,8 +519,7 @@ Le fasi 1-2 danno subito uno strumento utilizzabile. La fase 3 è la più incert
 
 ### Aperte
 
-1. **Nome**: l'app si chiama *Regista* e il repository *MatchMind*. Teniamo nomi diversi o li uniformiamo?
-2. **Video reali** prima della fase 3: li carichi tu, oppure si sbloccano YouTube/Google Drive/Kaggle/Hugging Face nella rete dell'ambiente (sezione 9).
+1. **Video reali** prima della fase 3: li carichi tu, oppure si sbloccano YouTube/Google Drive/Kaggle/Hugging Face nella rete dell'ambiente (sezione 9).
 
 ---
 

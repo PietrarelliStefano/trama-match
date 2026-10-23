@@ -1,0 +1,102 @@
+"""SQLite access for a single project database, with ordered migrations.
+
+Each project is a self-contained folder with its own `project.db`, so a
+match can be copied or archived by moving one directory.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Iterator
+
+# Append-only: each entry upgrades the schema by one version.
+MIGRATIONS: list[str] = [
+    """
+    CREATE TABLE meta (
+        key   TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    );
+    CREATE TABLE project (
+        id           TEXT PRIMARY KEY,
+        name         TEXT NOT NULL,
+        competition  TEXT NOT NULL DEFAULT '',
+        match_date   TEXT NOT NULL DEFAULT '',
+        venue        TEXT NOT NULL DEFAULT '',
+        home_name    TEXT NOT NULL,
+        away_name    TEXT NOT NULL,
+        home_color   TEXT NOT NULL DEFAULT '#3b82f6',
+        away_color   TEXT NOT NULL DEFAULT '#f97316',
+        created_at   TEXT NOT NULL,
+        updated_at   TEXT NOT NULL
+    );
+    CREATE TABLE video (
+        id             TEXT PRIMARY KEY,
+        path           TEXT NOT NULL,
+        part           TEXT NOT NULL DEFAULT '1T',
+        position       INTEGER NOT NULL DEFAULT 0,
+        duration       REAL NOT NULL DEFAULT 0,
+        fps            REAL NOT NULL DEFAULT 0,
+        width          INTEGER NOT NULL DEFAULT 0,
+        height         INTEGER NOT NULL DEFAULT 0,
+        video_codec    TEXT NOT NULL DEFAULT '',
+        audio_codec    TEXT NOT NULL DEFAULT '',
+        container      TEXT NOT NULL DEFAULT '',
+        size_bytes     INTEGER NOT NULL DEFAULT 0,
+        playable       INTEGER NOT NULL DEFAULT 0,
+        proxy_path     TEXT NOT NULL DEFAULT '',
+        proxy_status   TEXT NOT NULL DEFAULT 'none',
+        proxy_progress REAL NOT NULL DEFAULT 0,
+        proxy_error    TEXT NOT NULL DEFAULT '',
+        kickoff_offset REAL,
+        created_at     TEXT NOT NULL
+    );
+    """,
+]
+
+SCHEMA_VERSION = len(MIGRATIONS)
+
+
+def connect(path: Path) -> sqlite3.Connection:
+    conn = sqlite3.connect(path, timeout=10, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA foreign_keys=ON")
+    migrate(conn)
+    return conn
+
+
+def current_version(conn: sqlite3.Connection) -> int:
+    has_meta = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'"
+    ).fetchone()
+    if not has_meta:
+        return 0
+    row = conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
+    return int(row["value"]) if row else 0
+
+
+def migrate(conn: sqlite3.Connection) -> None:
+    version = current_version(conn)
+    if version > SCHEMA_VERSION:
+        raise RuntimeError(
+            f"Il progetto usa lo schema v{version}, più recente di questa versione di MatchMind (v{SCHEMA_VERSION})."
+        )
+    for index in range(version, SCHEMA_VERSION):
+        with conn:
+            conn.executescript(MIGRATIONS[index])
+            conn.execute(
+                "INSERT INTO meta(key, value) VALUES('schema_version', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (str(index + 1),),
+            )
+
+
+@contextmanager
+def opened(path: Path) -> Iterator[sqlite3.Connection]:
+    conn = connect(path)
+    try:
+        yield conn
+    finally:
+        conn.close()
