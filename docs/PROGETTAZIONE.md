@@ -34,17 +34,23 @@ Uso personale, per ora. La macchina di riferimento è un **MacBook Pro M1 Pro co
 
 | Caratteristica | Ipotesi |
 |---|---|
-| Tipo di ripresa | **Camera tattica** (inquadratura larga del campo) |
+| Tipo di ripresa | Soprattutto **camera tattica** (inquadratura larga); deve funzionare anche con la **ripresa televisiva** (es. DAZN, Sky) |
 | Movimento camera | **Può muoversi** (panoramica e zoom), non sempre fissa |
-| Grafiche TV / tabellone | **Assenti** |
-| Telecronaca | **Assente** |
+| Grafiche TV / tabellone | Assenti in camera tattica; presenti nella ripresa TV |
+| Telecronaca | Assente in camera tattica; spesso presente nella ripresa TV |
 | Risoluzione | **Almeno 1080p**, raramente 4K |
 | File | Uno o più file per partita (es. 1° tempo e 2° tempo) |
 | Campo | **Sempre 105×68 m** |
 | Analisi | **Una squadra di riferimento per volta**, scelta all'apertura della pagina Analisi |
 | Report | **I 5 principali campionati europei** (Premier League, LaLiga, Serie A, Bundesliga, Ligue 1) |
 
-Conseguenza: l'AI non può contare su tabellone, replay o commento. **Tutto deve nascere dalla visione artificiale**, cioè dal riconoscimento del campo, dei giocatori e della palla.
+Conseguenza: per la camera tattica l'AI non può contare su tabellone, replay o commento. **Tutto deve nascere dalla visione artificiale**, cioè dal riconoscimento del campo, dei giocatori e della palla.
+
+**Ripresa televisiva.** Si importa, si tagga, si monta e si esporta esattamente come la camera tattica. Il tagging manuale funziona su qualsiasi video. Per la pre-analisi AI cambia questo (sezione 6.1):
+- **contro:** l'inquadratura cambia spesso (primi piani, panchine, replay), quindi una parte del video non mostra il campo e va esclusa dall'analisi; la vista non è sempre larga e i giocatori fuori inquadratura non si vedono;
+- **pro:** il **tabellone** (cronometro e risultato) può essere letto in automatico, con sincronizzazione del minuto di gioco e posizionamento dei gol senza intervento manuale.
+
+Verificato su uno spezzone reale DAZN (1080p, 25 fps, H.264, registrato con VLC): si apre e si riproduce subito, senza conversione.
 
 ---
 
@@ -291,6 +297,8 @@ video ──► 1. preparazione ──► 2. calibrazione campo ──► 3. ril
 ### 6.1 Preparazione
 - Lettura con ffmpeg. Analisi a frequenza ridotta (es. 10 fps per i giocatori) con passaggi mirati a frequenza piena dove serve (palla, eventi veloci).
 - Rilevamento dei **tagli e salti di inquadratura** (camera spenta o riavviata), per non collegare tracce tra scene diverse.
+- **Ripresa TV:** classificazione di ogni inquadratura in *campo largo* / *campo medio* / *primo piano* / *replay* / *altro* (pubblico, panchine, grafiche). Solo campo largo e medio passano alla calibrazione e al tracking; i replay non vengono mai contati come azioni nuove.
+- **Ripresa TV:** lettura del **tabellone** (cronometro di gioco e risultato) con OCR, per sincronizzare il minuto senza indicare il calcio d'inizio e per verificare i gol. Le grafiche fisse (tabellone, logo dell'emittente) vengono mascherate, così non disturbano il rilevamento.
 
 ### 6.2 Calibrazione del campo (camera mobile)
 - Un modello di **rilevamento dei punti chiave del campo** (angoli, intersezioni dell'area, cerchio centrale, dischetti; circa 30 punti) e delle linee calcola per ogni fotogramma l'**omografia** immagine → campo **105×68 m**.
