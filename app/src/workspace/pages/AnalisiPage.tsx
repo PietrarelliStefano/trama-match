@@ -12,7 +12,7 @@ import { other, readEvent } from "../../analysis/perspective";
 import { PlayerPicker } from "../../analysis/PlayerPicker";
 import { useAnalysisStore } from "../../analysis/store";
 import { FLAGS } from "../../analysis/codebook";
-import { keyForCode, openMoment, pressEvent, pressMoment, resize, toggleLabel, type TagContext } from "../../analysis/tagging";
+import { isConfirmed, keyForCode, openMoment, pressEvent, pressMoment, resize, toggleLabel, type TagContext } from "../../analysis/tagging";
 import { Timeline } from "../../analysis/Timeline";
 import { VideoPlayer, type PlayerHandle } from "../../components/VideoPlayer";
 import { AiPanel, teamColors } from "../../ai/AiPanel";
@@ -21,6 +21,9 @@ import { HeatmapDialog } from "../../ai/HeatmapDialog";
 import { useVideoAnalysis } from "../../ai/useVideoAnalysis";
 import { attackDirection } from "../../ai/ai";
 import { TopDownView, topDownSnapshot } from "../../ai/TopDownView";
+import { propose } from "../../ai/proposals";
+import { ReviewQueue } from "../../ai/ReviewQueue";
+import { acceptOps, rejectOps, replaceProposalsOps } from "../../ai/review";
 import { formatTime } from "../../lib/format";
 import "../../analysis/Analysis.css";
 import "./AnalisiPage.css";
@@ -107,7 +110,8 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
   const [players, setPlayers] = useState<Player[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [activeGroup, setActiveGroup] = useState(0);
-  const [tab, setTab] = useState<"codes" | "list" | "ai">("codes");
+  const [tab, setTab] = useState<"codes" | "list" | "ai" | "queue">("codes");
+  const [proposalId, setProposalId] = useState<string | null>(null);
   const [dialog, setDialog] = useState<"" | "players" | "export" | "editor" | "heatmap">("");
   const [showDetections, setShowDetections] = useState(false);
   const [view, setView] = useState<"video" | "top" | "pip">("video");
@@ -132,7 +136,13 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
     setPlaylist(null);
   }, [video.id, video.duration]);
 
-  const videoEvents = useMemo(() => state.events.filter((e) => e.video_id === video.id), [state.events, video.id]);
+  // Tags are the confirmed items; AI proposals live in their own queue until accepted.
+  const confirmed = useMemo(() => state.events.filter(isConfirmed), [state.events]);
+  const videoEvents = useMemo(() => confirmed.filter((e) => e.video_id === video.id), [confirmed, video.id]);
+  const proposals = useMemo(
+    () => state.events.filter((e) => e.video_id === video.id && e.status === "proposed").sort((a, b) => a.start - b.start),
+    [state.events, video.id],
+  );
   const open = useMemo(() => openMoment(videoEvents), [videoEvents]);
   const selected = videoEvents.find((e) => e.id === selectedId) ?? null;
   const possession = useMemo(() => possessionNumbers(videoEvents), [videoEvents]);
@@ -140,7 +150,7 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
   const getTime = useCallback(() => player.current?.currentTime() ?? 0, []);
   const isPlaying = useCallback(() => !(player.current?.isPaused() ?? true), []);
   const ctx = useCallback(
-    (): TagContext => ({ videoId: video.id, events: store.events.filter((e) => e.video_id === video.id), t: getTime(), duration, team }),
+    (): TagContext => ({ videoId: video.id, events: store.events.filter((e) => e.video_id === video.id && isConfirmed(e)), t: getTime(), duration, team }),
     [video.id, store, getTime, duration, team],
   );
 
@@ -304,6 +314,29 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
   }, [store, book, selected, groups, activeGroup, playlist, update, remove, play, ctx, getTime, select, tagMoment, tagEvent]);
 
   const clip = playlist ? playlist.items[playlist.index] : null;
+
+  // AI proposals: made from the pre-analysis, reviewed in the queue (each action = one undo step).
+  const makeProposals = () => {
+    if (!analysis.data || !analysis.info) return;
+    const fresh = propose({ data: analysis.data, map: analysis.info.team_map, videoId: video.id, names: teamNames, existing: state.events });
+    store.apply(replaceProposalsOps(state.events, video.id, fresh));
+    setProposalId(fresh[0]?.id ?? null);
+  };
+  const acceptProposals = (items: TagEvent[], editAfter = false) => {
+    store.apply(acceptOps(store.events.filter((e) => e.video_id === video.id), items));
+    if (editAfter && items[0]) {
+      setProposalId(null);
+      select(items[0].id);
+    }
+  };
+  const rejectProposals = (items: TagEvent[]) => store.apply(rejectOps(items));
+  const showProposal = (p: TagEvent | null) => {
+    setProposalId(p?.id ?? null);
+    if (p) {
+      select(null);
+      player.current?.seek(p.start);
+    }
+  };
   const topData = analysis.data && analysis.info ? { data: analysis.data, teamMap: analysis.info.team_map } : null;
   // Optionally turn the pitch so that the analysed team always attacks to the right.
   const mirror = !!topData && teamRight && attackDirection(topData.data, topData.teamMap, team) === "left";
@@ -358,7 +391,7 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
             <button className="btn ghost sm" onClick={() => store.undo()} disabled={!state.canUndo} title="Annulla (⌘Z)">↶</button>
             <button className="btn ghost sm" onClick={() => store.redo()} disabled={!state.canRedo} title="Ripeti (⇧⌘Z)">↷</button>
             <button className="btn sm" onClick={() => setDialog("editor")}>Personalizza</button>
-            <button className="btn sm" onClick={() => setDialog("export")} disabled={!state.events.length}>Esporta</button>
+            <button className="btn sm" onClick={() => setDialog("export")} disabled={!confirmed.length}>Esporta</button>
           </div>
         </div>
         <div className="analisi-player">
@@ -406,13 +439,18 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
             book={book}
             duration={duration}
             openId={open?.id ?? null}
-            selectedId={selectedId}
+            selectedId={selectedId ?? proposalId}
             getTime={getTime}
             isPlaying={isPlaying}
             onSelect={(ev) => select(ev?.id ?? null)}
             onSeek={(t) => player.current?.seek(t)}
             onResize={(ev, edge, t) => store.apply(resize(ctx(), ev, edge, t))}
             onPlay={play}
+            proposals={proposals}
+            onProposal={(p) => {
+              setTab("queue");
+              showProposal(p);
+            }}
           />
         </div>
       </div>
@@ -428,10 +466,26 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
           <button role="tab" aria-selected={tab === "ai"} className={`side-tab${tab === "ai" ? " active" : ""}`} onClick={() => setTab("ai")}>
             AI{(analysis.info?.status === "pending" || analysis.info?.status === "running") && <span className="muted tabular"> {Math.round(analysis.info.progress * 100)}%</span>}
           </button>
+          <button role="tab" aria-selected={tab === "queue"} className={`side-tab${tab === "queue" ? " active" : ""}`} onClick={() => setTab("queue")}>
+            Proposte {proposals.length > 0 && <span className="muted tabular">{proposals.length}</span>}
+          </button>
         </div>
         <div className="side-body">
           {!state.loaded ? (
             <div className="ws-center"><div className="spinner" /></div>
+          ) : tab === "queue" ? (
+            <ReviewQueue
+              proposals={proposals}
+              team={team}
+              book={book}
+              canPropose={!!analysis.data}
+              selectedId={proposalId}
+              onSelect={showProposal}
+              onPropose={makeProposals}
+              onAccept={acceptProposals}
+              onReject={rejectProposals}
+              onPlay={(p) => play([p])}
+            />
           ) : tab === "ai" ? (
             <AiPanel
               project={project}
@@ -480,7 +534,7 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
               events={videoEvents}
               players={players}
               possession={possession.get(selected.id)}
-              situation={situationAt(state.events, project.videos, video.id, selected.at ?? selected.start)}
+              situation={situationAt(confirmed, project.videos, video.id, selected.at ?? selected.start)}
               activeGroup={activeGroup}
               onActiveGroup={setActiveGroup}
               onLabel={(g, v, exclusive) => update((ev) => toggleLabel(ev, g, v, exclusive))}
@@ -518,7 +572,7 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
       {dialog === "export" && (
         <ExportDialog
           project={project}
-          events={state.events}
+          events={confirmed}
           team={team}
           book={book}
           players={players}
@@ -532,7 +586,7 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
           data={analysis.data}
           info={analysis.info}
           team={team}
-          events={state.events}
+          events={confirmed}
           videoId={video.id}
           book={book}
           onClose={() => setDialog("")}

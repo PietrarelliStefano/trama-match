@@ -13,7 +13,7 @@ Applicazione per la video analisi calcistica: tagging manuale e assistito dall'A
 | 1 | Gara + Analisi manuale: rose, pulsantiera doppia, timeline, descrittori, export XML/CSV | ✅ completata |
 | 2 | Editor (montaggio, fermo immagine, rallenty, dissolvenze, grafiche base) + Export video | ✅ completata |
 | 3 | Visione: campo, giocatori, tracking, heat map | 🟡 prima parte (pre-analisi, mini-campo, heat map) |
-| 4 | Proposte di tag dall'AI con coda di revisione | da fare |
+| 4 | Proposte di tag dall'AI con coda di revisione | 🟡 prima parte (possesso, transizioni, fasi per zona) |
 
 ## Avvio sul Mac
 

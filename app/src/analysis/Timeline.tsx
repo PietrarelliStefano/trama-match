@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import type { TagEvent } from "../api/types";
 import { formatTime } from "../lib/format";
 import type { Codebook, Team } from "./codebook";
-import type { Reading } from "./perspective";
+import { readEvent, type Reading } from "./perspective";
 import { buildRows, type Row } from "./rows";
 import "./Timeline.css";
 
@@ -23,10 +23,14 @@ interface Props {
   onSeek: (t: number) => void;
   onResize: (ev: TagEvent, edge: "start" | "end", t: number) => void;
   onPlay: (items: TagEvent[]) => void;
+  /** AI proposals waiting for review: one dashed row, not editable. */
+  proposals?: TagEvent[];
+  onProposal?: (ev: TagEvent) => void;
 }
 
 export function Timeline(props: Props) {
   const { events, team, book, duration, openId, selectedId, getTime, isPlaying, onSelect, onSeek, onResize, onPlay } = props;
+  const { proposals = [], onProposal } = props;
   const scroll = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
   const playhead = useRef<HTMLDivElement>(null);
@@ -40,6 +44,10 @@ export function Timeline(props: Props) {
   const width = Math.max(1, duration * pps);
 
   const { overview, rows, readings } = useMemo(() => buildRows(events, team, book), [events, team, book]);
+  const proposalRow = useMemo((): Row => {
+    for (const ev of proposals) readings.set(ev.id, readEvent(ev, team, book));
+    return { key: "ai", label: "Proposte", sub: "AI", color: "var(--muted)", items: proposals };
+  }, [proposals, readings, team, book]);
 
   // Track the visible area for the ruler.
   useLayoutEffect(() => {
@@ -139,6 +147,12 @@ export function Timeline(props: Props) {
       return;
     }
     if (bar) {
+      const proposal = proposals.find((x) => x.id === bar.dataset.id);
+      if (proposal) {
+        onProposal?.(proposal);
+        onSeek(proposal.start);
+        return;
+      }
       const ev = events.find((x) => x.id === bar.dataset.id);
       if (ev) {
         onSelect(ev);
@@ -200,6 +214,9 @@ export function Timeline(props: Props) {
             <Ruler pps={pps} width={width} duration={duration} left={view.left} visible={view.width - LABEL_W} />
           </div>
           <TrackRow row={overview} overview width={width} pps={pps} readings={readings} selectedId={selectedId} openId={openId} getTime={getTime} onPlay={onPlay} />
+          {proposals.length > 0 && (
+            <TrackRow row={proposalRow} proposal width={width} pps={pps} readings={readings} selectedId={selectedId} openId={openId} getTime={getTime} onPlay={onPlay} />
+          )}
           {rows.map((row) => (
             <TrackRow key={row.key} row={row} width={width} pps={pps} readings={readings} selectedId={selectedId} openId={openId} getTime={getTime} onPlay={onPlay} />
           ))}
@@ -239,6 +256,7 @@ const Ruler = memo(function Ruler({ pps, width, duration, left, visible }: { pps
 interface TrackRowProps {
   row: Row;
   overview?: boolean;
+  proposal?: boolean;
   width: number;
   pps: number;
   readings: Map<string, Reading>;
@@ -248,9 +266,9 @@ interface TrackRowProps {
   onPlay: (items: TagEvent[]) => void;
 }
 
-const TrackRow = memo(function TrackRow({ row, overview, width, pps, readings, selectedId, openId, getTime, onPlay }: TrackRowProps) {
+const TrackRow = memo(function TrackRow({ row, overview, proposal, width, pps, readings, selectedId, openId, getTime, onPlay }: TrackRowProps) {
   return (
-    <div className={`tl-row${overview ? " overview" : ""}`}>
+    <div className={`tl-row${overview ? " overview" : ""}${proposal ? " proposals" : ""}`}>
       <button
         className="tl-label"
         onClick={() => onPlay(row.items.filter((e) => e.end > e.start))}
@@ -265,7 +283,7 @@ const TrackRow = memo(function TrackRow({ row, overview, width, pps, readings, s
           const r = readings.get(ev.id);
           const open = ev.id === openId;
           const end = open ? Math.max(ev.start, getTime()) : ev.end;
-          const cls = `tl-bar${ev.id === selectedId ? " selected" : ""}${open ? " open" : ""}${ev.kind !== "moment" ? " event" : ""}`;
+          const cls = `tl-bar${ev.id === selectedId ? " selected" : ""}${open ? " open" : ""}${ev.kind !== "moment" ? " event" : ""}${proposal ? " proposal" : ""}`;
           return (
             <div
               key={ev.id}
@@ -275,7 +293,7 @@ const TrackRow = memo(function TrackRow({ row, overview, width, pps, readings, s
               style={{ left: ev.start * pps, width: Math.max(2, (end - ev.start) * pps), background: r?.color }}
               title={`${r?.name ?? ""} · ${formatTime(ev.start)}–${formatTime(ev.end)}`}
             >
-              {!open && !overview && (
+              {!open && !overview && !proposal && (
                 <>
                   <span className="tl-handle" data-edge="start" />
                   <span className="tl-handle end" data-edge="end" />

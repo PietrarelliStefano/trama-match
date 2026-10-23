@@ -1,3 +1,4 @@
+import { isConfirmed } from "../../analysis/tagging";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../../api/client";
 import type { ExportJob, Project, Sequence, TagEvent } from "../../api/types";
@@ -43,7 +44,7 @@ export function ExportPage({ project }: { project: Project }) {
         setName(list[0].name);
       }
     }).catch((e: Error) => setError(e.message));
-    api.listEvents(project.id).then(setEvents).catch(() => undefined);
+    api.listEvents(project.id).then((list) => setEvents(list.filter(isConfirmed))).catch(() => undefined);
     api.getCodebook().then((s) => setSettings(s as CodebookSettings)).catch(() => undefined);
     api.exportFolder(project.id).then((r) => setFolder(r.folder)).catch(() => undefined);
     void refreshJobs();

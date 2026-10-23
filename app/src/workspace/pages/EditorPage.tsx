@@ -1,3 +1,4 @@
+import { isConfirmed } from "../../analysis/tagging";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../api/client";
 import type { Project, TagEvent } from "../../api/types";
@@ -37,7 +38,7 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
   const team = project.analysis_team || "home";
 
   useEffect(() => {
-    api.listEvents(project.id).then(setEvents).catch(() => undefined);
+    api.listEvents(project.id).then((list) => setEvents(list.filter(isConfirmed))).catch(() => undefined);
     api.getCodebook().then((s) => setSettings(s as CodebookSettings)).catch(() => undefined);
   }, [project.id]);
 

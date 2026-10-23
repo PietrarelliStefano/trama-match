@@ -41,6 +41,9 @@ function blank(videoId: string, kind: TagEvent["kind"], start: number, end: numb
 
 export const isMoment = (ev: TagEvent) => ev.kind === "moment";
 
+/** Only confirmed items count as tags; AI proposals wait in their queue until accepted. */
+export const isConfirmed = (ev: TagEvent) => ev.status === "confirmed";
+
 /** The moment still being recorded: zero length, the latest one started. */
 export function openMoment(events: TagEvent[]): TagEvent | null {
   let open: TagEvent | null = null;

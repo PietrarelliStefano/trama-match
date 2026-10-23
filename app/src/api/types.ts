@@ -114,6 +114,9 @@ export interface TagEvent {
   note: string;
   origin: "manual" | "ai";
   status: "confirmed" | "proposed" | "rejected";
+  /** AI proposals: reliability 0..1 and the reason, in words. */
+  ai_score?: number | null;
+  ai_reason?: string;
 }
 
 export interface EventOps {

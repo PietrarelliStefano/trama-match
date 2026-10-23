@@ -42,3 +42,9 @@
 .tl-playhead { position: absolute; top: 0; bottom: 0; left: 0; width: 2px; margin-left: -1px; background: var(--accent); z-index: 2; pointer-events: none; }
 .tl-playhead::before { content: ""; position: absolute; top: 0; left: -5px; border: 6px solid transparent; border-top-color: var(--accent); }
 .tl-empty { position: sticky; left: 0; padding: 18px 16px; max-width: 640px; }
+.tl-row.proposals { background: color-mix(in srgb, var(--panel-2) 70%, transparent); }
+.tl-bar.proposal {
+  opacity: 0.55; background-image: none !important;
+  border: 1px dashed rgba(255, 255, 255, 0.75);
+}
+.tl-bar.proposal.selected { opacity: 0.95; }

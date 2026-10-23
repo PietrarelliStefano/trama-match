@@ -27,7 +27,7 @@ function describe(events: TagEvent[], team: Team, book: Codebook, project: Proje
   for (const list of byVideo.values()) for (const [id, n] of possessionNumbers(list)) possession.set(id, n);
 
   return events
-    .filter((e) => e.status !== "rejected" && (e.kind !== "moment" || e.end > e.start))
+    .filter((e) => e.status === "confirmed" && (e.kind !== "moment" || e.end > e.start))
     .map((ev) => {
       const r = readEvent(ev, team, book);
       const labels: { group: string; text: string }[] = [];

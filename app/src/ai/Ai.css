@@ -39,3 +39,22 @@
 }
 .view-mode button.active { background: var(--raise); color: var(--fg); }
 .field-inline { display: inline-flex; align-items: center; gap: 8px; font-size: var(--fs-sm); }
+
+/* Review queue of AI proposals */
+.rq { display: grid; gap: 10px; align-content: start; }
+.rq-head, .rq-bulk { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.rq-empty { margin: 0; font-size: var(--fs-sm); }
+.rq-list { display: grid; gap: 4px; }
+.rq-item { padding: 7px 9px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel-2); cursor: pointer; }
+.rq-item:hover { border-color: var(--line-strong); }
+.rq-item.selected { border-color: var(--accent); }
+.rq-line { display: flex; align-items: center; gap: 8px; font-size: var(--fs-sm); min-width: 0; }
+.rq-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rq-chip { font-size: var(--fs-xs); font-weight: 700; border: 1px solid; border-radius: 3px; padding: 0 4px; }
+.rq-score { font-weight: 700; font-size: var(--fs-xs); }
+.rq-score.ok { color: var(--ok); }
+.rq-score.mid { color: var(--warn); }
+.rq-score.low { color: var(--danger); }
+.rq-reason { margin: 6px 0; font-size: var(--fs-xs); line-height: 1.4; }
+.rq-actions { display: flex; gap: 4px; flex-wrap: wrap; }
+.rq-keys { margin: 0; font-size: var(--fs-xs); }

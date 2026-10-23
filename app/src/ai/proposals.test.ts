@@ -1,0 +1,67 @@
+import { describe, expect, it } from "vitest";
+import type { AnalysisData, AnalysisObject, AnalysisSample, TagEvent } from "../api/types";
+import { possessions, propose } from "./proposals";
+
+const names = { home: "Casa", away: "Ospiti" };
+const map = { "0": "home", "1": "away", home_attacks: "right" } as const;
+
+/**
+ * Home (cluster 0) attacks right. 0-10 s: home keeps the ball in its own third
+ * (x 20). 10-20 s: away wins it and runs from x 60 to x 20 (towards the left
+ * goal it attacks), with two home players chasing. 20-30 s: away keeps it at x 20.
+ */
+function match(): AnalysisData {
+  const samples: AnalysisSample[] = [];
+  for (let i = 0; i <= 150; i++) {
+    const t = i * 0.2;
+    let bx: number;
+    let holder: 0 | 1;
+    if (t < 10) [bx, holder] = [20, 0];
+    else if (t < 20) [bx, holder] = [60 - (t - 10) * 4, 1];
+    else [bx, holder] = [20, 1];
+    const objs: AnalysisObject[] = [
+      [1, 0, holder, 0, 0, 0, 0, [bx + 0.5, 34]], // on the ball
+      [2, 0, 1 - holder, 0, 0, 0, 0, [bx + 15, 20]], // an opponent, far
+      [3, 0, 0, 0, 0, 0, 0, [bx + 4, 36]], // two home players always near the ball
+      [4, 0, 0, 0, 0, 0, 0, [bx + 5, 31]],
+    ];
+    samples.push({ t, shot: "campo_largo", cut: i === 0, q: 0.9, H: [1, 0, 0, 0, 1, 0, 0, 0, 1], objs, ball: [0.5, 0.5, 0.9, [bx, 34]] });
+  }
+  return { version: 1, fps: 5, pitch: [105, 68], teams: { colors_bgr: null }, samples };
+}
+
+describe("AI proposals", () => {
+  const data = match();
+  const ctx = { data, map, videoId: "v1", names };
+
+  it("follows possession and its changes", () => {
+    const p = possessions(ctx);
+    expect(p.map((x) => x.side)).toEqual(["home", "away"]);
+    expect(p[1].won).toBe(true);
+    expect(p[1].start).toBeCloseTo(10, 0);
+  });
+
+  it("proposes phases by zone and the transition after a recovery", () => {
+    const tags = propose(ctx);
+    const brief = tags.map((e) => [e.moment, e.owner, e.attack_phase, e.defense_phase, Math.round(e.start), Math.round(e.end)]);
+    expect(brief[0]).toEqual(["possesso", "home", "costruzione_bassa", expect.any(String), 0, 10]);
+    expect(brief[1]).toEqual(["transizione", "away", "contropiede", "riaggressione", 10, 15]);
+    // Away attacks left: x 20 is its final third.
+    expect(brief.at(-1)!.slice(0, 3)).toEqual(["possesso", "away", "sviluppo_alto"]);
+    for (const e of tags) {
+      expect(e.origin).toBe("ai");
+      expect(e.status).toBe("proposed");
+      expect(e.ai_score).toBeGreaterThan(0.5);
+      expect(e.ai_reason).toBeTruthy();
+    }
+  });
+
+  it("does not propose where the analyst already tagged or rejected", () => {
+    const manual = { id: "m", video_id: "v1", kind: "moment", moment: "possesso", owner: "home", start: 0, end: 10, status: "confirmed" } as TagEvent;
+    const rejected = { ...manual, id: "r", start: 20, end: 30, status: "rejected" } as TagEvent;
+    const tags = propose({ ...ctx, existing: [manual, rejected] });
+    expect(tags.some((e) => e.start < 9)).toBe(false);
+    expect(tags.some((e) => e.start >= 20)).toBe(false);
+    expect(tags.length).toBeGreaterThan(0);
+  });
+});

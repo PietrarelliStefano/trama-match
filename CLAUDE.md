@@ -36,6 +36,8 @@ App di video analisi calcistica per un match analyst (uso personale, Mac M1 Pro 
 - Interfaccia in `app/src/ai/`: `ai.ts` (logica pura testata), `pitchCanvas.ts`, `AiPanel.tsx`, `DetectionOverlay.tsx`, `HeatmapDialog.tsx`, `TopDownView.tsx` (vista dall'alto e fermo immagine PNG), `phases.ts` (intervalli dei momenti taggati per le heat map per fase), `useVideoAnalysis.ts`.
 - Squadre per traccia in `pipeline._assign_teams` (a tratti, con divisione delle tracce: id + `SPLIT_OFFSET`) e `_keepers_and_assistants`. Arbitri (team -3) mai disegnati sul campo 2D.
 - Per verificare la calibrazione disegna le linee del modello sui fotogrammi **letti con `read_frames`** (estrarli con `ffmpeg -ss` dà fotogrammi diversi).
+- Replay: `vision/overlay.py` (tabellone che sparisce); i campioni replay hanno `shot: "replay"` e niente oggetti.
+- Proposte AI (fase 4): `app/src/ai/proposals.ts` (regole → momenti neutri `origin: "ai"`, `status: "proposed"`, con `ai_score`/`ai_reason`), `review.ts` (accetta/scarta/rifai come ops), `ReviewQueue.tsx`. Solo `isConfirmed` conta come tag: filtra sempre con quello.
 - I modelli non sono nel repo: `scripts/install-ai.sh`. Senza modelli l'API risponde 409 e l'interfaccia spiega come installarli.
 
 ## Comandi
@@ -45,4 +47,4 @@ App di video analisi calcistica per un match analyst (uso personale, Mac M1 Pro 
 
 ## Note
 - Il Chromium di Playwright non decodifica H.264: per provare la riproduzione nei test usa un WebM (VP9).
-- Scorciatoie: player (spazio, frecce, `,` `.`, J/K/L), pagine (⌘1…⌘5), Analisi: lettere = momenti, ⇧ + lettera = palle inattive contro, cifre = eventi (⇧ = avversario), ⌥ + cifra = descrittori, Tab = gruppo successivo, `/` giocatori, `[` `]` inizio/fine, Invio riproduci, Canc elimina, ⌘Z / ⇧⌘Z.
+- Scorciatoie: player (spazio, frecce, `,` `.`, J/K/L), pagine (⌘1…⌘5), Analisi: lettere = momenti, ⇧ + lettera = palle inattive contro, cifre = eventi (⇧ = avversario), ⌥ + cifra = descrittori, Tab = gruppo successivo, `/` giocatori, `[` `]` inizio/fine, Invio riproduci, Canc elimina, ⌘Z / ⇧⌘Z. Coda proposte (scheda attiva, proposta selezionata): ← → scorri, A accetta, E accetta e modifica, X scarta, Invio riproduci.

@@ -501,7 +501,16 @@ Le fasi 1-2 danno subito uno strumento utilizzabile. La fase 3 è la più incert
   - arbitri tolti da vista dall'alto, mini-campo e fermi immagine (restano nei rilevamenti sul video, per controllo). Arbitro o giocatore si decide **a tratti** lungo ogni traccia (finestra di ~3 s) unendo classe del rilevatore e maglia; dove il tracking scambia arbitro e giocatore la traccia viene divisa. Assistenti e staff: maglia diversa dalle squadre e fuori dalla linea laterale. Portieri: maglia diversa e quasi sempre in un'area, assegnati alla squadra che difende quella porta (stima dalle posizioni medie, oppure dalla direzione d'attacco confermata dall'analista);
   - nella vista dall'alto due pallini della stessa squadra a meno di 1 m sono lo stesso giocatore (uno resta), e un pallino sfumato vicino (4 m) a un compagno visibile viene tolto; nel fermo immagine solo le due squadre.
 - **Heat map per fase**: filtro per FP / FNP / TP / TN / PI letti dalla parte della squadra analizzata, e per singolo momento (es. "Pressing alto"), con il tempo considerato.
-- **Prossimi passi (fase 3-4)**: riconoscimento dei replay, proposte di tag dall'AI con coda di revisione, misura dei tempi sul Mac.
+- **Replay** (ripresa TV): le grafiche fisse si trovano dai bordi che restano fermi mentre la camera si muove; un tratto di 2-60 s in cui manca un tabellone di solito presente è un replay e non viene analizzato (niente posizioni, heat map, proposte). Loghi sempre presenti e filigrane semitrasparenti non contano. Clip Napoli-Frosinone: replay 40,4-48,8 s riconosciuto; nessun falso replay sulla clip tattica. Le grafiche si imparano dai primi 3 minuti.
+- **Fase 4, prima parte: proposte di tag** (regole della §6.6, nella scheda **Proposte** di Analisi):
+  - possesso di squadra: giocatore più vicino alla palla entro 1,5 m; il possesso cambia solo con almeno 2 tocchi dell'altra squadra in 1,2 s; si interrompe a ogni taglio o tratto non di gioco (replay, primi piani) oltre 2 s;
+  - transizione: i primi 5 s di un possesso vinto dall'avversario; contropiede se la palla avanza di almeno 15 m verso la porta, altrimenti consolidamento; per chi l'ha persa riaggressione se in media almeno 2 giocatori sono entro 6 m dalla palla nei primi 2 s, altrimenti ripiegamento;
+  - fase per zona della palla (rispetto alla direzione d'attacco, con tratti di almeno 4 s): costruzione bassa / sviluppo medio / sviluppo alto e, per chi difende, pressing alto (almeno 3 giocatori nei primi 40 m avversari) o blocco medio / blocco basso;
+  - ogni proposta ha **affidabilità** (palla vista, qualità della calibrazione, chiarezza del possesso) e **motivazione** in parole; schema v5 (`ai_score`, `ai_reason`);
+  - le proposte non contano come tag finché non le accetti (né nell'esclusività dei momenti, né in elenco, export, editor); stanno in una riga tratteggiata della timeline;
+  - coda: ← → scorri, **A** accetta, **E** accetta e modifica, **X** scarta, Invio riproduci; "Accetta tutte ≥ 70%"; un momento accettato prevale sui momenti con cui si sovrappone; ogni azione è un passo di annulla;
+  - non si propone dove hai già taggato o dove hai scartato una proposta; "Rifai le proposte" sostituisce solo quelle in attesa.
+- **Prossimi passi**: altri eventi dalle regole (tiro, ingresso in area, cross, palla inattiva, palla fuori), misura della precisione rispetto ai tag manuali, misura dei tempi sul Mac.
 
 ## 11. Rischi principali
 
