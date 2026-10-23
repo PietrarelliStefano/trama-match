@@ -263,3 +263,24 @@ def test_goalkeepers_join_their_team_and_assistants_are_officials():
     keepers = pipeline._keepers_and_assistants(samples, label)
     assert keepers == {3}
     assert label == {1: 0, 2: 1, 3: 1, 4: -3, 5: -1}
+
+
+def test_replays_are_found_where_the_scoreboard_disappears():
+    from matchmind.vision import overlay
+
+    rng = np.random.default_rng(3)
+    times, finder = [], overlay.ReplayFinder()
+    for i in range(300):
+        t = i * 0.2
+        frame = rng.integers(0, 255, (180, 320, 3), dtype=np.uint8)  # moving picture
+        if not 30 <= t < 40:  # scoreboard on screen except during the replay
+            frame[10:30, 10:100] = 30
+            frame[14:26, 20:90:6] = 230
+        frame[150:170, 280:300] = (200, 200, 200)  # a channel logo, always there
+        frame[152:168, 284:296] = 40
+        finder.update(frame)
+        times.append(t)
+    flags = finder.finish(times)
+    replay_times = [t for t, f in zip(times, flags) if f]
+    assert 29.5 < replay_times[0] < 30.1 and 39.8 < replay_times[-1] < 40.5
+    assert not any(f for t, f in zip(times, flags) if t < 29 or t > 41)

@@ -9,6 +9,7 @@ import cv2
 import numpy as np
 
 WIDE, MEDIUM, CLOSE, OTHER = "campo_largo", "campo_medio", "primo_piano", "altro"
+REPLAY = "replay"  # set afterwards, from the on-screen graphics (see overlay.py)
 
 
 def grass_ratio(frame: np.ndarray) -> float:

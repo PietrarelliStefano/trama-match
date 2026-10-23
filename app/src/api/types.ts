@@ -182,7 +182,7 @@ export type AnalysisObject = [number, number, number, number, number, number, nu
 
 export interface AnalysisSample {
   t: number;
-  shot: "campo_largo" | "campo_medio" | "primo_piano" | "altro";
+  shot: "campo_largo" | "campo_medio" | "primo_piano" | "altro" | "replay";
   cut: boolean;
   q: number;
   H?: number[];

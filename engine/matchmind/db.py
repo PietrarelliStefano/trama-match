@@ -128,6 +128,11 @@ MIGRATIONS: list[str] = [
         finished_at  TEXT
     );
     """,
+    # v5: AI tag proposals (phase 4): how reliable, and why
+    """
+    ALTER TABLE event ADD COLUMN ai_score REAL;
+    ALTER TABLE event ADD COLUMN ai_reason TEXT NOT NULL DEFAULT '';
+    """,
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)

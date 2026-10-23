@@ -163,6 +163,13 @@ def test_events_batch_upsert_and_delete(client, media_dir: Path):
     events = client.get(f"{base}/events").json()
     assert len(events) == 1 and events[0]["end"] == 25.0 and events[0]["defense_phase"] == "pressing_alto"
     assert events[0]["labels"] == {}
+    assert events[0]["ai_score"] is None and events[0]["ai_reason"] == ""
+
+    # AI proposals keep how reliable they are and why.
+    ai = _event(video["id"], id="ai1", origin="ai", status="proposed", ai_score=0.72, ai_reason="Possesso dal recupero")
+    client.post(f"{base}/events/batch", json={"upsert": [ai]})
+    got = next(e for e in client.get(f"{base}/events").json() if e["id"] == "ai1")
+    assert (got["origin"], got["status"], got["ai_score"], got["ai_reason"]) == ("ai", "proposed", 0.72, "Possesso dal recupero")
 
 
 def test_events_validation_and_cascade(client, media_dir: Path):

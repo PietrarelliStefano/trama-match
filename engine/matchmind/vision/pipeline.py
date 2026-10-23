@@ -19,6 +19,7 @@ from . import lines, shots, teams
 from .ball import OUTSIDE_MARGIN, BallPicker, distance_outside
 from .detect import KINDS, Detector, ball_tiles
 from .frames import read_frames
+from .overlay import ReplayFinder
 from .pitch import LENGTH, PENALTY_L, PENALTY_W, VERTICES, WIDTH, Calibration, PitchModel, calibrate
 from .track import CameraMotion, Tracker
 
@@ -111,6 +112,7 @@ def analyze(path: Path, models: Models, fps: float = 5.0, duration: float | None
     started = time.monotonic()
     tracker = Tracker()
     ball_picker = BallPicker()
+    replays = ReplayFinder()
     motion = CameraMotion()
     prev_hist = None
     samples: list[dict[str, Any]] = []
@@ -121,6 +123,7 @@ def analyze(path: Path, models: Models, fps: float = 5.0, duration: float | None
     total = duration or 0
 
     for t, frame in read_frames(path, fps, WORK_W, WORK_H, duration=duration):
+        replays.update(frame)
         hist = shots.histogram(frame)
         cut = shots.is_cut(prev_hist, hist)
         prev_hist = hist
@@ -183,6 +186,16 @@ def analyze(path: Path, models: Models, fps: float = 5.0, duration: float | None
         if progress and total:
             progress(min(0.95, t / total * 0.95))
 
+    # Replays show past action: nothing in them is placed on the pitch or counted.
+    replay = replays.finish([s["t"] for s in samples])
+    for s, flag in zip(samples, replay):
+        if flag:
+            s.update(shot=shots.REPLAY, objs=[], ball=None, q=0)
+            s.pop("H", None)
+            s.pop("_balls", None)
+    kept = [i for i, (si, _) in enumerate(color_refs) if not replay[si]]
+    colors = [colors[i] for i in kept]
+    color_refs = [color_refs[i] for i in kept]
     _backfill_calibration(samples, cameras, fps)
     for s in samples:
         s.pop("_balls", None)
@@ -392,6 +405,6 @@ def summary(result: dict[str, Any]) -> dict[str, Any]:
         "positions": sum(1 for o in objs if o[7]),
         "detections": len(objs),
         "tracks": len(tracks),
-        "shots": {k: sum(1 for s in samples if s["shot"] == k) for k in (shots.WIDE, shots.MEDIUM, shots.CLOSE, shots.OTHER)},
+        "shots": {k: sum(1 for s in samples if s["shot"] == k) for k in (shots.WIDE, shots.MEDIUM, shots.CLOSE, shots.OTHER, shots.REPLAY)},
         "elapsed": result["elapsed"],
     }

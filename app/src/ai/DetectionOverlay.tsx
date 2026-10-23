@@ -14,6 +14,7 @@ interface Props {
 const SHOT_NOTES: Record<string, string> = {
   primo_piano: "Primo piano: non analizzato",
   altro: "Inquadratura non di gioco: non analizzata",
+  replay: "Replay: non analizzato",
 };
 
 /** Players, referee and ball found by the AI, drawn over the picture (object-fit: contain). */

@@ -87,6 +87,8 @@ class EventIn(BaseModel):
     note: str = ""
     origin: Literal["manual", "ai"] = "manual"
     status: Literal["confirmed", "proposed", "rejected"] = "confirmed"
+    ai_score: float | None = Field(default=None, ge=0, le=1)
+    ai_reason: str = Field(default="", max_length=500)
 
 
 class EventBatch(BaseModel):

@@ -25,6 +25,7 @@ EVENT_COLUMNS = {
     "attack_phase": "attack_phase", "defense_phase": "defense_phase", "code": "code",
     "at": "t_at", "start": "t_start", "end": "t_end", "labels": "labels", "players": "players",
     "note": "note", "origin": "origin", "status": "status",
+    "ai_score": "ai_score", "ai_reason": "ai_reason",
 }
 VIDEO_FIELDS = ("part", "position", "kickoff_offset")
 PARTS = ("1T", "2T", "1TS", "2TS", "RIG", "ALTRO")
@@ -231,7 +232,7 @@ class ProjectStore:
                 row = {col: event.get(key) for key, col in EVENT_COLUMNS.items()}
                 row["labels"] = json.dumps(event.get("labels") or {}, ensure_ascii=False)
                 row["players"] = json.dumps(event.get("players") or [])
-                for key in ("moment", "owner", "attack_phase", "defense_phase", "code", "note"):
+                for key in ("moment", "owner", "attack_phase", "defense_phase", "code", "note", "ai_reason"):
                     row[key] = row[key] or ""
                 row["origin"] = row["origin"] or "manual"
                 row["status"] = row["status"] or "confirmed"
