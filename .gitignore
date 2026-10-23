@@ -1,0 +1,17 @@
+# Video e pesi dei modelli: troppo grandi per il repository
+samples/
+models/
+*.mp4
+*.mov
+*.mkv
+*.avi
+
+# Cache e ambienti
+node_modules/
+.venv/
+__pycache__/
+*.pyc
+.cache/
+dist/
+build/
+.DS_Store

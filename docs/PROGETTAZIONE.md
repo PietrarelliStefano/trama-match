@@ -1,0 +1,536 @@
+# Regista: documento di progettazione
+
+> Stato: **v1.0 approvata**. Le decisioni ancora aperte (sezione 13) non bloccano l'avvio delle fasi 0-2.
+> Ultimo aggiornamento: 23 ottobre 2026
+
+---
+
+## 1. Obiettivo
+
+**Regista** è un'applicazione per il **match analyst calcistico**. Il nome gioca sul doppio significato: il regista è chi in campo organizza il gioco e, nel video, chi monta le immagini.
+
+Raccoglie in un unico posto tutto il flusso di lavoro:
+
+1. **Gara**: creazione della partita, video, squadre e informazioni recuperate in automatico (stemmi, competizione, formazioni, cambi).
+2. **Analisi**: tagging del video, manuale come nei software professionali (Hudl Sportscode, Nacsport, LongoMatch) e/o con una **pre-analisi AI** che propone i tag in automatico.
+3. **Editor**: montaggio delle sole clip taggate, con tagli, unioni e grafiche base e avanzate.
+4. **Export**: esportazione delle singole clip o della timeline completa, con le grafiche.
+5. **Report**: analisi in PDF di una squadra, basata su dataset esterni e sui dati estratti dal video, per presentare la partita allo staff tecnico.
+
+Uso personale, per ora. La macchina di riferimento è un **MacBook Pro M1 Pro con 16 GB di RAM**.
+
+### Principi guida
+
+- **Offline prima di tutto.** Gara (in inserimento manuale), Analisi, Editor ed Export funzionano senza internet. Richiedono la connessione solo il recupero automatico delle informazioni di gara, il Report e un eventuale LLM cloud facoltativo.
+- **L'AI propone, l'analista decide.** Ogni tag automatico è una proposta da confermare. Se l'AI sbaglia o non funziona, il tagging manuale resta completo e autosufficiente.
+- **Si tagga una volta sola.** Ogni evento è salvato in forma neutra e vale per entrambe le squadre (sezione 4). Analizzare un domani l'avversario non richiede di rifare il lavoro.
+- **Completezza prima della velocità.** La pre-analisi AI gira in background e non deve essere in tempo reale. Un tempo indicativo di 10-15 minuti per partita è accettabile, ma meno è meglio.
+- **Disponibilità immediata del video.** Il file si apre e si riproduce subito, senza attendere copie o conversioni. Le elaborazioni pesanti avvengono dopo, in background.
+- **Quello che vedi è quello che esporti.** Anteprima ed export usano lo stesso motore grafico.
+
+---
+
+## 2. Ipotesi di partenza
+
+| Caratteristica | Ipotesi |
+|---|---|
+| Tipo di ripresa | **Camera tattica** (inquadratura larga del campo) |
+| Movimento camera | **Può muoversi** (panoramica e zoom), non sempre fissa |
+| Grafiche TV / tabellone | **Assenti** |
+| Telecronaca | **Assente** |
+| Risoluzione | **Almeno 1080p**, raramente 4K |
+| File | Uno o più file per partita (es. 1° tempo e 2° tempo) |
+| Campo | **Sempre 105×68 m** |
+| Analisi | **Una squadra di riferimento per volta**, scelta all'apertura della pagina Analisi |
+| Report | **I 5 principali campionati europei** (Premier League, LaLiga, Serie A, Bundesliga, Ligue 1) |
+
+Conseguenza: l'AI non può contare su tabellone, replay o commento. **Tutto deve nascere dalla visione artificiale**, cioè dal riconoscimento del campo, dei giocatori e della palla.
+
+---
+
+## 3. Struttura dell'interfaccia
+
+Ispirata a DaVinci Resolve: **schede ("pagine") in basso**. Ogni pagina è una fase del lavoro e i dati passano da una pagina all'altra.
+
+```
+┌────────────────────────────────────────────────────────────────┐
+│ [stemma] Casa 2–1 Ospite · Serie A, 8ª giornata · 19/10/2026    │
+│ Analisi per: ● Casa                              [stato AI ●]   │
+├────────────────────────────────────────────────────────────────┤
+│                                                                │
+│                      (contenuto della pagina)                  │
+│                                                                │
+├────────────────────────────────────────────────────────────────┤
+│  [ Gara ]  [ Analisi ]  [ Editor ]  [ Export ]  [ Report ]     │
+└────────────────────────────────────────────────────────────────┘
+```
+
+All'avvio si apre una **schermata Progetti** con l'elenco delle partite e il comando "nuova gara".
+
+### 3.1 Pagina **Gara** (generazione della partita)
+
+- **Video**: si allegano uno o più file, indicando la parte di gara di ciascuno (1T, 2T, supplementari). Il video viene **riferito**, non copiato: il progetto memorizza il percorso del file. In background vengono generati un *proxy* leggero e le miniature per lo scorrimento rapido.
+- **Squadre**: si cercano per nome. Con la connessione, l'app recupera in automatico:
+  - stemmi, competizione, giornata, data, stadio, risultato;
+  - **formazioni** (titolari, panchina, modulo dichiarato);
+  - **cambi** con minuto, marcatori, cartellini.
+- **Inserimento manuale** per tutto ciò che non si trova o quando si è offline. I dati recuperati restano sempre modificabili.
+- **Colori delle maglie** di squadre, portieri e arbitri: servono all'AI per distinguere le squadre. Si possono indicare con un clic su un fotogramma del video.
+- **Sincronizzazione**: si indica nel video l'istante del calcio d'inizio di ogni tempo. Così minuti di gioco e tempo del video coincidono, e cambi e gol recuperati dalla fonte si posizionano in automatico sulla timeline.
+- **Calibrazione del campo** (vedi 6.2): verifica e correzione dei punti del campo.
+
+Fonti per il recupero automatico: sezione 7.
+
+### 3.2 Pagina **Analisi** (player + tag)
+
+**Scelta della squadra di riferimento.** Prima di vedere la partita si sceglie per quale squadra si sta analizzando. Pulsantiera, nomi degli eventi, descrittori e filtri si adattano a quella prospettiva. La scelta si può cambiare in qualsiasi momento: gli eventi già taggati si "rigirano" in automatico (sezione 4).
+
+Layout:
+
+```
+┌───────────────────────────────┬──────────────────────────┐
+│                               │  PULSANTIERA (doppia)     │
+│           PLAYER              │   NOI          LORO       │
+│                               │  [Possesso] [Non possesso]│
+│                               │  [Tiro]     [Tiro subito] │
+├───────────────────────────────┤  ...         ...          │
+│ transport: ◀◀ ◀ ▶ ▶▶  12:34.05│  Descrittori: Zona/Esito… │
+├───────────────────────────────┼──────────────────────────┤
+│ TIMELINE (righe per codice)   │  Evento selezionato /     │
+│ Possesso     ▇▇  ▇▇▇   ▇▇     │  Coda "da confermare" AI  │
+│ Tiro subito    ▮      ▮       │                           │
+│ AI·proposte  ░ ░░  ░          │                           │
+└───────────────────────────────┴──────────────────────────┘
+```
+
+**Player**
+- Riproduzione immediata del file locale, velocità da 0.25× a 4×, avanzamento a singolo fotogramma, salti di ±2 s / ±10 s, scorciatoie J/K/L.
+- Indicatore del **minuto di gioco** (dalla sincronizzazione), oltre al tempo del video.
+- Sovrapposizioni attivabili: rilevamenti AI (riquadri giocatori e palla), linee del campo calibrate.
+- **Mini-campo 2D** sincronizzato, che mostra le posizioni dei giocatori nell'istante corrente (disponibile dopo la pre-analisi).
+
+**Pulsantiera** (dettaglio in [PULSANTIERA.md](PULSANTIERA.md))
+- **Momenti di gioco** a durata ed esclusivi tra loro: FP, FNP, TP, TN, palle inattive, gioco fermo. Si preme il pulsante quando la fase cambia e la partita si segmenta da sola. Ogni momento è diviso in sottofasi:
+  - FP: rinvio del portiere, costruzione bassa, sviluppo medio, sviluppo alto, gioco diretto;
+  - FNP: pressione sul rinvio, pressing alto, blocco medio, blocco basso, difesa sulla palla lunga;
+  - TP: contropiede, consolidamento;
+  - TN: riaggressione, temporeggiamento, ripiegamento.
+- **Eventi istantanei** (tiro, gol, ingresso in area, cross, linea superata…) che si sovrappongono ai momenti. Cifra = noi, ⇧ + cifra = avversario.
+- **Descrittori contestuali**: dopo un tag compaiono solo quelli pertinenti, a partire dall'esito, e si scelgono con ⌥ + cifra. **Zona** con un clic su un mini-campo 3×5, **giocatore** con `/` tra quelli in campo in quel momento.
+- **Calcolati in automatico**: minuto, risultato del momento, superiorità numerica, numero del possesso, durata.
+- **Editor della pulsantiera**: nomi, colori, tasti, tipo, lead/lag, esclusività, descrittori; più modelli salvabili (es. "Partita completa", "Solo palle inattive").
+
+**Timeline**
+- Una riga per codice, con il nome nella prospettiva scelta. Ogni evento è una barra. Clic per selezionare, trascinamento dei bordi per regolare inizio e fine, doppio clic per riprodurre la clip.
+- Clic sull'intestazione di una riga per riprodurre in sequenza tutte le clip di quel codice.
+- Zoom e "segui la testina".
+- Marcatori automatici per gol, cambi e cartellini recuperati nella pagina Gara.
+- Le **proposte AI** compaiono in righe dedicate con uno stile distinto (tratteggio) finché non vengono confermate.
+
+**Pannello laterale inferiore**
+- *Evento selezionato*: inizio e fine (regolabili), descrittori, giocatori, nota, riproduci, elimina.
+- *Coda di revisione AI*: proposte ordinate per tempo o per affidabilità; da tastiera: **A** accetta, **E** modifica, **X** scarta, **→** successiva.
+- *Elenco eventi*: tabella filtrabile per codice, descrittore e giocatore.
+
+**Pre-analisi AI** (pulsante "Analizza partita")
+- Avvio in background con barra di avanzamento, mentre si continua a lavorare a mano.
+- Assistente di **associazione giocatori** (sezione 6.4), facilitato dalle formazioni.
+- Viste derivate: heat map, posizioni medie, schieramento per fase.
+
+Annullamento (⌘Z) e salvataggio automatico continuo.
+
+### 3.3 Pagina **Editor** (montaggio)
+
+```
+┌────────────────┬──────────────────────────┬──────────────┐
+│ CLIP (bin)     │        VIEWER            │  INSPECTOR   │
+│ filtri: codice │                          │  proprietà   │
+│ label, giocat. │                          │  clip/grafica│
+│ ▸ Tiro 12'     │                          │              │
+│ ▸ ...          │                          │  LIBRERIA    │
+│                │                          │  GRAFICHE    │
+├────────────────┴──────────────────────────┴──────────────┤
+│ TIMELINE DI MONTAGGIO                                     │
+│ G2  ░░titolo░░        ░freccia░                           │
+│ G1      ░faretto░░░░            ░linee reparto░           │
+│ V1  [clip 1][clip 2][fermo][clip 3]...                    │
+│ A1  (audio originale / musica facoltativa)                │
+└──────────────────────────────────────────────────────────┘
+```
+
+- Il **bin** contiene **solo le clip taggate** nella pagina Analisi, nella prospettiva della squadra scelta e filtrabili (ad esempio "transizioni negative, 2° tempo, esito negativo, con il n. 6"). Si trascinano nella timeline singolarmente o in blocco.
+- Più **sequenze** per progetto (es. "Fase difensiva", "Palle inattive", "Clip per il n. 7").
+- Operazioni: rifilare inizio e fine, tagliare (lama), riordinare, eliminare, cambiare velocità (rallenty), **fermo immagine** di durata a scelta, transizioni (dissolvenza, stacco).
+- Le clip mantengono il **collegamento al tag d'origine**. Se modifichi il tag in Analisi, l'editor lo segnala.
+- **Tracce grafiche** sopra il video (G1, G2…), con fotogrammi chiave per posizione e opacità.
+
+**Grafiche base** (disegnate sull'immagine, in 2D):
+- testo e titoli (es. "Transizione negativa – 23'"), etichette con nome giocatore (dalla formazione)
+- frecce dritte e curve, linee, cerchi ed ellissi, rettangoli, poligoni/zone
+- evidenziatore e lente d'ingrandimento (zoom su un'area)
+- disegno a mano libera sul fermo immagine
+- cronometro e contatore
+- **modelli** salvabili (stile grafico: da definire in seguito, decisione 13.4)
+
+**Grafiche avanzate** (agganciate al campo o ai giocatori, sfruttano calibrazione e tracking):
+- **faretto/anello sotto il giocatore** che lo segue per tutta la clip
+- **linee di reparto** tra giocatori selezionati, che seguono il movimento
+- **distanze** tra giocatori o tra reparti, in metri
+- **zone sul prato** in prospettiva (es. spazio tra le linee, mezzi spazi)
+- **frecce sul terreno** in prospettiva
+- **linea del fuorigioco**
+- **mini-campo 2D** in sovrimpressione (picture-in-picture)
+- **heat map** e posizioni medie come grafica in sovrimpressione
+
+### 3.4 Pagina **Export**
+
+- **Cosa**: (a) la sequenza completa; (b) le singole clip della sequenza, ognuna con le grafiche messe nell'Editor; (c) clip "grezze" dal bin per codice, con nomi automatici (es. `23m15s_TransizioneNegativa.mp4`).
+- **Formato**: MP4 H.264 (compatibilità massima) o HEVC; risoluzione 1080p o originale; qualità/bitrate; audio sì/no.
+- **Accelerazione hardware** sul Mac (VideoToolbox).
+- **Coda di export** con avanzamento; più export in serie.
+- Export dei **dati**: XML compatibile con Sportscode, CSV, JSON del progetto, dati di tracking.
+
+### 3.5 Pagina **Report** (richiede internet) → PDF
+
+- **Selezione squadra** e periodo di riferimento; di solito la squadra analizzata o il prossimo avversario.
+- **Sezioni del PDF**:
+  - quadro generale: risultati recenti, classifica, forma, Elo
+  - **rosa** con schede giocatore: ruolo, età, nazionalità, piede, altezza, minuti, gol, assist, xG/xA, cartellini, valore di mercato, presenze recenti
+  - **probabile formazione**: stimata dalle ultime distinte, da squalifiche e infortuni (se la fonte li offre) e dai minuti giocati; sempre modificabile a mano
+  - **analisi del dato**: statistiche di squadra (xG prodotti e concessi, tiri, PPDA, possesso…) confrontate con la media del campionato
+  - **dati propri dal video**: heat map, posizioni medie, schieramento reale in possesso e non possesso, eventi taggati (es. da dove nascono le transizioni subite)
+  - **sintesi testuale** scritta dall'LLM a partire da tutti i dati, modificabile prima dell'export
+- **Video**: un PDF non riproduce bene i video. Ogni sezione mostra un fotogramma della clip con un **link o QR code** al file esportato. Le clip vengono salvate in una cartella accanto al PDF, da consegnare insieme.
+- Ogni report è una **"fotografia" datata**: riporta quando e da quale fonte sono stati presi i dati. Una volta generato si consulta anche offline.
+
+---
+
+## 4. Tagging a doppia prospettiva
+
+Obiettivo: taggare una volta sola e avere già le clip pronte per entrambe le squadre.
+
+**Come funziona.** Ogni evento viene salvato in forma **neutra**, con la **squadra protagonista** dell'azione (chi ha la palla, chi tira, chi recupera, chi commette il fallo). Il nome mostrato dipende dalla prospettiva:
+
+| Evento salvato (neutro) | Visto da chi è protagonista | Visto dall'altra squadra |
+|---|---|---|
+| Attacco posizionale · protagonista Casa | Attacco posizionale | Difesa posizionale |
+| Recupero palla · protagonista Ospite | Recupero palla | Palla persa |
+| Tiro · protagonista Ospite | Tiro | Tiro subito |
+| Fallo · protagonista Casa | Fallo commesso | Fallo subito |
+
+Se si analizza Casa e si preme *Tiro subito*, l'app salva "Tiro, protagonista Ospite". Analizzando un domani l'Ospite, quella stessa clip compare già come *Tiro*. Non ci sono dati duplicati da tenere allineati.
+
+**Anche i descrittori si convertono**, perché sono relativi alla direzione d'attacco:
+
+| Descrittore | Conversione per l'altra squadra |
+|---|---|
+| Zona: terzo offensivo / centrale / difensivo | offensivo ↔ difensivo; centrale resta centrale |
+| Corridoio: sinistra / centro / destra | sinistra ↔ destra; centro resta centro |
+| Esito: positivo / negativo | positivo ↔ negativo |
+| Giocatore | resta il giocatore coinvolto |
+| Segnala (momento chiave, da rivedere) | invariato |
+
+Anche i tag proposti dall'AI nascono in forma neutra, quindi valgono subito per entrambe le squadre.
+
+Per i **momenti di gioco** (FP, FNP, TP, TN) ogni segmento salva chi ha la palla più due informazioni indipendenti: come attacca chi ha la palla e come difende l'altra squadra. Dettagli ed esempi in [PULSANTIERA.md](PULSANTIERA.md), sezione 6.
+
+---
+
+## 5. Modello dei dati
+
+```
+Progetto (gara)
+├── info: competizione, giornata, data, stadio, risultato, stemmi, fonte dati
+├── Squadre (2)        nome, colori maglia (giocatori, portiere)
+├── Formazioni         titolari, panchina, modulo dichiarato, per squadra
+├── EventiUfficiali[]  cambi, gol, cartellini (dalla fonte o manuali) con minuto
+├── Video[]            file sorgente (percorso), parte di gara, offset calcio d'inizio,
+│                      fps, proxy
+├── Calibrazione[]     per video: omografie (per fotogramma o fotogrammi chiave)
+├── Tracking           posizioni nel tempo (file Parquet a parte, non nel DB)
+│   ├── tracce: id, squadra, giocatore associato, intervallo
+│   └── campioni: t, id traccia, x/y immagine, x/y campo (m), affidabilità
+├── Pulsantiera        modello di codici (nome noi / nome loro) e descrittori
+├── Evento[]           codice, squadra protagonista, inizio, fine,
+│                      descrittori[] (neutri, riferiti al protagonista),
+│                      giocatori[], nota,
+│                      origine (manuale | AI), stato (proposto | confermato | scartato),
+│                      affidabilità AI
+├── Sequenza[]         (Editor) squadra di riferimento; elementi: clip → evento o
+│                      intervallo libero, in/out, velocità, transizioni;
+│                      tracce grafiche
+├── Grafica[]          tipo, parametri, fotogrammi chiave, ancoraggio
+│                      (schermo | campo | giocatore)
+└── Report[]           squadra, data, fonti, sezioni, testo, riferimenti a sequenze
+```
+
+Archiviazione:
+- **SQLite** per progetto, eventi, sequenze, grafiche e report;
+- **Parquet** per il tracking;
+- **cartella cache** per proxy, miniature, fotogrammi e dati scaricati.
+
+Il progetto è una cartella autosufficiente e facile da salvare.
+
+---
+
+## 6. Pipeline di analisi AI (camera tattica, anche in movimento)
+
+Tutto gira **in locale**, in background, sulla GPU dell'M1 (Metal/MPS, Core ML dove conviene).
+
+```
+video ──► 1. preparazione ──► 2. calibrazione campo ──► 3. rilevamento
+          (proxy, fotogrammi)  (punti chiave → omografia)  (giocatori, portieri,
+                                                             arbitri, palla)
+      ──► 4. tracking + squadre ──► 5. proiezione sul campo 2D ──► 6. eventi
+          (ID nel tempo, colori      (coordinate in metri)        (regole + modelli)
+           maglia)
+      ──► 7. interpretazione LLM ──► 8. revisione dell'analista
+          (casi dubbi, descrizioni)    (coda "da confermare")
+```
+
+### 6.1 Preparazione
+- Lettura con ffmpeg. Analisi a frequenza ridotta (es. 10 fps per i giocatori) con passaggi mirati a frequenza piena dove serve (palla, eventi veloci).
+- Rilevamento dei **tagli e salti di inquadratura** (camera spenta o riavviata), per non collegare tracce tra scene diverse.
+
+### 6.2 Calibrazione del campo (camera mobile)
+- Un modello di **rilevamento dei punti chiave del campo** (angoli, intersezioni dell'area, cerchio centrale, dischetti; circa 30 punti) e delle linee calcola per ogni fotogramma l'**omografia** immagine → campo **105×68 m**.
+- **Stabilizzazione nel tempo**: si stima il movimento della camera tra fotogrammi consecutivi, si lisciano le omografie e si scartano quelle incoerenti.
+- Fotogrammi con pochi punti visibili (zoom stretto): si usa il movimento stimato dall'ultimo fotogramma calibrato.
+- **Alternativa manuale**: clic su 4 o più punti noti in alcuni fotogrammi chiave; l'app interpola. Serve anche a correggere l'AI dove sbaglia.
+- Indicatore di **qualità della calibrazione** lungo la timeline, per sapere dove fidarsi.
+
+### 6.3 Rilevamento
+- Modello di riconoscimento oggetti (famiglia YOLO) **addestrato sul calcio**, con classi giocatore, portiere, arbitro e palla. Si parte da modelli e dataset pubblici, poi si affina se serve.
+- **Palla** (la parte più difficile, perché piccola e spesso coperta):
+  - analisi a tasselli ad alta risoluzione;
+  - modello dedicato;
+  - ricostruzione della traiettoria nei buchi (interpolazione e fisica semplice);
+  - vincolo: la palla sta sul campo o in aria vicino ai giocatori.
+
+### 6.4 Tracking, squadre e identità
+- **Tracking multi-oggetto** (tipo ByteTrack / BoT-SORT) per mantenere l'ID di ogni giocatore nel tempo, con ricollegamento delle tracce interrotte tramite aspetto e posizione sul campo.
+- **Squadra**: raggruppamento per colore e aspetto della maglia, guidato dai colori indicati nella pagina Gara. Portieri e arbitri sono riconosciuti a parte.
+- **Identità**: i numeri di maglia raramente sono leggibili in camera tattica. Si prova a leggerli quando lo sono, ma lo strumento principale è un **assistente di associazione**: l'analista clicca un giocatore e sceglie il nome dalla formazione. L'app propaga l'associazione sulla traccia e sulle tracce ricollegate, e segnala le incertezze.
+- La **formazione aiuta**: modulo e ruoli danno una posizione attesa a ciascun giocatore, quindi l'app può proporre l'associazione. I **cambi** dicono quando un giocatore esce ed entra un altro.
+
+### 6.5 Proiezione 2D e dati derivati
+Coordinate in metri per ogni giocatore e per la palla, che permettono di ricavare:
+- **heat map** per giocatore, reparto e squadra, filtrabili per fase (possesso / non possesso) e per periodo;
+- **posizioni medie** e **schieramento effettivo** (es. 4-4-2 in non possesso, 3-2-5 in possesso), confrontato con il modulo dichiarato;
+- ampiezza, profondità, **compattezza**, distanza tra i reparti, altezza della linea difensiva;
+- distanza percorsa e velocità, stimate e limitate alla porzione inquadrata (la camera tattica non vede sempre tutti i 22).
+
+### 6.6 Riconoscimento eventi
+Due livelli:
+
+**a) Regole sui dati di tracking** (trasparenti e regolabili):
+
+| Evento | Logica (semplificata) |
+|---|---|
+| Possesso | giocatore più vicino alla palla entro una certa distanza per un tempo minimo; il possesso di squadra si mantiene finché non lo prende l'avversario |
+| Passaggio | la palla lascia un giocatore e arriva a un compagno |
+| Recupero palla / palla persa | passaggio di possesso all'altra squadra (con contesto: contrasto, intercetto) |
+| Transizione +/− | cambio di possesso, più la finestra dei secondi successivi |
+| Costruzione / attacco posizionale / contropiede | zona del campo in cui inizia il possesso, numero di avversari dietro la palla, velocità di progressione |
+| Pressing alto / riaggressione | n. avversari entro una certa distanza dal portatore nella sua metà campo, oltre una soglia; subito dopo una perdita = riaggressione |
+| Ingresso in area / cross | traiettoria della palla rispetto alle aree |
+| Tiro | palla veloce verso lo specchio della porta |
+| Palla inattiva | palla ferma, posizione (bandierina → corner; linea laterale → rimessa; area piccola → rimessa dal fondo; altrove → punizione) e disposizione dei giocatori |
+| Palla fuori | palla oltre le linee del campo calibrate |
+
+I gol, i cambi e i cartellini recuperati dalla fonte servono da **punti di controllo** per verificare e correggere gli eventi rilevati.
+
+**b) Modelli appresi (in un secondo momento)**: un modello di *action spotting* che impara dai tag confermati dall'analista. Ogni partita revisionata rende l'AI più precisa sul tuo tipo di video.
+
+Ogni proposta ha **affidabilità** e **motivazione** (es. "cambio possesso a 34:12, palla recuperata dal n. 6 in zona centrale").
+
+### 6.7 Ruolo dell'LLM
+L'LLM **non analizza ogni fotogramma** (sarebbe lento e impreciso). Lavora su dati già strutturati:
+- classifica i casi dubbi guardando una breve sequenza di fotogrammi chiave insieme ai dati di tracking (modello con visione);
+- scrive le descrizioni delle azioni;
+- risponde a domande ("da quale lato costruiscono?", "quante volte hanno perso palla nella loro trequarti?");
+- scrive la sintesi del Report.
+
+**Con 16 GB di RAM:**
+- **Locale (Ollama)**: modelli da circa 7-8 miliardi di parametri in versione compressa, anche con visione. Bastano per descrizioni brevi e classificazione dei casi dubbi, ma sono meno affidabili su ragionamenti lunghi. Girano **dopo** la pipeline di visione, non insieme, per non esaurire la memoria.
+- **Cloud (Claude), scelto per il Report**: molto più capace nel ragionare su tanti dati e nel leggere le immagini. È consigliato per la **sintesi del Report**, che richiede comunque internet, e come "seconda opinione" sui casi dubbi quando c'è connessione. È a consumo e richiede una chiave API.
+
+Senza cloud l'app funziona comunque in modo completo: cambia solo la qualità dei testi generati.
+
+### 6.8 Prestazioni attese
+- Obiettivo: **completezza ed efficacia**, non tempo reale. Una partita (2×45') in **circa 10-15 minuti** sull'M1 Pro è un obiettivo da verificare con i prototipi; meno è meglio.
+- Leve:
+  - frequenza di analisi adattiva;
+  - modelli ottimizzati per Apple Silicon;
+  - elaborazione per segmenti;
+  - cache dei risultati (non si rianalizza una partita già fatta, si ricalcolano solo gli eventi se cambiano le regole).
+- Con 16 GB di RAM le fasi pesanti girano una alla volta.
+
+### 6.9 Limiti noti
+- La qualità degli eventi legati alla **palla** dipende dalla sua visibilità: da verificare più spesso all'inizio.
+- La camera tattica potrebbe **non inquadrare tutti i giocatori**, quindi le heat map sono "dove sono stati quando inquadrati". L'app deve indicarlo.
+- Lo zoom molto stretto riduce i punti del campo visibili e quindi la precisione della calibrazione.
+
+---
+
+## 7. Fonti dati (recupero gara e Report)
+
+Ambito: **i 5 principali campionati europei**, che sono quelli meglio coperti dalle fonti aperte o gratuite. Nessuna fonte è ancora scelta: da verificare con un prototipo.
+
+| Fonte | Cosa offre | Uso previsto | Licenza / note |
+|---|---|---|---|
+| **API-Football** (non open source) | partite, **stemmi**, **formazioni**, **cambi**, marcatori, cartellini, infortuni, statistiche | recupero automatico nella pagina Gara; probabili formazioni | piano gratuito con poche richieste al giorno, sufficiente per uso personale; da verificare |
+| **football-data.org** | competizioni, calendari, risultati, classifiche, stemmi | alternativa per i dati base di gara | piano gratuito per i campionati principali; formazioni da verificare |
+| **transfermarkt-datasets** (GitHub/Kaggle) | giocatori, club, partite, **distinte**, eventi, valori di mercato | rose, schede giocatore, storico formazioni | CC0; aggiornato periodicamente, non in tempo reale |
+| **Understat** | xG di tiri e partite per i top 5 campionati | analisi del dato (xG, xA) | dati pubblici, nessuna API ufficiale |
+| **StatsBomb Open Data** | eventi dettagliati (e 360) per alcune competizioni e stagioni | sviluppo e test delle analisi | gratuito con attribuzione; copertura limitata |
+| **ClubElo** | rating Elo delle squadre | forma e forza relativa | API pubblica gratuita |
+| **football-data.co.uk** | risultati e statistiche base (CSV) | storico e medie di campionato | gratuito |
+| **FBref / Sofascore** | statistiche avanzate | eventuale arricchimento | nessuna API ufficiale; raccolta automatica soggetta ai termini d'uso, quindi solo uso personale e con prudenza |
+
+Architettura: ogni fonte è un **connettore** con la stessa interfaccia (squadra, giocatori, partite, formazioni, statistiche). Una fonte professionale futura (Wyscout, StatsBomb, Opta) si aggiunge come connettore senza toccare il resto. I dati scaricati vengono salvati in locale con data e fonte.
+
+---
+
+## 8. Architettura tecnica
+
+```
+┌──────────────────────────── App (fase finale: Tauri, .app per macOS) ──┐
+│  Interfaccia web: React + TypeScript                                   │
+│  - player (video HTML5 + canvas per le grafiche)                       │
+│  - timeline Analisi / Editor (canvas, prestazioni con migliaia di      │
+│    eventi)                                                             │
+│  - motore grafico condiviso anteprima/export                           │
+└───────────────▲─────────────────────────────────────────────────────────┘
+                │ HTTP + WebSocket (localhost)
+┌───────────────┴─────────────────────────────────────────────────────────┐
+│  Motore Python (FastAPI)                                                │
+│  - progetti, eventi, sequenze → SQLite                                  │
+│  - job in background: proxy/miniature, pipeline AI, export              │
+│  - visione: PyTorch (MPS), modelli YOLO, tracking, OpenCV               │
+│  - video: ffmpeg (VideoToolbox sul Mac)                                 │
+│  - LLM: Ollama (locale) / Claude API (facoltativo)                      │
+│  - connettori dati (Gara, Report), generazione PDF                      │
+└─────────────────────────────────────────────────────────────────────────┘
+```
+
+Scelte e motivazioni:
+- **Interfaccia web + Tauri**: si sviluppa e si prova ovunque (anche in cloud). Alla fine si impacchetta in un'app Mac leggera, con il motore Python incluso come processo di supporto.
+- **Python per il motore**: è il riferimento per visione artificiale e AI (PyTorch, OpenCV, modelli pubblici).
+- **ffmpeg** per export, tagli e unioni: affidabile, e veloce sul Mac grazie all'accelerazione hardware.
+- **Export delle grafiche**: le grafiche sono descritte come dati (JSON). L'interfaccia le disegna in anteprima; per l'export lo **stesso codice di disegno** genera le sovrimpressioni fotogramma per fotogramma, composte poi con ffmpeg. Questo evita differenze tra anteprima ed export.
+- **Riproduzione**: MP4/MOV (H.264/HEVC) si riproducono subito. Per formati non supportati (es. MKV, AVI) si crea un proxy in background, oppure si rimuxa senza ricodifica quando possibile.
+- **PDF del Report**: generato dal motore da un modello HTML, così l'impaginazione è curata e coerente.
+
+Struttura del repository (prevista):
+
+```
+regista/
+├── docs/            progettazione, decisioni, guide
+├── app/             interfaccia (React + TypeScript)
+├── engine/          motore Python
+│   ├── api/
+│   ├── vision/      calibrazione, rilevamento, tracking, proiezione
+│   ├── events/      regole eventi, modelli appresi
+│   ├── render/      export video e grafiche
+│   ├── data/        connettori fonti (gara, report)
+│   ├── report/      generazione report e PDF
+│   └── llm/
+├── models/          (scaricati, non nel repository) pesi dei modelli
+├── desktop/         impacchettamento Tauri (fase finale)
+└── samples/         (non nel repository) video di prova
+```
+
+---
+
+## 9. Sviluppo in cloud e passaggio al Mac
+
+- Si sviluppa in questo ambiente cloud. L'interfaccia si prova nel browser, il motore gira qui (su CPU: più lento, sufficiente per spezzoni brevi di prova).
+- Il codice viene salvato su **GitHub** a ogni passo.
+- A fine progetto: impacchettamento con Tauri e **build automatica della `.app`** su GitHub Actions (macchine macOS), con modelli ottimizzati per Apple Silicon.
+- Anche prima della `.app` il progetto si potrà avviare sul Mac con un comando, per provarlo con la GPU dell'M1.
+- **Accesso alla rete dell'ambiente cloud**: oggi sono bloccati YouTube, Google Drive, Kaggle e Hugging Face. Hugging Face serve comunque per scaricare i pesi dei modelli, Kaggle per alcuni dataset di prova. Vanno aggiunti ai domini consentiti nelle impostazioni dell'ambiente.
+
+---
+
+## 10. Fasi di sviluppo
+
+Ogni fase si chiude con una verifica concreta su video reali.
+
+| # | Fase | Risultato verificabile |
+|---|---|---|
+| 0 | **Fondamenta** | repository, struttura app + motore, schermata Progetti, import video con riproduzione immediata, salvataggio |
+| 1 | **Gara + Analisi manuale** | pagina Gara (manuale), scelta squadra di riferimento, pulsantiera doppia con editor, timeline, evento selezionato, elenco eventi, annullamento, export XML/CSV. *Si tagga una partita intera senza intoppi e le clip valgono per entrambe le squadre* |
+| 2 | **Editor + Export base** | bin delle clip taggate, sequenze, tagli e unioni, fermo immagine, grafiche base, export di sequenza e singole clip con grafiche |
+| 3 | **Visione: campo e giocatori** | calibrazione (auto + manuale) su camera mobile, rilevamento, tracking, squadre, associazione giocatori, mini-campo 2D, **heat map** |
+| 4 | **Eventi AI + revisione** | proposte di eventi da regole, coda "da confermare", misura della precisione rispetto ai tag manuali |
+| 5 | **Recupero dati gara** | stemmi, competizione, formazioni, cambi ed eventi ufficiali recuperati in automatico, con posizionamento sulla timeline |
+| 6 | **Grafiche avanzate** | faretto, linee di reparto, distanze, zone e frecce sul prato, linea del fuorigioco, mini-campo in sovrimpressione |
+| 7 | **Report PDF** | connettori dati, schede giocatori, probabili formazioni, analisi del dato, dati dal video, sintesi LLM, PDF con link alle clip |
+| 8 | **App Mac** | `.app` installabile, modelli ottimizzati per M1, prestazioni misurate su una partita intera |
+| 9 | **AI che impara** | modello di eventi addestrato sui tag confermati dall'analista |
+
+Le fasi 1-2 danno subito uno strumento utilizzabile. La fase 3 è la più incerta, quindi conviene avviare presto un **prototipo di visione** (calibrazione + rilevamento su un video reale) in parallelo alla fase 1, per scoprire presto i limiti.
+
+---
+
+## 11. Rischi principali
+
+| Rischio | Impatto | Mitigazione |
+|---|---|---|
+| Palla poco visibile in camera tattica | eventi legati alla palla imprecisi | modello dedicato, alta risoluzione a tasselli, interpolazione, revisione dell'analista |
+| Camera mobile con zoom stretto | calibrazione instabile | stabilizzazione temporale, fotogrammi chiave manuali, indicatore di qualità |
+| Identità dei giocatori | heat map individuali errate | assistente di associazione, aiuto da formazione e cambi, segnalazione delle incertezze |
+| Prestazioni su M1 Pro con 16 GB | analisi più lunga di 15', memoria insufficiente | analisi adattiva, modelli ottimizzati, fasi pesanti una alla volta; misurare presto |
+| LLM locale limitato con 16 GB | testi del Report meno curati | LLM cloud facoltativo per il Report; testo sempre modificabile |
+| Fonti dati gratuite con limiti | dati mancanti o richieste esaurite | connettori intercambiabili, cache locale, inserimento manuale |
+| Termini d'uso delle fonti web | blocchi o problemi legali | preferire dataset con licenza aperta e API ufficiali |
+
+---
+
+## 12. Fuori ambito (per ora)
+
+- Tagging dal vivo durante la partita (si può aggiungere: la pulsantiera è già pensata per farlo).
+- Più utenti e condivisione in rete.
+- Telecamere multiple sincronizzate (da valutare in futuro).
+- Riconoscimento di giocatori da volto o numero come metodo principale.
+- Report su campionati diversi dai top 5 europei.
+
+---
+
+## 13. Decisioni
+
+### Chiuse
+
+| # | Decisione | Esito |
+|---|---|---|
+| 1 | Nome dell'app | **Regista** |
+| 2 | Analisi | una squadra di riferimento per volta, con **tagging a doppia prospettiva** |
+| 3 | Pagine | Gara · Analisi · Editor · Export · Report |
+| 4 | RAM del Mac | **16 GB** |
+| 5 | Campionati del Report | i **5 principali europei** |
+| 6 | Formato del Report | **PDF**, con link/QR alle clip esportate |
+| 7 | Dimensioni del campo | **105×68 m** fisse |
+| 8 | Stile grafico | da definire **in un secondo momento** |
+| 9 | Video di prova | si parte **senza**: le fasi 0-2 si sviluppano con video generati; per la fase 3 servono video reali |
+| 10 | Pulsantiera predefinita | **approvata la v1** ([PULSANTIERA.md](PULSANTIERA.md)), da rivedere con l'uso |
+| 11 | LLM cloud | **sì, per il Report** (Claude, con chiave API); in locale resta Ollama per le funzioni offline |
+| 12 | Repository | **github.com/PietrarelliStefano/MatchMind** (privato) |
+
+### Aperte
+
+1. **Nome**: l'app si chiama *Regista* e il repository *MatchMind*. Teniamo nomi diversi o li uniformiamo?
+2. **Video reali** prima della fase 3: li carichi tu, oppure si sbloccano YouTube/Google Drive/Kaggle/Hugging Face nella rete dell'ambiente (sezione 9).
+
+---
+
+## Appendice A: pulsantiera predefinita
+
+La pulsantiera è definita in un documento dedicato: **[PULSANTIERA.md](PULSANTIERA.md)**.
+
+In sintesi:
+- **momenti di gioco a durata ed esclusivi**: FP (Q-T), FNP (A-G), TP (Z-X), TN (C-B), palle inattive (Y-P, ⇧ = contro), gioco fermo (H);
+- **eventi istantanei** sui tasti numerici (⇧ = avversario);
+- **descrittori contestuali** con ⌥ + cifra;
+- **zona** con un clic su un mini-campo 3×5;
+- **giocatore** con `/`.
