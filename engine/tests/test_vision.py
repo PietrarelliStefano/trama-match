@@ -221,3 +221,45 @@ def test_refine_on_lines_fixes_a_rough_calibration():
     # Already right: stays right.
     again = lines.refine(true_H / true_H[2, 2], frame)
     assert again is not None and again[1] >= score - 0.05
+
+
+def test_referee_and_team_are_decided_stretch_by_stretch():
+    class Shirts:  # colour value = cluster (0, 1) or 9 = matches neither team
+        def assign(self, colors):
+            c = colors[:, 0].astype(int)
+            return np.where(c == 9, -1, c), np.ones(len(c))
+
+    P, R = pipeline.KINDS.index("player"), pipeline.REFEREE
+    # track 1: a team-0 player called "referee" once; track 2: the referee, called
+    # "player" in 6 of 20 frames; track 3: the referee for 20 frames, then the tracker
+    # swaps him with a team-1 player for 20 frames.
+    rows = [(1, R if i == 3 else P, 0) for i in range(20)] \
+        + [(2, P if i % 3 == 0 else R, 9) for i in range(20)] \
+        + [(3, R, 9) for _ in range(20)] + [(3, P, 1) for _ in range(20)]
+    samples = [{"objs": [[tid, kind, -2, 0, 0, 0, 0, None]]} for tid, kind, _ in rows]
+    colors = [np.array([c, 0, 0], float) for _, _, c in rows]
+    refs = [(i, 0) for i in range(len(rows))]
+    pipeline._assign_teams(samples, Shirts(), colors, refs)
+    by_track = {}
+    for s in samples:
+        by_track.setdefault(s["objs"][0][0], set()).add(s["objs"][0][2])
+    split = 3 + pipeline.SPLIT_OFFSET
+    assert by_track == {1: {0}, 2: {-3}, 3: {-3}, split: {1}}
+
+
+def test_goalkeepers_join_their_team_and_assistants_are_officials():
+    P = pipeline.KINDS.index("player")
+    samples = []
+    for i in range(10):
+        objs = [
+            [1, P, 0, 0, 0, 0, 0, [30.0 + i, 30.0]],     # team 0 plays on the left half
+            [2, P, 1, 0, 0, 0, 0, [70.0 - i, 30.0]],     # team 1 on the right half
+            [3, P, -1, 0, 0, 0, 0, [101.0, 34.0 + i % 3]],  # odd shirt in the right box
+            [4, P, -1, 0, 0, 0, 0, [20.0 + 3 * i, -1.5]],   # odd shirt running outside the touchline
+            [5, P, -1, 0, 0, 0, 0, [50.0, 30.0]],         # odd shirt in midfield: stays unknown
+        ]
+        samples.append({"objs": objs})
+    label = {1: 0, 2: 1, 3: -1, 4: -1, 5: -1}
+    keepers = pipeline._keepers_and_assistants(samples, label)
+    assert keepers == {3}
+    assert label == {1: 0, 2: 1, 3: 1, 4: -3, 5: -1}

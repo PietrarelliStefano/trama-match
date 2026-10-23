@@ -527,7 +527,16 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
         />
       )}
       {dialog === "heatmap" && analysis.data && analysis.info && (
-        <HeatmapDialog project={project} data={analysis.data} info={analysis.info} initialSide={team} onClose={() => setDialog("")} />
+        <HeatmapDialog
+          project={project}
+          data={analysis.data}
+          info={analysis.info}
+          team={team}
+          events={state.events}
+          videoId={video.id}
+          book={book}
+          onClose={() => setDialog("")}
+        />
       )}
       {dialog === "editor" && (
         <CodebookEditor

@@ -1,5 +1,6 @@
 /** Reading the AI pre-analysis: samples by time, teams, heat maps. */
 import type { AnalysisData, AnalysisInfo, AnalysisObject, AnalysisSample, TeamSide } from "../api/types";
+import { inRanges } from "./phases";
 
 export const PITCH_LENGTH = 105;
 export const PITCH_WIDTH = 68;
@@ -19,10 +20,22 @@ export function sampleAt(data: AnalysisData, t: number): AnalysisSample | null {
   return Math.abs(best.t - t) <= 1.5 / data.fps ? best : null;
 }
 
-/** Team of a detected object, or null for referees / unknown shirts. */
+const GOALKEEPER = 1;
+
+/**
+ * Team of a detected object, or null for referees / unknown shirts. A
+ * goalkeeper belongs to the team defending the goal in his half, as soon as
+ * the analyst has confirmed which way the teams attack.
+ */
 export function sideOf(obj: AnalysisObject, map: AnalysisInfo["team_map"]): TeamSide | null {
   const team = obj[2];
   if (team !== 0 && team !== 1) return null;
+  const pos = obj[7];
+  if (obj[1] === GOALKEEPER && pos && map.home_attacks) {
+    const inLeftHalf = pos[0] < PITCH_LENGTH / 2;
+    const homeDefendsLeft = map.home_attacks === "right";
+    return inLeftHalf === homeDefendsLeft ? "home" : "away";
+  }
   return map[String(team) as "0" | "1"] ?? (team === 0 ? "home" : "away");
 }
 
@@ -39,6 +52,8 @@ export interface HeatOptions {
   to?: number;
   /** Mirror so that the chosen team always attacks to the right. */
   attackRight?: boolean;
+  /** Only these sorted time ranges (e.g. the tagged FP moments). */
+  ranges?: [number, number][] | null;
 }
 
 /** Seconds spent per 1×1 m cell. */
@@ -48,6 +63,7 @@ export function heatGrid(data: AnalysisData, map: AnalysisInfo["team_map"], opts
   const mirror = opts.attackRight ? attackDirection(data, map, opts.side) === "left" : false;
   for (const s of data.samples) {
     if ((opts.from != null && s.t < opts.from) || (opts.to != null && s.t > opts.to)) continue;
+    if (opts.ranges && !inRanges(opts.ranges, s.t)) continue;
     for (const obj of s.objs) {
       const pos = obj[7];
       if (!pos || sideOf(obj, map) !== opts.side) continue;
@@ -168,6 +184,7 @@ export interface TopDownItem {
 export const BRIDGE_S = 1.2;
 export const GHOST_S = 4;
 
+/** Referees and assistants are left out: the view is about the two teams. */
 export function buildTopDown(data: AnalysisData): TopDownIndex {
   const tracks: TopDownIndex["tracks"] = new Map();
   const ball: TrackPoint[] = [];
@@ -175,7 +192,7 @@ export function buildTopDown(data: AnalysisData): TopDownIndex {
   for (const s of data.samples) {
     if (s.cut) cuts.push(s.t);
     for (const [id, kind, team, , , , , pos] of s.objs) {
-      if (!pos || !id) continue;
+      if (!pos || !id || team === -3) continue;
       let tr = tracks.get(id);
       if (!tr) tracks.set(id, (tr = { team, kind, pts: [] }));
       tr.pts.push({ t: s.t, x: pos[0], y: pos[1] });
@@ -221,6 +238,27 @@ function pointAt(pts: TrackPoint[], cuts: number[], time: number, ghostFor: numb
   return null;
 }
 
+/** Same team closer than this: one player seen twice (two detections, or a new track after leaving the picture). */
+export const SAME_PLAYER_M = 1.0;
+export const GHOST_NEAR_M = 4.0;
+
+/** Drops duplicate dots in place: a faded dot near a live teammate, or two dots on top of each other. */
+export function dedupe(items: TopDownItem[]): void {
+  const drop = new Set<TopDownItem>();
+  const score = (i: TopDownItem) => (i.ghost ? 0 : 1000) + i.trail.length;
+  for (let a = 0; a < items.length; a++) {
+    for (let b = a + 1; b < items.length; b++) {
+      const p = items[a];
+      const q = items[b];
+      if (p.team !== q.team || drop.has(p) || drop.has(q)) continue;
+      const d = Math.hypot(p.x - q.x, p.y - q.y);
+      const limit = p.ghost !== q.ghost ? GHOST_NEAR_M : SAME_PLAYER_M;
+      if (d < limit) drop.add(score(p) >= score(q) ? q : p);
+    }
+  }
+  for (let i = items.length - 1; i >= 0; i--) if (drop.has(items[i])) items.splice(i, 1);
+}
+
 /** Players and ball at time t, with the trail of the last `trail` seconds. */
 export function topDownAt(index: TopDownIndex, time: number, trail = 2): { items: TopDownItem[]; ball: TopDownItem | null } {
   const items: TopDownItem[] = [];
@@ -239,6 +277,7 @@ export function topDownAt(index: TopDownIndex, time: number, trail = 2): { items
     if (!p) continue;
     items.push({ id, team: tr.team, kind: tr.kind, x: p.x, y: p.y, ghost: p.ghost, trail: p.ghost ? [] : trailOf(tr.pts, p.i, p) });
   }
+  dedupe(items);
   const bp = pointAt(index.ball, index.cuts, time, 0.6);
   const ball = bp ? { id: 0, team: -2, kind: 3, x: bp.x, y: bp.y, ghost: bp.ghost, trail: trailOf(index.ball, bp.i, bp) } : null;
   return { items, ball };

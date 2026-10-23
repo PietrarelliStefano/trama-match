@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AnalysisData, AnalysisObject } from "../api/types";
-import { attackDirection, buildTopDown, heatGrid, reliability, sampleAt, sideOf, smooth, topDownAt } from "./ai";
+import { attackDirection, buildTopDown, dedupe, heatGrid, reliability, sampleAt, sideOf, smooth, topDownAt, type TopDownItem } from "./ai";
 
 const obj = (team: number, pos: [number, number] | null): AnalysisObject => [1, 0, team, 0.1, 0.1, 0.2, 0.3, pos];
 
@@ -26,6 +26,11 @@ describe("ai helpers", () => {
     expect(sideOf(obj(0, null), { "0": "away", "1": "home" })).toBe("away");
     expect(sideOf(obj(1, null), {})).toBe("away");
     expect(sideOf(obj(-3, null), {})).toBeNull();
+    // A goalkeeper near the left goal belongs to whoever defends it.
+    const keeper: AnalysisObject = [7, 1, 0, 0, 0, 0, 0, [3, 34]];
+    expect(sideOf(keeper, { "0": "home", "1": "away", home_attacks: "left" })).toBe("away");
+    expect(sideOf(keeper, { "0": "home", "1": "away", home_attacks: "right" })).toBe("home");
+    expect(sideOf(keeper, { "0": "home", "1": "away" })).toBe("home");
   });
 
   it("builds heat maps in seconds and mirrors by attack direction", () => {
@@ -64,6 +69,18 @@ describe("attack direction", () => {
   });
 });
 
+describe("duplicate dots", () => {
+  const item = (id: number, team: number, x: number, ghost = false, trail = 3): TopDownItem => ({
+    id, team, kind: 0, x, y: 30, ghost, trail: Array.from({ length: trail }, () => [x, 30] as [number, number]),
+  });
+  it("keeps one dot per player", () => {
+    const items = [item(1, 0, 10), item(2, 0, 10.5, false, 1), item(3, 1, 10.2), item(4, 0, 13, true), item(5, 0, 40, true)];
+    dedupe(items);
+    // 2 is the same player as 1 (shorter track), 4 is 1 seen before leaving the picture; 3 is an opponent.
+    expect(items.map((i) => i.id)).toEqual([1, 3, 5]);
+  });
+});
+
 describe("top-down replay", () => {
   const track = (id: number, x: number): AnalysisObject => [id, 0, 0, 0, 0, 0, 0, [x, 30]];
   function moving(): AnalysisData {
@@ -71,7 +88,7 @@ describe("top-down replay", () => {
     const samples = [0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.2, 1.4, 1.6, 6, 6.2].map((t, i) => ({
       t, shot: "campo_largo" as const, cut: t === 6, q: 0.8,
       ball: t <= 0.4 ? ([0.5, 0.5, 0.9, [50 + i, 34]] as [number, number, number, [number, number]]) : null,
-      objs: t <= 0.8 ? [track(1, 10 + i)] : t >= 6 ? [track(2, 70)] : [],
+      objs: t <= 0.8 ? [track(1, 10 + i), [9, 2, -3, 0, 0, 0, 0, [50, 30]] as AnalysisObject] : t >= 6 ? [track(2, 70)] : [],
     }));
     return { version: 1, fps: 5, pitch: [105, 68], teams: { colors_bgr: null }, samples };
   }

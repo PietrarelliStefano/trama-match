@@ -33,7 +33,8 @@ App di video analisi calcistica per un match analyst (uso personale, Mac M1 Pro 
 ## Visione (fase 3)
 - `engine/matchmind/vision/`: `pitch.py` (29 punti del campo, calibrazione), `lines.py` (calibrazione adattata alle linee bianche), `ball.py` (pallone in gioco vs palloni di riserva), `detect.py`, `track.py`, `teams.py`, `shots.py`, `pipeline.py` (analisi → JSON gzip in `cache/analysis/<video>.json.gz`), `models.py` (modelli in `$MATCHMIND_HOME/models` con `models.json`).
 - Oggetti di un campione: `[track, kind, team, x1, y1, x2, y2, [x m, y m] | null]` (box normalizzato; team 0/1 = cluster maglia, -1 ignoto, -3 arbitro). Il cluster diventa squadra solo tramite `team_map` (+ `home_attacks` facoltativo).
-- Interfaccia in `app/src/ai/`: `ai.ts` (logica pura testata), `pitchCanvas.ts`, `AiPanel.tsx`, `DetectionOverlay.tsx`, `HeatmapDialog.tsx`, `TopDownView.tsx` (vista dall'alto e fermo immagine PNG), `useVideoAnalysis.ts`.
+- Interfaccia in `app/src/ai/`: `ai.ts` (logica pura testata), `pitchCanvas.ts`, `AiPanel.tsx`, `DetectionOverlay.tsx`, `HeatmapDialog.tsx`, `TopDownView.tsx` (vista dall'alto e fermo immagine PNG), `phases.ts` (intervalli dei momenti taggati per le heat map per fase), `useVideoAnalysis.ts`.
+- Squadre per traccia in `pipeline._assign_teams` (a tratti, con divisione delle tracce: id + `SPLIT_OFFSET`) e `_keepers_and_assistants`. Arbitri (team -3) mai disegnati sul campo 2D.
 - Per verificare la calibrazione disegna le linee del modello sui fotogrammi **letti con `read_frames`** (estrarli con `ffmpeg -ss` dà fotogrammi diversi).
 - I modelli non sono nel repo: `scripts/install-ai.sh`. Senza modelli l'API risponde 409 e l'interfaccia spiega come installarli.
 

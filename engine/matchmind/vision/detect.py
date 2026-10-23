@@ -65,3 +65,24 @@ class Detector:
             boxes, scores, kinds = boxes[sel], scores[sel], kinds[sel]
         corners = lb.to_frame(boxes.reshape(-1, 2, 2)).reshape(-1, 4) if len(boxes) else np.zeros((0, 4), np.float32)
         return Detections(corners, scores.astype(np.float32), kinds)
+
+
+def ball_tiles(detector: "Detector", frame: np.ndarray, overlap: float = 0.1) -> Detections:
+    """Ball candidates from two overlapping square tiles of a wide frame.
+
+    The full 16:9 frame is shrunk to the network's 640 px; each tile is shrunk
+    much less, so a small far ball (720p footage) keeps more pixels.
+    """
+    h, w = frame.shape[:2]
+    side = min(h, int(w / 2 * (1 + overlap)))
+    boxes, scores = [], []
+    for x0 in (0, w - side):
+        det = detector(np.ascontiguousarray(frame[:, x0:x0 + side])).of("ball")
+        if len(det):
+            boxes.append(det.boxes + [x0, 0, x0, 0])
+            scores.append(det.scores)
+    if not boxes:
+        return Detections(np.zeros((0, 4), np.float32), np.zeros(0, np.float32), np.zeros(0, int))
+    b, sc = np.vstack(boxes).astype(np.float32), np.concatenate(scores).astype(np.float32)
+    keep = nms(b, sc, 0.3)[:MAX_BALLS]
+    return Detections(b[keep], sc[keep], np.full(len(keep), KINDS.index("ball")))

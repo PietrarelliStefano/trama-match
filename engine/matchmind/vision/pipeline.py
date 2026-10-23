@@ -17,9 +17,9 @@ import numpy as np
 
 from . import lines, shots, teams
 from .ball import OUTSIDE_MARGIN, BallPicker, distance_outside
-from .detect import KINDS, Detector
+from .detect import KINDS, Detector, ball_tiles
 from .frames import read_frames
-from .pitch import LENGTH, VERTICES, WIDTH, Calibration, PitchModel, calibrate
+from .pitch import LENGTH, PENALTY_L, PENALTY_W, VERTICES, WIDTH, Calibration, PitchModel, calibrate
 from .track import CameraMotion, Tracker
 
 FORMAT_VERSION = 1
@@ -158,12 +158,16 @@ def analyze(path: Path, models: Models, fps: float = 5.0, duration: float | None
                     if -5 <= px <= LENGTH + 5 and -5 <= py <= WIDTH + 5:
                         pos = [_r(px, 2), _r(py, 2)]
                 sample["objs"].append([int(track_id), kind, -2, *[_r(v) for v in b], pos])
-                if kind in PERSON:
+                if kind in PERSON or kind == REFEREE:
                     color = teams.jersey_color(frame, det.boxes[i])
                     if color is not None:
                         colors.append(color)
                         color_refs.append((len(samples), len(sample["objs"]) - 1))
             balls = det.of("ball")
+            if not len(balls):
+                # Small, far balls (720p footage) are often missed on the shrunk full
+                # frame: look again on two tiles at about twice the resolution.
+                balls = ball_tiles(models.detector, frame)
             if len(balls):
                 centres = np.stack([(balls.boxes[:, 0] + balls.boxes[:, 2]) / 2, (balls.boxes[:, 1] + balls.boxes[:, 3]) / 2], 1)
                 on_pitch_balls = cal.to_pitch(centres) if cal is not None else None
@@ -182,7 +186,9 @@ def analyze(path: Path, models: Models, fps: float = 5.0, duration: float | None
     _backfill_calibration(samples, cameras, fps)
     for s in samples:
         s.pop("_balls", None)
-    team_model = teams.fit(np.array(colors)) if colors else None
+    # The two kits are learnt from players only; referees' shirts are then judged against them.
+    player_colors = [c for c, (si, oi) in zip(colors, color_refs) if samples[si]["objs"][oi][1] in PERSON]
+    team_model = teams.fit(np.array(player_colors)) if player_colors else None
     _assign_teams(samples, team_model, colors, color_refs)
     if progress:
         progress(1.0)
@@ -226,26 +232,120 @@ def _backfill_calibration(samples: list[dict[str, Any]], cameras: list[np.ndarra
                 s["ball"] = None   # only balls off the pitch: spare balls
 
 
+REFEREE_SHARE = 0.5         # of nearby detections labelled referee: a referee whatever the shirt
+REFEREE_SHARE_ODD = 0.25    # enough when the shirt matches neither team
+REFEREE_WINDOW = 7          # detections on each side (~1.5 s at 5 per second) for the share
+SPLIT_OFFSET = 100_000      # new track ids for the pieces of a split track
+
+
 def _assign_teams(samples: list[dict[str, Any]], model: teams.TeamModel | None,
                   colors: list[np.ndarray], refs: list[tuple[int, int]]) -> None:
-    """Team per detection, then a majority vote per track so a whole track has one team."""
-    votes: dict[int, list[int]] = {}
+    """Team 0/1, referee (-3) or unknown (-1) for every detection, consistent along each track.
+
+    The detector calls a player "referee" in a few frames (and the other way
+    round), and the tracker sometimes swaps the referee with a player who
+    crosses him. So each track is read stretch by stretch: a detection is a
+    referee when most detections around it (about 1.5 s each way) are labelled
+    so, or many are with a shirt matching neither team. Where a track turns from
+    referee to player (or back) it is split in two, and every piece takes the
+    team of its shirts.
+    """
     if model is not None and colors:
         labels, _ = model.assign(np.array(colors))
         for (si, oi), label in zip(refs, labels):
-            obj = samples[si]["objs"][oi]
-            obj[2] = int(label)
-            if obj[0]:
-                votes.setdefault(obj[0], []).append(int(label))
-    majority = {tid: max(set(v), key=v.count) for tid, v in votes.items()}
+            samples[si]["objs"][oi][2] = int(label)
+    tracks: dict[int, list[list[Any]]] = {}
     for s in samples:
         for obj in s["objs"]:
-            if obj[1] == REFEREE:
-                obj[2] = -3                      # referee
-            elif obj[0] in majority:
-                obj[2] = majority[obj[0]]
-            elif obj[2] == -2:
-                obj[2] = -1                      # unknown
+            if obj[0]:
+                tracks.setdefault(obj[0], []).append(obj)
+    final: dict[int, int] = {}
+    piece_of: dict[int, int] = {}   # id(obj) -> track id after splitting
+    next_piece: dict[int, int] = {}
+    for tid, objs in tracks.items():
+        is_ref = np.array([o[1] == REFEREE for o in objs], float)
+        odd = np.array([o[2] == -1 for o in objs], float)
+        window = np.ones(2 * REFEREE_WINDOW + 1)
+        around = np.convolve(np.ones(len(objs)), window, mode="same")  # neighbours that exist
+        share = np.convolve(is_ref, window, mode="same") / around
+        odd_share = np.convolve(odd, window, mode="same") / around
+        referee = (share >= REFEREE_SHARE) | ((share >= REFEREE_SHARE_ODD) & (odd_share >= 0.5))
+        # Pieces: runs of the same referee flag.
+        piece, pieces = tid, []
+        for i, (o, r) in enumerate(zip(objs, referee)):
+            if i and r != referee[i - 1]:
+                next_piece[tid] = next_piece.get(tid, 0) + 1
+                piece = tid + SPLIT_OFFSET * next_piece[tid]
+            piece_of[id(o)] = piece
+            if not pieces or pieces[-1][0] != piece:
+                pieces.append((piece, bool(r), []))
+            pieces[-1][2].append(o)
+        for piece, r, members in pieces:
+            if r:
+                final[piece] = -3
+                continue
+            votes = [o[2] for o in members if o[1] != REFEREE and o[2] in (-1, 0, 1)]
+            team_votes = [v for v in votes if v in (0, 1)]
+            if team_votes and len(team_votes) >= 0.3 * len(votes):
+                final[piece] = max(set(team_votes), key=team_votes.count)
+            else:
+                final[piece] = -1
+    for s in samples:
+        for obj in s["objs"]:
+            if id(obj) in piece_of:
+                obj[0] = piece_of[id(obj)]
+    keepers = _keepers_and_assistants(samples, final)
+    for s in samples:
+        for obj in s["objs"]:
+            if obj[0] in final:
+                obj[2] = final[obj[0]]
+                if final[obj[0]] in (0, 1) and obj[0] in keepers:
+                    obj[1] = KINDS.index("goalkeeper")
+            elif obj[1] == REFEREE:
+                obj[2] = -3
+            elif obj[2] not in (0, 1):
+                obj[2] = -1
+
+
+KEEPER_SHARE = 0.7      # of a track's positions inside one penalty area
+ASSISTANT_SHARE = 0.6   # of a track's positions beyond a touchline
+
+
+def _keepers_and_assistants(samples: list[dict[str, Any]], label: dict[int, int]) -> set[int]:
+    """Tracks whose shirt matches neither team: goalkeepers and assistant referees.
+
+    An assistant runs along a touchline, outside the pitch; a goalkeeper stays
+    in a penalty area and belongs to the team that defends that goal (the team
+    standing on average nearer to it). Returns the goalkeepers' track ids.
+    """
+    pos: dict[int, list[tuple[float, float]]] = {}
+    team_x: dict[int, list[float]] = {0: [], 1: []}
+    for s in samples:
+        for obj in s["objs"]:
+            if not obj[0] or not obj[7]:
+                continue
+            pos.setdefault(obj[0], []).append(obj[7])
+            if label.get(obj[0]) in (0, 1):
+                team_x[label[obj[0]]].append(obj[7][0])
+    y0, y1 = (WIDTH - PENALTY_W) / 2, (WIDTH + PENALTY_W) / 2
+    left_team = None
+    if team_x[0] and team_x[1]:
+        left_team = 0 if np.mean(team_x[0]) < np.mean(team_x[1]) else 1
+    keepers: set[int] = set()
+    for tid, pts in pos.items():
+        if label.get(tid) != -1 or len(pts) < 5:
+            continue
+        xy = np.array(pts)
+        outside = np.mean((xy[:, 1] < -0.5) | (xy[:, 1] > WIDTH + 0.5))
+        in_box = (xy[:, 1] >= y0) & (xy[:, 1] <= y1)
+        left = np.mean(in_box & (xy[:, 0] <= PENALTY_L))
+        right = np.mean(in_box & (xy[:, 0] >= LENGTH - PENALTY_L))
+        if outside >= ASSISTANT_SHARE:
+            label[tid] = -3
+        elif left_team is not None and max(left, right) >= KEEPER_SHARE:
+            label[tid] = left_team if left > right else 1 - left_team
+            keepers.add(tid)
+    return keepers
 
 
 def save(result: dict[str, Any], path: Path) -> None:

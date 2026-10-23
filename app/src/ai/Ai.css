@@ -38,3 +38,4 @@
   font-size: var(--fs-sm); font-weight: 600; cursor: pointer;
 }
 .view-mode button.active { background: var(--raise); color: var(--fg); }
+.field-inline { display: inline-flex; align-items: center; gap: 8px; font-size: var(--fs-sm); }

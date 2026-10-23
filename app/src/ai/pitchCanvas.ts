@@ -49,7 +49,7 @@ export function drawPlayers(
   const r = Math.max(3, f.k * 1.1);
   for (const obj of sample.objs) {
     const pos = obj[7];
-    if (!pos) continue;
+    if (!pos || obj[2] === -3) continue; // referees are not drawn on the pitch
     const side = sideOf(obj, map);
     ctx.beginPath();
     ctx.arc(f.ox + pos[0] * f.k, f.oy + pos[1] * f.k, r, 0, Math.PI * 2);

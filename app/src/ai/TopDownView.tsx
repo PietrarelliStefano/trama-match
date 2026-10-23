@@ -101,7 +101,10 @@ export function topDownSnapshot({ data, teamMap, project, mirror, t, label }: Sn
   ctx.translate(0, head);
   const f = fitPitch(W, H - head, 40);
   drawPitch(ctx, f, "#3b7d40", "rgba(255,255,255,0.9)");
-  drawTopDown(ctx, f, topDownAt(buildTopDown(data), t, 0), teamMap, colors, mirror);
+  // A report shows the two teams only: dots whose team is unknown are left out.
+  const frame = topDownAt(buildTopDown(data), t, 0);
+  frame.items = frame.items.filter((i) => i.team === 0 || i.team === 1);
+  drawTopDown(ctx, f, frame, teamMap, colors, mirror);
   ctx.restore();
   return c.toDataURL("image/png");
 }
