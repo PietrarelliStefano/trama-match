@@ -112,3 +112,74 @@ def test_file_browser_lists_folders_and_videos_only(client, media_dir: Path):
     assert "note.txt" not in names
     assert data["parent"]
     assert client.get("/api/fs", params={"path": str(media_dir / "nope")}).status_code == 404
+
+
+def test_project_analysis_team(client):
+    project = _create(client)
+    assert project["analysis_team"] == ""
+    updated = client.patch(f"/api/projects/{project['id']}", json={"analysis_team": "away"}).json()
+    assert updated["analysis_team"] == "away"
+    assert client.patch(f"/api/projects/{project['id']}", json={"analysis_team": "x"}).status_code == 422
+
+
+def test_rosters(client):
+    project = _create(client)
+    url = f"/api/projects/{project['id']}/players"
+    home = [{"number": 1, "name": "Carnesecchi", "role": "P", "starter": True},
+            {"number": 10, "name": "De Ketelaere", "role": "A", "starter": False}]
+    saved = client.put(f"{url}/home", json={"players": home}).json()
+    assert [p["name"] for p in saved] == ["Carnesecchi", "De Ketelaere"]
+    assert saved[0]["starter"] is True
+    client.put(f"{url}/away", json={"players": [{"number": 9, "name": "Castro"}]})
+    # Replacing one team leaves the other untouched.
+    saved = client.put(f"{url}/home", json={"players": home[:1]}).json()
+    assert sorted(p["name"] for p in saved) == ["Carnesecchi", "Castro"]
+    assert client.put(f"{url}/home", json={"players": [{"name": ""}]}).status_code == 422
+
+
+def _event(video_id, **extra):
+    return {"id": "e1", "video_id": video_id, "kind": "moment", "moment": "possesso",
+            "owner": "home", "attack_phase": "costruzione_bassa", "start": 10.0, "end": 18.5, **extra}
+
+
+def test_events_batch_upsert_and_delete(client, media_dir: Path):
+    project = _create(client)
+    base = f"/api/projects/{project['id']}"
+    video = client.post(f"{base}/videos", json={"path": str(media_dir / "partita.mp4")}).json()
+    batch = {"upsert": [
+        _event(video["id"], labels={"esito": "palla_persa", "flag": ["chiave"]}),
+        {"id": "e2", "video_id": video["id"], "kind": "event", "code": "tiro", "owner": "away",
+         "at": 20.0, "start": 12.0, "end": 23.0, "players": ["p9"]},
+    ]}
+    assert client.post(f"{base}/events/batch", json=batch).json() == {"upserted": 2, "deleted": 0}
+    events = client.get(f"{base}/events", params={"video_id": video["id"]}).json()
+    assert [e["id"] for e in events] == ["e1", "e2"]
+    assert events[0]["labels"] == {"esito": "palla_persa", "flag": ["chiave"]}
+    assert events[1]["players"] == ["p9"] and events[1]["at"] == 20.0
+
+    # Upsert replaces, delete removes, in the same step.
+    step = {"upsert": [_event(video["id"], end=25.0, defense_phase="pressing_alto")], "delete": ["e2"]}
+    client.post(f"{base}/events/batch", json=step)
+    events = client.get(f"{base}/events").json()
+    assert len(events) == 1 and events[0]["end"] == 25.0 and events[0]["defense_phase"] == "pressing_alto"
+    assert events[0]["labels"] == {}
+
+
+def test_events_validation_and_cascade(client, media_dir: Path):
+    project = _create(client)
+    base = f"/api/projects/{project['id']}"
+    video = client.post(f"{base}/videos", json={"path": str(media_dir / "partita.mp4")}).json()
+    bad = {"upsert": [_event(video["id"], start=10, end=5)]}
+    assert client.post(f"{base}/events/batch", json=bad).status_code == 422
+    unknown = {"upsert": [_event("nope")]}
+    assert client.post(f"{base}/events/batch", json=unknown).status_code == 404
+    client.post(f"{base}/events/batch", json={"upsert": [_event(video["id"])]})
+    client.delete(f"{base}/videos/{video['id']}")
+    assert client.get(f"{base}/events").json() == []
+
+
+def test_codebook_settings(client):
+    assert client.get("/api/settings/codebook").json() == {}
+    body = {"codes": {"tiro": {"name": "Conclusione", "key": "1"}}}
+    assert client.put("/api/settings/codebook", json=body).json() == body
+    assert client.get("/api/settings/codebook").json() == body

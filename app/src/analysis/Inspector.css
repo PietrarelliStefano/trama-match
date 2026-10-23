@@ -1,0 +1,32 @@
+.insp { display: grid; gap: 10px; }
+.insp-head { display: flex; align-items: center; gap: 8px; }
+.insp-chip { flex: none; padding: 2px 6px; border-radius: 4px; font-size: var(--fs-xs); font-weight: 700; color: var(--accent-ink); }
+.insp-title { flex: 1; min-width: 0; font-size: var(--fs-lg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.insp-facts { font-size: var(--fs-sm); margin-top: -4px; }
+.insp-group { display: grid; gap: 5px; padding: 6px 8px; margin: 0 -8px; border-radius: var(--r-md); }
+.insp-group.active { background: color-mix(in srgb, var(--accent) 8%, transparent); box-shadow: inset 2px 0 0 var(--accent); }
+.insp-group-name { display: flex; align-items: center; gap: 6px; font-size: var(--fs-xs); font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+.insp-group-name .badge, .insp-group-name .muted { text-transform: none; letter-spacing: 0; font-weight: 500; }
+.insp-values { display: flex; flex-wrap: wrap; gap: 4px; }
+.insp-value {
+  display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px;
+  border-radius: 999px; border: 1px solid var(--line-strong); background: var(--raise);
+  font-size: var(--fs-sm); cursor: pointer;
+}
+.insp-value:hover { background: var(--raise-hover); }
+.insp-value.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.insp-value.auto { border-style: dashed; border-color: var(--accent); }
+.insp-value kbd { font: 10px var(--mono); color: inherit; opacity: 0.7; }
+.insp-note { height: auto; padding: 8px 10px; resize: vertical; }
+.insp-actions { display: flex; align-items: center; gap: 8px; }
+.insp-hint { font-size: var(--fs-xs); margin-right: auto; }
+
+.zone {
+  position: relative; display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(5, 1fr);
+  width: 100%; max-width: 260px; aspect-ratio: 105 / 68; gap: 2px; padding: 2px;
+  background: color-mix(in srgb, var(--ok) 18%, var(--bg)); border: 1px solid color-mix(in srgb, var(--fg) 30%, transparent); border-radius: 3px;
+}
+.zone-cell { border: 0; border-radius: 2px; background: color-mix(in srgb, var(--ok) 10%, transparent); cursor: pointer; }
+.zone-cell:hover { background: color-mix(in srgb, var(--fg) 18%, transparent); }
+.zone-cell.on { background: var(--accent); }
+.zone-arrow { position: absolute; right: -16px; top: 50%; transform: translateY(-50%); color: var(--muted); font-size: var(--fs-sm); }

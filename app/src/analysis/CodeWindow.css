@@ -1,0 +1,24 @@
+.cw { display: grid; gap: 12px; }
+.cw-section { display: grid; gap: 6px; }
+.cw-title { display: flex; align-items: baseline; gap: 6px; font-size: var(--fs-xs); font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+.cw-title b { color: var(--c, var(--fg)); letter-spacing: 0.04em; }
+.cw-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 4px; }
+.cw-grid.marker { margin-top: 4px; }
+.cw-two { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.cw-col-head { font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cw-btn {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0;
+  height: 32px; padding: 0 6px 0 9px;
+  background: var(--raise); border: 1px solid var(--line); border-left: 3px solid var(--c, var(--line-strong));
+  border-radius: var(--r-md); cursor: pointer; text-align: left; font-size: var(--fs-sm);
+}
+.cw-section .cw-btn { --c: inherit; }
+.cw-btn:hover { background: var(--raise-hover); }
+.cw-btn:active { transform: translateY(1px); }
+.cw-btn.active { background: color-mix(in srgb, var(--c) 26%, var(--raise)); border-color: var(--c); box-shadow: inset 0 0 0 1px var(--c); }
+.cw-btn.flash { background: var(--c); color: var(--accent-ink); }
+.cw-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cw-btn kbd {
+  flex: none; font: 10px var(--mono); padding: 1px 4px; border-radius: 3px;
+  border: 1px solid var(--line-strong); color: var(--muted); background: var(--bg);
+}

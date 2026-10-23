@@ -80,7 +80,7 @@ export function Workspace({ projectId, page }: Props) {
           </div>
         )}
         {project && page === "gara" && <GaraPage project={project} onChange={setProject} reload={reload} />}
-        {project && page === "analisi" && <AnalisiPage project={project} goToGara={() => go("gara")} />}
+        {project && page === "analisi" && <AnalisiPage project={project} onChange={setProject} goToGara={() => go("gara")} />}
         {project && page === "editor" && (
           <PlaceholderPage title="Editor" phase="fase 2">
             Qui troverai solo le clip taggate in Analisi: le monti in sequenza, aggiungi tagli, fermi immagine e grafiche.

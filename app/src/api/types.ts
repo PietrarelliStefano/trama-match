@@ -47,6 +47,7 @@ export interface ProjectSummary {
   away_color: string;
   created_at: string;
   updated_at: string;
+  analysis_team: "" | "home" | "away";
   video_count: number;
   duration: number;
 }
@@ -79,4 +80,43 @@ export interface Health {
   version: string;
   ffmpeg: boolean;
   home: string;
+}
+
+export type TeamSide = "home" | "away";
+
+export interface Player {
+  id: string;
+  team: TeamSide;
+  number: number | null;
+  name: string;
+  role: string;
+  starter: boolean;
+  position: number;
+}
+
+export type LabelMap = Record<string, string | string[]>;
+
+/** A tagged item in neutral form: `owner` is the team doing the action. */
+export interface TagEvent {
+  id: string;
+  video_id: string;
+  kind: "moment" | "event" | "marker";
+  moment: "" | "possesso" | "transizione" | "palla_inattiva" | "gioco_fermo";
+  owner: "" | TeamSide;
+  attack_phase: string;
+  defense_phase: string;
+  code: string;
+  at: number | null;
+  start: number;
+  end: number;
+  labels: LabelMap;
+  players: string[];
+  note: string;
+  origin: "manual" | "ai";
+  status: "confirmed" | "proposed" | "rejected";
+}
+
+export interface EventOps {
+  upsert: TagEvent[];
+  delete: string[];
 }

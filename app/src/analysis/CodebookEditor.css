@@ -1,0 +1,12 @@
+.cbe { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
+.cbe th { text-align: left; font-weight: 600; color: var(--muted); font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: 0.05em; padding: 4px; }
+.cbe td { padding: 3px 4px; }
+.cbe .input { height: 28px; }
+.cbe tr.off td { opacity: 0.5; }
+.cbe-key { width: 40px; text-align: center; }
+.cbe-key.bad { border-color: var(--danger); color: var(--danger); }
+.cbe-num { width: 64px; }
+.cbe-chip { display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: var(--fs-xs); font-weight: 700; color: var(--accent-ink); }
+.cbe-warn { color: var(--danger); }
+.cbe-spacer { flex: 1; }
+.color-input.sm { width: 28px; height: 28px; }

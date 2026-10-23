@@ -17,6 +17,12 @@ App di video analisi calcistica per un match analyst (uso personale, Mac M1 Pro 
   - Navigazione via hash (`src/lib/router.ts`): `#/p/<id>/<pagina>`.
 - Funziona offline: niente risorse da CDN o font remoti.
 
+## Tagging (fase 1)
+- Logica pura e testata in `app/src/analysis/`: `codebook.ts` (pulsantiera), `perspective.ts` (lettura dal punto di vista della squadra analizzata), `tagging.ts` (operazioni → ops), `derive.ts` (valori calcolati), `exporters.ts`.
+- Gli eventi sono neutri (`owner` = chi fa l'azione; `attack_phase` / `defense_phase`); i nomi non si salvano mai, si derivano.
+- Ogni azione utente = un batch di ops (`AnalysisStore`): applicato subito in locale, salvato in ordine, annullabile come un passo.
+- Momenti: segmenti continui ed esclusivi; quello in registrazione ha `end == start`.
+
 ## Comandi
 - Test motore: `engine/.venv/bin/pytest -q engine`
 - Test e build interfaccia: `cd app && npm test && npm run build` (`tsc -b` per i tipi)
@@ -24,4 +30,4 @@ App di video analisi calcistica per un match analyst (uso personale, Mac M1 Pro 
 
 ## Note
 - Il Chromium di Playwright non decodifica H.264: per provare la riproduzione nei test usa un WebM (VP9).
-- Scorciatoie già assegnate: player (spazio, frecce, `,` `.`, J/K/L), pagine (⌘1…⌘5). ⇧ + cifra è riservato agli eventi dell'avversario (fase 1).
+- Scorciatoie: player (spazio, frecce, `,` `.`, J/K/L), pagine (⌘1…⌘5), Analisi: lettere = momenti, ⇧ + lettera = palle inattive contro, cifre = eventi (⇧ = avversario), ⌥ + cifra = descrittori, Tab = gruppo successivo, `/` giocatori, `[` `]` inizio/fine, Invio riproduci, Canc elimina, ⌘Z / ⇧⌘Z.

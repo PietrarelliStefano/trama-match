@@ -1,4 +1,4 @@
-import type { FsListing, Health, Part, Project, ProjectInput, ProjectSummary, Video } from "./types";
+import type { EventOps, FsListing, Health, Part, Player, Project, ProjectInput, ProjectSummary, TagEvent, TeamSide, Video } from "./types";
 
 export class ApiError extends Error {
   constructor(
@@ -38,7 +38,7 @@ export const api = {
   listProjects: () => request<ProjectSummary[]>("GET", "/api/projects"),
   createProject: (input: ProjectInput) => request<Project>("POST", "/api/projects", input),
   getProject: (id: string) => request<Project>("GET", `/api/projects/${enc(id)}`),
-  updateProject: (id: string, patch: Partial<ProjectInput>) =>
+  updateProject: (id: string, patch: Partial<ProjectInput> & { analysis_team?: "" | TeamSide }) =>
     request<Project>("PATCH", `/api/projects/${enc(id)}`, patch),
   deleteProject: (id: string) => request<void>("DELETE", `/api/projects/${enc(id)}`),
 
@@ -53,6 +53,17 @@ export const api = {
   streamUrl: (projectId: string, video: Video) =>
     // The proxy state is part of the URL so the player reloads once a proxy is ready.
     `/api/projects/${enc(projectId)}/videos/${enc(video.id)}/stream?v=${video.proxy_status}`,
+
+  listPlayers: (projectId: string) => request<Player[]>("GET", `/api/projects/${enc(projectId)}/players`),
+  savePlayers: (projectId: string, team: TeamSide, players: Partial<Player>[]) =>
+    request<Player[]>("PUT", `/api/projects/${enc(projectId)}/players/${team}`, { players }),
+
+  listEvents: (projectId: string) => request<TagEvent[]>("GET", `/api/projects/${enc(projectId)}/events`),
+  applyEvents: (projectId: string, ops: EventOps) =>
+    request<{ upserted: number; deleted: number }>("POST", `/api/projects/${enc(projectId)}/events/batch`, ops),
+
+  getCodebook: () => request<Record<string, unknown>>("GET", "/api/settings/codebook"),
+  saveCodebook: (body: object) => request<Record<string, unknown>>("PUT", "/api/settings/codebook", body),
 
   browse: (path?: string) => request<FsListing>("GET", `/api/fs${path ? `?path=${enc(path)}` : ""}`),
 };

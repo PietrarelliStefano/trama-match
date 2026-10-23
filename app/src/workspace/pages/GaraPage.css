@@ -32,3 +32,18 @@
   .gara-player { height: auto; aspect-ratio: 16 / 9; min-height: 0; }
   .kickoff { grid-template-columns: 1fr; }
 }
+
+.roster-tabs { display: flex; gap: 4px; }
+.roster { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); table-layout: fixed; }
+.roster th:nth-child(1) { width: 56px; }
+.roster th:nth-child(3) { width: 70px; }
+.roster th:nth-child(4) { width: 34px; }
+.roster th:nth-child(5) { width: 34px; }
+.roster th { text-align: left; font-size: var(--fs-xs); color: var(--muted); font-weight: 600; padding: 2px 3px; }
+.roster td { padding: 2px 3px; }
+.roster .input, .roster .select { height: 28px; }
+.roster-num { text-align: center; padding: 0 4px; }
+.roster-role { padding: 0 4px; }
+.roster-actions { display: flex; gap: 6px; justify-content: flex-end; }
+.roster-paste { display: grid; gap: 6px; }
+.roster-paste .input { height: auto; padding: 8px 10px; font-family: var(--mono); }

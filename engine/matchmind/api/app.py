@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import json
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
@@ -29,6 +30,7 @@ class ProjectIn(BaseModel):
 
 
 class ProjectPatch(BaseModel):
+    analysis_team: Literal["", "home", "away"] | None = None
     name: str | None = None
     competition: str | None = None
     match_date: str | None = None
@@ -48,6 +50,42 @@ class VideoPatch(BaseModel):
     part: str | None = None
     position: int | None = None
     kickoff_offset: float | None = None
+
+
+class PlayerIn(BaseModel):
+    id: str | None = None
+    number: int | None = Field(default=None, ge=0, le=999)
+    name: str = Field(min_length=1, max_length=80)
+    role: str = Field(default="", max_length=20)
+    starter: bool = False
+
+
+class RosterIn(BaseModel):
+    players: list[PlayerIn]
+
+
+class EventIn(BaseModel):
+    id: str = Field(min_length=1, max_length=64)
+    video_id: str
+    kind: Literal["moment", "event", "marker"]
+    moment: str = ""
+    owner: Literal["", "home", "away"] = ""
+    attack_phase: str = ""
+    defense_phase: str = ""
+    code: str = ""
+    at: float | None = None
+    start: float = Field(ge=0)
+    end: float = Field(ge=0)
+    labels: dict[str, str | list[str]] = {}
+    players: list[str] = []
+    note: str = ""
+    origin: Literal["manual", "ai"] = "manual"
+    status: Literal["confirmed", "proposed", "rejected"] = "confirmed"
+
+
+class EventBatch(BaseModel):
+    upsert: list[EventIn] = []
+    delete: list[str] = []
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -146,6 +184,47 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(409, "Il video è in preparazione")
         # FileResponse answers HTTP Range requests, so seeking is instant.
         return FileResponse(path, media_type="video/mp4" if path.suffix.lower() != ".webm" else "video/webm")
+
+    # -- rosters -----------------------------------------------------------
+    @app.get("/api/projects/{project_id}/players")
+    def list_players(project_id: str) -> list[dict[str, Any]]:
+        return store.list_players(project_id)
+
+    @app.put("/api/projects/{project_id}/players/{team}")
+    def replace_players(project_id: str, team: Literal["home", "away"], body: RosterIn) -> list[dict[str, Any]]:
+        return store.replace_players(project_id, team, [p.model_dump() for p in body.players])
+
+    # -- events ------------------------------------------------------------
+    @app.get("/api/projects/{project_id}/events")
+    def list_events(project_id: str, video_id: str | None = None) -> list[dict[str, Any]]:
+        return store.list_events(project_id, video_id)
+
+    @app.post("/api/projects/{project_id}/events/batch")
+    def apply_events(project_id: str, body: EventBatch) -> dict[str, int]:
+        for event in body.upsert:
+            if event.end < event.start:
+                raise HTTPException(422, "La fine di un evento non può precedere l'inizio")
+        store.apply_events(project_id, [e.model_dump() for e in body.upsert], body.delete)
+        return {"upserted": len(body.upsert), "deleted": len(body.delete)}
+
+    # -- user settings -----------------------------------------------------
+    codebook_path = settings.home / "pulsantiera.json"
+
+    @app.get("/api/settings/codebook")
+    def get_codebook() -> dict[str, Any]:
+        """User customisations of the default code window (empty = defaults)."""
+        try:
+            return json.loads(codebook_path.read_text(encoding="utf-8"))
+        except (FileNotFoundError, json.JSONDecodeError):
+            return {}
+
+    @app.put("/api/settings/codebook")
+    def put_codebook(body: dict[str, Any]) -> dict[str, Any]:
+        codebook_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = codebook_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(body, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(codebook_path)
+        return body
 
     # -- local files -------------------------------------------------------
     @app.get("/api/fs")

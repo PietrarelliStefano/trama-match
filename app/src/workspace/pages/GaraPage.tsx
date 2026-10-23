@@ -6,6 +6,7 @@ import { FileBrowser } from "../../components/FileBrowser";
 import { VideoPlayer, type PlayerHandle } from "../../components/VideoPlayer";
 import { formatBytes, formatDuration, formatTime, resolutionLabel } from "../../lib/format";
 import "./GaraPage.css";
+import { RosterPanel } from "./RosterPanel";
 
 interface Props {
   project: Project;
@@ -89,6 +90,8 @@ export function GaraPage({ project, onChange, reload }: Props) {
             </ul>
           </div>
         </section>
+
+        <RosterPanel project={project} />
       </div>
 
       <section className="gara-preview">
@@ -147,7 +150,8 @@ export function GaraPage({ project, onChange, reload }: Props) {
           title="Rimuovi video"
           message={
             <>
-              Rimuovere <b>{removing.file_name}</b> dalla gara? Il file originale non viene cancellato.
+              Rimuovere <b>{removing.file_name}</b> dalla gara? Si eliminano anche tutti i tag fatti su questo video. Il
+              file originale non viene cancellato.
             </>
           }
           confirmLabel="Rimuovi"

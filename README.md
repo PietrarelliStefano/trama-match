@@ -10,7 +10,8 @@ Applicazione per la video analisi calcistica: tagging manuale e assistito dall'A
 | Fase | Contenuto | Stato |
 |---|---|---|
 | 0 | Fondamenta: gare, import video con riproduzione immediata, salvataggio | ✅ completata |
-| 1 | Gara + Analisi manuale (pulsantiera, timeline) | prossima |
+| 1 | Gara + Analisi manuale: rose, pulsantiera doppia, timeline, descrittori, export XML/CSV | ✅ completata |
+| 2 | Editor + Export video | prossima |
 
 ## Avvio sul Mac
 

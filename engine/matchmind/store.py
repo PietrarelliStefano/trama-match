@@ -6,6 +6,7 @@ modified; deleting a project only removes MatchMind's own folder.
 
 from __future__ import annotations
 
+import json
 import shutil
 import sqlite3
 import uuid
@@ -17,7 +18,14 @@ from . import db
 from .media import ProbeResult
 
 PROJECT_FIELDS = ("name", "competition", "match_date", "venue",
-                  "home_name", "away_name", "home_color", "away_color")
+                  "home_name", "away_name", "home_color", "away_color", "analysis_team")
+EVENT_COLUMNS = {
+    # API name -> column
+    "id": "id", "video_id": "video_id", "kind": "kind", "moment": "moment", "owner": "owner",
+    "attack_phase": "attack_phase", "defense_phase": "defense_phase", "code": "code",
+    "at": "t_at", "start": "t_start", "end": "t_end", "labels": "labels", "players": "players",
+    "note": "note", "origin": "origin", "status": "status",
+}
 VIDEO_FIELDS = ("part", "position", "kickoff_offset")
 PARTS = ("1T", "2T", "1TS", "2TS", "RIG", "ALTRO")
 
@@ -181,6 +189,74 @@ class ProjectStore:
                         "SELECT id FROM video WHERE proxy_status IN ('pending', 'running')"):
                     todo.append((project["id"], row["id"]))
         return todo
+
+    # -- players ---------------------------------------------------------
+    def list_players(self, project_id: str) -> list[dict[str, Any]]:
+        with self._closing(project_id) as conn:
+            rows = conn.execute("SELECT * FROM player ORDER BY team, position").fetchall()
+        return [{**dict(r), "starter": bool(r["starter"])} for r in rows]
+
+    def replace_players(self, project_id: str, team: str, players: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """The roster of one team is saved as a whole (it is edited as a list)."""
+        with self._closing(project_id) as conn, conn:
+            conn.execute("DELETE FROM player WHERE team=?", (team,))
+            for index, p in enumerate(players):
+                conn.execute(
+                    "INSERT INTO player(id, team, number, name, role, starter, position) VALUES(?, ?, ?, ?, ?, ?, ?)",
+                    (p.get("id") or _new_id(), team, p.get("number"), p["name"].strip(),
+                     p.get("role", ""), int(bool(p.get("starter"))), index),
+                )
+            self.touch(conn)
+        return self.list_players(project_id)
+
+    # -- events ----------------------------------------------------------
+    def list_events(self, project_id: str, video_id: str | None = None) -> list[dict[str, Any]]:
+        sql = "SELECT * FROM event"
+        args: tuple[Any, ...] = ()
+        if video_id:
+            sql += " WHERE video_id=?"
+            args = (video_id,)
+        with self._closing(project_id) as conn:
+            rows = conn.execute(sql + " ORDER BY t_start, created_at", args).fetchall()
+        return [self._event_out(dict(r)) for r in rows]
+
+    def apply_events(self, project_id: str, upsert: list[dict[str, Any]], delete: list[str]) -> None:
+        """Insert/replace and delete events in one transaction (one user action or undo step)."""
+        now = _now()
+        with self._closing(project_id) as conn, conn:
+            video_ids = {r["id"] for r in conn.execute("SELECT id FROM video")}
+            for event in upsert:
+                if event["video_id"] not in video_ids:
+                    raise NotFound(event["video_id"])
+                row = {col: event.get(key) for key, col in EVENT_COLUMNS.items()}
+                row["labels"] = json.dumps(event.get("labels") or {}, ensure_ascii=False)
+                row["players"] = json.dumps(event.get("players") or [])
+                for key in ("moment", "owner", "attack_phase", "defense_phase", "code", "note"):
+                    row[key] = row[key] or ""
+                row["origin"] = row["origin"] or "manual"
+                row["status"] = row["status"] or "confirmed"
+                cols = list(row)
+                conn.execute(
+                    f"INSERT INTO event({', '.join(cols)}, created_at, updated_at) "
+                    f"VALUES({', '.join('?' for _ in cols)}, ?, ?) "
+                    f"ON CONFLICT(id) DO UPDATE SET "
+                    + ", ".join(f"{c}=excluded.{c}" for c in cols if c != "id")
+                    + ", updated_at=excluded.updated_at",
+                    (*row.values(), now, now),
+                )
+            if delete:
+                conn.executemany("DELETE FROM event WHERE id=?", [(i,) for i in delete])
+            if upsert or delete:
+                self.touch(conn)
+
+    @staticmethod
+    def _event_out(row: dict[str, Any]) -> dict[str, Any]:
+        out = {key: row[col] for key, col in EVENT_COLUMNS.items()}
+        out["labels"] = json.loads(row["labels"] or "{}")
+        out["players"] = json.loads(row["players"] or "[]")
+        out["created_at"] = row["created_at"]
+        out["updated_at"] = row["updated_at"]
+        return out
 
     # -- helpers ---------------------------------------------------------
     def _closing(self, project_id: str):

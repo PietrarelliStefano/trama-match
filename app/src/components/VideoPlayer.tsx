@@ -1,4 +1,4 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, type CSSProperties } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { formatTime } from "../lib/format";
 import "./VideoPlayer.css";
 
@@ -7,7 +7,10 @@ const SPEEDS = [0.25, 0.5, 0.75, 1, 1.5, 2, 4];
 export interface PlayerHandle {
   seek: (seconds: number) => void;
   currentTime: () => number;
+  duration: () => number;
+  play: () => void;
   pause: () => void;
+  isPaused: () => boolean;
 }
 
 interface VideoPlayerProps {
@@ -17,6 +20,9 @@ interface VideoPlayerProps {
   shortcuts?: boolean;
   emptyMessage?: string;
   onTimeChange?: (seconds: number) => void;
+  /** Shown over the picture (e.g. the clip being played). */
+  overlay?: ReactNode;
+  onDurationChange?: (seconds: number) => void;
 }
 
 function isTyping(target: EventTarget | null): boolean {
@@ -25,7 +31,7 @@ function isTyping(target: EventTarget | null): boolean {
 }
 
 export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function VideoPlayer(
-  { src, fps, shortcuts = true, emptyMessage = "Nessun video", onTimeChange },
+  { src, fps, shortcuts = true, emptyMessage = "Nessun video", onTimeChange, overlay, onDurationChange },
   ref,
 ) {
   const video = useRef<HTMLVideoElement>(null);
@@ -69,7 +75,10 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
   useImperativeHandle(ref, () => ({
     seek,
     currentTime: () => video.current?.currentTime ?? 0,
+    duration: () => (Number.isFinite(video.current?.duration) ? (video.current?.duration ?? 0) : 0),
+    play: () => void video.current?.play().catch(() => undefined),
     pause: () => video.current?.pause(),
+    isPaused: () => video.current?.paused ?? true,
   }), [seek]);
 
   useEffect(() => {
@@ -135,6 +144,7 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
             playsInline
             onLoadedMetadata={(e) => {
               setDuration(e.currentTarget.duration);
+              onDurationChange?.(e.currentTarget.duration);
               e.currentTarget.playbackRate = speed;
             }}
             onPlay={() => setPlaying(true)}
@@ -151,6 +161,7 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
           <div className="player-empty muted">{emptyMessage}</div>
         )}
         {error && <div className="player-error">{error}</div>}
+        {overlay}
       </div>
 
       <input

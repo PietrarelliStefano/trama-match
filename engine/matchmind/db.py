@@ -53,6 +53,43 @@ MIGRATIONS: list[str] = [
         created_at     TEXT NOT NULL
     );
     """,
+    # v2: tagging (phase 1)
+    """
+    ALTER TABLE project ADD COLUMN analysis_team TEXT NOT NULL DEFAULT '';
+    CREATE TABLE player (
+        id        TEXT PRIMARY KEY,
+        team      TEXT NOT NULL CHECK (team IN ('home', 'away')),
+        number    INTEGER,
+        name      TEXT NOT NULL,
+        role      TEXT NOT NULL DEFAULT '',
+        starter   INTEGER NOT NULL DEFAULT 0,
+        position  INTEGER NOT NULL DEFAULT 0
+    );
+    -- Events are stored in neutral form: `owner` is the team performing the
+    -- action (in possession, regaining, executing); names are derived from
+    -- the analysed team's perspective in the interface.
+    CREATE TABLE event (
+        id            TEXT PRIMARY KEY,
+        video_id      TEXT NOT NULL REFERENCES video(id) ON DELETE CASCADE,
+        kind          TEXT NOT NULL CHECK (kind IN ('moment', 'event', 'marker')),
+        moment        TEXT NOT NULL DEFAULT '',
+        owner         TEXT NOT NULL DEFAULT '' CHECK (owner IN ('', 'home', 'away')),
+        attack_phase  TEXT NOT NULL DEFAULT '',
+        defense_phase TEXT NOT NULL DEFAULT '',
+        code          TEXT NOT NULL DEFAULT '',
+        t_at          REAL,
+        t_start       REAL NOT NULL,
+        t_end         REAL NOT NULL,
+        labels        TEXT NOT NULL DEFAULT '{}',
+        players       TEXT NOT NULL DEFAULT '[]',
+        note          TEXT NOT NULL DEFAULT '',
+        origin        TEXT NOT NULL DEFAULT 'manual',
+        status        TEXT NOT NULL DEFAULT 'confirmed',
+        created_at    TEXT NOT NULL,
+        updated_at    TEXT NOT NULL
+    );
+    CREATE INDEX event_video ON event(video_id, t_start);
+    """,
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)

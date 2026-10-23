@@ -1,67 +1,485 @@
-import { useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../api/client";
-import { PART_LABELS, type Project } from "../../api/types";
-import { VideoPlayer } from "../../components/VideoPlayer";
+import { PART_LABELS, type Player, type Project, type TagEvent, type TeamSide } from "../../api/types";
+import { buildCodebook, type CodebookSettings, type EventCode, type MomentCode } from "../../analysis/codebook";
+import { CodebookEditor } from "../../analysis/CodebookEditor";
+import { CodeWindow } from "../../analysis/CodeWindow";
+import { matchMinute, possessionNumbers, situationAt } from "../../analysis/derive";
+import { EventList } from "../../analysis/EventList";
+import { ExportDialog } from "../../analysis/ExportDialog";
+import { groupsFor, Inspector } from "../../analysis/Inspector";
+import { other, readEvent } from "../../analysis/perspective";
+import { PlayerPicker } from "../../analysis/PlayerPicker";
+import { useAnalysisStore } from "../../analysis/store";
+import { FLAGS } from "../../analysis/codebook";
+import { keyForCode, openMoment, pressEvent, pressMoment, resize, toggleLabel, type TagContext } from "../../analysis/tagging";
+import { Timeline } from "../../analysis/Timeline";
+import { VideoPlayer, type PlayerHandle } from "../../components/VideoPlayer";
+import { formatTime } from "../../lib/format";
+import "../../analysis/Analysis.css";
 import "./AnalisiPage.css";
 
 interface Props {
   project: Project;
+  onChange: (project: Project) => void;
   goToGara: () => void;
 }
 
-export function AnalisiPage({ project, goToGara }: Props) {
+function isTyping(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null;
+  return !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable);
+}
+
+export function AnalisiPage({ project, onChange, goToGara }: Props) {
   const ready = project.videos.filter((v) => v.ready);
   const [videoId, setVideoId] = useState<string | null>(ready[0]?.id ?? null);
   const video = ready.find((v) => v.id === videoId) ?? ready[0] ?? null;
+  const team = project.analysis_team || null;
 
   if (!video) {
     return (
       <div className="placeholder">
         <h2>Nessun video pronto</h2>
         <p className="muted">Collega il video della partita nella pagina Gara per iniziare l'analisi.</p>
-        <button className="btn primary" onClick={goToGara}>
-          Vai a Gara
-        </button>
+        <button className="btn primary" onClick={goToGara}>Vai a Gara</button>
       </div>
     );
   }
 
+  if (!team) {
+    return <TeamChooser project={project} onChange={onChange} />;
+  }
+
+  return (
+    <Tagger
+      key={project.id}
+      project={project}
+      team={team}
+      video={video}
+      ready={ready}
+      onVideo={setVideoId}
+      onChange={onChange}
+    />
+  );
+}
+
+function TeamChooser({ project, onChange }: { project: Project; onChange: (p: Project) => void }) {
+  const choose = async (team: TeamSide) => onChange(await api.updateProject(project.id, { analysis_team: team }));
+  return (
+    <div className="placeholder">
+      <h2>Quale squadra analizzi?</h2>
+      <p className="muted">
+        La pulsantiera e i nomi dei tag seguono la squadra scelta. Ogni tag vale anche per l'altra: puoi cambiare squadra in
+        qualsiasi momento senza rifare il lavoro.
+      </p>
+      <div className="team-choice">
+        {(["home", "away"] as const).map((t) => (
+          <button key={t} className="team-choice-btn" onClick={() => void choose(t)}>
+            <i className="team-dot" style={{ background: t === "home" ? project.home_color : project.away_color }} />
+            {t === "home" ? project.home_name : project.away_name}
+            <span className="muted">{t === "home" ? "Casa" : "Ospite"}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+interface TaggerProps {
+  project: Project;
+  team: TeamSide;
+  video: Project["videos"][number];
+  ready: Project["videos"];
+  onVideo: (id: string) => void;
+  onChange: (p: Project) => void;
+}
+
+function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps) {
+  const player = useRef<PlayerHandle>(null);
+  const { store, state } = useAnalysisStore(project.id);
+  const [settings, setSettings] = useState<CodebookSettings>({});
+  const [players, setPlayers] = useState<Player[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [activeGroup, setActiveGroup] = useState(0);
+  const [tab, setTab] = useState<"codes" | "list">("codes");
+  const [dialog, setDialog] = useState<"" | "players" | "export" | "editor">("");
+  const [playlist, setPlaylist] = useState<{ items: TagEvent[]; index: number } | null>(null);
+  const [duration, setDuration] = useState(video.duration);
+
+  const book = useMemo(() => buildCodebook(settings), [settings]);
+  const opponent = other(team);
+  const teamNames = { home: project.home_name, away: project.away_name };
+
+  useEffect(() => {
+    api.getCodebook().then((s) => setSettings(s as CodebookSettings)).catch(() => undefined);
+    api.listPlayers(project.id).then(setPlayers).catch(() => undefined);
+  }, [project.id]);
+
+  useEffect(() => {
+    setDuration(video.duration);
+    setSelectedId(null);
+    setPlaylist(null);
+  }, [video.id, video.duration]);
+
+  const videoEvents = useMemo(() => state.events.filter((e) => e.video_id === video.id), [state.events, video.id]);
+  const open = useMemo(() => openMoment(videoEvents), [videoEvents]);
+  const selected = videoEvents.find((e) => e.id === selectedId) ?? null;
+  const possession = useMemo(() => possessionNumbers(videoEvents), [videoEvents]);
+
+  const getTime = useCallback(() => player.current?.currentTime() ?? 0, []);
+  const isPlaying = useCallback(() => !(player.current?.isPaused() ?? true), []);
+  const ctx = useCallback(
+    (): TagContext => ({ videoId: video.id, events: store.events.filter((e) => e.video_id === video.id), t: getTime(), duration, team }),
+    [video.id, store, getTime, duration, team],
+  );
+
+  const select = useCallback((id: string | null) => {
+    setSelectedId(id);
+    setActiveGroup(0);
+  }, []);
+
+  const tagMoment = useCallback(
+    (code: MomentCode, shift: boolean) => {
+      const res = pressMoment(ctx(), code, shift);
+      store.apply(res.ops);
+      select(res.select);
+    },
+    [ctx, store, select],
+  );
+
+  const tagEvent = useCallback(
+    (code: EventCode, shift: boolean) => {
+      const res = pressEvent(ctx(), code, shift);
+      store.apply(res.ops);
+      select(res.select);
+    },
+    [ctx, store, select],
+  );
+
+  const update = useCallback(
+    (fn: (ev: TagEvent) => TagEvent) => {
+      const ev = store.events.find((e) => e.id === selectedId);
+      if (ev) store.apply({ upsert: [fn(ev)], delete: [] });
+    },
+    [store, selectedId],
+  );
+
+  const remove = useCallback(() => {
+    if (!selectedId) return;
+    store.apply({ upsert: [], delete: [selectedId] });
+    select(null);
+  }, [store, selectedId, select]);
+
+  const play = useCallback((items: TagEvent[]) => {
+    const list = [...items].filter((e) => e.end > e.start).sort((a, b) => a.start - b.start);
+    if (!list.length) return;
+    setPlaylist({ items: list, index: 0 });
+    player.current?.seek(list[0].start);
+    player.current?.play();
+  }, []);
+
+  // Clip playback: jump to the next clip at the end of each one.
+  useEffect(() => {
+    if (!playlist) return;
+    let raf = 0;
+    const tick = () => {
+      const t = getTime();
+      const clip = playlist.items[playlist.index];
+      if (t >= clip.end) {
+        const next = playlist.index + 1;
+        if (next < playlist.items.length) {
+          setPlaylist({ ...playlist, index: next });
+          player.current?.seek(playlist.items[next].start);
+          return;
+        }
+        player.current?.pause();
+        setPlaylist(null);
+        return;
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [playlist, getTime]);
+
+  const selectedReading = selected ? readEvent(selected, team, book) : null;
+  const groups = selected && selectedReading ? groupsFor(selected, selectedReading, book) : [];
+
+  // Keyboard: letters = moments, digits = events, ⌥ + digit = descriptors.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (isTyping(e.target) || document.querySelector(".scrim")) return;
+      const meta = e.metaKey || e.ctrlKey;
+      if (meta && e.code === "KeyZ") {
+        e.preventDefault();
+        if (e.shiftKey) store.redo();
+        else store.undo();
+        return;
+      }
+      if (meta) return;
+      const digit = /^Digit(\d)$/.exec(e.code)?.[1];
+      if (e.altKey) {
+        if (!selected || !digit) return;
+        e.preventDefault();
+        if (digit === "9" || digit === "0") {
+          const flag = FLAGS[digit === "9" ? 0 : 1];
+          update((ev) => toggleLabel(ev, "flag", flag.id, false));
+          return;
+        }
+        const group = groups[activeGroup];
+        const value = group?.values[Number(digit) - 1];
+        if (group && value) update((ev) => toggleLabel(ev, group.id, value.id, group.exclusive));
+        return;
+      }
+      if (e.code === "Tab" && selected && groups.length) {
+        e.preventDefault();
+        setActiveGroup((g) => (g + (e.shiftKey ? groups.length - 1 : 1)) % groups.length);
+        return;
+      }
+      if (e.code === "Escape") {
+        if (playlist) setPlaylist(null);
+        else select(null);
+        return;
+      }
+      if (selected) {
+        if (e.code === "Delete" || e.code === "Backspace") {
+          e.preventDefault();
+          remove();
+          return;
+        }
+        if (e.code === "Enter") {
+          e.preventDefault();
+          play([selected]);
+          return;
+        }
+        if (e.code === "BracketLeft" || e.code === "BracketRight") {
+          e.preventDefault();
+          store.apply(resize(ctx(), selected, e.code === "BracketLeft" ? "start" : "end", getTime()));
+          return;
+        }
+        if (e.code === "Slash") {
+          e.preventDefault();
+          setDialog("players");
+          return;
+        }
+      }
+      if (e.repeat) return;
+      const key = digit ?? /^Key([A-Z])$/.exec(e.code)?.[1];
+      if (!key) return;
+      const hit = keyForCode(book, key, e.shiftKey);
+      if (!hit) return;
+      e.preventDefault();
+      if (hit.code.kind === "moment") tagMoment(hit.code, hit.shift);
+      else tagEvent(hit.code, hit.shift);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [store, book, selected, groups, activeGroup, playlist, update, remove, play, ctx, getTime, select, tagMoment, tagEvent]);
+
+  const clip = playlist ? playlist.items[playlist.index] : null;
+  const switchTeam = async () => onChange(await api.updateProject(project.id, { analysis_team: opponent }));
+
   return (
     <div className="analisi">
       <div className="analisi-left">
-        {ready.length > 1 && (
-          <div className="part-tabs" role="tablist" aria-label="Parte di gara">
-            {ready.map((v) => (
-              <button
-                key={v.id}
-                role="tab"
-                aria-selected={v.id === video.id}
-                className={`part-tab${v.id === video.id ? " active" : ""}`}
-                onClick={() => setVideoId(v.id)}
-              >
-                {PART_LABELS[v.part]}
-              </button>
-            ))}
+        <div className="analisi-bar">
+          {ready.length > 1 && (
+            <div className="part-tabs" role="tablist" aria-label="Parte di gara">
+              {ready.map((v) => (
+                <button key={v.id} role="tab" aria-selected={v.id === video.id} className={`part-tab${v.id === video.id ? " active" : ""}`} onClick={() => onVideo(v.id)}>
+                  {PART_LABELS[v.part]}
+                </button>
+              ))}
+            </div>
+          )}
+          <button className="team-switch" onClick={switchTeam} title="Cambia squadra analizzata: i tag restano, cambiano i nomi">
+            <span className="muted">Analisi per</span>
+            <i className="team-dot" style={{ background: team === "home" ? project.home_color : project.away_color }} />
+            <b>{teamNames[team]}</b>
+            <span className="muted">⇄</span>
+          </button>
+          <LiveClock getTime={getTime} video={video} />
+          <div className="analisi-actions">
+            <SaveState saving={state.saving} error={state.error} onRetry={() => store.retry()} />
+            <button className="btn ghost sm" onClick={() => store.undo()} disabled={!state.canUndo} title="Annulla (⌘Z)">↶</button>
+            <button className="btn ghost sm" onClick={() => store.redo()} disabled={!state.canRedo} title="Ripeti (⇧⌘Z)">↷</button>
+            <button className="btn sm" onClick={() => setDialog("editor")}>Personalizza</button>
+            <button className="btn sm" onClick={() => setDialog("export")} disabled={!state.events.length}>Esporta</button>
           </div>
-        )}
-        <div className="analisi-player">
-          <VideoPlayer src={api.streamUrl(project.id, video)} fps={video.fps} />
         </div>
-        <div className="analisi-timeline panel">
-          <span className="badge">In arrivo · fase 1</span>
-          <span className="muted">Timeline degli eventi taggati</span>
+        <div className="analisi-player">
+          <VideoPlayer
+            ref={player}
+            src={api.streamUrl(project.id, video)}
+            fps={video.fps}
+            onDurationChange={(d) => d > 0 && setDuration(d)}
+            overlay={
+              clip && (
+                <div className="clip-banner" onClick={(e) => e.stopPropagation()}>
+                  <span>
+                    Clip {playlist!.index + 1}/{playlist!.items.length} · {readEvent(clip, team, book).name}
+                  </span>
+                  <button className="btn ghost sm" onClick={() => setPlaylist(null)}>Esci (Esc)</button>
+                </div>
+              )
+            }
+          />
+        </div>
+        <div className="analisi-timeline">
+          <Timeline
+            events={videoEvents}
+            team={team}
+            book={book}
+            duration={duration}
+            openId={open?.id ?? null}
+            selectedId={selectedId}
+            getTime={getTime}
+            isPlaying={isPlaying}
+            onSelect={(ev) => select(ev?.id ?? null)}
+            onSeek={(t) => player.current?.seek(t)}
+            onResize={(ev, edge, t) => store.apply(resize(ctx(), ev, edge, t))}
+            onPlay={play}
+          />
         </div>
       </div>
-      <aside className="analisi-right panel">
-        <span className="badge">In arrivo · fase 1</span>
-        <h2>Pulsantiera</h2>
-        <p className="muted">
-          Scelta della squadra di riferimento, momenti di gioco (FP, FNP, TP, TN), palle inattive, eventi e descrittori.
-        </p>
-        <p className="muted shortcuts">
-          Già attivi: spazio play/pausa · ← → ±2 s (⇧ ±10 s) · , . fotogramma · ↑ ↓ velocità · J K L
-        </p>
+
+      <aside className="analisi-right">
+        <div className="side-tabs" role="tablist">
+          <button role="tab" aria-selected={tab === "codes"} className={`side-tab${tab === "codes" ? " active" : ""}`} onClick={() => setTab("codes")}>
+            Pulsantiera
+          </button>
+          <button role="tab" aria-selected={tab === "list"} className={`side-tab${tab === "list" ? " active" : ""}`} onClick={() => setTab("list")}>
+            Eventi <span className="muted tabular">{videoEvents.length}</span>
+          </button>
+        </div>
+        <div className="side-body">
+          {!state.loaded ? (
+            <div className="ws-center"><div className="spinner" /></div>
+          ) : tab === "codes" ? (
+            <CodeWindow
+              book={book}
+              open={open}
+              team={team}
+              teamName={teamNames[team]}
+              opponentName={teamNames[opponent]}
+              onMoment={tagMoment}
+              onEvent={tagEvent}
+            />
+          ) : (
+            <EventList
+              events={videoEvents}
+              video={video}
+              team={team}
+              book={book}
+              selectedId={selectedId}
+              onSelect={(ev) => {
+                select(ev.id);
+                player.current?.seek(ev.start);
+              }}
+              onPlay={play}
+            />
+          )}
+        </div>
+        {selected && selectedReading && (
+          <div className="side-inspector">
+            <Inspector
+              ev={selected}
+              reading={selectedReading}
+              book={book}
+              team={team}
+              video={video}
+              events={videoEvents}
+              players={players}
+              possession={possession.get(selected.id)}
+              situation={situationAt(state.events, project.videos, video.id, selected.at ?? selected.start)}
+              activeGroup={activeGroup}
+              onActiveGroup={setActiveGroup}
+              onLabel={(g, v, exclusive) => update((ev) => toggleLabel(ev, g, v, exclusive))}
+              onZone={(zone) =>
+                update((ev) => {
+                  const labels = { ...ev.labels };
+                  if (zone) labels.zona = zone;
+                  else delete labels.zona;
+                  return { ...ev, labels };
+                })
+              }
+              onPickPlayers={() => setDialog("players")}
+              onRemovePlayer={(id) => update((ev) => ({ ...ev, players: ev.players.filter((p) => p !== id) }))}
+              onNote={(note) => update((ev) => ({ ...ev, note }))}
+              onPlay={() => play([selected])}
+              onDelete={remove}
+              onClose={() => select(null)}
+            />
+          </div>
+        )}
       </aside>
+
+      {dialog === "players" && selected && (
+        <PlayerPicker
+          players={players}
+          firstTeam={selected.owner}
+          teamNames={teamNames}
+          selected={selected.players}
+          onToggle={(id) =>
+            update((ev) => ({ ...ev, players: ev.players.includes(id) ? ev.players.filter((p) => p !== id) : [...ev.players, id] }))
+          }
+          onClose={() => setDialog("")}
+        />
+      )}
+      {dialog === "export" && (
+        <ExportDialog
+          project={project}
+          events={state.events}
+          team={team}
+          book={book}
+          players={players}
+          currentVideoId={video.id}
+          onClose={() => setDialog("")}
+        />
+      )}
+      {dialog === "editor" && (
+        <CodebookEditor
+          settings={settings}
+          onSave={async (next) => setSettings((await api.saveCodebook(next)) as CodebookSettings)}
+          onClose={() => setDialog("")}
+        />
+      )}
     </div>
   );
+}
+
+/** Minute of play and video time, updated while playing without re-rendering the page. */
+function LiveClock({ getTime, video }: { getTime: () => number; video: Project["videos"][number] }) {
+  const el = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    let raf = 0;
+    let last = "";
+    const tick = () => {
+      const t = getTime();
+      const minute = matchMinute(video, t);
+      const text = `${minute ? `${minute} · ` : ""}${formatTime(t)}`;
+      if (text !== last && el.current) {
+        el.current.textContent = text;
+        last = text;
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [getTime, video]);
+  return (
+    <span className="live-clock mono" title={video.kickoff_offset == null ? "Imposta il calcio d'inizio nella pagina Gara per vedere il minuto di gioco" : "Minuto di gioco"}>
+      <span ref={el} />
+    </span>
+  );
+}
+
+function SaveState({ saving, error, onRetry }: { saving: boolean; error: string; onRetry: () => void }) {
+  if (error)
+    return (
+      <button className="btn ghost sm save-error" onClick={onRetry} title={error}>
+        Non salvato · Riprova
+      </button>
+    );
+  return <span className="muted save-ok">{saving ? "Salvataggio…" : "Salvato"}</span>;
 }

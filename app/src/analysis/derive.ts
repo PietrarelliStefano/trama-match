@@ -1,0 +1,143 @@
+/** Values computed from the tags instead of tagged by hand. */
+import type { Part, TagEvent, Video } from "../api/types";
+import type { Team } from "./codebook";
+import { isMoment } from "./tagging";
+
+const EPS = 0.05;
+const PHASE_RANK: Record<string, number> = {
+  rinvio: 0,
+  costruzione_bassa: 1,
+  sviluppo_medio: 2,
+  gioco_diretto: 2,
+  sviluppo_alto: 3,
+};
+
+const closedMoments = (events: TagEvent[]) =>
+  events.filter((e) => isMoment(e) && e.end > e.start).sort((a, b) => a.start - b.start);
+
+/** Possession number per moment: it changes only when the other team gets the ball. */
+export function possessionNumbers(events: TagEvent[]): Map<string, number> {
+  const out = new Map<string, number>();
+  let n = 0;
+  let owner = "";
+  for (const ev of closedMoments(events)) {
+    if (ev.moment === "gioco_fermo" || !ev.owner) continue;
+    if (ev.owner !== owner) {
+      n += 1;
+      owner = ev.owner;
+    }
+    out.set(ev.id, n);
+  }
+  return out;
+}
+
+function nextMoment(moments: TagEvent[], ev: TagEvent): TagEvent | null {
+  for (const m of moments) {
+    if (m.id === ev.id || m.start < ev.end - EPS) continue;
+    if (m.moment === "gioco_fermo") continue;
+    return m;
+  }
+  return null;
+}
+
+function hasEventInside(events: TagEvent[], ev: TagEvent, codes: string[]): boolean {
+  return events.some(
+    (e) => e.kind === "event" && e.owner === ev.owner && codes.includes(e.code) && e.at != null && e.at >= ev.start - EPS && e.at <= ev.end + EPS,
+  );
+}
+
+/**
+ * Outcome of a possession or transition, from what happens inside it and what
+ * comes next. A value tagged by hand always wins over this.
+ */
+export function autoOutcome(events: TagEvent[], ev: TagEvent): string | null {
+  if (ev.moment !== "possesso" && ev.moment !== "transizione") return null;
+  if (!ev.owner || ev.end <= ev.start) return null;
+  if (hasEventInside(events, ev, ["tiro", "gol"])) return "tiro";
+  if (hasEventInside(events, ev, ["ingresso_area"])) return "ingresso_area";
+  const next = nextMoment(closedMoments(events), ev);
+  if (!next) return null;
+  const lost = next.owner && next.owner !== ev.owner;
+  if (ev.moment === "transizione") {
+    if (lost) return "persa_subito";
+    if (next.moment === "palla_inattiva") return "pi_conquistata";
+    if (next.moment === "possesso") return "consolidato";
+    return null;
+  }
+  if (lost) return "palla_persa";
+  if (next.moment === "palla_inattiva") return "pi_conquistata";
+  if (next.moment === "possesso" && ev.attack_phase && next.attack_phase) {
+    const a = PHASE_RANK[ev.attack_phase];
+    const b = PHASE_RANK[next.attack_phase];
+    if (a !== undefined && b !== undefined && b < a) return "ricomincia";
+  }
+  return null;
+}
+
+/** The group holding the outcome for this item, if any. */
+export function outcomeGroup(ev: TagEvent): string | null {
+  if (ev.moment === "possesso") return "esito";
+  if (ev.moment === "transizione") return "esito_tr";
+  if (ev.moment === "palla_inattiva") return ev.attack_phase === "rigore" ? "rigore_esito" : "esito_pi";
+  return null;
+}
+
+const PART_BASE: Partial<Record<Part, number>> = { "1T": 0, "2T": 45, "1TS": 90, "2TS": 105 };
+const PART_LENGTH: Partial<Record<Part, number>> = { "1T": 45, "2T": 45, "1TS": 15, "2TS": 15 };
+
+/** Minute of play as broadcasters show it ("12'", "45+2'"), from the kickoff mark. */
+export function matchMinute(video: Pick<Video, "part" | "kickoff_offset">, t: number): string | null {
+  const base = PART_BASE[video.part];
+  const length = PART_LENGTH[video.part];
+  if (base === undefined || length === undefined || video.kickoff_offset == null) return null;
+  const elapsed = t - video.kickoff_offset;
+  if (elapsed < 0) return null;
+  const minute = Math.floor(elapsed / 60) + 1;
+  return minute > length ? `${base + length}+${minute - length}'` : `${base + minute}'`;
+}
+
+export interface Situation {
+  home: number;
+  away: number;
+  /** Players sent off. */
+  redHome: number;
+  redAway: number;
+}
+
+/**
+ * Score and red cards before time `t` of `video`, counting earlier parts of the
+ * match too. Videos are ordered by their position in the project.
+ */
+export function situationAt(events: TagEvent[], videos: Video[], videoId: string, t: number): Situation {
+  const order = new Map(videos.map((v, i) => [v.id, i]));
+  const current = order.get(videoId) ?? 0;
+  const out: Situation = { home: 0, away: 0, redHome: 0, redAway: 0 };
+  for (const e of events) {
+    if (e.kind !== "event" || !e.owner) continue;
+    const idx = order.get(e.video_id);
+    if (idx === undefined) continue;
+    const at = e.at ?? e.start;
+    if (idx > current || (idx === current && at > t)) continue;
+    if (e.code === "gol") out[e.owner] += 1;
+    if (e.code === "cartellino" && e.labels.cartellino_colore === "rosso") {
+      if (e.owner === "home") out.redHome += 1;
+      else out.redAway += 1;
+    }
+  }
+  return out;
+}
+
+/** "In vantaggio", "In parità"… for the analysed team. */
+export function scoreState(s: Situation, team: Team): string {
+  const ours = s[team];
+  const theirs = team === "home" ? s.away : s.home;
+  return ours > theirs ? "In vantaggio" : ours < theirs ? "In svantaggio" : "In parità";
+}
+
+export function numbersState(s: Situation, team: Team): string {
+  const ourReds = team === "home" ? s.redHome : s.redAway;
+  const theirReds = team === "home" ? s.redAway : s.redHome;
+  if (ourReds === theirReds) return "Parità numerica";
+  const diff = Math.abs(ourReds - theirReds);
+  return ourReds < theirReds ? `Superiorità numerica (+${diff})` : `Inferiorità numerica (−${diff})`;
+}
