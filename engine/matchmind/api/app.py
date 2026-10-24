@@ -22,6 +22,9 @@ from .. import __version__, fs, media
 from ..config import Settings, load_settings
 from ..jobs import JobRunner
 from ..store import PARTS, NotFound, ProjectStore
+from .. import claude, opendata, report_pdf
+from ..opendata import form as opendata_form
+from ..reports import ReportStore
 
 
 class ProjectIn(BaseModel):
@@ -133,6 +136,21 @@ class OutputIn(BaseModel):
     codec: Literal["h264", "hevc"] = "h264"
     quality: Literal["alta", "media"] = "alta"
     audio: bool = True
+
+
+class ClaudeKeyIn(BaseModel):
+    api_key: str = Field(min_length=20, max_length=300, pattern=r"^sk-ant-[A-Za-z0-9_\-]+$")
+
+
+class SummaryIn(BaseModel):
+    facts: dict[str, Any]
+
+
+class PdfIn(BaseModel):
+    blocks: list[dict[str, Any]]
+    title: str = Field(default="Report", max_length=200)
+    footer: str = Field(default="", max_length=300)
+    file_name: str = Field(default="report.pdf", max_length=120)
 
 
 class TeamMapIn(BaseModel):
@@ -416,6 +434,100 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         tmp.write_text(json.dumps(body, ensure_ascii=False, indent=2), encoding="utf-8")
         tmp.replace(codebook_path)
         return body
+
+    # -- opponent report (phase 5) ------------------------------------------
+    reports = ReportStore(settings.home)
+    opendata_cache = settings.home / "cache" / "opendata"
+
+    def _season(season: int | None) -> int:
+        if season is not None:
+            return season
+        from datetime import date
+
+        today = date.today()
+        return opendata.season_start((today.year, today.month))
+
+    @app.get("/api/opendata/leagues")
+    def opendata_leagues() -> dict[str, Any]:
+        return {"leagues": [{"id": l.id, "name": l.name} for l in opendata.LEAGUES.values()], "season": _season(None)}
+
+    @app.get("/api/opendata/{league}/teams")
+    def opendata_teams(league: str, season: int | None = None) -> dict[str, Any]:
+        if league not in opendata.LEAGUES:
+            raise HTTPException(404, "Campionato non disponibile")
+        try:
+            return {"teams": opendata_form.teams(league, _season(season), opendata_cache)}
+        except opendata.SourceError as exc:
+            raise HTTPException(502, f"Dati aperti non raggiungibili (serve Internet la prima volta): {exc}") from exc
+
+    @app.get("/api/opendata/{league}/form")
+    def opendata_recent(league: str, team: str, season: int | None = None, n: int = Query(5, ge=1, le=10),
+                        before: str | None = None) -> dict[str, Any]:
+        if league not in opendata.LEAGUES:
+            raise HTTPException(404, "Campionato non disponibile")
+        try:
+            return opendata_form.recent(league, _season(season), team, opendata_cache, n, before)
+        except opendata.SourceError as exc:
+            raise HTTPException(502, f"Dati aperti non raggiungibili (serve Internet la prima volta): {exc}") from exc
+
+    @app.get("/api/settings/claude")
+    def claude_status() -> dict[str, Any]:
+        return claude.key_status(settings.home)
+
+    @app.put("/api/settings/claude")
+    def claude_set_key(body: ClaudeKeyIn) -> dict[str, Any]:
+        claude.set_key(settings.home, body.api_key)
+        return claude.key_status(settings.home)
+
+    @app.delete("/api/settings/claude")
+    def claude_remove_key() -> dict[str, Any]:
+        claude.set_key(settings.home, None)
+        return claude.key_status(settings.home)
+
+    @app.get("/api/reports")
+    def list_reports() -> list[dict[str, Any]]:
+        return reports.list()
+
+    @app.post("/api/reports", status_code=201)
+    def create_report(body: dict[str, Any]) -> dict[str, Any]:
+        return reports.save(None, body)
+
+    def _report(report_id: str) -> dict[str, Any]:
+        try:
+            return reports.get(report_id)
+        except KeyError as exc:
+            raise HTTPException(404, "Report non trovato") from exc
+
+    @app.get("/api/reports/{report_id}")
+    def get_report(report_id: str) -> dict[str, Any]:
+        return _report(report_id)
+
+    @app.put("/api/reports/{report_id}")
+    def put_report(report_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        _report(report_id)
+        return reports.save(report_id, body)
+
+    @app.delete("/api/reports/{report_id}", status_code=204)
+    def delete_report(report_id: str) -> None:
+        try:
+            reports.delete(report_id)
+        except KeyError as exc:
+            raise HTTPException(404, "Report non trovato") from exc
+
+    @app.post("/api/reports/{report_id}/summary")
+    def report_summary(report_id: str, body: SummaryIn) -> dict[str, Any]:
+        _report(report_id)
+        try:
+            return claude.summarize(settings.home, body.facts)
+        except claude.ClaudeError as exc:
+            raise HTTPException(502, str(exc)) from exc
+
+    @app.post("/api/reports/{report_id}/pdf")
+    def report_pdf_export(report_id: str, body: PdfIn) -> FileResponse:
+        _report(report_id)
+        path = report_pdf.build(body.blocks, reports.pdf_path(report_id), body.title, body.footer)
+        name = re.sub(r"[^\w.\- ]+", "_", body.file_name) or "report.pdf"
+        return FileResponse(path, media_type="application/pdf", filename=name)
 
     # -- local files -------------------------------------------------------
     @app.get("/api/fs")
