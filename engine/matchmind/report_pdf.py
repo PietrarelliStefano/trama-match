@@ -47,7 +47,7 @@ BASE = ParagraphStyle("base", fontName="Helvetica", fontSize=9.5, leading=13.5, 
 STYLES = {
     "title": ParagraphStyle("title", parent=BASE, fontName="Helvetica-Bold", fontSize=22, leading=26, spaceAfter=4),
     "subtitle": ParagraphStyle("subtitle", parent=BASE, fontSize=11, leading=15, textColor=MUTED, spaceAfter=10),
-    "heading": ParagraphStyle("heading", parent=BASE, fontName="Helvetica-Bold", fontSize=13, leading=17, spaceBefore=10, spaceAfter=5, textColor=INK),
+    "heading": ParagraphStyle("heading", parent=BASE, fontName="Helvetica-Bold", fontSize=13, leading=17, spaceBefore=10, spaceAfter=5, textColor=INK, keepWithNext=1),
     "paragraph": ParagraphStyle("paragraph", parent=BASE, spaceAfter=6),
     "note": ParagraphStyle("note", parent=BASE, fontSize=8, leading=11, textColor=MUTED, spaceAfter=6),
     "cell": ParagraphStyle("cell", parent=BASE, fontSize=8.5, leading=11),

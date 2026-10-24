@@ -40,6 +40,10 @@ App di video analisi calcistica per un match analyst (uso personale, Mac M1 Pro 
 - Proposte AI (fase 4): `app/src/ai/proposals.ts` (regole → momenti neutri `origin: "ai"`, `status: "proposed"`, con `ai_score`/`ai_reason`), `review.ts` (accetta/scarta/rifai come ops), `ReviewQueue.tsx`. Solo `isConfirmed` conta come tag: filtra sempre con quello.
 - I modelli non sono nel repo: `scripts/install-ai.sh`. Senza modelli l'API risponde 409 e l'interfaccia spiega come installarli.
 
+## Report (fase 5)
+- Motore: `opendata/` (football-data.co.uk, Understat, nomi squadre, cache in `cache/opendata`), `claude.py` (chiave in `segreti.json` con permessi 600, mai restituita; Claude Opus 5.5 con output JSON a schema e `fallbacks: "default"`), `report_pdf.py` (PDF ReportLab da blocchi), `reports.py` (un JSON per report in `$MATCHMIND_HOME/report/<id>/`).
+- Interfaccia `app/src/report/`: `aggregate.ts` (somma dal punto di vista dell'avversario, solo tag confermati), `compose.ts` (dati per Claude e blocchi per anteprima/PDF), `inputs.ts` + `names.ts` (collegamento partite ↔ gare), `ReportPage.tsx`, `ReportPreview.tsx`.
+
 ## Comandi
 - Test motore: `engine/.venv/bin/pytest -q engine`
 - Test e build interfaccia: `cd app && npm test && npm run build` (`tsc -b` per i tipi)

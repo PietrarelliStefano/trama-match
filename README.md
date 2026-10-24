@@ -14,6 +14,7 @@ Applicazione per la video analisi calcistica: tagging manuale e assistito dall'A
 | 2 | Editor (montaggio, fermo immagine, rallenty, dissolvenze, grafiche base) + Export video | ✅ completata |
 | 3 | Visione: campo, giocatori, tracking, heat map | 🟡 prima parte (pre-analisi, mini-campo, heat map) |
 | 4 | Proposte di tag dall'AI con coda di revisione | 🟡 prima parte (possesso, transizioni, fasi per zona) |
+| 5 | Report avversario (ultime 5 partite) in PDF, con dati aperti e sintesi di Claude | 🟡 prima versione |
 
 ## Avvio sul Mac
 
@@ -39,6 +40,10 @@ Una volta sola, con la connessione attiva (circa 15 minuti; poi funziona offline
 Scarica due modelli aperti (rilevamento di giocatori, arbitro e pallone; punti del campo) e li converte per ONNX Runtime in `~/MatchMind/models`. Lo strumento di conversione resta in una cartella temporanea e viene cancellato alla fine. Sul Mac i modelli girano con Core ML (GPU e Neural Engine).
 
 Nella pagina Analisi, scheda **AI**: avvia la pre-analisi, controlla l'affidabilità, associa i colori delle maglie alle squadre, mostra i rilevamenti sul video, il mini-campo e le heat map.
+
+### Report (richiede Internet)
+
+La pagina Report crea un PDF sull'avversario dalle sue ultime 5 partite: dati aperti (football-data.co.uk, Understat), le tue analisi in MatchMind e una sintesi scritta da Claude. Per la sintesi serve una chiave API di Anthropic (platform.claude.com → Settings → API keys): si incolla nella pagina e resta salvata solo sul Mac.
 
 I dati delle gare sono salvati in `~/MatchMind/progetti` (una cartella per gara). I video restano dove sono: MatchMind ne salva solo il percorso.
 

@@ -209,6 +209,13 @@ Annullamento (⌘Z) e salvataggio automatico continuo.
 - **Video**: un PDF non riproduce bene i video. Ogni sezione mostra un fotogramma della clip con un **link o QR code** al file esportato. Le clip vengono salvate in una cartella accanto al PDF, da consegnare insieme.
 - Ogni report è una **"fotografia" datata**: riporta quando e da quale fonte sono stati presi i dati. Una volta generato si consulta anche offline.
 
+**Prima versione (decisa con l'analista, ottobre 2026): report sull'avversario dalle sue ultime 5 partite.**
+- Le 5 partite arrivano dai dati aperti (o, senza campionato, dalle gare in MatchMind in cui compare la squadra); l'analista può togliere partite e cambiare il collegamento a una gara di MatchMind. Valgono anche partite **non analizzate**: entrano con i soli dati aperti e il report lo dichiara.
+- Contenuto: tabella delle partite (risultato, tiri, tiri in porta, angoli, xG, xGA, PPDA, se analizzata in MatchMind) con medie; sintesi, punti di forza e deboli; fase di possesso e di non possesso (momenti, durata, esiti, **heat map dell'avversario** sommate sulle partite con pre-analisi AI, attacco verso destra); transizioni; palle inattive a favore e contro; eventi; indicazioni per la partita; note dell'analista; copertura dei dati e fonti.
+- Tutto è letto dal punto di vista dell'**avversario**: nelle gare in MatchMind conta solo il lato in cui gioca (anche se lì era analizzata l'altra squadra). Contano solo i tag confermati.
+- **Sintesi con Claude Opus 5.5** (chiave API dell'analista, salvata solo sul Mac): riceve solo numeri e conteggi aggregati, mai video o immagini; risponde in sezioni con uno schema fisso; il testo è modificabile prima dell'export. Se la richiesta viene rifiutata, il servizio passa da solo al modello di riserva consigliato da Anthropic.
+- **PDF offline** (ReportLab) costruito dagli stessi blocchi dell'anteprima nella pagina.
+- Rimandati: rosa e schede giocatore, probabile formazione, classifica ed Elo, confronto con la media del campionato, fotogrammi e link alle clip.
 ---
 
 ## 4. Tagging a doppia prospettiva
@@ -383,7 +390,9 @@ Senza cloud l'app funziona comunque in modo completo: cambia solo la qualità de
 
 ## 7. Fonti dati (recupero gara e Report)
 
-Ambito: **i 5 principali campionati europei**, che sono quelli meglio coperti dalle fonti aperte o gratuite. Nessuna fonte è ancora scelta: da verificare con un prototipo.
+Ambito: **i 5 principali campionati europei**, che sono quelli meglio coperti dalle fonti aperte o gratuite.
+
+**Scelta per il Report (ottobre 2026):** **football-data.co.uk** (risultati e statistiche di base per partita, CSV) e **Understat** (xG, xGA e PPDA per partita; nessuna API ufficiale, quindi può smettere di funzionare se il sito cambia: il report lo segnala e va avanti senza). Da gennaio 2026 **FBref** non ha più le statistiche avanzate (fine dell'accordo con Opta); **football-data.org** gratuito non dà statistiche né formazioni. I dati scaricati restano in `cache/opendata` e si riusano offline.
 
 | Fonte | Cosa offre | Uso previsto | Licenza / note |
 |---|---|---|---|

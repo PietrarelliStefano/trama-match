@@ -201,3 +201,98 @@ export interface AnalysisData {
   teams: { colors_bgr: [number, number, number][] | null };
   samples: AnalysisSample[];
 }
+
+// ---------------------------------------------------------------------------
+// Opponent report (phase 5)
+
+export interface OpenStats {
+  tiri: number | null;
+  tiri_in_porta: number | null;
+  corner: number | null;
+  falli: number | null;
+  gialli: number | null;
+  rossi: number | null;
+}
+
+/** A recent match of the opponent, from the open sources and/or a MatchMind project. */
+export interface ReportMatch {
+  date: string;
+  opponent: string;
+  venue: "casa" | "trasferta" | "";
+  goals_for: number | null;
+  goals_against: number | null;
+  result: "V" | "N" | "P" | "";
+  for?: OpenStats;
+  against?: OpenStats;
+  xg?: number | null;
+  xga?: number | null;
+  ppda?: number | null;
+  /** MatchMind project of this match (its tags and AI analysis feed the report). */
+  project_id?: string | null;
+  /** Which side of that project is the opponent. */
+  side?: TeamSide | null;
+}
+
+export interface ReportSummary {
+  sintesi: string;
+  fase_possesso: string;
+  fase_non_possesso: string;
+  transizioni: string;
+  palle_inattive: string;
+  punti_forza: string[];
+  punti_deboli: string[];
+  indicazioni: string[];
+  _model?: string;
+  _usage?: { input_tokens: number; output_tokens: number };
+}
+
+export interface ReportDoc {
+  id: string;
+  name: string;
+  /** The opponent, as the analyst calls it. */
+  team: string;
+  league: string;
+  season: number;
+  /** Name on football-data.co.uk ("" = open data not used). */
+  source_team: string;
+  matches: ReportMatch[];
+  warnings: string[];
+  sources: string[];
+  summary: ReportSummary | null;
+  summary_at: string | null;
+  notes: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface ReportListItem {
+  id: string;
+  name: string;
+  team: string;
+  updated_at: string;
+}
+
+export interface OpenForm {
+  league: string;
+  season: string;
+  team: string;
+  understat_team: string | null;
+  matches: ReportMatch[];
+  warnings: string[];
+  sources: string[];
+}
+
+export interface ClaudeStatus {
+  configured: boolean;
+  hint: string;
+  model: string;
+}
+
+export type ReportBlock =
+  | { type: "title"; text: string; subtitle?: string }
+  | { type: "heading" | "paragraph" | "note"; text: string }
+  | { type: "bullets"; items: string[] }
+  | { type: "table"; columns: string[]; rows: string[][]; widths?: number[] }
+  | { type: "image"; src: string; caption?: string; width?: number }
+  | { type: "images"; items: { src: string; caption?: string }[] }
+  | { type: "pagebreak" };

@@ -1,5 +1,5 @@
 import type {
-  AiStatus, AnalysisData, AnalysisInfo, EventOps, ExportJob, FsListing, Health, Part, Player, Project, ProjectInput, ProjectSummary, Sequence, TagEvent, TeamSide, Video,
+  AiStatus, AnalysisData, AnalysisInfo, ClaudeStatus, OpenForm, ReportBlock, ReportDoc, ReportListItem, ReportSummary, EventOps, ExportJob, FsListing, Health, Part, Player, Project, ProjectInput, ProjectSummary, Sequence, TagEvent, TeamSide, Video,
 } from "./types";
 
 export class ApiError extends Error {
@@ -96,6 +96,35 @@ export const api = {
     }),
   analysisData: (projectId: string, videoId: string) =>
     request<AnalysisData>("GET", `/api/projects/${enc(projectId)}/videos/${enc(videoId)}/analysis/data`),
+
+  openLeagues: () => request<{ leagues: { id: string; name: string }[]; season: number }>("GET", "/api/opendata/leagues"),
+  openTeams: (league: string, season: number) =>
+    request<{ teams: string[] }>("GET", `/api/opendata/${enc(league)}/teams?season=${season}`),
+  openForm: (league: string, season: number, team: string, n = 5) =>
+    request<OpenForm>("GET", `/api/opendata/${enc(league)}/form?season=${season}&n=${n}&team=${enc(team)}`),
+  claudeStatus: () => request<ClaudeStatus>("GET", "/api/settings/claude"),
+  setClaudeKey: (api_key: string) => request<ClaudeStatus>("PUT", "/api/settings/claude", { api_key }),
+  removeClaudeKey: () => request<ClaudeStatus>("DELETE", "/api/settings/claude"),
+  listReports: () => request<ReportListItem[]>("GET", "/api/reports"),
+  createReport: (doc: Partial<ReportDoc>) => request<ReportDoc>("POST", "/api/reports", doc),
+  getReport: (id: string) => request<ReportDoc>("GET", `/api/reports/${enc(id)}`),
+  saveReport: (doc: ReportDoc) => request<ReportDoc>("PUT", `/api/reports/${enc(doc.id)}`, doc),
+  deleteReport: (id: string) => request<void>("DELETE", `/api/reports/${enc(id)}`),
+  /** The report as a PDF file (built by the engine from the preview blocks). */
+  reportPdf: async (id: string, body: { blocks: ReportBlock[]; title: string; footer: string; file_name: string }): Promise<Blob> => {
+    let res: Response;
+    try {
+      res = await fetch(`/api/reports/${enc(id)}/pdf`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    } catch {
+      throw new ApiError("Il motore di MatchMind non risponde. Verifica che sia avviato.", 0);
+    }
+    if (!res.ok) {
+      const data = await res.json().catch(() => null);
+      throw new ApiError(typeof data?.detail === "string" ? data.detail : "PDF non creato", res.status);
+    }
+    return res.blob();
+  },
+  reportSummary: (id: string, facts: unknown) => request<ReportSummary>("POST", `/api/reports/${enc(id)}/summary`, { facts }),
 
   browse: (path?: string) => request<FsListing>("GET", `/api/fs${path ? `?path=${enc(path)}` : ""}`),
 };

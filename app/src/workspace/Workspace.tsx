@@ -6,7 +6,7 @@ import { AnalisiPage } from "./pages/AnalisiPage";
 import { EditorPage } from "./pages/EditorPage";
 import { ExportPage } from "./pages/ExportPage";
 import { GaraPage } from "./pages/GaraPage";
-import { PlaceholderPage } from "./pages/PlaceholderPage";
+import { ReportPage } from "../report/ReportPage";
 import { useProject } from "./useProject";
 import "./Workspace.css";
 
@@ -85,11 +85,7 @@ export function Workspace({ projectId, page }: Props) {
         {project && page === "analisi" && <AnalisiPage project={project} onChange={setProject} goToGara={() => go("gara")} />}
         {project && page === "editor" && <EditorPage project={project} goTo={go} />}
         {project && page === "export" && <ExportPage project={project} />}
-        {project && page === "report" && (
-          <PlaceholderPage title="Report" phase="fase 7">
-            Report PDF sulla squadra con dati online, probabili formazioni, dati dal video e sintesi scritta dall'AI.
-          </PlaceholderPage>
-        )}
+        {project && page === "report" && <ReportPage project={project} />}
       </main>
 
       <nav className="ws-pages" aria-label="Pagine">

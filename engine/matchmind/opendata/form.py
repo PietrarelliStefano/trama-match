@@ -34,8 +34,10 @@ def recent(league: str, start: int, team: str, cache_dir: Path, n: int = 5, befo
                 u = by_date.get(row["date"])
                 if u:
                     row["xg"], row["xga"], row["ppda"] = u["xg"], u["xga"], u["ppda"]
-    except (SourceError, ValueError, KeyError) as exc:
-        warnings.append(f"xG e PPDA non disponibili: {exc}")
+    except SourceError:
+        warnings.append("xG e PPDA non disponibili: Understat non raggiungibile (serve Internet la prima volta).")
+    except (ValueError, KeyError):
+        warnings.append("xG e PPDA non disponibili: il sito Understat ha cambiato formato.")
     return {
         "league": league,
         "season": f"{start}/{(start + 1) % 100:02d}",
