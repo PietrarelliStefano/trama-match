@@ -18,16 +18,25 @@ Applicazione per la video analisi calcistica: tagging manuale e assistito dall'A
 
 ## Avvio sul Mac
 
-Servono [Homebrew](https://brew.sh), poi:
+Una volta sola, nel Terminale:
 
 ```bash
-brew install ffmpeg node python@3.12
-git clone https://github.com/PietrarelliStefano/MatchMind.git
-cd MatchMind
-./start.sh
+# 1. Homebrew (se non c'è già): https://brew.sh
+# 2. Strumenti
+brew install ffmpeg node python@3.12 gh
+# 3. Accesso a GitHub (il repository è privato): scegli GitHub.com, HTTPS, accesso dal browser
+gh auth login
+# 4. Scarica il programma in ~/MatchMindApp (i tuoi dati andranno in ~/MatchMind, separati)
+cd ~ && gh repo clone PietrarelliStefano/MatchMind MatchMindApp
+# 5. Primo avvio (qualche minuto: prepara motore e interfaccia)
+cd ~/MatchMindApp && ./start.sh
 ```
 
-Al primo avvio lo script prepara il motore e l'interfaccia (qualche minuto), poi apre MatchMind nel browser su http://127.0.0.1:8765. Usa Chrome o Safari.
+MatchMind si apre nel browser su http://127.0.0.1:8765 (Chrome o Safari). Per chiuderlo: Ctrl+C nel Terminale.
+
+Le volte successive basta il doppio clic su **MatchMind.command** nella cartella `~/MatchMindApp` (oppure `./start.sh`). Per aggiornare all'ultima versione: `cd ~/MatchMindApp && git pull`, poi riavvia.
+
+I dati delle gare stanno in `~/MatchMind/progetti`, separati dal codice: aggiornare non li tocca.
 
 ### Pre-analisi AI (facoltativa)
 
