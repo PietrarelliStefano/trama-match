@@ -51,12 +51,12 @@ def season_start(today: tuple[int, int]) -> int:
 
 def fetch(url: str, cache: Path, max_age: float = MAX_AGE_S, timeout: float = 20.0,
           headers: dict[str, str] | None = None) -> tuple[bytes, bool]:
-    """Body of `url`, from the cache when fresh. Returns (data, from_cache).
+    """Body of `url`, from the cache when fresh. Returns (data, stale).
 
-    When the download fails, a stale cached copy is still used.
+    When the download fails, an old cached copy is still used and `stale` is True.
     """
     if cache.is_file() and time.time() - cache.stat().st_mtime < max_age:
-        return cache.read_bytes(), True
+        return cache.read_bytes(), False
     try:
         req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept-Encoding": "gzip", **(headers or {})})
         with urllib.request.urlopen(req, timeout=timeout) as resp:

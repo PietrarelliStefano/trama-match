@@ -18,9 +18,9 @@ def recent(league: str, start: int, team: str, cache_dir: Path, n: int = 5, befo
     if league not in LEAGUES:
         raise KeyError(league)
     warnings: list[str] = []
-    all_matches, cached = football_data.matches(league, start, cache_dir)
-    if cached:
-        warnings.append("Risultati letti dall'ultima copia scaricata (nessuna connessione o dati recenti già presenti).")
+    all_matches, stale = football_data.matches(league, start, cache_dir)
+    if stale:
+        warnings.append("Nessuna connessione: risultati letti dall'ultima copia scaricata.")
     rows = football_data.last_matches(all_matches, team, n, before)
     xg_team = None
     try:

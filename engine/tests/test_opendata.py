@@ -94,7 +94,7 @@ def test_recent_form_joins_sources_and_survives_missing_xg(tmp_path, monkeypatch
 def test_fetch_uses_cache_and_stale_copy(tmp_path, monkeypatch):
     cache = tmp_path / "x.csv"
     cache.write_bytes(b"old")
-    assert opendata.fetch("https://example.invalid/x", cache) == (b"old", True)  # fresh enough
+    assert opendata.fetch("https://example.invalid/x", cache) == (b"old", False)  # fresh enough
     old = time.time() - 10 * 24 * 3600
     os.utime(cache, (old, old))
 
