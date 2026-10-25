@@ -33,6 +33,16 @@ fi
 
 PORT="${MATCHMIND_PORT:-8765}"
 URL="http://127.0.0.1:${PORT}"
-( sleep 1.5; command -v open >/dev/null && open "$URL" || true ) &
+# Apre il browser solo quando il motore risponde (il primo avvio sul Mac può richiedere qualche secondo).
+(
+  for _ in $(seq 1 120); do
+    if curl -fs "$URL/api/health" >/dev/null 2>&1; then
+      command -v open >/dev/null && open "$URL"
+      exit 0
+    fi
+    sleep 0.5
+  done
+  echo "MatchMind non risponde dopo 60 secondi: controlla i messaggi qui sopra."
+) &
 echo "MatchMind è su $URL (Ctrl+C per chiudere)"
 exec engine/.venv/bin/python -m matchmind.main
