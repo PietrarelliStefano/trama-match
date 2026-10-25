@@ -9,6 +9,7 @@ report can be rebuilt offline from what was last fetched.
 
 from __future__ import annotations
 
+import gzip
 import time
 import urllib.request
 from dataclasses import dataclass
@@ -48,7 +49,8 @@ def season_start(today: tuple[int, int]) -> int:
     return year if month >= 7 else year - 1
 
 
-def fetch(url: str, cache: Path, max_age: float = MAX_AGE_S, timeout: float = 20.0) -> tuple[bytes, bool]:
+def fetch(url: str, cache: Path, max_age: float = MAX_AGE_S, timeout: float = 20.0,
+          headers: dict[str, str] | None = None) -> tuple[bytes, bool]:
     """Body of `url`, from the cache when fresh. Returns (data, from_cache).
 
     When the download fails, a stale cached copy is still used.
@@ -56,9 +58,11 @@ def fetch(url: str, cache: Path, max_age: float = MAX_AGE_S, timeout: float = 20
     if cache.is_file() and time.time() - cache.stat().st_mtime < max_age:
         return cache.read_bytes(), True
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept-Encoding": "gzip", **(headers or {})})
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             data = resp.read()
+        if data[:2] == b"\x1f\x8b":  # gzip, whether or not the server says so
+            data = gzip.decompress(data)
     except Exception as exc:  # noqa: BLE001 - any network failure falls back to the cache
         if cache.is_file():
             return cache.read_bytes(), True

@@ -10,7 +10,8 @@ const ALIASES: Record<string, string> = {
   siviglia: "sevilla", "atletico madrid": "ath madrid", atletico: "ath madrid", "athletic club": "ath bilbao",
   "athletic bilbao": "ath bilbao", "real sociedad": "sociedad",
   "paris saint germain": "paris sg", psg: "paris sg", marsiglia: "marseille", nizza: "nice", lione: "lyon",
-  colonia: "fc koln", koln: "fc koln", "eintracht francoforte": "ein frankfurt", "eintracht frankfurt": "ein frankfurt",
+  colonia: "fc koln", koln: "fc koln", cologne: "fc koln", "fc cologne": "fc koln", "rasenballsport leipzig": "rb leipzig", lipsia: "rb leipzig",
+  "borussia m gladbach": "monchengladbach", "mainz 05": "mainz", "werder brema": "werder bremen", amburgo: "hamburg", "hamburger sv": "hamburg", "eintracht francoforte": "ein frankfurt", "eintracht frankfurt": "ein frankfurt",
   "bayer leverkusen": "leverkusen", "tottenham hotspur": "tottenham", "wolverhampton wanderers": "wolves",
   "newcastle united": "newcastle", "west ham united": "west ham", "nottingham forest": "nott m forest", "hellas verona": "verona",
 };

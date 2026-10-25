@@ -392,7 +392,7 @@ Senza cloud l'app funziona comunque in modo completo: cambia solo la qualità de
 
 Ambito: **i 5 principali campionati europei**, che sono quelli meglio coperti dalle fonti aperte o gratuite.
 
-**Scelta per il Report (ottobre 2026):** **football-data.co.uk** (risultati e statistiche di base per partita, CSV) e **Understat** (xG, xGA e PPDA per partita; nessuna API ufficiale, quindi può smettere di funzionare se il sito cambia: il report lo segnala e va avanti senza). Da gennaio 2026 **FBref** non ha più le statistiche avanzate (fine dell'accordo con Opta); **football-data.org** gratuito non dà statistiche né formazioni. I dati scaricati restano in `cache/opendata` e si riusano offline.
+**Scelta per il Report (ottobre 2026):** **football-data.co.uk** (risultati e statistiche di base per partita, CSV) e **Understat** (xG, xGA e PPDA per partita; nessuna API ufficiale: si legge lo stesso indirizzo che usa la pagina del campionato, `getLeagueData/<campionato>/<stagione>`, che risponde solo con le intestazioni di una richiesta del sito e in gzip; verificato il 25/10/2026 sulla stagione 2026/27. Può smettere di funzionare se il sito cambia: il report lo segnala e va avanti senza). L'indirizzo di football-data.co.uk con `www` rimanda a quello senza. Da gennaio 2026 **FBref** non ha più le statistiche avanzate (fine dell'accordo con Opta); **football-data.org** gratuito non dà statistiche né formazioni. I dati scaricati restano in `cache/opendata` e si riusano offline.
 
 | Fonte | Cosa offre | Uso previsto | Licenza / note |
 |---|---|---|---|

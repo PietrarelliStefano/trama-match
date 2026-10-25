@@ -55,12 +55,18 @@ def test_team_names_across_sources():
     assert names.best_match("SSC Napoli", ["Napoli", "Inter"]) == "Napoli"
     assert names.best_match("AC Milan", ["Inter", "Milan"]) == "Milan"
     assert names.best_match("Frosinone", ["Napoli", "Inter"]) is None
+    # Understat vs football-data.co.uk spellings.
+    assert names.best_match("RasenBallsport Leipzig", ["RB Leipzig", "Leverkusen"]) == "RB Leipzig"
+    assert names.best_match("FC Cologne", ["FC Koln", "Hoffenheim"]) == "FC Koln"
+    assert names.best_match("Borussia M.Gladbach", ["Dortmund", "M'gladbach"]) == "M'gladbach"
+    assert names.best_match("Mainz 05", ["Mainz", "Augsburg"]) == "Mainz"
+    assert names.best_match("VfB Stuttgart", ["Stuttgart", "Freiburg"]) == "Stuttgart"
 
 
 def test_recent_form_joins_sources_and_survives_missing_xg(tmp_path, monkeypatch):
     calls = []
 
-    def fake_fetch(url, cache, max_age=0, timeout=0):
+    def fake_fetch(url, cache, max_age=0, timeout=0, headers=None):
         calls.append(url)
         if "football-data" in url:
             return CSV.encode(), False
@@ -76,7 +82,7 @@ def test_recent_form_joins_sources_and_survives_missing_xg(tmp_path, monkeypatch
     assert "xg" not in out["matches"][4]  # no Understat row for that date
     assert out["warnings"] == [] and out["season"] == "2026/27"
 
-    def offline_understat(url, cache, max_age=0, timeout=0):
+    def offline_understat(url, cache, max_age=0, timeout=0, headers=None):
         raise opendata.SourceError("offline")
 
     monkeypatch.setattr(understat, "fetch", offline_understat)

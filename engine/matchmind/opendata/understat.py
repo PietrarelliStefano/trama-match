@@ -55,7 +55,10 @@ def league_data(league: str, start: int, cache_dir: Path) -> tuple[dict[str, lis
     slug = LEAGUES[league].understat
     cache = cache_dir / f"understat_{slug}_{start}"
     try:
-        data, cached = fetch(f"{BASE}/getLeagueData/{slug}/{start}", cache.with_suffix(".json"))
+        # The endpoint the league page itself calls: it answers only to the page's own requests.
+        page = f"{BASE}/league/{slug}/{start}"
+        xhr = {"X-Requested-With": "XMLHttpRequest", "Referer": page}
+        data, cached = fetch(f"{BASE}/getLeagueData/{slug}/{start}", cache.with_suffix(".json"), headers=xhr)
         return parse(data), cached
     except (SourceError, ValueError, KeyError):
         data, cached = fetch(f"{BASE}/league/{slug}/{start}", cache.with_suffix(".html"))
