@@ -26,6 +26,10 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
   const data = await res.json().catch(() => null);
   if (!res.ok) {
     const detail = data?.detail;
+    // FastAPI's own answer for a route it does not know: the interface is newer than the running engine.
+    if (detail === "Not Found" || detail === "Method Not Allowed") {
+      throw new ApiError("Il motore in esecuzione è di una versione precedente: chiudi MatchMind e riaprilo per usare questa funzione.", res.status);
+    }
     const message = typeof detail === "string" ? detail : "Operazione non riuscita";
     throw new ApiError(message, res.status);
   }
