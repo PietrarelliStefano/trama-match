@@ -4,7 +4,7 @@ import { PART_LABELS, type Player, type Project, type TagEvent, type TeamSide } 
 import { buildCodebook, type CodebookSettings, type EventCode, type MomentCode } from "../../analysis/codebook";
 import { CodebookEditor } from "../../analysis/CodebookEditor";
 import { CodeWindow } from "../../analysis/CodeWindow";
-import { matchMinute, possessionNumbers, situationAt } from "../../analysis/derive";
+import { matchMinute, possessionNumbers, situationAt, startTime } from "../../analysis/derive";
 import { EventList } from "../../analysis/EventList";
 import { ExportDialog } from "../../analysis/ExportDialog";
 import { groupsFor, Inspector } from "../../analysis/Inspector";
@@ -146,6 +146,16 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
     [state.events, video.id],
   );
   const open = useMemo(() => openMoment(videoEvents), [videoEvents]);
+
+  // Each video opens where tagging left off, or at kickoff (set in Gara), once its tags and metadata are loaded.
+  const [metaFor, setMetaFor] = useState<string | null>(null);
+  const positioned = useRef<string | null>(null);
+  useEffect(() => {
+    if (!state.loaded || metaFor !== video.id || positioned.current === video.id) return;
+    positioned.current = video.id;
+    const t = startTime(video, videoEvents);
+    if (t > 0) player.current?.seek(t);
+  }, [state.loaded, metaFor, video, videoEvents]);
   const selected = videoEvents.find((e) => e.id === selectedId) ?? null;
   const possession = useMemo(() => possessionNumbers(videoEvents), [videoEvents]);
 
@@ -390,7 +400,10 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
             ref={player}
             src={api.streamUrl(project.id, video)}
             fps={video.fps}
-            onDurationChange={(d) => d > 0 && setDuration(d)}
+            onDurationChange={(d) => {
+              if (d > 0) setDuration(d);
+              setMetaFor(video.id);
+            }}
             overlay={
               <>
                 {topData && view !== "video" && (

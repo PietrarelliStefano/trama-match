@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { TagEvent, Video } from "../api/types";
 import { buildCodebook, keyConflicts, type EventCode, type MomentCode } from "./codebook";
-import { autoOutcome, matchMinute, numbersState, possessionNumbers, scoreState, situationAt } from "./derive";
+import { autoOutcome, matchMinute, numbersState, possessionNumbers, scoreState, situationAt, startTime } from "./derive";
 import { cellToZone, readEvent, valueName, zoneName, zoneToCell } from "./perspective";
 import {
   applyOps, clearOverlaps, invertOps, keyForCode, openMoment, pressEvent, pressMoment, resize, toggleLabel, type TagContext,
@@ -213,6 +213,15 @@ describe("double perspective", () => {
 });
 
 describe("derived values", () => {
+  it("resumes after the last tag, else at kickoff", () => {
+    const video = { id: "v1", kickoff_offset: 42 };
+    expect(startTime(video, [])).toBe(42);
+    expect(startTime({ id: "v1", kickoff_offset: null }, [])).toBe(0);
+    expect(startTime(video, session([[60, "costruzione_bassa"], [75, "sviluppo_medio"]]))).toBe(75);
+    expect(startTime({ id: "v2", kickoff_offset: 5 }, session([[60, "costruzione_bassa"]]))).toBe(5);
+  });
+
+
   it("numbers possessions by change of owner", () => {
     const events = session([
       [0, "rinvio"], [5, "costruzione_bassa"], [12, "riaggressione"], [15, "blocco_medio"], [30, "gioco_fermo"],

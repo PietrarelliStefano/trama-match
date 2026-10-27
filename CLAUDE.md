@@ -22,6 +22,7 @@ App di video analisi calcistica per un match analyst (uso personale, Mac M1 Pro 
 - Gli eventi sono neutri (`owner` = chi fa l'azione; `attack_phase` / `defense_phase`); i nomi non si salvano mai, si derivano.
 - Ogni azione utente = un batch di ops (`AnalysisStore`): applicato subito in locale, salvato in ordine, annullabile come un passo.
 - Momenti: segmenti continui ed esclusivi; quello in registrazione ha `end == start`. I codici `oneTouch` (con `lead`/`lag`) creano invece una clip fissa attorno all'istante e chiudono il momento aperto al suo inizio.
+- In Analisi ogni video si apre dopo l'ultimo tag confermato, altrimenti al calcio d'inizio (`derive.startTime`).
 - Il tag non seleziona nulla (l'inspector si apre solo da elenco o timeline). I tasti della pulsantiera sono catturati su `window` in fase di cattura con `stopPropagation`, così le estensioni del browser (es. controllo velocità su S/D) non li ricevono.
 
 ## Editor ed export (fase 2)

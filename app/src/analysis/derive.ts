@@ -96,6 +96,13 @@ export function matchMinute(video: Pick<Video, "part" | "kickoff_offset">, t: nu
   return minute > length ? `${base + length}+${minute - length}'` : `${base + minute}'`;
 }
 
+/** Where tagging resumes on a video: after its last tag, else at kickoff, else at the start. */
+export function startTime(video: Pick<Video, "id" | "kickoff_offset">, events: TagEvent[]): number {
+  const ends = events.filter((e) => e.video_id === video.id).map((e) => e.end);
+  if (ends.length) return Math.max(...ends);
+  return video.kickoff_offset ?? 0;
+}
+
 export interface Situation {
   home: number;
   away: number;
