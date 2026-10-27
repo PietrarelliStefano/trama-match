@@ -22,3 +22,4 @@
   flex: none; font: 10px var(--mono); padding: 1px 4px; border-radius: 3px;
   border: 1px solid var(--line-strong); color: var(--muted); background: var(--bg);
 }
+.cw-touch { font-size: 8px; color: var(--muted); margin-left: 2px; }

@@ -7,7 +7,9 @@ import {
   applyOps, clearOverlaps, invertOps, keyForCode, openMoment, pressEvent, pressMoment, resize, toggleLabel, type TagContext,
 } from "./tagging";
 
-const book = buildCodebook();
+// These tests follow the continuous chain: every moment closes the previous one.
+const continuous = Object.fromEntries(buildCodebook().moments.map((m) => [m.id, { oneTouch: false }]));
+const book = buildCodebook({ codes: continuous });
 const code = (id: string) => book.byId.get(id) as MomentCode;
 const evc = (id: string) => book.byId.get(id) as EventCode;
 
@@ -94,6 +96,39 @@ describe("tagging moments", () => {
     const ops = clearOverlaps(base, inner);
     const after = applyOps(base, ops);
     expect(after.filter((e) => e.defense_phase === "blocco_medio").map((e) => [e.start, e.end])).toEqual([[0, 10], [12, 30]]);
+  });
+});
+
+describe("one-touch moments", () => {
+  const touchBook = buildCodebook();
+  const press = (events: TagEvent[], t: number, id: string) =>
+    applyOps(events, pressMoment({ videoId: "v1", events, t, duration: 2700, team: "home" }, touchBook.byId.get(id) as MomentCode).ops);
+
+  it("tags a fixed clip around the press and closes the open moment at its start", () => {
+    expect(code("contropiede").oneTouch).toBe(false); // the test book is continuous
+    expect(touchBook.byId.get("contropiede")).toMatchObject({ oneTouch: true, lead: 2, lag: 8 });
+    let events = press([], 0, "costruzione_bassa");
+    events = press(events, 30, "contropiede");
+    expect(moments(events).map((e) => [e.attack_phase, e.start, e.end])).toEqual([
+      ["costruzione_bassa", 0, 28],
+      ["contropiede", 28, 38],
+    ]);
+    expect(openMoment(events)).toBeNull();
+  });
+
+  it("cuts into a tagged stretch and stays within the video", () => {
+    let events = press([], 0, "costruzione_bassa");
+    events = press(events, 20, "gioco_fermo");
+    events = press(events, 21, "gioco_fermo");
+    events = press(events, 10, "contropiede");
+    expect(moments(events).map((e) => [e.attack_phase || e.moment, e.start, e.end])).toEqual([
+      ["costruzione_bassa", 0, 8],
+      ["contropiede", 8, 18],
+      ["costruzione_bassa", 18, 20],
+      ["gioco_fermo", 20, 21],
+    ]);
+    const end = press([], 2699, "contropiede");
+    expect(moments(end).map((e) => [e.start, e.end])).toEqual([[2697, 2700]]);
   });
 });
 

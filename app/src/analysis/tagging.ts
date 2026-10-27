@@ -116,6 +116,23 @@ function momentFields(code: MomentCode, team: Team, shift: boolean): Pick<TagEve
 }
 
 /**
+ * A one-touch moment: a clip around the key press. The moment being recorded
+ * ends where the clip starts, and nothing stays open afterwards.
+ */
+function oneTouch(
+  ctx: TagContext, t: number, code: MomentCode, fields: Pick<TagEvent, "moment" | "owner" | "attack_phase" | "defense_phase">,
+  open: TagEvent | null,
+): TagResult {
+  const start = round(Math.max(0, t - (code.lead ?? 0)));
+  const end = round(Math.max(start + MIN_MOMENT, Math.min(ctx.duration || Infinity, t + (code.lag ?? 0))));
+  let ops: EventOps = open ? closeMoment(ctx, open, start) : { upsert: [], delete: [] };
+  const clip: TagEvent = { ...blank(ctx.videoId, "moment", start, end), ...fields };
+  ops = merge(ops, { upsert: [clip], delete: [] });
+  ops = merge(ops, clearOverlaps(applyOps(ctx.events, ops), clip));
+  return { ops, select: clip.id };
+}
+
+/**
  * A moment button: closes the moment being recorded and opens a new one.
  * Pressing the same button again just closes it.
  */
@@ -123,6 +140,7 @@ export function pressMoment(ctx: TagContext, code: MomentCode, shift = false): T
   const t = round(Math.min(Math.max(ctx.t, 0), ctx.duration || ctx.t));
   const fields = momentFields(code, ctx.team, shift);
   const open = openMoment(ctx.events);
+  if (code.oneTouch) return oneTouch(ctx, t, code, fields, open);
   let ops: EventOps = { upsert: [], delete: [] };
   if (open) {
     ops = closeMoment(ctx, open, t);

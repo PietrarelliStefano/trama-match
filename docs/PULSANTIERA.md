@@ -22,12 +22,14 @@ La struttura segue i modelli di riferimento usati da federazioni e fornitori di 
 ## 2. Principi di efficienza
 
 1. **Tagging continuo per momenti.** I pulsanti dei momenti (FP, FNP, TP, TN, palle inattive, gioco fermo) sono **a durata ed esclusivi**: ogni pressione chiude il segmento in corso e ne apre uno nuovo. Si preme solo quando la fase cambia.
+   - **Codici a un tocco** (segnati con ● nella pulsantiera): una sola pressione crea una clip fissa attorno all'istante, *Prima* secondi prima e *Dopo* secondi dopo, e chiude il momento in corso all'inizio della clip. Dopo la clip non resta nessun momento aperto: la catena riparte con il prossimo tasto di fase.
+   - Predefiniti a un tocco: transizioni 2 / 8 s; corner 2 / 12, punizione 3 / 10, rimessa laterale 1 / 6, rigore 3 / 8, calcio d'inizio 1 / 8. Le fasi di possesso e non possesso restano continue. Si cambia per ogni codice in **Personalizza** (colonne *Un tocco*, *Prima (s)*, *Dopo (s)*).
 2. **Tastiera "a specchio".**
    - La riga delle lettere in alto (Q-T) è la **fase di possesso**; quella sotto (A-G) è la **fase di non possesso**, con lo stesso ordine dal basso verso l'alto del campo: Q↔A, W↔S, E↔D, R↔F, T↔G.
    - La riga inferiore (Z-B) contiene le **transizioni**.
    - La mano sinistra gestisce le fasi, la destra player ed eventi.
 3. **Gli eventi sono separati dalle fasi.** Tiro, gol, ingresso in area e simili sono **istantanei**, sui tasti numerici, e si sovrappongono ai momenti senza interromperli.
-4. **Descrittori contestuali.** Dopo un tag il pannello mostra solo i gruppi di descrittori pertinenti a quel codice, uno alla volta. **⌥1…⌥8** scelgono un valore del gruppo attivo e **Tab** passa al gruppo successivo. Il primo gruppo è sempre l'**esito**, quindi i suoi numeri restano fissi e si memorizzano in fretta. **⌥9** e **⌥0** sono riservati ai segnali comuni (sezione 5).
+4. **Descrittori contestuali.** Il tag non apre nessun pannello: si dettaglia dopo, selezionandolo dall'elenco Eventi o dalla timeline. Il pannello dell'evento selezionato mostra solo i gruppi di descrittori pertinenti a quel codice, uno alla volta. **⌥1…⌥8** scelgono un valore del gruppo attivo e **Tab** passa al gruppo successivo. Il primo gruppo è sempre l'**esito**, quindi i suoi numeri restano fissi e si memorizzano in fretta. **⌥9** e **⌥0** sono riservati ai segnali comuni (sezione 5).
 5. **Zona con un clic.** Invece di tanti pulsanti, un **mini-campo cliccabile 3×5** (terzi × corridoi) registra la zona con un solo clic. Più avanti la compilerà l'AI.
 6. **Ciò che si può calcolare non si tagga.** Tempo di gioco, minuto, risultato, superiorità numerica, durata e numero del possesso sono calcolati in automatico.
 7. **Doppia prospettiva** (vedi sezione 5): ogni tag vale anche per l'avversario.
@@ -90,7 +92,7 @@ Esito TP (⌥): ⌥1 Tiro · ⌥2 Ingresso in area · ⌥3 Palla inattiva conqui
 
 Esito TN (⌥): ⌥1 Tiro subito · ⌥2 Ingresso in area subito · ⌥3 Fallo tattico · ⌥4 Recupero immediato · ⌥5 Loro consolidano. Gruppo successivo (Tab), causa della perdita: passaggio sbagliato / contrasto subito / conduzione.
 
-La transizione si chiude quando si preme il momento successivo, per esempio FP o FNP. In opzione si può impostare una chiusura automatica dopo N secondi.
+La transizione è a un tocco per default: la clip va da 2 s prima a 8 s dopo la pressione. Se nell'editor si toglie *Un tocco*, si chiude quando si preme il momento successivo, per esempio FP o FNP.
 
 ### 3.5 Palle inattive (protagonista: chi batte)
 

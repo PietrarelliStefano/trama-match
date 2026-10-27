@@ -28,6 +28,8 @@ import { formatTime } from "../../lib/format";
 import "../../analysis/Analysis.css";
 import "./AnalisiPage.css";
 
+const QUEUE_KEYS = new Set(["KeyA", "KeyE", "KeyX", "ArrowLeft", "ArrowRight", "Enter"]);
+
 interface Props {
   project: Project;
   onChange: (project: Project) => void;
@@ -159,38 +161,22 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
     setActiveGroup(0);
   }, []);
 
-  // While the video plays the inspector stays closed (the code window keeps
-  // all its room); the last tag is selected as soon as the video is paused.
-  const lastTagged = useRef<string | null>(null);
-  const afterTag = useCallback(
-    (id: string | null) => {
-      if (player.current && !player.current.isPaused()) {
-        lastTagged.current = id;
-        select(null);
-      } else {
-        lastTagged.current = null;
-        select(id);
-      }
-    },
-    [select],
-  );
-
+  // Tagging never opens the inspector: details are added later, by selecting
+  // the tag from the list or the timeline.
   const tagMoment = useCallback(
     (code: MomentCode, shift: boolean) => {
       const res = pressMoment(ctx(), code, shift);
       store.apply(res.ops);
-      afterTag(res.select);
     },
-    [ctx, store, afterTag],
+    [ctx, store],
   );
 
   const tagEvent = useCallback(
     (code: EventCode, shift: boolean) => {
       const res = pressEvent(ctx(), code, shift);
       store.apply(res.ops);
-      afterTag(res.select);
     },
-    [ctx, store, afterTag],
+    [ctx, store],
   );
 
   const update = useCallback(
@@ -243,9 +229,13 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
   const groups = selected && selectedReading ? groupsFor(selected, selectedReading, book) : [];
 
   // Keyboard: letters = moments, digits = events, ⌥ + digit = descriptors.
+  // Captured on the window so that the pulsantiera keys reach nothing else
+  // (browser extensions such as speed controllers also listen to S, D…).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (isTyping(e.target) || document.querySelector(".scrim")) return;
+      // In the review queue these keys belong to the queue (it captures them too).
+      if (tab === "queue" && QUEUE_KEYS.has(e.code)) return;
       const meta = e.metaKey || e.ctrlKey;
       if (meta && e.code === "KeyZ") {
         e.preventDefault();
@@ -306,12 +296,13 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
       const hit = keyForCode(book, key, e.shiftKey);
       if (!hit) return;
       e.preventDefault();
+      e.stopPropagation();
       if (hit.code.kind === "moment") tagMoment(hit.code, hit.shift);
       else tagEvent(hit.code, hit.shift);
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [store, book, selected, groups, activeGroup, playlist, update, remove, play, ctx, getTime, select, tagMoment, tagEvent]);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [store, book, selected, groups, activeGroup, playlist, update, remove, play, ctx, getTime, select, tagMoment, tagEvent, tab]);
 
   const clip = playlist ? playlist.items[playlist.index] : null;
 
@@ -400,12 +391,6 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
             src={api.streamUrl(project.id, video)}
             fps={video.fps}
             onDurationChange={(d) => d > 0 && setDuration(d)}
-            onPlayingChange={(playing) => {
-              if (!playing && lastTagged.current && store.events.some((e) => e.id === lastTagged.current)) {
-                select(lastTagged.current);
-              }
-              if (!playing) lastTagged.current = null;
-            }}
             overlay={
               <>
                 {topData && view !== "video" && (

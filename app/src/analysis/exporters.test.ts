@@ -4,7 +4,9 @@ import { buildCodebook, type EventCode, type MomentCode } from "./codebook";
 import { toCsv, toSportscodeXml } from "./exporters";
 import { applyOps, pressEvent, pressMoment, toggleLabel } from "./tagging";
 
-const book = buildCodebook();
+// These tests follow the continuous chain: every moment closes the previous one.
+const continuous = Object.fromEntries(buildCodebook().moments.map((m) => [m.id, { oneTouch: false }]));
+const book = buildCodebook({ codes: continuous });
 const project = {
   id: "p", home_name: "Atalanta", away_name: "Bologna",
   videos: [{ id: "v1", part: "1T", kickoff_offset: 10, fps: 25 }],

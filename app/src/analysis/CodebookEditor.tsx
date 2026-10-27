@@ -88,7 +88,7 @@ export function CodebookEditor({ settings, onSave, onClose }: Props) {
 
       <table className="cbe">
         <thead>
-          <tr><th>Momento</th><th>Nome (noi)</th><th>Nome (avversario)</th><th>Tasto</th><th>Attivo</th></tr>
+          <tr><th>Momento</th><th>Nome (noi)</th><th>Nome (avversario)</th><th>Tasto</th><th title="Un tocco: il tasto crea subito una clip intorno all'istante, senza tasto per fermare">Un tocco</th><th>Prima (s)</th><th>Dopo (s)</th><th>Attivo</th></tr>
         </thead>
         <tbody>
           {MOMENT_CODES.map((base) => {
@@ -100,6 +100,14 @@ export function CodebookEditor({ settings, onSave, onClose }: Props) {
                 <td><input id={`n-${c.id}`} className="input" value={c.name} onChange={(e) => override(c.id, { name: e.target.value })} /></td>
                 <td><input id={`no-${c.id}`} className="input" value={c.nameOpp} onChange={(e) => override(c.id, { nameOpp: e.target.value })} /></td>
                 <td>{keyInput(c.id, c.key, (key) => override(c.id, { key }))}</td>
+                <td>
+                  {c.moment !== "gioco_fermo" && (
+                    <input id={`t-${c.id}`} type="checkbox" checked={!!c.oneTouch}
+                      onChange={(e) => override(c.id, { oneTouch: e.target.checked, lead: c.lead ?? 2, lag: c.lag ?? 8 })} />
+                  )}
+                </td>
+                <td>{c.oneTouch && <input id={`ml-${c.id}`} className="input cbe-num" type="number" min={0} max={60} value={c.lead ?? 0} onChange={(e) => override(c.id, { lead: Number(e.target.value) })} />}</td>
+                <td>{c.oneTouch && <input id={`mg-${c.id}`} className="input cbe-num" type="number" min={1} max={120} value={c.lag ?? 0} onChange={(e) => override(c.id, { lag: Number(e.target.value) })} />}</td>
                 <td><input id={`d-${c.id}`} type="checkbox" checked={!c.disabled} onChange={(e) => override(c.id, { disabled: !e.target.checked })} /></td>
               </tr>
             );

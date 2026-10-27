@@ -40,6 +40,13 @@ export interface MomentCode {
   nameOpp: string;
   groups: string[];
   disabled?: boolean;
+  /**
+   * One touch: the key makes a clip from `lead` s before to `lag` s after,
+   * instead of opening a moment that runs until the next key.
+   */
+  oneTouch?: boolean;
+  lead?: number;
+  lag?: number;
 }
 
 export interface EventCode {
@@ -147,7 +154,14 @@ export const FLAGS: LabelValue[] = [v("chiave", "Momento chiave"), v("staff", "P
 
 const m = (
   id: string, moment: Moment, side: Side | null, key: string, name: string, nameOpp: string, groups: string[], shiftOpp = false,
-): MomentCode => ({ kind: "moment", id, moment, side, key, shiftOpp, name, nameOpp, groups });
+  clip?: [number, number],
+): MomentCode => ({
+  kind: "moment", id, moment, side, key, shiftOpp, name, nameOpp, groups,
+  ...(clip ? { oneTouch: true, lead: clip[0], lag: clip[1] } : {}),
+});
+
+// One-touch defaults: short, sudden moments; the phases stay continuous.
+const TRANSITION: [number, number] = [2, 8];
 
 export const MOMENT_CODES: MomentCode[] = [
   // FP: the analysed team on the ball (attack slot)
@@ -163,18 +177,18 @@ export const MOMENT_CODES: MomentCode[] = [
   m("blocco_basso", "possesso", "defense", "F", "Blocco basso", "Contro blocco basso", ["esito", "linea"]),
   m("difesa_palla_lunga", "possesso", "defense", "G", "Difesa palla lunga", "Palla lunga contro la loro difesa", ["esito", "duello_d", "seconda_d"]),
   // TP: we have just won the ball
-  m("contropiede", "transizione", "attack", "Z", "Contropiede", "Contropiede subito", ["esito_tr", "recupero"]),
-  m("consolidamento", "transizione", "attack", "X", "Consolidamento", "Loro consolidamento", ["esito_tr", "recupero"]),
+  m("contropiede", "transizione", "attack", "Z", "Contropiede", "Contropiede subito", ["esito_tr", "recupero"], false, TRANSITION),
+  m("consolidamento", "transizione", "attack", "X", "Consolidamento", "Loro consolidamento", ["esito_tr", "recupero"], false, TRANSITION),
   // TN: we have just lost it, how we react
-  m("riaggressione", "transizione", "defense", "C", "Riaggressione", "Riaggressione subita", ["esito_tr", "recupero"]),
-  m("temporeggiamento", "transizione", "defense", "V", "Temporeggiamento", "Loro temporeggiamento", ["esito_tr", "recupero"]),
-  m("ripiegamento", "transizione", "defense", "B", "Ripiegamento", "Loro ripiegamento", ["esito_tr", "recupero"]),
+  m("riaggressione", "transizione", "defense", "C", "Riaggressione", "Riaggressione subita", ["esito_tr", "recupero"], false, TRANSITION),
+  m("temporeggiamento", "transizione", "defense", "V", "Temporeggiamento", "Loro temporeggiamento", ["esito_tr", "recupero"], false, TRANSITION),
+  m("ripiegamento", "transizione", "defense", "B", "Ripiegamento", "Loro ripiegamento", ["esito_tr", "recupero"], false, TRANSITION),
   // Set pieces: key = for us, ⇧ + key = against
-  m("corner", "palla_inattiva", "attack", "Y", "Corner a favore", "Corner contro", ["esito_pi", "battuta", "traiettoria", "marcatura"], true),
-  m("punizione", "palla_inattiva", "attack", "U", "Punizione a favore", "Punizione contro", ["esito_pi", "punizione_tipo"], true),
-  m("rimessa_laterale", "palla_inattiva", "attack", "I", "Rimessa laterale a favore", "Rimessa laterale contro", ["esito_pi", "rimessa_tipo"], true),
-  m("rigore", "palla_inattiva", "attack", "O", "Rigore a favore", "Rigore contro", ["rigore_esito"], true),
-  m("calcio_inizio", "palla_inattiva", "attack", "P", "Calcio d'inizio a favore", "Calcio d'inizio contro", [], true),
+  m("corner", "palla_inattiva", "attack", "Y", "Corner a favore", "Corner contro", ["esito_pi", "battuta", "traiettoria", "marcatura"], true, [2, 12]),
+  m("punizione", "palla_inattiva", "attack", "U", "Punizione a favore", "Punizione contro", ["esito_pi", "punizione_tipo"], true, [3, 10]),
+  m("rimessa_laterale", "palla_inattiva", "attack", "I", "Rimessa laterale a favore", "Rimessa laterale contro", ["esito_pi", "rimessa_tipo"], true, [1, 6]),
+  m("rigore", "palla_inattiva", "attack", "O", "Rigore a favore", "Rigore contro", ["rigore_esito"], true, [3, 8]),
+  m("calcio_inizio", "palla_inattiva", "attack", "P", "Calcio d'inizio a favore", "Calcio d'inizio contro", [], true, [1, 8]),
   m("gioco_fermo", "gioco_fermo", null, "H", "Gioco fermo", "Gioco fermo", []),
 ];
 
@@ -200,6 +214,7 @@ export const EVENT_CODES: EventCode[] = [
 export const RESERVED_KEYS = new Set(["J", "K", "L"]);
 
 export interface CodeOverride {
+  oneTouch?: boolean;
   name?: string;
   nameOpp?: string;
   key?: string;
@@ -223,7 +238,7 @@ export interface Codebook {
 
 export function buildCodebook(settings: CodebookSettings = {}): Codebook {
   const over = settings.codes ?? {};
-  const moments = MOMENT_CODES.map((c) => ({ ...c, ...pick(over[c.id], ["name", "nameOpp", "key", "disabled"]) }));
+  const moments = MOMENT_CODES.map((c) => ({ ...c, ...pick(over[c.id], ["name", "nameOpp", "key", "disabled", "oneTouch", "lead", "lag"]) }));
   const custom = (settings.customEvents ?? []).map((c) => ({ ...c, kind: "event" as const, custom: true, groups: c.groups ?? [] }));
   const events = [...EVENT_CODES, ...custom].map((c) => ({ ...c, ...pick(over[c.id], ["name", "nameOpp", "key", "lead", "lag", "color", "disabled"]) }));
   const byId = new Map<string, Code>();
