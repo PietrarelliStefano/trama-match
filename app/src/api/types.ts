@@ -282,6 +282,17 @@ export interface OpenForm {
   sources: string[];
 }
 
+export interface LineupMatch {
+  id: string;
+  date: string;
+  home: string;
+  away: string;
+  home_goals: number | null;
+  away_goals: number | null;
+  /** The source lists the teams the other way round from the project. */
+  swapped: boolean;
+}
+
 export interface ClaudeStatus {
   configured: boolean;
   hint: string;

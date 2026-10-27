@@ -24,6 +24,7 @@ from ..jobs import JobRunner
 from ..store import PARTS, NotFound, ProjectStore
 from .. import claude, opendata, report_pdf
 from ..opendata import form as opendata_form
+from ..opendata import lineups as opendata_lineups
 from ..reports import ReportStore
 
 
@@ -140,6 +141,13 @@ class OutputIn(BaseModel):
 
 class ClaudeKeyIn(BaseModel):
     api_key: str = Field(min_length=20, max_length=300, pattern=r"^sk-ant-[A-Za-z0-9_\-]+$")
+
+
+class LineupImportIn(BaseModel):
+    league: str
+    season: int
+    match_id: str = Field(pattern=r"^\d{1,10}$")
+    swapped: bool = False
 
 
 class SummaryIn(BaseModel):
@@ -469,6 +477,40 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return opendata_form.recent(league, _season(season), team, opendata_cache, n, before)
         except opendata.SourceError as exc:
             raise HTTPException(502, f"Dati aperti non raggiungibili (serve Internet la prima volta): {exc}") from exc
+
+    def _project_season(project: dict[str, Any], season: int | None) -> int:
+        if season is not None:
+            return season
+        if project.get("match_date"):
+            y, m = (int(x) for x in project["match_date"][:7].split("-"))
+            return opendata.season_start((y, m))
+        return _season(None)
+
+    @app.get("/api/projects/{project_id}/lineups/search")
+    def lineups_search(project_id: str, league: str, season: int | None = None) -> dict[str, Any]:
+        if league not in opendata.LEAGUES:
+            raise HTTPException(404, "Campionato non disponibile")
+        project = store.get_project(project_id)
+        start = _project_season(project, season)
+        try:
+            found = opendata_lineups.candidates(league, start, project["home_name"], project["away_name"],
+                                                project.get("match_date") or None, opendata_cache)
+        except (opendata.SourceError, ValueError, KeyError) as exc:
+            raise HTTPException(502, f"Formazioni non raggiungibili (serve Internet): {exc}") from exc
+        return {"league": league, "season": start, "matches": found, "source": "understat.com"}
+
+    @app.post("/api/projects/{project_id}/lineups/import")
+    def lineups_import(project_id: str, body: LineupImportIn) -> list[dict[str, Any]]:
+        store.get_project(project_id)
+        try:
+            lu = opendata_lineups.import_lineup(body.match_id, body.swapped, opendata_cache)
+        except (opendata.SourceError, ValueError, KeyError) as exc:
+            raise HTTPException(502, f"Formazioni non raggiungibili (serve Internet): {exc}") from exc
+        players: list[dict[str, Any]] = []
+        for side in ("home", "away"):
+            roster = [{"number": None, "name": p["name"], "role": p["role"], "starter": p["starter"]} for p in lu[side]]
+            players = store.replace_players(project_id, side, roster)
+        return players
 
     @app.get("/api/settings/claude")
     def claude_status() -> dict[str, Any]:

@@ -17,3 +17,11 @@ describe("parseRoster", () => {
     expect(parseRoster("10 De Ketelaere A")[0]).toEqual({ number: 10, name: "De Ketelaere", role: "A", starter: true });
   });
 });
+
+describe("league from the competition", async () => {
+  const { guessLeague } = await import("./RosterPanel");
+  it("recognises the five leagues", () => {
+    expect(["Serie A 2026/27", "Premier League", "LaLiga", "1. Bundesliga", "Ligue 1", "Coppa Italia"].map(guessLeague))
+      .toEqual(["serie_a", "premier_league", "liga", "bundesliga", "ligue_1", ""]);
+  });
+});

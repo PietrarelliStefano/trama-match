@@ -107,3 +107,56 @@ def test_fetch_uses_cache_and_stale_copy(tmp_path, monkeypatch):
     with pytest.raises(opendata.SourceError):
         opendata.fetch("https://example.invalid/x", cache)
     assert opendata.season_start((2026, 10)) == 2026 and opendata.season_start((2027, 3)) == 2026
+
+
+def _league_doc():
+    def m(id_, date, h, a, gh, ga, played=True):
+        return {"id": id_, "isResult": played, "datetime": f"{date} 18:45:00", "h": {"title": h}, "a": {"title": a},
+                "goals": {"h": str(gh) if played else None, "a": str(ga) if played else None}}
+    return {"teams": {}, "dates": [
+        m("31600", "2026-09-20", "Parma Calcio 1913", "Lazio", 1, 1),
+        m("31635", "2026-10-24", "Lazio", "Parma Calcio 1913", 2, 0),
+        m("31700", "2026-11-08", "Lazio", "Roma", 0, 0, played=False),
+    ]}
+
+
+def _match_doc():
+    def p(id_, name, pos, order, time, out="0"):
+        return {"id": id_, "player": name, "position": pos, "positionOrder": str(order), "time": str(time), "roster_out": out}
+    home = {v["id"]: v for v in [p("1", "Christos Mandas", "GK", 1, 90), p("2", "Gustav Isaksen", "FWR", 14, 78),
+                                 p("3", "Alfonso", "Sub", 17, 12, out="2"), p("4", "Josip Sutalo", "DC", 3, 90), p("5", "Kenneth Taylor", "DMC", 9, 72)]}
+    away = {"9": p("9", "Zion Suzuki", "GK", 1, 90), "10": p("10", "Ange-Yoan Bonny", "FW", 15, 90)}
+    return {"rosters": {"h": home, "a": away}, "shots": {}}
+
+
+def test_lineups_find_match_and_import(tmp_path, monkeypatch):
+    from matchmind.opendata import lineups
+
+    def fake_fetch(url, cache, max_age=0, timeout=0, headers=None):
+        assert headers and headers.get("X-Requested-With") == "XMLHttpRequest"
+        doc = _league_doc() if "getLeagueData" in url else _match_doc()
+        return json.dumps(doc).encode(), False
+
+    monkeypatch.setattr(understat, "fetch", fake_fetch)
+    found = lineups.candidates("serie_a", 2026, "Lazio", "Parma", "2026-10-24", tmp_path)
+    assert [f["id"] for f in found] == ["31635", "31600"]  # nearest date first, unplayed match left out
+    assert found[0]["swapped"] is False and found[1]["swapped"] is True
+    lu = lineups.import_lineup("31635", False, tmp_path)
+    assert [(x["name"], x["role"], x["starter"]) for x in lu["home"]] == [
+        ("Christos Mandas", "P", True), ("Josip Sutalo", "D", True), ("Kenneth Taylor", "C", True),
+        ("Gustav Isaksen", "A", True), ("Alfonso", "A", False)]  # Alfonso replaced Isaksen
+    swapped = lineups.import_lineup("31635", True, tmp_path)
+    assert swapped["home"][0]["name"] == "Zion Suzuki"
+
+
+def test_lineup_api(client, monkeypatch):
+    monkeypatch.setattr(understat, "fetch", lambda url, cache, max_age=0, timeout=0, headers=None: (
+        json.dumps(_league_doc() if "getLeagueData" in url else _match_doc()).encode(), False))
+    project = client.post("/api/projects", json={"home_name": "Lazio", "away_name": "Parma", "match_date": "2026-10-24"}).json()
+    base = f"/api/projects/{project['id']}/lineups"
+    found = client.get(f"{base}/search", params={"league": "serie_a"}).json()
+    assert found["season"] == 2026 and found["matches"][0]["id"] == "31635"
+    players = client.post(f"{base}/import", json={"league": "serie_a", "season": 2026, "match_id": "31635"}).json()
+    home = [p for p in players if p["team"] == "home"]
+    assert len(home) == 5 and sum(p["starter"] for p in home) == 4 and home[0]["role"] == "P"
+    assert client.post(f"{base}/import", json={"league": "serie_a", "season": 2026, "match_id": "../x"}).status_code == 422

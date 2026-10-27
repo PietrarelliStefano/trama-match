@@ -51,15 +51,83 @@ def parse(data: bytes) -> dict[str, list[dict[str, Any]]]:
     return out
 
 
-def league_data(league: str, start: int, cache_dir: Path) -> tuple[dict[str, list[dict[str, Any]]], bool]:
+def league_raw(league: str, start: int, cache_dir: Path) -> tuple[bytes, bool]:
+    """The league document the site loads (teams, players, matches) for a season."""
     slug = LEAGUES[league].understat
     cache = cache_dir / f"understat_{slug}_{start}"
+    # The endpoint the league page itself calls: it answers only to the page's own requests.
+    page = f"{BASE}/league/{slug}/{start}"
+    xhr = {"X-Requested-With": "XMLHttpRequest", "Referer": page}
+    return fetch(f"{BASE}/getLeagueData/{slug}/{start}", cache.with_suffix(".json"), headers=xhr)
+
+
+def league_data(league: str, start: int, cache_dir: Path) -> tuple[dict[str, list[dict[str, Any]]], bool]:
     try:
-        # The endpoint the league page itself calls: it answers only to the page's own requests.
-        page = f"{BASE}/league/{slug}/{start}"
-        xhr = {"X-Requested-With": "XMLHttpRequest", "Referer": page}
-        data, cached = fetch(f"{BASE}/getLeagueData/{slug}/{start}", cache.with_suffix(".json"), headers=xhr)
-        return parse(data), cached
+        data, stale = league_raw(league, start, cache_dir)
+        return parse(data), stale
     except (SourceError, ValueError, KeyError):
-        data, cached = fetch(f"{BASE}/league/{slug}/{start}", cache.with_suffix(".html"))
-        return parse(data), cached
+        slug = LEAGUES[league].understat
+        data, stale = fetch(f"{BASE}/league/{slug}/{start}", cache_dir / f"understat_{slug}_{start}.html")
+        return parse(data), stale
+
+
+def matches(league: str, start: int, cache_dir: Path) -> list[dict[str, Any]]:
+    """The season's matches: id, date, teams, score (None when not played yet)."""
+    data, _ = league_raw(league, start, cache_dir)
+    out = []
+    for m in json.loads(data.decode("utf-8")).get("dates", []):
+        played = bool(m.get("isResult"))
+        out.append({
+            "id": str(m["id"]),
+            "date": str(m.get("datetime", ""))[:10],
+            "home": m["h"]["title"],
+            "away": m["a"]["title"],
+            "home_goals": int(m["goals"]["h"]) if played and m.get("goals", {}).get("h") is not None else None,
+            "away_goals": int(m["goals"]["a"]) if played and m.get("goals", {}).get("a") is not None else None,
+            "played": played,
+        })
+    return out
+
+
+def _role(position: str) -> str:
+    """Understat position code -> the roster's role letter (P, D, C, A)."""
+    p = position.upper()
+    if p == "GK":
+        return "P"
+    if p.startswith("DM") or p.startswith("M") or p.startswith("AM"):
+        return "C"
+    if p.startswith("D"):
+        return "D"
+    if p.startswith("FW"):
+        return "A"
+    return ""
+
+
+def lineup(match_id: str, cache_dir: Path) -> dict[str, list[dict[str, Any]]]:
+    """Players of both sides: the eleven starters in formation order, then the substitutes who came on."""
+    if not match_id.isdigit():
+        raise SourceError("Partita non valida")
+    xhr = {"X-Requested-With": "XMLHttpRequest", "Referer": f"{BASE}/match/{match_id}"}
+    # A played match does not change: its line-ups are kept for good.
+    data, _ = fetch(f"{BASE}/getMatchData/{match_id}", cache_dir / f"understat_match_{match_id}.json",
+                    max_age=365 * 24 * 3600, headers=xhr)
+    rosters = json.loads(data.decode("utf-8"))["rosters"]
+    out: dict[str, list[dict[str, Any]]] = {}
+    for side, key in (("home", "h"), ("away", "a")):
+        rows = rosters.get(key, {})
+        by_id = {str(p.get("id")): p for p in rows.values()}
+        players = []
+        for p in rows.values():
+            sub = p.get("position") == "Sub"
+            # A substitute takes the role of the player he replaced (`roster_out`).
+            replaced = by_id.get(str(p.get("roster_out")), {}) if sub else p
+            players.append({
+                "name": p["player"],
+                "role": _role(replaced.get("position", "")),
+                "starter": not sub,
+                "minutes": int(p.get("time") or 0),
+                "order": int(p.get("positionOrder") or 99),
+            })
+        players.sort(key=lambda x: (not x["starter"], x["order"], -x["minutes"]))
+        out[side] = players
+    return out

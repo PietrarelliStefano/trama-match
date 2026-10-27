@@ -519,6 +519,7 @@ Le fasi 1-2 danno subito uno strumento utilizzabile. La fase 3 è la più incert
   - le proposte non contano come tag finché non le accetti (né nell'esclusività dei momenti, né in elenco, export, editor); stanno in una riga tratteggiata della timeline;
   - coda: ← → scorri, **A** accetta, **E** accetta e modifica, **X** scarta, Invio riproduci; "Accetta tutte ≥ 70%"; un momento accettato prevale sui momenti con cui si sovrappone; ogni azione è un passo di annulla;
   - non si propone dove hai già taggato o dove hai scartato una proposta; "Rifai le proposte" sostituisce solo quelle in attesa.
+- **Formazioni automatiche nella pagina Gara** (richiesta dell'analista): "Cerca formazioni" nel pannello Rose trova la partita tra le due squadre nei dati di Understat (campionato dedotto dalla competizione, data della gara, nomi confrontati in entrambi gli ordini) e importa le due rose: 11 titolari in ordine di schieramento con ruolo P/D/C/A, poi i subentrati con il ruolo del giocatore sostituito. Limiti della fonte: niente numeri di maglia né panchinari non entrati, solo partite di campionato già giocate. Fonte più completa da valutare: i dati pubblici di ESPN (numeri e panchina intera).
 - **Prossimi passi**: altri eventi dalle regole (tiro, ingresso in area, cross, palla inattiva, palla fuori), misura della precisione rispetto ai tag manuali, misura dei tempi sul Mac.
 
 ## 11. Rischi principali

@@ -1,5 +1,5 @@
 import type {
-  AiStatus, AnalysisData, AnalysisInfo, ClaudeStatus, OpenForm, ReportBlock, ReportDoc, ReportListItem, ReportSummary, EventOps, ExportJob, FsListing, Health, Part, Player, Project, ProjectInput, ProjectSummary, Sequence, TagEvent, TeamSide, Video,
+  AiStatus, AnalysisData, AnalysisInfo, ClaudeStatus, LineupMatch, OpenForm, ReportBlock, ReportDoc, ReportListItem, ReportSummary, EventOps, ExportJob, FsListing, Health, Part, Player, Project, ProjectInput, ProjectSummary, Sequence, TagEvent, TeamSide, Video,
 } from "./types";
 
 export class ApiError extends Error {
@@ -102,6 +102,11 @@ export const api = {
     request<{ teams: string[] }>("GET", `/api/opendata/${enc(league)}/teams?season=${season}`),
   openForm: (league: string, season: number, team: string, n = 5) =>
     request<OpenForm>("GET", `/api/opendata/${enc(league)}/form?season=${season}&n=${n}&team=${enc(team)}`),
+  searchLineups: (projectId: string, league: string) =>
+    request<{ league: string; season: number; matches: LineupMatch[]; source: string }>(
+      "GET", `/api/projects/${enc(projectId)}/lineups/search?league=${enc(league)}`),
+  importLineup: (projectId: string, body: { league: string; season: number; match_id: string; swapped: boolean }) =>
+    request<Player[]>("POST", `/api/projects/${enc(projectId)}/lineups/import`, body),
   claudeStatus: () => request<ClaudeStatus>("GET", "/api/settings/claude"),
   setClaudeKey: (api_key: string) => request<ClaudeStatus>("PUT", "/api/settings/claude", { api_key }),
   removeClaudeKey: () => request<ClaudeStatus>("DELETE", "/api/settings/claude"),

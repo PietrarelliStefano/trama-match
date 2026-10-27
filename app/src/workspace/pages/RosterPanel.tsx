@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
-import type { Player, Project, TeamSide } from "../../api/types";
+import type { LineupMatch, Player, Project, TeamSide } from "../../api/types";
 
 type Draft = Pick<Player, "number" | "name" | "role" | "starter"> & { id?: string };
 
@@ -21,6 +21,19 @@ export function parseRoster(text: string): Draft[] {
     });
 }
 
+/** League of the open sources from the competition typed in the Gara page. */
+export function guessLeague(competition: string): string {
+  const c = competition.toLowerCase();
+  if (c.includes("serie a")) return "serie_a";
+  if (c.includes("premier")) return "premier_league";
+  if (c.includes("bundesliga")) return "bundesliga";
+  if (c.includes("ligue 1") || c.includes("ligue1")) return "ligue_1";
+  if (c.includes("liga")) return "liga";
+  return "";
+}
+
+const LEAGUES: [string, string][] = [["serie_a", "Serie A"], ["premier_league", "Premier League"], ["liga", "LaLiga"], ["bundesliga", "Bundesliga"], ["ligue_1", "Ligue 1"]];
+
 export function RosterPanel({ project }: { project: Project }) {
   const [team, setTeam] = useState<TeamSide>(project.analysis_team || "home");
   const [all, setAll] = useState<Player[]>([]);
@@ -29,6 +42,42 @@ export function RosterPanel({ project }: { project: Project }) {
   const [paste, setPaste] = useState("");
   const [state, setState] = useState<"" | "saving" | "saved" | "error">("");
   const timer = useRef(0);
+  const [finder, setFinder] = useState(false);
+  const [league, setLeague] = useState(guessLeague(project.competition));
+  const [found, setFound] = useState<{ season: number; matches: LineupMatch[] } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [finderError, setFinderError] = useState("");
+
+  const search = async () => {
+    setBusy(true);
+    setFinderError("");
+    setFound(null);
+    try {
+      const r = await api.searchLineups(project.id, league);
+      setFound({ season: r.season, matches: r.matches });
+    } catch (e) {
+      setFinderError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const importMatch = async (m: LineupMatch) => {
+    if (!found) return;
+    setBusy(true);
+    setFinderError("");
+    try {
+      const players = await api.importLineup(project.id, { league, season: found.season, match_id: m.id, swapped: m.swapped });
+      setAll(players);
+      setDraft(players.filter((p) => p.team === team));
+      setFinder(false);
+      setFound(null);
+      setState("saved");
+    } catch (e) {
+      setFinderError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   useEffect(() => {
     api
@@ -145,6 +194,34 @@ export function RosterPanel({ project }: { project: Project }) {
           <div className="roster-actions">
             <button className="btn sm" onClick={() => save([...draft, { number: null, name: "", role: "", starter: draft.length < 11 }])}>Aggiungi giocatore</button>
             <button className="btn sm" onClick={() => setPasting(true)}>Incolla elenco</button>
+            <button className="btn sm" onClick={() => setFinder((f) => !f)}>Cerca formazioni</button>
+          </div>
+        )}
+        {finder && (
+          <div className="lineup-finder">
+            <p className="muted">
+              Titolari e subentrati dalle fonti aperte (Understat), per le partite dei 5 campionati principali: cerca la partita
+              tra {project.home_name} e {project.away_name}{project.match_date ? " vicino alla data della gara" : ""}.
+            </p>
+            <div className="roster-actions">
+              <select className="select" value={league} onChange={(e) => setLeague(e.target.value)} aria-label="Campionato">
+                <option value="">Campionato…</option>
+                {LEAGUES.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+              </select>
+              <button className="btn sm primary" disabled={!league || busy} onClick={() => void search()}>{busy && !found ? "Cerco…" : "Cerca"}</button>
+            </div>
+            {found && !found.matches.length && <p className="muted">Nessuna partita giocata tra queste squadre in questa stagione. Controlla i nomi o il campionato.</p>}
+            {found?.matches.map((m) => (
+              <div key={m.id} className="lineup-match">
+                <span className="tabular">{m.date.split("-").reverse().join("/")}</span>
+                <span>{m.home} – {m.away} <b className="tabular">{m.home_goals}-{m.away_goals}</b></span>
+                <button className="btn sm" disabled={busy} onClick={() => void importMatch(m)}>
+                  {all.length ? "Importa (sostituisce le rose)" : "Importa"}
+                </button>
+              </div>
+            ))}
+            {finderError && <p className="report-error">{finderError}</p>}
+            <p className="muted hint">I numeri di maglia e i panchinari non entrati non sono in questa fonte: aggiungili a mano se servono.</p>
           </div>
         )}
       </div>
