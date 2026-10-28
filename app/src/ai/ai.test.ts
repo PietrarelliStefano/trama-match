@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { AnalysisData, AnalysisObject } from "../api/types";
-import { attackDirection, buildTopDown, dedupe, heatGrid, reliability, sampleAt, sideOf, smooth, topDownAt, type TopDownItem } from "./ai";
+import type { AnalysisData, AnalysisObject, AnalysisSample } from "../api/types";
+import { attackDirection, buildTopDown, dedupe, dropBadPositions, heatGrid, reliability, sampleAt, sideOf, smooth, topDownAt, type TopDownItem } from "./ai";
 
 const obj = (team: number, pos: [number, number] | null): AnalysisObject => [1, 0, team, 0.1, 0.1, 0.2, 0.3, pos];
 
@@ -122,5 +122,21 @@ describe("top-down replay", () => {
     const afterCut = topDownAt(idx, 6.1).items;
     expect(afterCut.map((i) => i.id)).toEqual([2]);
     expect(topDownAt(idx, 1.5).ball).toBeNull();
+  });
+});
+
+describe("bad calibrations", () => {
+  it("clears the positions of samples with players squeezed into one spot or off the pitch", () => {
+    const at = (id: number, p: [number, number] | null): AnalysisObject => [id, 0, 0, 0, 0, 0, 0, p];
+    const good = [at(1, [10, 10]), at(2, [30, 40]), at(3, [50, 20]), at(4, [70, 60])];
+    const squeezed = [1, 2, 3, 4, 5].map((i) => at(i, [13.85, 34.58]));
+    const off = [at(1, [10, 10]), at(2, null), at(3, null), at(4, null)];
+    const sample = (objs: AnalysisObject[]) => ({ t: 0, shot: "campo_largo" as const, cut: false, q: 1, objs, ball: [0.5, 0.5, 0.9, [13.85, 34.58]] as AnalysisSample["ball"] });
+    const data: AnalysisData = { version: 1, fps: 5, pitch: [105, 68], teams: { colors_bgr: null }, samples: [sample(good), sample(squeezed), sample(off)] };
+    expect(dropBadPositions(data)).toBe(2);
+    expect(data.samples[0].objs[0][7]).toEqual([10, 10]);
+    expect(data.samples[1].objs.every((o) => o[7] === null)).toBe(true);
+    expect(data.samples[1].ball![3]).toBeNull();
+    expect(data.samples[2].q).toBe(0);
   });
 });

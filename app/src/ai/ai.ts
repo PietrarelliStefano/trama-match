@@ -153,6 +153,34 @@ export function reliability(info: AnalysisInfo): { calibrated: number; ball: num
   };
 }
 
+/**
+ * Drops the pitch positions of samples whose calibration is impossible:
+ * players all squeezed into one spot, or most of them off the pitch. Analyses
+ * made before the engine rejected such calibrations are full of them, and
+ * wrong positions are worse than none for the 2D view, heat maps and proposals.
+ * Returns how many samples were cleared.
+ */
+export function dropBadPositions(data: AnalysisData): number {
+  let cleared = 0;
+  for (const s of data.samples) {
+    const players = s.objs.filter((o) => o[1] === 0 || o[1] === GOALKEEPER);
+    if (players.length < 4) continue;
+    const pos = players.map((o) => o[7]).filter((p): p is [number, number] => !!p);
+    const spread = (v: number[]) => {
+      const m = v.reduce((a, b) => a + b, 0) / v.length;
+      return Math.sqrt(v.reduce((a, b) => a + (b - m) ** 2, 0) / v.length);
+    };
+    const collapsed = pos.length >= 4 && spread(pos.map((p) => p[0])) < 3 && spread(pos.map((p) => p[1])) < 3;
+    const lost = pos.length < 0.5 * players.length;
+    if (!collapsed && !lost) continue;
+    cleared++;
+    s.q = 0;
+    for (const o of s.objs) o[7] = null;
+    if (s.ball) s.ball[3] = null;
+  }
+  return cleared;
+}
+
 // ---------------------------------------------------------------------------
 // Top-down replay: smooth positions between samples (5 per second).
 

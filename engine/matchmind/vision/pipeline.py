@@ -66,12 +66,15 @@ class Calibrator:
         self.last = None
 
     def __call__(self, t: float, frame: np.ndarray, camera: np.ndarray) -> Calibration | None:
-        mask = lines.line_mask(frame)
+        region = lines.pitch_region(frame)
+        mask = lines.line_mask(frame, region)
         cal: Calibration | None = None
         moved = propagate(self.last[1], camera, t - self.last[0]) if self.last and t - self.last[0] <= PROPAGATE_FOR else None
+        if moved is not None and not lines.sane(moved.H, region):
+            moved = None
         if moved is not None and self.last[1].align is not None and t - self.last[0] <= 1.0:
             r = lines.refine(moved.H, frame, None, mask, passes=1)
-            if r is not None and r[1] >= MIN_ALIGN:
+            if r is not None and r[1] >= MIN_ALIGN and lines.sane(r[0], region):
                 cal = Calibration(H=r[0], inliers=10, error_m=0.0, align=r[1])
         if cal is None or t - self.last_keypoints >= KEYPOINTS_EVERY:
             self.last_keypoints = t
@@ -80,10 +83,12 @@ class Calibrator:
             if found is not None:
                 vis = kp.conf >= 0.5
                 r = lines.refine(found.H, frame, (VERTICES[vis], kp.xy[vis]), mask)
-                if r is not None and r[1] >= MIN_ALIGN:
+                if r is not None and r[1] >= MIN_ALIGN and lines.sane(r[0], region):
                     found = Calibration(H=r[0], inliers=found.inliers, error_m=found.error_m, align=r[1])
-                if cal is None or (found.align or 0) > (cal.align or 0):
-                    cal = found
+                if not lines.sane(found.H, region):
+                    found = None
+            if found is not None and (cal is None or (found.align or 0) > (cal.align or 0)):
+                cal = found
         if cal is not None:
             self.last = (t, cal)
             return cal

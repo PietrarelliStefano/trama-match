@@ -79,10 +79,10 @@ def pitch_region(frame: np.ndarray, hsv: np.ndarray | None = None) -> np.ndarray
     return cv2.erode(region, cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5)))
 
 
-def line_mask(frame: np.ndarray) -> np.ndarray:
+def line_mask(frame: np.ndarray, region: np.ndarray | None = None) -> np.ndarray:
     """White, thin, low-saturation marks on the playing surface."""
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
-    region = pitch_region(frame, hsv)
+    region = pitch_region(frame, hsv) if region is None else region
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
     tophat = cv2.morphologyEx(gray, cv2.MORPH_TOPHAT, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
     white = (tophat > 12) & (hsv[..., 1] < 110) & (region > 0)
@@ -93,6 +93,36 @@ def line_mask(frame: np.ndarray) -> np.ndarray:
     elongated = (np.maximum(w, h) >= 18) & (area < 0.5 * w * h + 40)
     elongated[0] = False
     return elongated[labels].astype(np.uint8) * 255
+
+
+# The grass in view must land on the pitch, as an area and not as a point or a line.
+SANE_INSIDE = 0.75      # share of the grass points that must fall on the pitch (with a margin)
+SANE_MARGIN_M = 5.0
+SANE_MIN_AREA_M2 = 60.0
+
+
+def sane(H: np.ndarray, region: np.ndarray) -> bool:
+    """Whether a homography image → pitch is physically possible for this frame.
+
+    The line fit can fall into degenerate solutions that score perfectly (the
+    whole pitch squeezed onto one white pixel): those map the grass in view to
+    a point, or far off the pitch. A frame with hardly any grass is not judged.
+    """
+    h, w = region.shape
+    ys, xs = np.nonzero(region[::16, ::16])
+    if len(xs) < 0.05 * (h // 16) * (w // 16):
+        return True
+    pts = np.c_[xs * 16, ys * 16].astype(np.float64)
+    p = np.c_[pts, np.ones(len(pts))] @ H.T
+    if not ((p[:, 2] > 0).all() or (p[:, 2] < 0).all()):
+        return False  # the horizon crosses the grass: impossible
+    q = p[:, :2] / p[:, 2:3]
+    m = SANE_MARGIN_M
+    inside = (q[:, 0] > -m) & (q[:, 0] < LENGTH + m) & (q[:, 1] > -m) & (q[:, 1] < WIDTH + m)
+    if inside.mean() < SANE_INSIDE:
+        return False
+    hull = cv2.convexHull(q[inside].astype(np.float32))
+    return cv2.contourArea(hull) >= SANE_MIN_AREA_M2
 
 
 def _bilinear(img: np.ndarray, pts: np.ndarray, border: float = CLIP_PX) -> np.ndarray:

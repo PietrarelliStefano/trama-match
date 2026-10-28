@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../api/client";
 import type { AiStatus, AnalysisData, AnalysisInfo } from "../api/types";
+import { dropBadPositions } from "./ai";
 
 export interface VideoAnalysis {
   ai: AiStatus | null;
@@ -64,7 +65,11 @@ export function useVideoAnalysis(projectId: string, videoId: string): VideoAnaly
     // Not cancelled when `info` changes again (e.g. team map): only a newer key discards it.
     api
       .analysisData(projectId, videoId)
-      .then((d) => loadedFor.current === key && setData(d))
+      .then((d) => {
+        if (loadedFor.current !== key) return;
+        dropBadPositions(d);
+        setData(d);
+      })
       .catch((e) => loadedFor.current === key && setError(e instanceof ApiError ? e.message : String(e)));
   }, [projectId, videoId, info]);
 

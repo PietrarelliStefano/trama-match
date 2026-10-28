@@ -19,6 +19,8 @@ export const SWITCH_WINDOW_S = 1.2;
 export const GAP_S = 2;
 /** Ball out of sight for longer than this: a change of possession then is not a recovery. */
 export const BALL_LOST_S = 3;
+/** Ball out of sight for longer than this: nothing is known, the possession ends there. */
+export const BALL_GONE_S = 8;
 /** A ball faster than this is travelling (pass, shot, clearance): passing near a player is not a touch. */
 export const FLIGHT_MS = 12;
 /** Seconds after a recovery read as the transition (the same 8 s as a one-touch transition tag). */
@@ -31,6 +33,8 @@ export const SAME_ACTION_S = 15;
 const FRONT_PLAYERS = 3;
 export const MIN_POSSESSION_S = 3;
 export const MIN_PHASE_S = 4;
+/** Proposals less sure than this (ball rarely seen, poor calibration, contested ball) are not shown. */
+export const MIN_SCORE = 0.5;
 /** Ball (or front line) advance towards goal within COUNTER_S of the recovery for a counter-attack. */
 export const COUNTER_M = 15;
 export const COUNTER_S = 5;
@@ -137,6 +141,12 @@ export function possessions(ctx: ProposalContext): Possession[] {
     let current: Possession | null = null;
     for (let i = 0; i < list.length; i++) {
       const { t, side } = list[i];
+      const before = lastSeen(t - 0.01);
+      if (current && t - before > BALL_GONE_S) {
+        current.end = Math.max(current.end, before + 1);
+        raw.push(current);
+        current = null;
+      }
       if (current && side === current.side) {
         current.end = t;
         continue;
@@ -148,13 +158,12 @@ export function possessions(ctx: ProposalContext): Possession[] {
         n++;
       }
       if (n < SWITCH_TOUCHES) continue;
-      const before = lastSeen(t - 0.01);
       const visible = t - before <= BALL_LOST_S;
       if (current) {
         current.end = visible ? t : Math.min(t, Math.max(current.end, before + 1));
         raw.push(current);
       }
-      current = { side, start: current ? t : Math.max(from, t), end: t, won: !!current && visible };
+      current = { side, start: current || raw.length ? t : Math.max(from, t), end: t, won: !!current && visible };
     }
     if (current) {
       const last = lastSeen(to);
@@ -393,5 +402,5 @@ export function propose(ctx: ProposalContext): TagEvent[] {
     }
   }
   const existing = ctx.existing ?? [];
-  return out.filter((e) => e.end - e.start >= 1 && !covered(existing, ctx.videoId, e.start, e.end));
+  return out.filter((e) => e.end - e.start >= 1 && (e.ai_score ?? 0) >= MIN_SCORE && !covered(existing, ctx.videoId, e.start, e.end));
 }
