@@ -45,7 +45,7 @@ describe("AI proposals", () => {
     const tags = propose(ctx);
     const brief = tags.map((e) => [e.moment, e.owner, e.attack_phase, e.defense_phase, Math.round(e.start), Math.round(e.end)]);
     expect(brief[0]).toEqual(["possesso", "home", "costruzione_bassa", expect.any(String), 0, 10]);
-    expect(brief[1]).toEqual(["transizione", "away", "contropiede", "riaggressione", 10, 15]);
+    expect(brief[1]).toEqual(["transizione", "away", "contropiede", "riaggressione", 10, 18]);
     // Away attacks left: x 20 is its final third.
     expect(brief.at(-1)!.slice(0, 3)).toEqual(["possesso", "away", "sviluppo_alto"]);
     for (const e of tags) {
@@ -70,6 +70,31 @@ describe("AI proposals", () => {
     const p = possessions({ ...ctx, data: lost });
     expect(p.map((x) => [x.side, x.won])).toEqual([["home", false], ["away", false]]);
     expect(p[0].end).toBeLessThan(5);
+  });
+
+  it("sees a counter-attack from the players when the camera loses the ball", () => {
+    const blind = match();
+    for (const smp of blind.samples) {
+      if (smp.t > 10.4 && smp.t < 20) smp.ball = null;
+    }
+    const tr = propose({ ...ctx, data: blind }).find((e) => e.moment === "transizione")!;
+    expect(tr.attack_phase).toBe("contropiede");
+    expect(tr.end - tr.start).toBeGreaterThanOrEqual(6);
+  });
+
+  it("does not call a recovery lost again at once a consolidation", () => {
+    const quick = match();
+    // Away wins it at 10 s but home takes it back at 13 s, with no forward run.
+    for (const smp of quick.samples) {
+      const t = smp.t;
+      const holder = t < 10 ? 0 : t < 13 ? 1 : 0;
+      smp.objs = [
+        [1, 0, holder, 0, 0, 0, 0, [40.5, 34]],
+        [2, 0, 1 - holder, 0, 0, 0, 0, [55, 20]],
+      ];
+      smp.ball = [0.5, 0.5, 0.9, [40, 34]];
+    }
+    expect(propose({ ...ctx, data: quick }).some((e) => e.moment === "transizione" && e.owner === "away")).toBe(false);
   });
 
   it("does not propose where the analyst already tagged or rejected", () => {

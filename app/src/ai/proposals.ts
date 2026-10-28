@@ -17,16 +17,23 @@ export const SWITCH_TOUCHES = 2;
 export const SWITCH_WINDOW_S = 1.2;
 /** Stretches of non-play (replays, close-ups, other shots) longer than this break possession. */
 export const GAP_S = 2;
-/** Ball not seen for longer than this: possession is unknown, and the next one is not a recovery. */
+/** Ball out of sight for longer than this: a change of possession then is not a recovery. */
 export const BALL_LOST_S = 3;
 /** A ball faster than this is travelling (pass, shot, clearance): passing near a player is not a touch. */
 export const FLIGHT_MS = 12;
-/** First seconds of a possession won from the opponent: a transition. */
-export const TRANSITION_S = 5;
+/** Seconds after a recovery read as the transition (the same 8 s as a one-touch transition tag). */
+export const TRANSITION_S = 8;
+/** Kept for less than this and with no counter-attack, a recovery says nothing: no proposal. */
+export const CONSOLIDATE_MIN_S = 6;
+/** A second recovery by the same team this soon is the same action, not a new transition. */
+export const SAME_ACTION_S = 15;
+/** Most advanced players of a team, followed when the ball is not seen. */
+const FRONT_PLAYERS = 3;
 export const MIN_POSSESSION_S = 3;
 export const MIN_PHASE_S = 4;
-/** Ball advance (m) towards goal within the transition for a counter-attack. */
+/** Ball (or front line) advance towards goal within COUNTER_S of the recovery for a counter-attack. */
 export const COUNTER_M = 15;
+export const COUNTER_S = 5;
 /** Players of the team that lost the ball, near it in the first seconds, for a counter-press. */
 export const COUNTERPRESS_PLAYERS = 2;
 export const COUNTERPRESS_M = 6;
@@ -106,34 +113,25 @@ function playStretches(data: AnalysisData): [number, number][] {
   return out.filter(([a, b]) => b > a);
 }
 
-/** Stretches of play cut where the ball is not seen for more than BALL_LOST_S. */
-function ballStretches(data: AnalysisData): [number, number][] {
-  const seen = data.samples.filter((s) => s.ball?.[3] && PLAY.has(s.shot)).map((s) => s.t);
-  const out: [number, number][] = [];
-  for (const [from, to] of playStretches(data)) {
-    const times = seen.filter((t) => t >= from && t <= to);
-    let start = from;
-    for (let i = 1; i < times.length; i++) {
-      if (times[i] - times[i - 1] > BALL_LOST_S) {
-        out.push([start, times[i - 1]]);
-        start = times[i];
-      }
-    }
-    if (times.length) out.push([start, to]);
-  }
-  return out.filter(([a, b]) => b > a);
-}
-
 /**
  * Team possession: kept until the other team touches the ball SWITCH_TOUCHES
- * times close together. Spells shorter than MIN_POSSESSION_S are noise (a
- * deflection, a wrong touch): they are dropped and their neighbours joined, so
- * one action is not proposed twice with a fake recovery in between.
+ * times close together.
+ * - A short spell between two of the other team (a deflection, a wrong touch)
+ *   is dropped, so one action is not proposed twice with a fake recovery.
+ * - A change seen only after the ball was out of sight for BALL_LOST_S is not
+ *   a recovery (the ball may have gone out), and a possession whose ball is
+ *   then lost for good ends shortly after it was last seen.
  */
 export function possessions(ctx: ProposalContext): Possession[] {
   const all = touches(ctx);
+  const seen = ctx.data.samples.filter((s) => s.ball?.[3] && PLAY.has(s.shot)).map((s) => s.t);
+  const lastSeen = (t: number) => {
+    let best = -Infinity;
+    for (const x of seen) if (x <= t) best = x;
+    return best;
+  };
   const out: Possession[] = [];
-  for (const [from, to] of ballStretches(ctx.data)) {
+  for (const [from, to] of playStretches(ctx.data)) {
     const list = all.filter((x) => x.t >= from && x.t <= to);
     const raw: Possession[] = [];
     let current: Possession | null = null;
@@ -150,25 +148,27 @@ export function possessions(ctx: ProposalContext): Possession[] {
         n++;
       }
       if (n < SWITCH_TOUCHES) continue;
+      const before = lastSeen(t - 0.01);
+      const visible = t - before <= BALL_LOST_S;
       if (current) {
-        current.end = t;
+        current.end = visible ? t : Math.min(t, Math.max(current.end, before + 1));
         raw.push(current);
       }
-      current = { side, start: current ? t : Math.max(from, t), end: t, won: false };
+      current = { side, start: current ? t : Math.max(from, t), end: t, won: !!current && visible };
     }
     if (current) {
-      current.end = to;
+      const last = lastSeen(to);
+      current.end = to - last > BALL_LOST_S ? Math.max(current.end, last + 1) : to;
       raw.push(current);
     }
     const kept: Possession[] = [];
-    for (const p of raw) {
-      if (p.end - p.start < MIN_POSSESSION_S && raw.length > 1) continue;
-      const last = kept[kept.length - 1];
-      if (last && last.side === p.side) last.end = p.end;
-      else {
-        if (last) last.end = p.start;
-        kept.push({ ...p, won: !!last });
-      }
+    for (let i = 0; i < raw.length; i++) {
+      const p = raw[i];
+      const prev = kept[kept.length - 1];
+      const flicker = p.end - p.start < MIN_POSSESSION_S && prev && raw[i + 1]?.side === prev.side;
+      if (flicker) continue;
+      if (prev && prev.side === p.side) prev.end = p.end;
+      else kept.push({ ...p });
     }
     out.push(...kept);
   }
@@ -228,6 +228,33 @@ function playersHigh(ctx: ProposalContext, side: TeamSide, a: number, b: number,
     }
   }
   return n ? total / n : 0;
+}
+
+/** End of the stretch of play containing t. */
+function stretchEnd(stretches: [number, number][], t: number): number {
+  return stretches.find(([a, b]) => t >= a && t <= b)?.[1] ?? t;
+}
+
+/**
+ * How far forward (m) the team's FRONT_PLAYERS most advanced players got
+ * within [a, b], from where they were in the first second.
+ */
+function frontGain(ctx: ProposalContext, side: TeamSide, a: number, b: number, dir: "left" | "right"): number {
+  let first: number | null = null;
+  let best = -Infinity;
+  for (const s of ctx.data.samples) {
+    if (s.t < a || s.t > b || !PLAY.has(s.shot)) continue;
+    const depths = s.objs
+      .filter((o) => o[7] && sideOf(o, ctx.map) === side)
+      .map((o) => depth(o[7]![0], dir))
+      .sort((x, y) => y - x);
+    if (!depths.length) continue;
+    const top = depths.slice(0, FRONT_PLAYERS);
+    const front = top.reduce((x, y) => x + y, 0) / top.length;
+    if (first === null && s.t <= a + 1) first = front;
+    best = Math.max(best, front);
+  }
+  return first === null || best === -Infinity ? 0 : best - first;
 }
 
 function moment(ctx: ProposalContext, fields: Partial<TagEvent> & Pick<TagEvent, "moment" | "owner" | "start" | "end">): TagEvent {
@@ -300,8 +327,11 @@ export function propose(ctx: ProposalContext): TagEvent[] {
   const dir = { home: attackDirection(ctx.data, ctx.map, "home"), away: attackDirection(ctx.data, ctx.map, "away") };
   const out: TagEvent[] = [];
   const all = touches(ctx);
-  for (const p of possessions(ctx)) {
-    if (p.end - p.start < MIN_POSSESSION_S) continue;
+  const list = possessions(ctx);
+  const stretches = playStretches(ctx.data);
+  const lastTransition: Partial<Record<TeamSide, number>> = {};
+  for (const p of list) {
+    if (p.end - p.start < MIN_POSSESSION_S && !p.won) continue;
     const owner = p.side;
     const them = other(owner);
     const mine = all.filter((x) => x.t >= p.start && x.t <= p.end);
@@ -309,22 +339,37 @@ export function propose(ctx: ProposalContext): TagEvent[] {
     let from = p.start;
 
     if (p.won) {
-      const end = Math.min(p.end, p.start + TRANSITION_S);
-      const w = window(ctx.data, p.start, end);
-      const startDepth = w.ball.length ? depth(w.ball[0].x, dir[owner]) : 0;
-      const advance = w.ball.length ? Math.max(...w.ball.map((b) => depth(b.x, dir[owner]))) - startDepth : 0;
-      const counter = advance >= COUNTER_M;
-      const near = playersNearBall(ctx, them, p.start, p.start + 2, COUNTERPRESS_M);
-      const press = near >= COUNTERPRESS_PLAYERS;
-      out.push(moment(ctx, {
-        moment: "transizione", owner, start: p.start, end,
-        attack_phase: counter ? "contropiede" : "consolidamento",
-        defense_phase: press ? "riaggressione" : "ripiegamento",
-        ai_score: score(w, 1),
-        ai_reason: `Recupero di ${ctx.names[owner]} a ${formatTime(p.start)}: palla avanzata di ${Math.max(0, Math.round(advance))} m in ${Math.round(end - p.start)} s; ` +
-          `${near.toFixed(1).replace(".", ",")} giocatori di ${ctx.names[them]} entro ${COUNTERPRESS_M} m dalla palla nei primi 2 s`,
-      }));
-      from = end;
+      // The transition is read over a fixed window, not up to where the ball was last
+      // seen: in a counter-attack the camera often loses the ball.
+      const next = list.find((q) => q.start > p.start && q.side !== owner);
+      const end = Math.min(p.start + TRANSITION_S, next ? next.start : Infinity, stretchEnd(stretches, p.start));
+      const lastSame = lastTransition[owner];
+      if (end - p.start >= 1 && !(lastSame !== undefined && p.start - lastSame < SAME_ACTION_S)) {
+        const w = window(ctx.data, p.start, end);
+        // A counter-attack is quick: the advance counts within its first seconds.
+        const quick = Math.min(end, p.start + COUNTER_S);
+        const early = w.ball.filter((b) => b.t <= quick);
+        const ballAdvance = early.length ? Math.max(...early.map((b) => depth(b.x, dir[owner]))) - depth(early[0].x, dir[owner]) : 0;
+        const frontAdvance = frontGain(ctx, owner, p.start, quick, dir[owner]);
+        const advance = Math.max(ballAdvance, frontAdvance);
+        const counter = advance >= COUNTER_M;
+        const near = playersNearBall(ctx, them, p.start, p.start + 2, COUNTERPRESS_M);
+        const press = near >= COUNTERPRESS_PLAYERS;
+        // Consolidation means keeping the ball: a recovery lost again at once is neither.
+        if (counter || end - p.start >= CONSOLIDATE_MIN_S) {
+          lastTransition[owner] = p.start;
+          out.push(moment(ctx, {
+            moment: "transizione", owner, start: p.start, end,
+            attack_phase: counter ? "contropiede" : "consolidamento",
+            defense_phase: press ? "riaggressione" : "ripiegamento",
+            ai_score: score(w, 1),
+            ai_reason: `Recupero di ${ctx.names[owner]} a ${formatTime(p.start)}: in ${Math.round(quick - p.start)} s ` +
+              `palla avanzata di ${Math.max(0, Math.round(ballAdvance))} m, giocatori più avanzati di ${Math.max(0, Math.round(frontAdvance))} m; ` +
+              `${near.toFixed(1).replace(".", ",")} giocatori di ${ctx.names[them]} entro ${COUNTERPRESS_M} m dalla palla nei primi 2 s`,
+          }));
+        }
+      }
+      from = Math.max(from, end);
     }
 
     if (p.end - from < MIN_POSSESSION_S) continue;
