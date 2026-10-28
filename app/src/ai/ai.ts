@@ -160,6 +160,8 @@ interface TrackPoint {
   t: number;
   x: number;
   y: number;
+  /** Continues the previous point: close in time, no cut, and a speed a player (or ball) can reach. */
+  joined: boolean;
 }
 
 export interface TopDownIndex {
@@ -183,6 +185,27 @@ export interface TopDownItem {
 /** Longest gap bridged by interpolation, and how long an unseen player is still shown. */
 export const BRIDGE_S = 1.2;
 export const GHOST_S = 4;
+/** Faster than this between two samples is a tracking error (identity swap, projection jump), not a run. */
+export const PLAYER_MAX_MS = 11;
+export const BALL_MAX_MS = 40;
+
+/** Marks which points continue the previous one, then evens out the jitter of the joined ones. */
+function link(pts: TrackPoint[], cuts: number[], maxSpeed: number, smoothing: boolean): void {
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1];
+    const b = pts[i];
+    const dt = b.t - a.t;
+    b.joined = dt > 0 && dt <= BRIDGE_S && !cutBetween(cuts, a.t, b.t) && Math.hypot(b.x - a.x, b.y - a.y) / dt <= maxSpeed;
+  }
+  if (!smoothing) return;
+  // Weights 1-2-1 over three joined points; ends of a stretch stay where they were seen.
+  const raw = pts.map((p) => [p.x, p.y]);
+  for (let i = 1; i < pts.length - 1; i++) {
+    if (!pts[i].joined || !pts[i + 1].joined) continue;
+    pts[i].x = (raw[i - 1][0] + 2 * raw[i][0] + raw[i + 1][0]) / 4;
+    pts[i].y = (raw[i - 1][1] + 2 * raw[i][1] + raw[i + 1][1]) / 4;
+  }
+}
 
 /** Referees and assistants are left out: the view is about the two teams. */
 export function buildTopDown(data: AnalysisData): TopDownIndex {
@@ -195,11 +218,13 @@ export function buildTopDown(data: AnalysisData): TopDownIndex {
       if (!pos || !id || team === -3) continue;
       let tr = tracks.get(id);
       if (!tr) tracks.set(id, (tr = { team, kind, pts: [] }));
-      tr.pts.push({ t: s.t, x: pos[0], y: pos[1] });
+      tr.pts.push({ t: s.t, x: pos[0], y: pos[1], joined: false });
     }
     const b = s.ball?.[3];
-    if (b) ball.push({ t: s.t, x: b[0], y: b[1] });
+    if (b) ball.push({ t: s.t, x: b[0], y: b[1], joined: false });
   }
+  for (const tr of tracks.values()) link(tr.pts, cuts, PLAYER_MAX_MS, true);
+  link(ball, cuts, BALL_MAX_MS, false);
   return { tracks, ball, cuts, fps: data.fps };
 }
 
@@ -227,7 +252,7 @@ function pointAt(pts: TrackPoint[], cuts: number[], time: number, ghostFor: numb
   if (i < 0) return null;
   const a = pts[i];
   const b = pts[i + 1];
-  if (b && b.t - a.t <= BRIDGE_S && !cutBetween(cuts, a.t, b.t)) {
+  if (b?.joined) {
     const k = (time - a.t) / (b.t - a.t || 1);
     return { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, ghost: false, i };
   }
@@ -265,7 +290,7 @@ export function topDownAt(index: TopDownIndex, time: number, trail = 2): { items
   const trailOf = (pts: TrackPoint[], i: number, now: { x: number; y: number }): [number, number][] => {
     const out: [number, number][] = [];
     for (let j = i; j >= 0 && time - pts[j].t <= trail; j--) {
-      if (j < i && (pts[j + 1].t - pts[j].t > BRIDGE_S || cutBetween(index.cuts, pts[j].t, pts[j + 1].t))) break;
+      if (j < i && !pts[j + 1].joined) break;
       out.push([pts[j].x, pts[j].y]);
     }
     out.reverse();

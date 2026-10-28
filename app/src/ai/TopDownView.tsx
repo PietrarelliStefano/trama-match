@@ -9,8 +9,6 @@ interface Props {
   colors: Record<TeamSide, string>;
   mirror: boolean;
   getTime: () => number;
-  /** Small picture-in-picture over the video instead of the whole screen. */
-  pip?: boolean;
 }
 
 export function useTopDownIndex(data: AnalysisData | null): TopDownIndex | null {
@@ -18,7 +16,7 @@ export function useTopDownIndex(data: AnalysisData | null): TopDownIndex | null 
 }
 
 /** Animated pitch seen from above, following the video time. */
-export function TopDownView({ data, teamMap, colors, mirror, getTime, pip }: Props) {
+export function TopDownView({ data, teamMap, colors, mirror, getTime }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const index = useTopDownIndex(data)!;
 
@@ -42,15 +40,15 @@ export function TopDownView({ data, teamMap, colors, mirror, getTime, pip }: Pro
       if (!ctx) return;
       ctx.fillStyle = "#14281a";
       ctx.fillRect(0, 0, w, h);
-      const f = fitPitch(w, h, (pip ? 8 : 24) * dpr);
+      const f = fitPitch(w, h, 16 * dpr);
       drawPitch(ctx, f);
       drawTopDown(ctx, f, topDownAt(index, t), teamMap, colors, mirror);
     };
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
-  }, [index, teamMap, colors, mirror, getTime, pip]);
+  }, [index, teamMap, colors, mirror, getTime]);
 
-  return <canvas ref={canvas} className={pip ? "ai-topdown pip" : "ai-topdown"} aria-label="Vista dall'alto" />;
+  return <canvas ref={canvas} className="ai-topdown" aria-label="Vista dall'alto" />;
 }
 
 interface SnapshotOptions {

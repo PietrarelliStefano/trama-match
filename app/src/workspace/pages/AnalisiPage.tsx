@@ -116,7 +116,7 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
   const [proposalId, setProposalId] = useState<string | null>(null);
   const [dialog, setDialog] = useState<"" | "players" | "export" | "editor" | "heatmap">("");
   const [showDetections, setShowDetections] = useState(false);
-  const [view, setView] = useState<"video" | "top" | "pip">("video");
+  const [view, setView] = useState<"video" | "top" | "side">("video");
   const [teamRight, setTeamRight] = useState(false);
   const analysis = useVideoAnalysis(project.id, video.id);
   const [playlist, setPlaylist] = useState<{ items: TagEvent[]; index: number } | null>(null);
@@ -375,7 +375,7 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
           <LiveClock getTime={getTime} video={video} />
           {topData && (
             <div className="view-mode" role="tablist" aria-label="Vista">
-              {([["video", "Video"], ["top", "Dall'alto"], ["pip", "Video + campo"]] as const).map(([v, label]) => (
+              {([["video", "Video"], ["top", "Dall'alto"], ["side", "Affiancati"]] as const).map(([v, label]) => (
                 <button key={v} role="tab" aria-selected={view === v} className={view === v ? "active" : ""} onClick={() => setView(v)}>
                   {label}
                 </button>
@@ -395,7 +395,7 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
             <button className="btn sm" onClick={() => setDialog("export")} disabled={!confirmed.length}>Esporta</button>
           </div>
         </div>
-        <div className="analisi-player">
+        <div className={`analisi-player${topData && view === "side" ? " side" : ""}`}>
           <VideoPlayer
             ref={player}
             src={api.streamUrl(project.id, video)}
@@ -406,9 +406,7 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
             }}
             overlay={
               <>
-                {topData && view !== "video" && (
-                  <TopDownView {...topData} colors={colors} mirror={mirror} getTime={getTime} pip={view === "pip"} />
-                )}
+                {topData && view === "top" && <TopDownView {...topData} colors={colors} mirror={mirror} getTime={getTime} />}
                 {showDetections && view !== "top" && analysis.data && analysis.info && (
                   <DetectionOverlay
                     data={analysis.data}
@@ -429,6 +427,11 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
               </>
             }
           />
+          {topData && view === "side" && (
+            <div className="analisi-pitch">
+              <TopDownView {...topData} colors={colors} mirror={mirror} getTime={getTime} />
+            </div>
+          )}
         </div>
         <div className="analisi-timeline">
           <Timeline

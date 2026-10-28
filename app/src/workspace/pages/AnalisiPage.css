@@ -7,6 +7,10 @@
 .analisi-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
 .analisi-actions { margin-left: auto; display: flex; align-items: center; gap: 4px; }
 .analisi-player, .analisi-timeline { min-height: 0; }
+/* Video and pitch side by side: the pitch (105×68 plus margins) takes the room it needs. */
+.analisi-player.side { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 8px; }
+.analisi-player.side > * { min-width: 0; min-height: 0; }
+.analisi-pitch { position: relative; border-radius: var(--r-lg); background: #14281a; overflow: hidden; }
 
 .part-tabs { display: flex; gap: 4px; }
 .part-tab {

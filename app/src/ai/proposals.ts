@@ -17,6 +17,10 @@ export const SWITCH_TOUCHES = 2;
 export const SWITCH_WINDOW_S = 1.2;
 /** Stretches of non-play (replays, close-ups, other shots) longer than this break possession. */
 export const GAP_S = 2;
+/** Ball not seen for longer than this: possession is unknown, and the next one is not a recovery. */
+export const BALL_LOST_S = 3;
+/** A ball faster than this is travelling (pass, shot, clearance): passing near a player is not a touch. */
+export const FLIGHT_MS = 12;
 /** First seconds of a possession won from the opponent: a transition. */
 export const TRANSITION_S = 5;
 export const MIN_POSSESSION_S = 3;
@@ -62,9 +66,13 @@ const depth = (x: number, dir: "left" | "right") => (dir === "right" ? x : PITCH
 
 function touches(ctx: ProposalContext): Touch[] {
   const out: Touch[] = [];
+  let prev: { t: number; x: number; y: number } | null = null;
   for (const s of ctx.data.samples) {
     const ball = s.ball?.[3];
     if (!ball || !PLAY.has(s.shot)) continue;
+    const last = prev;
+    prev = { t: s.t, x: ball[0], y: ball[1] };
+    if (last && s.t - last.t <= 0.5 && Math.hypot(ball[0] - last.x, ball[1] - last.y) / (s.t - last.t) > FLIGHT_MS) continue;
     let best: { d: number; side: TeamSide } | null = null;
     for (const obj of s.objs) {
       const pos = obj[7];
@@ -98,12 +106,36 @@ function playStretches(data: AnalysisData): [number, number][] {
   return out.filter(([a, b]) => b > a);
 }
 
-/** Team possession: kept until the other team touches the ball SWITCH_TOUCHES times close together. */
+/** Stretches of play cut where the ball is not seen for more than BALL_LOST_S. */
+function ballStretches(data: AnalysisData): [number, number][] {
+  const seen = data.samples.filter((s) => s.ball?.[3] && PLAY.has(s.shot)).map((s) => s.t);
+  const out: [number, number][] = [];
+  for (const [from, to] of playStretches(data)) {
+    const times = seen.filter((t) => t >= from && t <= to);
+    let start = from;
+    for (let i = 1; i < times.length; i++) {
+      if (times[i] - times[i - 1] > BALL_LOST_S) {
+        out.push([start, times[i - 1]]);
+        start = times[i];
+      }
+    }
+    if (times.length) out.push([start, to]);
+  }
+  return out.filter(([a, b]) => b > a);
+}
+
+/**
+ * Team possession: kept until the other team touches the ball SWITCH_TOUCHES
+ * times close together. Spells shorter than MIN_POSSESSION_S are noise (a
+ * deflection, a wrong touch): they are dropped and their neighbours joined, so
+ * one action is not proposed twice with a fake recovery in between.
+ */
 export function possessions(ctx: ProposalContext): Possession[] {
   const all = touches(ctx);
   const out: Possession[] = [];
-  for (const [from, to] of playStretches(ctx.data)) {
+  for (const [from, to] of ballStretches(ctx.data)) {
     const list = all.filter((x) => x.t >= from && x.t <= to);
+    const raw: Possession[] = [];
     let current: Possession | null = null;
     for (let i = 0; i < list.length; i++) {
       const { t, side } = list[i];
@@ -120,14 +152,25 @@ export function possessions(ctx: ProposalContext): Possession[] {
       if (n < SWITCH_TOUCHES) continue;
       if (current) {
         current.end = t;
-        out.push(current);
+        raw.push(current);
       }
-      current = { side, start: current ? t : Math.max(from, t), end: t, won: !!current };
+      current = { side, start: current ? t : Math.max(from, t), end: t, won: false };
     }
     if (current) {
       current.end = to;
-      out.push(current);
+      raw.push(current);
     }
+    const kept: Possession[] = [];
+    for (const p of raw) {
+      if (p.end - p.start < MIN_POSSESSION_S && raw.length > 1) continue;
+      const last = kept[kept.length - 1];
+      if (last && last.side === p.side) last.end = p.end;
+      else {
+        if (last) last.end = p.start;
+        kept.push({ ...p, won: !!last });
+      }
+    }
+    out.push(...kept);
   }
   return out;
 }

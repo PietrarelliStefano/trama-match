@@ -56,6 +56,22 @@ describe("AI proposals", () => {
     }
   });
 
+  it("ignores a short spell by the other team instead of proposing the action twice", () => {
+    const flip = match();
+    for (const smp of flip.samples) if (smp.t >= 24 && smp.t < 25) smp.objs[0][2] = 0; // home touches it for 1 s
+    const p = possessions({ ...ctx, data: flip });
+    expect(p.map((x) => x.side)).toEqual(["home", "away"]);
+    expect(propose({ ...ctx, data: flip }).filter((e) => e.moment === "transizione")).toHaveLength(1);
+  });
+
+  it("does not follow possession while the ball is not seen", () => {
+    const lost = match();
+    for (const smp of lost.samples) if (smp.t >= 4 && smp.t < 14) smp.ball = null;
+    const p = possessions({ ...ctx, data: lost });
+    expect(p.map((x) => [x.side, x.won])).toEqual([["home", false], ["away", false]]);
+    expect(p[0].end).toBeLessThan(5);
+  });
+
   it("does not propose where the analyst already tagged or rejected", () => {
     const manual = { id: "m", video_id: "v1", kind: "moment", moment: "possesso", owner: "home", start: 0, end: 10, status: "confirmed" } as TagEvent;
     const rejected = { ...manual, id: "r", start: 20, end: 30, status: "rejected" } as TagEvent;

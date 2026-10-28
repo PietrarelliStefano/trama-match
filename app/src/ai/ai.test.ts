@@ -104,6 +104,15 @@ describe("top-down replay", () => {
     expect(ball?.x).toBeCloseTo(51.5);
   });
 
+  it("does not draw a trail across an impossible jump", () => {
+    const data = moving();
+    data.samples[3].objs[0][7] = [40, 30]; // 30 m in 0.2 s: a tracking error
+    const idx = buildTopDown(data);
+    const at = topDownAt(idx, 0.7).items[0];
+    expect(at.trail.every(([x]) => x > 20)).toBe(true);
+    expect(topDownAt(idx, 0.5).items[0].x).toBeLessThan(35); // no slide towards the jump either
+  });
+
   it("keeps an unseen player faded for a while, never across a cut", () => {
     const idx = buildTopDown(moving());
     const later = topDownAt(idx, 2.5).items;
