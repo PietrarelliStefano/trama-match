@@ -40,7 +40,7 @@ App di video analisi calcistica per un match analyst (uso personale, Mac M1 Pro 
 - Squadre per traccia in `pipeline._assign_teams` (a tratti, con divisione delle tracce: id + `SPLIT_OFFSET`) e `_keepers_and_assistants`. Arbitri (team -3) mai disegnati sul campo 2D.
 - Calibrazione: `lines.sane` scarta le omografie impossibili (l'erba inquadrata deve finire sul campo come area, non come punto); il fit sulle linee può cadere in soluzioni degeneri con punteggio perfetto, per questo `lines.refine` riceve la `region` d'erba e non può cambiarne l'area oltre `AREA_FACTOR`. Lato interfaccia `ai.dropBadPositions` pulisce le analisi già fatte (giocatori ammassati in un punto o quasi tutti fuori dal campo).
 - Per verificare la calibrazione disegna le linee del modello sui fotogrammi **letti con `read_frames`** (estrarli con `ffmpeg -ss` dà fotogrammi diversi).
-- Replay: `vision/overlay.py` (tabellone che sparisce); i campioni replay hanno `shot: "replay"` e niente oggetti.
+- Replay: `vision/overlay.py` (tabellone che sparisce, con stacchi di regia all'inizio e alla fine; mai all'inizio o alla fine del video); i campioni replay hanno `shot: "replay"` e niente oggetti.
 - Proposte AI (fase 4): `app/src/ai/proposals.ts` (regole → momenti neutri `origin: "ai"`, `status: "proposed"`, con `ai_score`/`ai_reason`), `review.ts` (accetta/scarta/rifai come ops), `ReviewQueue.tsx`. Solo `isConfirmed` conta come tag: filtra sempre con quello.
 - I modelli non sono nel repo: `scripts/install-ai.sh`. Senza modelli l'API risponde 409 e l'interfaccia spiega come installarli.
 

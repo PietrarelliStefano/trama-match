@@ -22,6 +22,7 @@ MAX_PRESENCE = 0.995       # ...and missing sometimes
 MATCH = 0.5                # correlation with the graphic's usual look to count as present
 REPLAY_MIN_S, REPLAY_MAX_S = 2.0, 60.0
 EDGE_PAD_S = 0.4           # the transition frames around a replay go with it
+CUT_NEAR_S = 1.5           # a replay starts and ends with a cut (or a wipe) this close to it
 
 
 def _ncc(patches: np.ndarray, template: np.ndarray) -> np.ndarray:
@@ -56,8 +57,13 @@ class ReplayFinder:
         self.patches = [[g[y:y + h, x:x + w] for g in frames] for x, y, w, h in self.boxes]
         self.learning = []
 
-    def finish(self, times: list[float]) -> list[bool]:
-        """Replay flag for each sample."""
+    def finish(self, times: list[float], cuts: list[float] | None = None) -> list[bool]:
+        """Replay flag for each sample.
+
+        With `cuts` (times of the shot changes), a stretch counts only if the
+        director cut in and out of it: a tactical camera that pans away from a
+        stand or a roof edge that looked like a graphic has no cuts.
+        """
         if self.boxes is None:
             if len(self.learning) < 50:          # too short to tell graphics from the picture
                 return [False] * len(times)
@@ -84,7 +90,9 @@ class ReplayFinder:
                 j += 1
             # Graphics not yet on (or already off) at the start and end of the video are not a replay.
             at_edge = i == 0 or j == len(times) - 1
-            if not at_edge and REPLAY_MIN_S <= t[j] - t[i] <= REPLAY_MAX_S:
+            cut_in_out = cuts is None or (
+                any(abs(c - t[i]) <= CUT_NEAR_S for c in cuts) and any(abs(c - t[j]) <= CUT_NEAR_S for c in cuts))
+            if not at_edge and cut_in_out and REPLAY_MIN_S <= t[j] - t[i] <= REPLAY_MAX_S:
                 for k in np.where((t >= t[i] - EDGE_PAD_S) & (t <= t[j] + EDGE_PAD_S))[0]:
                     flags[k] = True
             i = j + 1

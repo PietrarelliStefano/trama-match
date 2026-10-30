@@ -304,7 +304,9 @@ def test_replays_are_found_where_the_scoreboard_disappears():
         frame[152:168, 284:296] = 40
         finder.update(frame)
         times.append(t)
-    flags = finder.finish(times)
+    flags = finder.finish(times, cuts=[0.0, 30.0, 40.0])
     replay_times = [t for t, f in zip(times, flags) if f]
     assert 29.5 < replay_times[0] < 30.1 and 39.8 < replay_times[-1] < 40.5
+    # Without cuts in and out (a tactical camera panning) the same stretch is live play.
+    assert not any(finder.finish(times, cuts=[0.0]))
     assert not any(f for t, f in zip(times, flags) if t < 29 or t > 41)  # the opening seconds are not a replay

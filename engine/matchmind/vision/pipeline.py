@@ -192,7 +192,7 @@ def analyze(path: Path, models: Models, fps: float = 5.0, duration: float | None
             progress(min(0.95, t / total * 0.95))
 
     # Replays show past action: nothing in them is placed on the pitch or counted.
-    replay = replays.finish([s["t"] for s in samples])
+    replay = replays.finish([s["t"] for s in samples], [s["t"] for s in samples if s["cut"]])
     for s, flag in zip(samples, replay):
         if flag:
             s.update(shot=shots.REPLAY, objs=[], ball=None, q=0)
