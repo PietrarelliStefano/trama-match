@@ -29,6 +29,7 @@ export function ReviewQueue({ proposals, team, book, canPropose, selectedId, onS
   const selected = index >= 0 ? list[index] : null;
   const listRef = useRef<HTMLDivElement>(null);
   const reliable = list.filter((p) => (p.ai_score ?? 0) >= THRESHOLD);
+  const doubtful = list.filter((p) => (p.ai_score ?? 0) < THRESHOLD);
 
   // After accepting or rejecting, move on to the next proposal.
   const next = (from: number) => list[from + 1] ?? list[from - 1] ?? null;
@@ -97,6 +98,9 @@ export function ReviewQueue({ proposals, team, book, canPropose, selectedId, onS
             <span className="muted tabular">{list.length} da rivedere</span>
             <button className="btn ghost sm" disabled={!reliable.length} onClick={() => onAccept(reliable)}>
               Accetta le {reliable.length} ≥ {Math.round(THRESHOLD * 100)}%
+            </button>
+            <button className="btn ghost sm" disabled={!doubtful.length} onClick={() => onReject(doubtful)} title="Le scartate non vengono riproposte; ⌘Z per annullare">
+              Scarta le {doubtful.length} &lt; {Math.round(THRESHOLD * 100)}%
             </button>
           </div>
           <div className="rq-list" ref={listRef}>
