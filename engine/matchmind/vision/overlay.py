@@ -82,7 +82,9 @@ class ReplayFinder:
             j = i
             while j + 1 < len(times) and missing[j + 1]:
                 j += 1
-            if REPLAY_MIN_S <= t[j] - t[i] <= REPLAY_MAX_S:
+            # Graphics not yet on (or already off) at the start and end of the video are not a replay.
+            at_edge = i == 0 or j == len(times) - 1
+            if not at_edge and REPLAY_MIN_S <= t[j] - t[i] <= REPLAY_MAX_S:
                 for k in np.where((t >= t[i] - EDGE_PAD_S) & (t <= t[j] + EDGE_PAD_S))[0]:
                     flags[k] = True
             i = j + 1

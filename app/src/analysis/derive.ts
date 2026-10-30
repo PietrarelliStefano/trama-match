@@ -86,7 +86,12 @@ const PART_BASE: Partial<Record<Part, number>> = { "1T": 0, "2T": 45, "1TS": 90,
 const PART_LENGTH: Partial<Record<Part, number>> = { "1T": 45, "2T": 45, "1TS": 15, "2TS": 15 };
 
 /** Minute of play as broadcasters show it ("12'", "45+2'"), from the kickoff mark. */
-export function matchMinute(video: Pick<Video, "part" | "kickoff_offset">, t: number): string | null {
+export function matchMinute(video: Pick<Video, "part" | "kickoff_offset"> & { second_half?: number | null }, t: number): string | null {
+  // A whole match in one video counts as the first half until the second half mark.
+  if (video.part === "ALTRO" && video.kickoff_offset != null) {
+    const second = video.second_half != null && t >= video.second_half;
+    return matchMinute({ part: second ? "2T" : "1T", kickoff_offset: second ? video.second_half! : video.kickoff_offset }, t);
+  }
   const base = PART_BASE[video.part];
   const length = PART_LENGTH[video.part];
   if (base === undefined || length === undefined || video.kickoff_offset == null) return null;

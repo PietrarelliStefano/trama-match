@@ -99,6 +99,8 @@ def test_update_and_delete_video(client, media_dir: Path):
     video = client.post(base, json={"path": str(media_dir / "partita.mp4")}).json()
     patched = client.patch(f"{base}/{video['id']}", json={"part": "2T", "kickoff_offset": 12.5}).json()
     assert patched["part"] == "2T" and patched["kickoff_offset"] == 12.5
+    whole = client.patch(f"{base}/{video['id']}", json={"part": "ALTRO", "second_half": 2950.0}).json()
+    assert whole["second_half"] == 2950.0 and whole["kickoff_offset"] == 12.5
     assert client.delete(f"{base}/{video['id']}").status_code == 204
     assert client.get(f"/api/projects/{project['id']}").json()["videos"] == []
     # The original file is never touched.

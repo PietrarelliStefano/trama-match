@@ -146,14 +146,38 @@ def alignment(G: np.ndarray, dist: np.ndarray) -> tuple[float, int]:
     return float((d <= ON_LINE_PX).mean()), int(inside.sum())
 
 
+def _grass_points(region: np.ndarray, step: int = 24) -> np.ndarray | None:
+    ys, xs = np.nonzero(region[::step, ::step])
+    if len(xs) < 20:
+        return None
+    return np.c_[xs * step, ys * step].astype(np.float64)
+
+
+def _area_on_pitch(H: np.ndarray, pts: np.ndarray) -> float:
+    """Area (m²) of the grass in view mapped onto the pitch; 0 when the mapping folds it."""
+    p = np.c_[pts, np.ones(len(pts))] @ H.T
+    if not ((p[:, 2] > 0).all() or (p[:, 2] < 0).all()):
+        return 0.0
+    q = (p[:, :2] / p[:, 2:3]).astype(np.float32)
+    if not np.isfinite(q).all():
+        return 0.0
+    return float(cv2.contourArea(cv2.convexHull(q)))
+
+
+# The fit may change the area of grass in view by at most this factor, either way.
+AREA_FACTOR = 2.0
+
+
 def refine(H: np.ndarray, frame: np.ndarray, anchors: tuple[np.ndarray, np.ndarray] | None = None,
-           mask: np.ndarray | None = None, passes: int = 2) -> tuple[np.ndarray, float] | None:
+           mask: np.ndarray | None = None, passes: int = 2, region: np.ndarray | None = None) -> tuple[np.ndarray, float] | None:
     """Homography image → pitch adjusted on the visible lines, with its alignment score (0..1).
 
     `anchors` are (pitch points, image points) from the keypoints, kept as a
     weak constraint so the fit cannot slide along a single line.
     `passes`: 2 from a rough start (keypoints), 1 from a start that is already
-    close (the previous frame). When the fit does not improve the alignment the
+    close (the previous frame). With `region` (the grass in view) the fit may
+    not shrink or stretch that area beyond AREA_FACTOR: lines alone also fit
+    perfectly a pitch squeezed onto a single white line. When the fit does not improve the alignment the
     starting homography is returned with its own score; None when too few lines are in view.
     """
     mask = line_mask(frame) if mask is None else mask
@@ -178,6 +202,9 @@ def refine(H: np.ndarray, frame: np.ndarray, anchors: tuple[np.ndarray, np.ndarr
         Gn = np.append(x, 1.0).reshape(3, 3)
         return np.linalg.inv(Ti) @ Gn @ Tp
 
+    grass = _grass_points(region) if region is not None else None
+    area0 = _area_on_pitch(H, grass) if grass is not None else 0.0
+
     G = G0
     for margin, clip, scale, weight in STAGES[-passes:]:
         capped = np.minimum(full, clip)
@@ -185,12 +212,22 @@ def refine(H: np.ndarray, frame: np.ndarray, anchors: tuple[np.ndarray, np.ndarr
         sel = (pts0[:, 0] >= -margin) & (pts0[:, 0] < w + margin) & (pts0[:, 1] >= -margin) & (pts0[:, 1] < h + margin)
         model = MODEL[sel]
 
+        # The keypoints weigh as a group, whatever the number of model points in view.
+        anchor_w = weight * np.sqrt(len(model) / (2 * len(anchors[0]))) if anchors is not None and len(anchors[0]) else 0.0
+
         def residuals(x: np.ndarray) -> np.ndarray:
             Gx = unpack(x)
             pts = _project(Gx, model)
             r = _bilinear(capped, pts, clip)
+            if area0 > 0:
+                try:
+                    area = _area_on_pitch(np.linalg.inv(Gx), grass)
+                except np.linalg.LinAlgError:
+                    area = 0.0
+                if not area0 / AREA_FACTOR <= area <= area0 * AREA_FACTOR:
+                    r = np.full_like(r, clip)  # out of bounds: as bad as no line found at all
             if anchors is not None:
-                r = np.r_[r, weight * (_project(Gx, anchors[0]) - anchors[1]).ravel()]
+                r = np.r_[r, anchor_w * (_project(Gx, anchors[0]) - anchors[1]).ravel()]
             return r
 
         x0 = (Ti @ G @ np.linalg.inv(Tp)).ravel()

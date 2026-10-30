@@ -60,6 +60,7 @@ class VideoPatch(BaseModel):
     part: str | None = None
     position: int | None = None
     kickoff_offset: float | None = None
+    second_half: float | None = None
 
 
 class PlayerIn(BaseModel):

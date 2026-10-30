@@ -133,6 +133,10 @@ MIGRATIONS: list[str] = [
     ALTER TABLE event ADD COLUMN ai_score REAL;
     ALTER TABLE event ADD COLUMN ai_reason TEXT NOT NULL DEFAULT '';
     """,
+    # v6: a video holding the whole match: where the second half kicks off (teams change ends)
+    """
+    ALTER TABLE video ADD COLUMN second_half REAL;
+    """,
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)

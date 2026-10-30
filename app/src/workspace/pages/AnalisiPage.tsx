@@ -118,7 +118,7 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
   const [showDetections, setShowDetections] = useState(false);
   const [view, setView] = useState<"video" | "top" | "side">("video");
   const [teamRight, setTeamRight] = useState(false);
-  const analysis = useVideoAnalysis(project.id, video.id);
+  const analysis = useVideoAnalysis(project.id, video.id, video.second_half);
   const [playlist, setPlaylist] = useState<{ items: TagEvent[]; index: number } | null>(null);
   const [duration, setDuration] = useState(video.duration);
 
@@ -341,11 +341,13 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
   const topData = analysis.data && analysis.info ? { data: analysis.data, teamMap: analysis.info.team_map } : null;
   // Optionally turn the pitch so that the analysed team always attacks to the right.
   const mirror = !!topData && teamRight && attackDirection(topData.data, topData.teamMap, team) === "left";
+  // Following the picture, the second half of a whole-match video is drawn the other way round.
+  const flipFrom = teamRight ? null : video.second_half;
   const snapshot = () => {
     if (!topData) return;
     const t = getTime();
     const minute = matchMinute(video, t);
-    const url = topDownSnapshot({ ...topData, project, mirror, t, label: minute ? `${minute} · ${formatTime(t)}` : formatTime(t) });
+    const url = topDownSnapshot({ ...topData, project, mirror, flipFrom, t, label: minute ? `${minute} · ${formatTime(t)}` : formatTime(t) });
     const a = document.createElement("a");
     a.href = url;
     a.download = `${project.home_name}-${project.away_name}_${formatTime(t).replace(/:/g, "-")}.png`.replace(/\s+/g, "_");
@@ -406,7 +408,7 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
             }}
             overlay={
               <>
-                {topData && view === "top" && <TopDownView {...topData} colors={colors} mirror={mirror} getTime={getTime} />}
+                {topData && view === "top" && <TopDownView {...topData} colors={colors} mirror={mirror} flipFrom={flipFrom} getTime={getTime} />}
                 {showDetections && view !== "top" && analysis.data && analysis.info && (
                   <DetectionOverlay
                     data={analysis.data}
@@ -429,7 +431,7 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
           />
           {topData && view === "side" && (
             <div className="analisi-pitch">
-              <TopDownView {...topData} colors={colors} mirror={mirror} getTime={getTime} />
+              <TopDownView {...topData} colors={colors} mirror={mirror} flipFrom={flipFrom} getTime={getTime} />
             </div>
           )}
         </div>

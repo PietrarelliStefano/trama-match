@@ -27,7 +27,7 @@ EVENT_COLUMNS = {
     "note": "note", "origin": "origin", "status": "status",
     "ai_score": "ai_score", "ai_reason": "ai_reason",
 }
-VIDEO_FIELDS = ("part", "position", "kickoff_offset")
+VIDEO_FIELDS = ("part", "position", "kickoff_offset", "second_half")
 PARTS = ("1T", "2T", "1TS", "2TS", "RIG", "ALTRO")
 
 

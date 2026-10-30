@@ -22,6 +22,7 @@ App di video analisi calcistica per un match analyst (uso personale, Mac M1 Pro 
 - Gli eventi sono neutri (`owner` = chi fa l'azione; `attack_phase` / `defense_phase`); i nomi non si salvano mai, si derivano.
 - Ogni azione utente = un batch di ops (`AnalysisStore`): applicato subito in locale, salvato in ordine, annullabile come un passo.
 - Momenti: segmenti continui ed esclusivi; quello in registrazione ha `end == start`. I codici `oneTouch` (con `lead`/`lag`) creano invece una clip fissa attorno all'istante e chiudono il momento aperto al suo inizio.
+- Partita intera in un video (parte `ALTRO`): `video.second_half` (migrazione v6); `derive.matchMinute` riparte da 46', `ai.alignHalves` ribalta le posizioni del 2° tempo all'arrivo dell'analisi e `TopDownView` (`flipFrom`) le ridisegna come nel video.
 - In Analisi ogni video si apre dopo l'ultimo tag confermato, altrimenti al calcio d'inizio (`derive.startTime`).
 - Il tag non seleziona nulla (l'inspector si apre solo da elenco o timeline). I tasti della pulsantiera sono catturati su `window` in fase di cattura con `stopPropagation`, così le estensioni del browser (es. controllo velocità su S/D) non li ricevono.
 
@@ -37,7 +38,7 @@ App di video analisi calcistica per un match analyst (uso personale, Mac M1 Pro 
 - Oggetti di un campione: `[track, kind, team, x1, y1, x2, y2, [x m, y m] | null]` (box normalizzato; team 0/1 = cluster maglia, -1 ignoto, -3 arbitro). Il cluster diventa squadra solo tramite `team_map` (+ `home_attacks` facoltativo).
 - Interfaccia in `app/src/ai/`: `ai.ts` (logica pura testata), `pitchCanvas.ts`, `AiPanel.tsx`, `DetectionOverlay.tsx`, `HeatmapDialog.tsx`, `TopDownView.tsx` (vista dall'alto e fermo immagine PNG), `phases.ts` (intervalli dei momenti taggati per le heat map per fase), `useVideoAnalysis.ts`.
 - Squadre per traccia in `pipeline._assign_teams` (a tratti, con divisione delle tracce: id + `SPLIT_OFFSET`) e `_keepers_and_assistants`. Arbitri (team -3) mai disegnati sul campo 2D.
-- Calibrazione: `lines.sane` scarta le omografie impossibili (l'erba inquadrata deve finire sul campo come area, non come punto); il fit sulle linee può cadere in soluzioni degeneri con punteggio perfetto. Lato interfaccia `ai.dropBadPositions` pulisce le analisi già fatte (giocatori ammassati in un punto o quasi tutti fuori dal campo).
+- Calibrazione: `lines.sane` scarta le omografie impossibili (l'erba inquadrata deve finire sul campo come area, non come punto); il fit sulle linee può cadere in soluzioni degeneri con punteggio perfetto, per questo `lines.refine` riceve la `region` d'erba e non può cambiarne l'area oltre `AREA_FACTOR`. Lato interfaccia `ai.dropBadPositions` pulisce le analisi già fatte (giocatori ammassati in un punto o quasi tutti fuori dal campo).
 - Per verificare la calibrazione disegna le linee del modello sui fotogrammi **letti con `read_frames`** (estrarli con `ffmpeg -ss` dà fotogrammi diversi).
 - Replay: `vision/overlay.py` (tabellone che sparisce); i campioni replay hanno `shot: "replay"` e niente oggetti.
 - Proposte AI (fase 4): `app/src/ai/proposals.ts` (regole → momenti neutri `origin: "ai"`, `status: "proposed"`, con `ai_score`/`ai_reason`), `review.ts` (accetta/scarta/rifai come ops), `ReviewQueue.tsx`. Solo `isConfirmed` conta come tag: filtra sempre con quello.

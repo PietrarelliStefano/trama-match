@@ -30,6 +30,8 @@ export interface Video {
   proxy_progress: number;
   proxy_error: string;
   kickoff_offset: number | null;
+  /** Whole match in one video ("Altro"): where the second half kicks off. */
+  second_half: number | null;
   missing: boolean;
   ready: boolean;
   created_at: string;

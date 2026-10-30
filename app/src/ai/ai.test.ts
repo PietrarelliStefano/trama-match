@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AnalysisData, AnalysisObject, AnalysisSample } from "../api/types";
-import { attackDirection, buildTopDown, dedupe, dropBadPositions, heatGrid, reliability, sampleAt, sideOf, smooth, topDownAt, type TopDownItem } from "./ai";
+import { alignHalves, attackDirection, buildTopDown, dedupe, dropBadPositions, heatGrid, reliability, sampleAt, sideOf, smooth, topDownAt, type TopDownItem } from "./ai";
 
 const obj = (team: number, pos: [number, number] | null): AnalysisObject => [1, 0, team, 0.1, 0.1, 0.2, 0.3, pos];
 
@@ -138,5 +138,20 @@ describe("bad calibrations", () => {
     expect(data.samples[1].objs.every((o) => o[7] === null)).toBe(true);
     expect(data.samples[1].ball![3]).toBeNull();
     expect(data.samples[2].q).toBe(0);
+  });
+});
+
+describe("whole match in one video", () => {
+  it("turns the second half round so the teams keep their ends", () => {
+    const at = (t: number, x: number): AnalysisSample => ({
+      t, shot: "campo_largo", cut: false, q: 1, objs: [[1, 0, 0, 0, 0, 0, 0, [x, 20]]], ball: [0.5, 0.5, 0.9, [x, 20]],
+    });
+    const data: AnalysisData = { version: 1, fps: 5, pitch: [105, 68], teams: { colors_bgr: null }, samples: [at(10, 30), at(3000, 75)] };
+    const out = alignHalves(data, 2950);
+    expect(out.samples[0]).toBe(data.samples[0]);
+    expect(out.samples[1].objs[0][7]).toEqual([30, 48]);
+    expect(out.samples[1].ball![3]).toEqual([30, 48]);
+    expect(data.samples[1].objs[0][7]).toEqual([75, 20]); // the original is left as it was
+    expect(alignHalves(data, null)).toBe(data);
   });
 });

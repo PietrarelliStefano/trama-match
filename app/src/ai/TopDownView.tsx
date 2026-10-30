@@ -9,6 +9,8 @@ interface Props {
   colors: Record<TeamSide, string>;
   mirror: boolean;
   getTime: () => number;
+  /** From this time on the positions are turned round (second half of a whole-match video): draw them back as filmed. */
+  flipFrom?: number | null;
 }
 
 export function useTopDownIndex(data: AnalysisData | null): TopDownIndex | null {
@@ -16,7 +18,7 @@ export function useTopDownIndex(data: AnalysisData | null): TopDownIndex | null 
 }
 
 /** Animated pitch seen from above, following the video time. */
-export function TopDownView({ data, teamMap, colors, mirror, getTime }: Props) {
+export function TopDownView({ data, teamMap, colors, mirror, getTime, flipFrom }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const index = useTopDownIndex(data)!;
 
@@ -42,11 +44,11 @@ export function TopDownView({ data, teamMap, colors, mirror, getTime }: Props) {
       ctx.fillRect(0, 0, w, h);
       const f = fitPitch(w, h, 16 * dpr);
       drawPitch(ctx, f);
-      drawTopDown(ctx, f, topDownAt(index, t), teamMap, colors, mirror);
+      drawTopDown(ctx, f, topDownAt(index, t), teamMap, colors, mirror !== (flipFrom != null && t >= flipFrom));
     };
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
-  }, [index, teamMap, colors, mirror, getTime]);
+  }, [index, teamMap, colors, mirror, getTime, flipFrom]);
 
   return <canvas ref={canvas} className="ai-topdown" aria-label="Vista dall'alto" />;
 }
@@ -59,10 +61,11 @@ interface SnapshotOptions {
   t: number;
   /** "12' 34\"" or the video time. */
   label: string;
+  flipFrom?: number | null;
 }
 
 /** Still image of the top-down view, for reports (PNG, 2000 px wide). */
-export function topDownSnapshot({ data, teamMap, project, mirror, t, label }: SnapshotOptions): string {
+export function topDownSnapshot({ data, teamMap, project, mirror, t, label, flipFrom }: SnapshotOptions): string {
   const W = 2000;
   const H = 1420;
   const head = 110;
@@ -102,7 +105,7 @@ export function topDownSnapshot({ data, teamMap, project, mirror, t, label }: Sn
   // A report shows the two teams only: dots whose team is unknown are left out.
   const frame = topDownAt(buildTopDown(data), t, 0);
   frame.items = frame.items.filter((i) => i.team === 0 || i.team === 1);
-  drawTopDown(ctx, f, frame, teamMap, colors, mirror);
+  drawTopDown(ctx, f, frame, teamMap, colors, mirror !== (flipFrom != null && t >= flipFrom));
   ctx.restore();
   return c.toDataURL("image/png");
 }

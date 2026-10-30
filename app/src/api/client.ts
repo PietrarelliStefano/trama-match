@@ -50,7 +50,7 @@ export const api = {
 
   addVideo: (projectId: string, path: string, part: Part) =>
     request<Video>("POST", `/api/projects/${enc(projectId)}/videos`, { path, part }),
-  updateVideo: (projectId: string, videoId: string, patch: Partial<Pick<Video, "part" | "position" | "kickoff_offset">>) =>
+  updateVideo: (projectId: string, videoId: string, patch: Partial<Pick<Video, "part" | "position" | "kickoff_offset" | "second_half">>) =>
     request<Video>("PATCH", `/api/projects/${enc(projectId)}/videos/${enc(videoId)}`, patch),
   deleteVideo: (projectId: string, videoId: string) =>
     request<void>("DELETE", `/api/projects/${enc(projectId)}/videos/${enc(videoId)}`),

@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError } from "../api/client";
 import type { AiStatus, AnalysisData, AnalysisInfo } from "../api/types";
-import { dropBadPositions } from "./ai";
+import { alignHalves, dropBadPositions } from "./ai";
 
 export interface VideoAnalysis {
   ai: AiStatus | null;
@@ -14,11 +14,15 @@ export interface VideoAnalysis {
 
 const POLL_MS = 1500;
 
-/** AI models, analysis state (polled while it runs) and, when done, the analysis document. */
-export function useVideoAnalysis(projectId: string, videoId: string): VideoAnalysis {
+/**
+ * AI models, analysis state (polled while it runs) and, when done, the analysis
+ * document, with the second half of a whole-match video turned round (see alignHalves).
+ */
+export function useVideoAnalysis(projectId: string, videoId: string, secondHalf?: number | null): VideoAnalysis {
   const [ai, setAi] = useState<AiStatus | null>(null);
   const [info, setInfo] = useState<AnalysisInfo | null>(null);
-  const [data, setData] = useState<AnalysisData | null>(null);
+  const [raw, setData] = useState<AnalysisData | null>(null);
+  const data = useMemo(() => (raw ? alignHalves(raw, secondHalf) : null), [raw, secondHalf]);
   const [error, setError] = useState("");
   const loadedFor = useRef("");
   const [pollKey, setPollKey] = useState(0);

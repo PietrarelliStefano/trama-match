@@ -223,6 +223,30 @@ def test_refine_on_lines_fixes_a_rough_calibration():
     assert again is not None and again[1] >= score - 0.05
 
 
+def test_impossible_calibrations_are_rejected_and_never_produced():
+    import cv2
+
+    from matchmind.vision import lines
+
+    # Only the halfway line and the circle in view: the fit could squeeze the pitch onto one line.
+    frame = np.full((720, 1280, 3), (40, 140, 50), np.uint8)
+    centre = lines.MODEL[(np.abs(lines.MODEL[:, 0] - 52.5) < 10.5) & (lines.MODEL[:, 1] > 0.5) & (lines.MODEL[:, 1] < 67.5)]
+    pts = image_of(centre)
+    for (a, b), (pa, pb) in zip(zip(centre[:-1], centre[1:]), zip(pts[:-1], pts[1:])):
+        if np.hypot(*(b - a)) < 1.5:
+            cv2.line(frame, tuple(int(v) for v in pa), tuple(int(v) for v in pb), (235, 235, 235), 2)
+    region = lines.pitch_region(frame)
+    true_H = np.linalg.inv(CAMERA)
+    true_H = true_H / true_H[2, 2]
+    assert lines.sane(true_H, region)
+    # Everything mapped to one point of the halfway line (what the line fit fell into).
+    collapsed = np.array([[0, 0, 52.5], [0, 0, 34.0], [0, 0, 1.0]]) + 1e-6 * np.eye(3)
+    assert not lines.sane(collapsed, region)
+    rough = np.linalg.inv(np.array([[1.0, 0.05, 60.0], [-0.04, 1.0, -40.0], [0, 0, 1]]) @ CAMERA)
+    out = lines.refine(rough / rough[2, 2], frame, region=region)
+    assert out is not None and lines.sane(out[0], region)
+
+
 def test_referee_and_team_are_decided_stretch_by_stretch():
     class Shirts:  # colour value = cluster (0, 1) or 9 = matches neither team
         def assign(self, colors):
@@ -273,7 +297,7 @@ def test_replays_are_found_where_the_scoreboard_disappears():
     for i in range(300):
         t = i * 0.2
         frame = rng.integers(0, 255, (180, 320, 3), dtype=np.uint8)  # moving picture
-        if not 30 <= t < 40:  # scoreboard on screen except during the replay
+        if 4 <= t and not 30 <= t < 40:  # scoreboard on screen after the opening seconds, except during the replay
             frame[10:30, 10:100] = 30
             frame[14:26, 20:90:6] = 230
         frame[150:170, 280:300] = (200, 200, 200)  # a channel logo, always there
@@ -283,4 +307,4 @@ def test_replays_are_found_where_the_scoreboard_disappears():
     flags = finder.finish(times)
     replay_times = [t for t, f in zip(times, flags) if f]
     assert 29.5 < replay_times[0] < 30.1 and 39.8 < replay_times[-1] < 40.5
-    assert not any(f for t, f in zip(times, flags) if t < 29 or t > 41)
+    assert not any(f for t, f in zip(times, flags) if t < 29 or t > 41)  # the opening seconds are not a replay

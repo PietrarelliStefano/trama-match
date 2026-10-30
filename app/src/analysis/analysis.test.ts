@@ -213,6 +213,14 @@ describe("double perspective", () => {
 });
 
 describe("derived values", () => {
+  it("counts the minute of a whole match in one video", () => {
+    const whole = { part: "ALTRO" as const, kickoff_offset: 3, second_half: 2950 };
+    expect(matchMinute(whole, 2243)).toBe("38'");
+    expect(matchMinute(whole, 2900)).toBe("45+4'");
+    expect(matchMinute(whole, 2955)).toBe("46'");
+    expect(matchMinute({ ...whole, second_half: null }, 2243)).toBe("38'");
+  });
+
   it("resumes after the last tag, else at kickoff", () => {
     const video = { id: "v1", kickoff_offset: 42 };
     expect(startTime(video, [])).toBe(42);

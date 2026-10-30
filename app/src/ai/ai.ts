@@ -181,6 +181,29 @@ export function dropBadPositions(data: AnalysisData): number {
   return cleared;
 }
 
+/**
+ * A whole match in one video: from the second half on the teams play the other
+ * way, so their positions are turned round (x, y → 105 − x, 68 − y) as if they
+ * had not changed ends. Attack direction, zones, proposals and heat maps then
+ * hold for the whole match; the 2D view turns them back to match the picture.
+ */
+export function alignHalves(data: AnalysisData, secondHalf: number | null | undefined): AnalysisData {
+  if (secondHalf == null) return data;
+  const turn = (p: [number, number] | null): [number, number] | null => (p ? [PITCH_LENGTH - p[0], PITCH_WIDTH - p[1]] : null);
+  return {
+    ...data,
+    samples: data.samples.map((s) =>
+      s.t < secondHalf
+        ? s
+        : {
+            ...s,
+            objs: s.objs.map((o) => [o[0], o[1], o[2], o[3], o[4], o[5], o[6], turn(o[7])] as AnalysisObject),
+            ball: s.ball ? [s.ball[0], s.ball[1], s.ball[2], turn(s.ball[3])] : null,
+          },
+    ),
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Top-down replay: smooth positions between samples (5 per second).
 

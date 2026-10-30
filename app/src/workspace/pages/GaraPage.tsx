@@ -35,6 +35,7 @@ export function GaraPage({ project, onChange, reload }: Props) {
     if (!selectedId && project.videos[0]) setSelectedId(project.videos[0].id);
   }, [project.videos, selectedId]);
 
+  const now = () => Math.round((player.current?.currentTime() ?? 0) * 1000) / 1000;
   const run = async (fn: () => Promise<unknown>) => {
     setError("");
     try {
@@ -110,37 +111,24 @@ export function GaraPage({ project, onChange, reload }: Props) {
           />
         </div>
         {selected?.ready && (
-          <div className="kickoff panel">
-            <div>
-              <div className="eyebrow">Calcio d'inizio · {PART_LABELS[selected.part]}</div>
-              <div className="kickoff-value mono">
-                {selected.kickoff_offset == null ? (
-                  <span className="muted">non impostato</span>
-                ) : (
-                  formatTime(selected.kickoff_offset, selected.fps)
-                )}
-              </div>
-            </div>
-            <p className="muted kickoff-help">
-              Porta il video al fischio d'inizio e premi "Imposta qui": il minuto di gioco sarà calcolato da questo punto.
-            </p>
-            <div className="kickoff-actions">
-              {selected.kickoff_offset != null && (
-                <button className="btn sm" onClick={() => player.current?.seek(selected.kickoff_offset ?? 0)}>
-                  Vai
-                </button>
-              )}
-              <button
-                className="btn sm primary"
-                onClick={() => {
-                  const t = Math.round((player.current?.currentTime() ?? 0) * 1000) / 1000;
-                  void run(() => api.updateVideo(project.id, selected.id, { kickoff_offset: t }));
-                }}
-              >
-                Imposta qui
-              </button>
-            </div>
-          </div>
+          <KickoffMark
+            label={`Calcio d'inizio · ${PART_LABELS[selected.part]}`}
+            value={selected.kickoff_offset}
+            fps={selected.fps}
+            help={'Porta il video al fischio d\'inizio e premi "Imposta qui": il minuto di gioco sarà calcolato da questo punto.'}
+            onGo={(t) => player.current?.seek(t)}
+            onSet={() => void run(() => api.updateVideo(project.id, selected.id, { kickoff_offset: now() }))}
+          />
+        )}
+        {selected?.ready && selected.part === "ALTRO" && (
+          <KickoffMark
+            label="Inizio 2° tempo · partita intera"
+            value={selected.second_half}
+            fps={selected.fps}
+            help={'Se il video contiene tutta la partita, porta il video al fischio d\'inizio del secondo tempo e premi "Imposta qui": le squadre cambiano campo e l\'analisi AI ne tiene conto.'}
+            onGo={(t) => player.current?.seek(t)}
+            onSet={() => void run(() => api.updateVideo(project.id, selected.id, { second_half: now() }))}
+          />
         )}
       </section>
 
@@ -164,6 +152,38 @@ export function GaraPage({ project, onChange, reload }: Props) {
           }}
         />
       )}
+    </div>
+  );
+}
+
+interface KickoffMarkProps {
+  label: string;
+  value: number | null;
+  fps: number;
+  help: string;
+  onGo: (t: number) => void;
+  onSet: () => void;
+}
+
+/** A moment of the video set by the analyst (kickoff, second half), with "go" and "set here". */
+function KickoffMark({ label, value, fps, help, onGo, onSet }: KickoffMarkProps) {
+  return (
+    <div className="kickoff panel">
+      <div>
+        <div className="eyebrow">{label}</div>
+        <div className="kickoff-value mono">{value == null ? <span className="muted">non impostato</span> : formatTime(value, fps)}</div>
+      </div>
+      <p className="muted kickoff-help">{help}</p>
+      <div className="kickoff-actions">
+        {value != null && (
+          <button className="btn sm" onClick={() => onGo(value)}>
+            Vai
+          </button>
+        )}
+        <button className="btn sm primary" onClick={onSet}>
+          Imposta qui
+        </button>
+      </div>
     </div>
   );
 }

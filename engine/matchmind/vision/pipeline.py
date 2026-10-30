@@ -73,7 +73,7 @@ class Calibrator:
         if moved is not None and not lines.sane(moved.H, region):
             moved = None
         if moved is not None and self.last[1].align is not None and t - self.last[0] <= 1.0:
-            r = lines.refine(moved.H, frame, None, mask, passes=1)
+            r = lines.refine(moved.H, frame, None, mask, passes=1, region=region)
             if r is not None and r[1] >= MIN_ALIGN and lines.sane(r[0], region):
                 cal = Calibration(H=r[0], inliers=10, error_m=0.0, align=r[1])
         if cal is None or t - self.last_keypoints >= KEYPOINTS_EVERY:
@@ -82,7 +82,7 @@ class Calibrator:
             found = calibrate(kp) if kp is not None else None
             if found is not None:
                 vis = kp.conf >= 0.5
-                r = lines.refine(found.H, frame, (VERTICES[vis], kp.xy[vis]), mask)
+                r = lines.refine(found.H, frame, (VERTICES[vis], kp.xy[vis]), mask, region=region)
                 if r is not None and r[1] >= MIN_ALIGN and lines.sane(r[0], region):
                     found = Calibration(H=r[0], inliers=found.inliers, error_m=found.error_m, align=r[1])
                 if not lines.sane(found.H, region):
