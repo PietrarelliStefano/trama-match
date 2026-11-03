@@ -1,4 +1,8 @@
 import type {
+  ExternalImport,
+  ExternalProvider,
+  ExternalSample,
+  ExternalSummary,
   AiStatus, AnalysisData, AnalysisInfo, ClaudeStatus, LineupMatch, OpenForm, ReportBlock, ReportDoc, ReportListItem, ReportSummary, EventOps, ExportJob, FsListing, Health, Part, Player, Project, ProjectInput, ProjectSummary, Sequence, TagEvent, TeamSide, Video,
 } from "./types";
 
@@ -42,6 +46,11 @@ export const api = {
   health: () => request<Health>("GET", "/api/health"),
 
   listProjects: () => request<ProjectSummary[]>("GET", "/api/projects"),
+  externalProviders: () => request<{ providers: ExternalProvider[]; samples: ExternalSample[] }>("GET", "/api/external/providers"),
+  importExternal: (projectId: string, body: ExternalImport) =>
+    request<ExternalSummary>("POST", `/api/projects/${projectId}/external/import`, body),
+  createSample: (sample: string) =>
+    request<{ project: Project; summary: ExternalSummary }>("POST", `/api/external/samples/${sample}`),
   createProject: (input: ProjectInput) => request<Project>("POST", "/api/projects", input),
   getProject: (id: string) => request<Project>("GET", `/api/projects/${enc(id)}`),
   updateProject: (id: string, patch: Partial<ProjectInput> & { analysis_team?: "" | TeamSide }) =>
@@ -135,5 +144,6 @@ export const api = {
   },
   reportSummary: (id: string, facts: unknown) => request<ReportSummary>("POST", `/api/reports/${enc(id)}/summary`, { facts }),
 
-  browse: (path?: string) => request<FsListing>("GET", `/api/fs${path ? `?path=${enc(path)}` : ""}`),
+  browse: (path?: string, kind: "video" | "data" = "video") =>
+    request<FsListing>("GET", `/api/fs?kind=${kind}${path ? `&path=${enc(path)}` : ""}`),
 };

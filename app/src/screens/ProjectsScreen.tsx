@@ -12,6 +12,20 @@ export function ProjectsScreen() {
   const [error, setError] = useState("");
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<ProjectSummary | null>(null);
+  const [sampling, setSampling] = useState(false);
+
+  // A match from open tracking and event data, to try the analysis without a provider.
+  const createSample = async () => {
+    setSampling(true);
+    setError("");
+    try {
+      const { project } = await api.createSample("metrica3");
+      navigate({ screen: "project", projectId: project.id, page: "analisi" });
+    } catch (e) {
+      setError((e as Error).message);
+      setSampling(false);
+    }
+  };
 
   const load = () =>
     api
@@ -35,9 +49,15 @@ export function ProjectsScreen() {
           <PitchMark />
           <h1>MatchMind</h1>
         </div>
-        <button className="btn primary" onClick={() => setCreating(true)}>
-          Nuova gara
-        </button>
+        <div className="projects-actions">
+          <button className="btn ghost" onClick={createSample} disabled={sampling}
+            title="Crea una gara con tracking ed eventi aperti (Metrica Sports, partita anonima): serve Internet la prima volta">
+            {sampling ? "Scarico i dati aperti…" : "Partita di esempio"}
+          </button>
+          <button className="btn primary" onClick={() => setCreating(true)}>
+            Nuova gara
+          </button>
+        </div>
       </header>
 
       <main className="projects-body">

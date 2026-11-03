@@ -44,6 +44,7 @@ App di video analisi calcistica per un match analyst (uso personale, Mac M1 Pro 
 - Proposte AI (fase 4): `app/src/ai/proposals.ts` (regole → momenti neutri `origin: "ai"`, `status: "proposed"`, con `ai_score`/`ai_reason`), `review.ts` (accetta/scarta/rifai come ops), `ReviewQueue.tsx`. Solo `isConfirmed` conta come tag: filtra sempre con quello.
 - Eventi dalla traiettoria del pallone (`proposals.ballEvents`): tiro, cross, ingresso in area, solo se il pallone parte dai piedi di un giocatore con un movimento credibile (niente salti, niente bordi dell'immagine).
 - Qualità AI: ogni proposta salva `ai_original` (migrazione v7); `quality.ts` confronta con le decisioni dell'analista (giuste, tempi corretti, cambiate, scartate, non proposte), `QualityDialog.tsx` dalla scheda Proposte.
+- Dati esterni (`engine/matchmind/external/`): `load.py` legge con kloppy (Metrica, SkillCorner, StatsBomb, Sportec) in campo 105×68 con orientamento `HOME_AWAY` (casa attacca a destra nel 1° tempo, poi cambio campo, come in un video); `convert.py` → documento di analisi (stesso formato della pre-analisi, box a zero) e tag `origin: "import"`, sincronizzati con calcio d'inizio / inizio 2° tempo; `importer.py`; `samples.py` (partita di esempio Metrica con video segnaposto). Interfaccia: `ExternalDataPanel.tsx` in Gara, "Partita di esempio" in Gare, confronto AI ↔ eventi importati in `QualityDialog` (`quality.benchmark`).
 - I modelli non sono nel repo: `scripts/install-ai.sh`. Senza modelli l'API risponde 409 e l'interfaccia spiega come installarli.
 
 ## Report (fase 5)

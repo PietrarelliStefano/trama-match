@@ -48,6 +48,7 @@ export function DetectionOverlay({ data, teamMap, colors, aspect, getTime }: Pro
       ctx.font = `600 ${Math.round(10 * dpr)}px -apple-system, sans-serif`;
       for (const obj of sample.objs) {
         const [, , team, x1, y1, x2, y2, pos] = obj;
+        if (x2 <= x1 || y2 <= y1) continue; // positions from outside data: no box in the picture
         const side = sideOf(obj, teamMap);
         const color = side ? colors[side] : team === -3 ? "#d94fd1" : "#b8bec6";
         const bx = ox + x1 * pw;

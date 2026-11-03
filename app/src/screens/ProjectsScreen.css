@@ -33,3 +33,4 @@
 .match-delete:hover { color: var(--danger); }
 
 .new-match { display: grid; gap: 14px; }
+.projects-actions { display: flex; gap: 8px; align-items: center; }

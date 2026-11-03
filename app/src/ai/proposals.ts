@@ -422,8 +422,8 @@ export function propose(ctx: ProposalContext): TagEvent[] {
 const EVENT_CLIP: Record<string, [number, number]> = { tiro: [8, 3], cross: [5, 3], ingresso_area: [5, 3] };
 /** An existing tag of the same code this close (s) is the same event. */
 export const EVENT_SAME_S = 3;
-/** Faster than this (m/s) towards goal, from within SHOT_RANGE_M of it: a shot. */
-export const SHOT_MS = 15;
+/** Faster than this (m/s) towards goal, from within SHOT_RANGE_M of it: a shot (tuned on open tracking + event data). */
+export const SHOT_MS = 12;
 export const SHOT_RANGE_M = 35;
 /** A cross: from a wide channel in the last CROSS_DEPTH_M into the box within CROSS_S. */
 export const CROSS_DEPTH_M = 30;
@@ -451,6 +451,14 @@ interface BallPoint {
 const KICKER_M = 3;
 /** Before a kick the ball moves at a dribbling pace from where it was: no jump from a wrong detection. */
 const CONTROL_MS = 12;
+/** The fastest step can come a moment after the kick: the kicker is looked for this far back (s). */
+const KICK_BACK_S = 0.6;
+/** Shots off target are wide: how far (m) beyond the posts the ball may be heading, from within WIDE_RANGE_M. */
+const WIDE_M = 6;
+const WIDE_RANGE_M = 20;
+/** A shot reaches the last GOAL_LINE_M before the goal line within SHOT_FLIGHT_S. */
+const GOAL_LINE_M = 8;
+const SHOT_FLIGHT_S = 1.5;
 
 function ballPath(data: AnalysisData): BallPoint[] {
   const out: BallPoint[] = [];
@@ -462,6 +470,12 @@ function ballPath(data: AnalysisData): BallPoint[] {
     out.push({ t: s.t, x: b[0], y: b[1], near, edge: s.ball![0] < 0.03 || s.ball![0] > 0.97 });
   }
   return out;
+}
+
+/** The ball left a player's feet at path[i] or just before it (see kicked). */
+function kickedBefore(path: BallPoint[], i: number): boolean {
+  for (let j = i; j >= 1 && path[i].t - path[j].t <= KICK_BACK_S; j--) if (kicked(path, j)) return true;
+  return false;
 }
 
 /** The ball at path[i] is at a player's feet and got there from the previous sample at a plausible pace. */
@@ -517,15 +531,20 @@ export function ballEvents(ctx: ProposalContext, dir: Record<TeamSide, "left" | 
       // After the shot the ball stays where it went (the next sample agrees), or vanishes by the goal.
       const after = path[i + 1];
       const lands = after && after.t - b.t <= 0.6 ? Math.hypot(after.x - b.x, after.y - b.y) <= 8 : gb <= 6;
-      if (ga <= SHOT_RANGE_M && gb < ga && speed >= SHOT_MS && !b.edge && lands && kicked(path, i - 1)) {
+      // A shot gets to the goal line (or out of sight on its way there); a pass stops at a player first.
+      const reaches = path.some((p) => p.t > b.t && p.t - a.t <= SHOT_FLIGHT_S && toGoal(p.x, d) <= GOAL_LINE_M) ||
+        (!path.some((p) => p.t > b.t && p.t - b.t <= 0.6) && gb <= 2 * GOAL_LINE_M) || gb <= GOAL_LINE_M;
+      if (ga <= SHOT_RANGE_M && gb < ga && speed >= SHOT_MS && !b.edge && lands && reaches && kickedBefore(path, i - 1)) {
         const k = gb / (ga - gb); // steps left to the goal line at this pace
         const yAtLine = b.y + (b.y - a.y) * k;
         const possessor = holder(a.t);
-        if (Math.abs(yAtLine - MID_Y) <= GOAL_HALF + 4 && possessor !== other(side)) {
+        const onTarget = Math.abs(yAtLine - MID_Y) <= GOAL_HALF;
+        // Wide of the posts only counts from close in: from afar it is a pass across the box.
+        if ((onTarget || (Math.abs(yAtLine - MID_Y) <= GOAL_HALF + WIDE_M && ga <= WIDE_RANGE_M)) && possessor !== other(side)) {
           const seen = seenAround(ctx, path, a.t);
           add(ballEvent(ctx, "tiro", side, a.t, 0.45 + 0.35 * seen + (possessor === side ? 0.2 : 0),
             // A ball in the air, seen on the ground, looks faster than it is: only plausible speeds are quoted.
-            `Palla ${speed <= 40 ? `a ${Math.round(speed)} m/s` : "molto veloce"} verso la porta da ${Math.round(ga)} m, diretta ${Math.abs(yAtLine - MID_Y) <= GOAL_HALF ? "nello specchio" : "vicino al palo"}`));
+            `Palla ${speed <= 40 ? `a ${Math.round(speed)} m/s` : "molto veloce"} verso la porta da ${Math.round(ga)} m, diretta ${onTarget ? "nello specchio" : "vicino al palo"}`));
         }
       }
     }

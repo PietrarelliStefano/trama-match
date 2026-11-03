@@ -2,19 +2,21 @@ import { useMemo } from "react";
 import type { TagEvent, TeamSide } from "../api/types";
 import type { Codebook } from "../analysis/codebook";
 import { Dialog } from "../components/Dialog";
-import { precision, quality, type QualityRow } from "./quality";
+import { precision, quality, type BenchmarkRow, type QualityRow } from "./quality";
 
 interface Props {
   events: TagEvent[];
   team: TeamSide;
   book: Codebook;
+  /** The AI's events against the imported ones of this video, when the match has outside data. */
+  bench?: BenchmarkRow[] | null;
   onClose: () => void;
 }
 
 const pct = (v: number | null) => (v == null ? "—" : `${Math.round(v * 100)}%`);
 
 /** How the AI proposals of this match turned out, by type, from the analyst's own decisions. */
-export function QualityDialog({ events, team, book, onClose }: Props) {
+export function QualityDialog({ events, team, book, bench, onClose }: Props) {
   const q = useMemo(() => quality(events, team, book), [events, team, book]);
   const line = (r: QualityRow, strong = false) => (
     <tr key={r.name} className={strong ? "q-total" : ""}>
@@ -33,6 +35,37 @@ export function QualityDialog({ events, team, book, onClose }: Props) {
   );
   return (
     <Dialog title="Qualità delle proposte AI" onClose={onClose} wide>
+      {bench && bench.length > 0 && (
+        <>
+          <h3 className="q-title">Confronto con i dati importati (questo video)</h3>
+          <table className="q-table">
+            <thead>
+              <tr>
+                <th>Evento</th>
+                <th title="Nei dati del fornitore">Reali</th>
+                <th title="Proposti dall'AI sullo stesso tracking">Proposti</th>
+                <th title="Proposte dell'AI che corrispondono a un evento reale (stessa squadra, entro 3 s)">Giusti</th>
+                <th title="Proposte giuste sul totale delle proposte">Precisione</th>
+                <th title="Eventi reali trovati dall'AI">Trovati</th>
+              </tr>
+            </thead>
+            <tbody>
+              {bench.map((r) => (
+                <tr key={r.code}>
+                  <td>{r.name}</td>
+                  <td className="tabular">{r.real}</td>
+                  <td className="tabular">{r.found}</td>
+                  <td className="tabular">{r.right}</td>
+                  <td className="tabular q-prec">{pct(r.found ? r.right / r.found : null)}</td>
+                  <td className="tabular q-prec">{pct(r.real ? r.caught / r.real : null)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="muted q-note">L'AI lavora sul tracking della partita senza guardare gli eventi del fornitore; il confronto dice quanto ci si può fidare delle sue proposte.</p>
+          <h3 className="q-title">Le tue decisioni sulle proposte</h3>
+        </>
+      )}
       {!q.rows.length ? (
         <p className="muted">Ancora nessuna proposta AI in questa partita.</p>
       ) : (

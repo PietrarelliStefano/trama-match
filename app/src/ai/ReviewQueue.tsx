@@ -4,12 +4,15 @@ import { MOMENTO_INFO, type Codebook } from "../analysis/codebook";
 import { readEvent } from "../analysis/perspective";
 import { formatTime } from "../lib/format";
 import { QualityDialog } from "./QualityDialog";
+import type { BenchmarkRow } from "./quality";
 import { ordered } from "./review";
 
 interface Props {
   proposals: TagEvent[];
   /** Every item of the project, for the quality figures. */
   events: TagEvent[];
+  /** The AI's events against imported ones, computed when the quality window opens. */
+  benchmark?: () => BenchmarkRow[] | null;
   team: TeamSide;
   book: Codebook;
   /** The analysis is ready: proposals can be made. */
@@ -25,7 +28,7 @@ interface Props {
 const THRESHOLD = 0.7;
 
 /** AI proposals waiting for the analyst: A accept, E accept and edit, X reject, ← → move, Enter play. */
-export function ReviewQueue({ proposals, events, team, book, canPropose, selectedId, onSelect, onPropose, onAccept, onReject, onPlay }: Props) {
+export function ReviewQueue({ proposals, events, benchmark, team, book, canPropose, selectedId, onSelect, onPropose, onAccept, onReject, onPlay }: Props) {
   const [by, setBy] = useState<"time" | "score">("time");
   const [showQuality, setShowQuality] = useState(false);
   const list = useMemo(() => ordered(proposals, by), [proposals, by]);
@@ -79,7 +82,7 @@ export function ReviewQueue({ proposals, events, team, book, canPropose, selecte
 
   return (
     <div className="rq">
-      {showQuality && <QualityDialog events={events} team={team} book={book} onClose={() => setShowQuality(false)} />}
+      {showQuality && <QualityDialog events={events} team={team} book={book} bench={benchmark?.()} onClose={() => setShowQuality(false)} />}
       <div className="rq-head">
         <button className={`btn sm${proposals.length ? "" : " primary"}`} onClick={onPropose} disabled={!canPropose} title={canPropose ? "" : "Serve prima la pre-analisi AI (scheda AI)"}>
           {proposals.length ? "Rifai le proposte" : "Proponi i tag"}

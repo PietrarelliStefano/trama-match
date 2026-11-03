@@ -19,13 +19,15 @@ interface FileBrowserProps {
   title: string;
   /** "folder" picks the open folder instead of a video file. */
   mode?: "file" | "folder";
+  /** Which files are listed: videos, or outside tracking and event data. */
+  kind?: "video" | "data";
   initialPath?: string;
   onPick: (path: string) => void;
   onClose: () => void;
 }
 
 /** Picks a video by real path: the engine references the file, it never copies it. */
-export function FileBrowser({ title, mode = "file", initialPath, onPick, onClose }: FileBrowserProps) {
+export function FileBrowser({ title, mode = "file", kind = "video", initialPath, onPick, onClose }: FileBrowserProps) {
   const [listing, setListing] = useState<FsListing | null>(null);
   const [error, setError] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
@@ -34,7 +36,7 @@ export function FileBrowser({ title, mode = "file", initialPath, onPick, onClose
   const open = useCallback(async (path?: string, fallbackHome = false): Promise<void> => {
     setError("");
     try {
-      const data = await api.browse(path);
+      const data = await api.browse(path, kind);
       setListing(data);
       setTyped(data.path);
       setSelected(null);
@@ -48,7 +50,7 @@ export function FileBrowser({ title, mode = "file", initialPath, onPick, onClose
       if (fallbackHome && path) return open(undefined);
       setError((e as Error).message);
     }
-  }, []);
+  }, [kind]);
 
   useEffect(() => {
     void open(initialPath ?? readLastDir(), true);
@@ -119,7 +121,7 @@ export function FileBrowser({ title, mode = "file", initialPath, onPick, onClose
           </form>
           {error && <div className="notice error">{error}</div>}
           <ul className="fb-list" role="listbox" aria-label="File e cartelle">
-            {listing?.entries.length === 0 && <li className="fb-empty">Nessun video o cartella qui.</li>}
+            {listing?.entries.length === 0 && <li className="fb-empty">{kind === "data" ? "Nessun file di dati o cartella qui." : "Nessun video o cartella qui."}</li>}
             {listing?.entries.map((entry) => (
               <li key={entry.path}>
                 <button

@@ -22,6 +22,7 @@ import { useVideoAnalysis } from "../../ai/useVideoAnalysis";
 import { attackDirection } from "../../ai/ai";
 import { TopDownView, topDownSnapshot } from "../../ai/TopDownView";
 import { propose } from "../../ai/proposals";
+import { benchmark } from "../../ai/quality";
 import { ReviewQueue } from "../../ai/ReviewQueue";
 import { acceptOps, rejectOps, replaceProposalsOps } from "../../ai/review";
 import { formatTime } from "../../lib/format";
@@ -323,6 +324,13 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
     store.apply(replaceProposalsOps(state.events, video.id, fresh));
     setProposalId(fresh[0]?.id ?? null);
   };
+  // With outside data on this video: the AI's events, made without looking at the imported ones, against them.
+  const benchmarkImported = () => {
+    const imported = state.events.filter((e) => e.video_id === video.id && e.origin === "import" && e.status === "confirmed");
+    if (!imported.length || !analysis.data || !analysis.info) return null;
+    const mine = propose({ data: analysis.data, map: analysis.info.team_map, videoId: video.id, names: teamNames, existing: [] }).filter((e) => e.kind === "event");
+    return benchmark(mine, imported, ["tiro", "cross", "ingresso_area"], book);
+  };
   const acceptProposals = (items: TagEvent[], editAfter = false) => {
     store.apply(acceptOps(store.events.filter((e) => e.video_id === video.id), items));
     if (editAfter && items[0]) {
@@ -480,6 +488,7 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
             <ReviewQueue
               proposals={proposals}
               events={state.events}
+              benchmark={benchmarkImported}
               team={team}
               book={book}
               canPropose={!!analysis.data}

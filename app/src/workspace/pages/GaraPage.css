@@ -51,3 +51,14 @@
 .lineup-finder p { margin: 0; font-size: var(--fs-sm); }
 .lineup-match { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; font-size: var(--fs-sm); }
 .lineup-finder .report-error { color: var(--danger); }
+
+/* Outside tracking and event data */
+.external { padding: 14px; display: grid; gap: 10px; }
+.external-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.external-head p { margin: 4px 0 0; font-size: var(--fs-sm); }
+.external-body { display: grid; gap: 10px; }
+.external-file { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) auto; align-items: center; gap: 8px; font-size: var(--fs-sm); }
+.external-file-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.external-help { font-size: var(--fs-sm); margin: 0; }
+.external .check { display: flex; gap: 8px; align-items: center; font-size: var(--fs-sm); }
+.external .field { display: grid; gap: 4px; font-size: var(--fs-sm); }

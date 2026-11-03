@@ -64,3 +64,5 @@
 .q-prec { font-weight: 700; }
 .q-total td { font-weight: 700; border-top: 1px solid var(--line-strong); }
 .q-note { margin-top: 12px; font-size: var(--fs-sm); }
+.q-title { margin: 4px 0 10px; font-size: var(--fs-md, 14px); font-weight: 700; }
+.q-title:not(:first-child) { margin-top: 22px; }

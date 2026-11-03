@@ -51,6 +51,14 @@ class ProjectPatch(BaseModel):
     away_color: str | None = None
 
 
+class ExternalImportIn(BaseModel):
+    provider: str
+    files: dict[str, str]
+    tracking: bool = True
+    events: Literal["proposed", "confirmed", "none"] = "proposed"
+    roster: bool = True
+
+
 class VideoIn(BaseModel):
     path: str
     part: str = "1T"
@@ -90,7 +98,7 @@ class EventIn(BaseModel):
     labels: dict[str, str | list[str]] = {}
     players: list[str] = []
     note: str = ""
-    origin: Literal["manual", "ai"] = "manual"
+    origin: Literal["manual", "ai", "import"] = "manual"
     status: Literal["confirmed", "proposed", "rejected"] = "confirmed"
     ai_score: float | None = Field(default=None, ge=0, le=1)
     ai_reason: str = Field(default="", max_length=500)
@@ -445,6 +453,43 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         tmp.replace(codebook_path)
         return body
 
+    # -- outside tracking and event data ---------------------------------------
+    @app.get("/api/external/providers")
+    def external_providers() -> dict[str, Any]:
+        from ..external.load import PROVIDERS
+        from ..external.samples import SAMPLES
+
+        return {
+            "providers": [{"id": k, "label": v["label"], "files": [{"role": r, "label": label, "optional": r in v["optional"]}
+                                                                  for r, label in v["files"].items()]} for k, v in PROVIDERS.items()],
+            "samples": [{"id": k, "label": v["label"], "credit": v["credit"]} for k, v in SAMPLES.items()],
+        }
+
+    @app.post("/api/projects/{project_id}/external/import")
+    def external_import(project_id: str, body: ExternalImportIn) -> dict[str, Any]:
+        from ..external.convert import SyncError
+        from ..external.importer import import_match
+        from ..external.load import ExternalError
+
+        store.get_project(project_id, with_videos=False)
+        try:
+            return import_match(store, project_id, body.provider, {k: Path(v).expanduser() for k, v in body.files.items() if v},
+                                tracking=body.tracking, events=body.events, roster=body.roster)
+        except (ExternalError, SyncError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.post("/api/external/samples/{sample}", status_code=201)
+    def external_sample(sample: str) -> dict[str, Any]:
+        from ..external.load import ExternalError
+        from ..external.samples import create_sample_project
+
+        try:
+            return create_sample_project(store, settings.home, sample)
+        except KeyError as exc:
+            raise HTTPException(404, "Partita di esempio non disponibile") from exc
+        except (opendata.SourceError, ExternalError, media.MediaError) as exc:
+            raise HTTPException(502, str(exc)) from exc
+
     # -- opponent report (phase 5) ------------------------------------------
     reports = ReportStore(settings.home)
     opendata_cache = settings.home / "cache" / "opendata"
@@ -575,9 +620,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # -- local files -------------------------------------------------------
     @app.get("/api/fs")
-    def browse(path: str | None = Query(default=None)) -> dict[str, Any]:
+    def browse(path: str | None = Query(default=None), kind: Literal["video", "data"] = "video") -> dict[str, Any]:
         try:
-            return fs.list_dir(path)
+            return fs.list_dir(path, kind)
         except FileNotFoundError as exc:
             raise HTTPException(404, f"Cartella non trovata: {exc}") from exc
         except PermissionError as exc:

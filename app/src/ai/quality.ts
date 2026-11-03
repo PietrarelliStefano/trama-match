@@ -54,7 +54,7 @@ export function precision(r: Pick<QualityRow, "giusta" | "tempi" | "corretta" | 
 const overlap = (a: { start: number; end: number }, b: { start: number; end: number }) =>
   Math.max(0, Math.min(a.end, b.end) - Math.max(a.start, b.start));
 
-/** Quality per proposal type, over the videos where the AI made proposals. */
+/** Quality per proposal type, over the videos where the AI made proposals (tags by hand or imported are the reference). */
 export function quality(events: TagEvent[], team: TeamSide, book: Codebook): Quality {
   const ai = events.filter((e) => e.origin === "ai");
   const videos = new Set(ai.map((e) => e.video_id));
@@ -70,7 +70,7 @@ export function quality(events: TagEvent[], team: TeamSide, book: Codebook): Qua
   // What the analyst tagged by hand, of a type the AI proposes, with no proposal over it.
   const proposedTypes = new Set(ai.map((e) => row(original(e)).name));
   for (const m of events) {
-    if (m.origin !== "manual" || m.status !== "confirmed" || !videos.has(m.video_id) || m.end <= m.start) continue;
+    if (m.origin === "ai" || m.status !== "confirmed" || !videos.has(m.video_id) || m.end <= m.start) continue;
     const r = row(m);
     if (!proposedTypes.has(r.name)) {
       rows.delete(r.name);
@@ -86,3 +86,40 @@ export function quality(events: TagEvent[], team: TeamSide, book: Codebook): Qua
 }
 
 const total = (r: QualityRow) => r.giusta + r.tempi + r.corretta + r.scartata + r.attesa + r.mancata;
+
+/** Within this many seconds, by the same team, an AI event and an imported one are the same. */
+export const MATCH_S = 3;
+
+export interface BenchmarkRow {
+  code: string;
+  name: string;
+  /** In the imported data. */
+  real: number;
+  /** Proposed by the AI on the same tracking. */
+  found: number;
+  /** AI proposals that match a real event. */
+  right: number;
+  /** Real events the AI found. */
+  caught: number;
+}
+
+/**
+ * The AI's events against an outside provider's, on the same match: how many
+ * of its proposals are real (precision) and how many real ones it finds (recall).
+ */
+export function benchmark(found: TagEvent[], imported: TagEvent[], codes: string[], book: Codebook): BenchmarkRow[] {
+  const same = (a: TagEvent, b: TagEvent) => a.code === b.code && a.owner === b.owner && a.video_id === b.video_id &&
+    Math.abs((a.at ?? a.start) - (b.at ?? b.start)) <= MATCH_S;
+  return codes
+    .map((code) => {
+      const real = imported.filter((e) => e.kind === "event" && e.code === code);
+      const mine = found.filter((e) => e.code === code);
+      const name = book.byId.get(code)?.name ?? code;
+      return {
+        code, name, real: real.length, found: mine.length,
+        right: mine.filter((m) => real.some((r) => same(m, r))).length,
+        caught: real.filter((r) => mine.some((m) => same(m, r))).length,
+      };
+    })
+    .filter((r) => r.real > 0);
+}

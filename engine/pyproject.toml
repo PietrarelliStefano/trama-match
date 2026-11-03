@@ -14,6 +14,8 @@ dependencies = [
     # Opponent report (phase 5): written summary and PDF
     "anthropic>=2.3",
     "reportlab>=4.2",
+    # Outside tracking and event data (Metrica, SkillCorner, StatsBomb, Sportec…)
+    "kloppy>=3.19",
 ]
 
 [project.optional-dependencies]

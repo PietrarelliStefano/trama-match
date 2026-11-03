@@ -114,7 +114,8 @@ export interface TagEvent {
   labels: LabelMap;
   players: string[];
   note: string;
-  origin: "manual" | "ai";
+  /** manual: tagged by the analyst; ai: proposed by MatchMind; import: from an outside data provider. */
+  origin: "manual" | "ai" | "import";
   status: "confirmed" | "proposed" | "rejected";
   /** AI proposals: reliability 0..1 and the reason, in words. */
   ai_score?: number | null;
@@ -313,3 +314,36 @@ export type ReportBlock =
   | { type: "image"; src: string; caption?: string; width?: number }
   | { type: "images"; items: { src: string; caption?: string }[] }
   | { type: "pagebreak" };
+
+// ---------------------------------------------------------------------------
+// Outside tracking and event data
+
+export interface ExternalProvider {
+  id: string;
+  label: string;
+  files: { role: string; label: string; optional: boolean }[];
+}
+
+export interface ExternalSample {
+  id: string;
+  label: string;
+  credit: string;
+}
+
+export interface ExternalImport {
+  provider: string;
+  files: Record<string, string>;
+  tracking: boolean;
+  events: "proposed" | "confirmed" | "none";
+  roster: boolean;
+}
+
+export interface ExternalSummary {
+  source: string;
+  home: string;
+  away: string;
+  videos: number;
+  samples: number;
+  tags: number;
+  players: number;
+}

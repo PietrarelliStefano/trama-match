@@ -28,7 +28,13 @@ def shortcuts() -> list[dict[str, str]]:
     return [{"label": label, "path": str(path)} for label, path in candidates if path.is_dir()]
 
 
-def list_dir(path: str | None) -> dict[str, Any]:
+# Files of outside tracking and event data (see matchmind/external).
+DATA_EXTENSIONS = {".json", ".jsonl", ".xml", ".txt", ".csv", ".dat"}
+
+
+def list_dir(path: str | None, kind: str = "video") -> dict[str, Any]:
+    """Folders and the files of one kind ("video" or "data") in a folder."""
+    wanted = DATA_EXTENSIONS if kind == "data" else VIDEO_EXTENSIONS
     folder = Path(path).expanduser() if path else Path.home()
     folder = folder.resolve()
     if not folder.is_dir():
@@ -43,7 +49,7 @@ def list_dir(path: str | None) -> dict[str, Any]:
             continue
         try:
             is_dir = item.is_dir()
-            is_video = not is_dir and Path(item.name).suffix.lower() in VIDEO_EXTENSIONS
+            is_video = not is_dir and Path(item.name).suffix.lower() in wanted
             if not is_dir and not is_video:
                 continue
             entries.append({
