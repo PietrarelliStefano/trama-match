@@ -19,3 +19,4 @@ build/
 # TypeScript
 *.tsbuildinfo
 *.egg-info/
+.claude/settings.local.json
