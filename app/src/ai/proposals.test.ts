@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AnalysisData, AnalysisObject, AnalysisSample, TagEvent } from "../api/types";
-import { ballEvents, possessions, propose } from "./proposals";
+import { ballEvents, possessions, propose, stoppages } from "./proposals";
 
 const names = { home: "Casa", away: "Ospiti" };
 const map = { "0": "home", "1": "away", home_attacks: "right" } as const;
@@ -142,5 +142,41 @@ describe("events from the ball's path", () => {
     expect(found).toContainEqual(["cross", "home", 3]);
     expect(found.some(([code]) => code === "ingresso_area")).toBe(true);
     expect(found.some(([code]) => code === "tiro")).toBe(false);
+  });
+});
+
+describe("play stopped", () => {
+  /**
+   * 12 players. 0-12 s home plays (everyone runs, ball moves); 12-22 s a foul:
+   * everyone stands, ball still; 22-34 s away restarts and plays.
+   */
+  function stopped(): AnalysisData {
+    const samples: AnalysisSample[] = [];
+    for (let i = 0; i <= 170; i++) {
+      const t = i * 0.2;
+      const still = t >= 12 && t < 22;
+      const run = still ? 12 * 3 : t * 3; // 3 m/s, frozen during the stoppage
+      const holder = t < 12 ? 0 : 1;
+      const bx = still ? 50 : 30 + ((run % 40) as number);
+      const objs: AnalysisObject[] = Array.from({ length: 12 }, (_, k): AnalysisObject =>
+        [k + 1, 0, k % 2, 0, 0, 0, 0, [10 + k * 7 + (k === holder ? 0 : (run % 10)), 10 + k * 4]]);
+      objs[holder] = [holder + 1, 0, holder, 0, 0, 0, 0, [bx + 0.5, 34]];
+      samples.push({ t, shot: "campo_largo", cut: i === 0, q: 0.9, H: [1, 0, 0, 0, 1, 0, 0, 0, 1], objs, ball: [0.5, 0.5, 0.9, [bx, 34]] });
+    }
+    return { version: 1, fps: 5, pitch: [105, 68], teams: { colors_bgr: null }, samples };
+  }
+
+  it("finds the stoppage and proposes nothing in it, nor a transition at the restart", () => {
+    const data = stopped();
+    const [pause] = stoppages(data);
+    expect(pause[0]).toBeGreaterThan(10);
+    expect(pause[0]).toBeLessThan(14);
+    expect(pause[1]).toBeGreaterThan(20);
+    const ctx = { data, map, videoId: "v1", names };
+    const p = possessions(ctx);
+    expect(p.find((x) => x.side === "away")?.won).toBe(false);
+    const tags = propose(ctx).filter((e) => e.kind === "moment");
+    expect(tags.some((e) => e.start < 18 && e.end > 15)).toBe(false);
+    expect(tags.some((e) => e.moment === "transizione")).toBe(false);
   });
 });

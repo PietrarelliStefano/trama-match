@@ -118,13 +118,89 @@ function touches(ctx: ProposalContext): Touch[] {
   return out;
 }
 
-/** Stretches of play: broken at cuts and where the picture shows no play for more than GAP_S. */
+/**
+ * Play stopped (foul, ball out, substitution, goal, injury): the players walk
+ * (median speed under STOP_PLAYER_MS) and the ball stays put or is not seen,
+ * for at least STOP_MIN_S. Tuned on a whole Serie A match against ESPN's
+ * commentary: 54 of its 58 stoppages caught, 2 of its 35 shots inside a pause.
+ * It finds the heart of each stoppage, not all of it (the ball is never seen
+ * beyond the lines): about a fifth of the match, against some 40% of real dead time.
+ */
+export const STOP_PLAYER_MS = 1.5;
+export const STOP_BALL_M = 2;
+export const STOP_MIN_S = 4;
+/** A pause starts this much before the players slow down (the whistle comes first). */
+const STOP_LEAD_S = 1;
+const stopCache = new WeakMap<AnalysisData, [number, number][]>();
+
+export function stoppages(data: AnalysisData): [number, number][] {
+  const cached = stopCache.get(data);
+  if (cached) return cached;
+  const samples = data.samples;
+  // Median speed of the outfield players, from each track's position about 1 s earlier.
+  const speed: (number | null)[] = samples.map((s, i) => {
+    let j = i - 1;
+    while (j >= 0 && s.t - samples[j].t < 0.9) j--;
+    const prev = samples[j];
+    if (!prev || s.t - prev.t > 1.5) return null;
+    const before = new Map<number, [number, number]>();
+    for (const o of prev.objs) if (o[7] && o[1] === 0) before.set(o[0], o[7]);
+    const v: number[] = [];
+    for (const o of s.objs) {
+      const p = o[7] && o[1] === 0 ? before.get(o[0]) : undefined;
+      if (p) v.push(Math.hypot(o[7]![0] - p[0], o[7]![1] - p[1]) / (s.t - prev.t));
+    }
+    return v.length >= 6 ? median(v) : null;
+  });
+  const ball = plausible(samples.flatMap((s) => (s.ball?.[3] && PLAY.has(s.shot) ? [{ t: s.t, x: s.ball[3][0], y: s.ball[3][1] }] : [])));
+  const dead: boolean[] = [];
+  let bi = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const t = samples[i].t;
+    const near: number[] = [];
+    for (let j = i; j >= 0 && t - samples[j].t <= 1.5; j--) if (speed[j] != null) near.push(speed[j]!);
+    for (let j = i + 1; j < samples.length && samples[j].t - t <= 1.5; j++) if (speed[j] != null) near.push(speed[j]!);
+    const slow = near.length >= 3 && median(near) < STOP_PLAYER_MS;
+    while (bi < ball.length && ball[bi].t < t - 1) bi++;
+    let still = true;
+    let n = 0;
+    for (let j = bi; j < ball.length && ball[j].t <= t + 1; j++, n++) {
+      if (Math.hypot(ball[j].x - ball[bi].x, ball[j].y - ball[bi].y) >= STOP_BALL_M) still = false;
+    }
+    dead.push(slow && (still || n < 3));
+  }
+  const runs: [number, number][] = [];
+  samples.forEach((s, i) => {
+    if (!dead[i]) return;
+    const last = runs[runs.length - 1];
+    if (last && s.t - last[1] <= GAP_S) last[1] = s.t;
+    else runs.push([s.t, s.t]);
+  });
+  const out = runs.filter(([a, b]) => b - a >= STOP_MIN_S).map(([a, b]): [number, number] => [a - STOP_LEAD_S, b]);
+  stopCache.set(data, out);
+  return out;
+}
+
+function median(v: number[]): number {
+  const s = [...v].sort((a, b) => a - b);
+  return s[s.length >> 1];
+}
+
+/** Stretches of play: broken at cuts, at stoppages and where the picture shows no play for more than GAP_S. */
 function playStretches(data: AnalysisData): [number, number][] {
   const out: [number, number][] = [];
   let start: number | null = null;
   let last = 0;
+  const stops = stoppages(data);
+  let k = 0;
   for (const s of data.samples) {
-    const play = PLAY.has(s.shot);
+    while (k < stops.length && stops[k][1] < s.t) k++;
+    const stopped = k < stops.length && s.t >= stops[k][0];
+    if (start !== null && stopped) {
+      out.push([start, last]);
+      start = null;
+    }
+    const play = PLAY.has(s.shot) && !stopped;
     if (start !== null && (s.cut || (play && s.t - last > GAP_S))) {
       out.push([start, last]);
       start = null;
