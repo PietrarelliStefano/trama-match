@@ -34,3 +34,8 @@
 
 .new-match { display: grid; gap: 14px; }
 .projects-actions { display: flex; gap: 8px; align-items: center; }
+
+.nm-video { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px; border: 1px dashed var(--line-strong); border-radius: var(--r-md); }
+.nm-video p { margin: 0; font-size: var(--fs-sm); }
+.nm-file { font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 380px; }
+.nm-matches { display: flex; flex-wrap: wrap; gap: 6px; }

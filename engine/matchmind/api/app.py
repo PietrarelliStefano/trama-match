@@ -60,6 +60,10 @@ class ExternalImportIn(BaseModel):
     roster: bool = True
 
 
+class VideoGuessIn(BaseModel):
+    path: str
+
+
 class EspnImportIn(BaseModel):
     league: str
     event_id: str
@@ -575,6 +579,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/espn/leagues")
     def espn_leagues() -> list[dict[str, str]]:
         return [{"id": k, "name": v[1]} for k, v in espn.LEAGUES.items()]
+
+    @app.post("/api/espn/guess")
+    def espn_guess(body: VideoGuessIn) -> dict[str, Any]:
+        """The match a video file is about (teams, date, competition, colours), read from its name."""
+        path = Path(body.path).expanduser()
+        try:
+            info = media.probe(path)
+        except media.MediaError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        try:
+            guess = espn.guess_from_name(path.name, opendata_cache)
+        except (opendata.SourceError, ValueError) as exc:
+            guess = {"date": None, "matches": [], "error": f"ESPN non raggiungibile: {exc}"}
+        return guess | {"duration": info.duration, "file_name": path.name}
 
     @app.get("/api/projects/{project_id}/espn/search")
     def espn_search(project_id: str, league: str) -> dict[str, Any]:

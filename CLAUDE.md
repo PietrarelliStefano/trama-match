@@ -2,6 +2,9 @@
 
 App di video analisi calcistica per un match analyst (uso personale, Mac M1 Pro 16 GB). La progettazione approvata è in `docs/PROGETTAZIONE.md` e la pulsantiera in `docs/PULSANTIERA.md`: rispettale, e aggiornale quando una decisione cambia.
 
+## Flusso dell'app
+Video → riconoscimento partita (nome file + ESPN: `espn.guess_from_name`, `NewMatchDialog`) → rose, cambi, minuti, loghi → pre-analisi AI + tracking/eventi esterni → clip e tag dell'analista → report della squadra analizzata sulle ultime 5 partite, massimo 3 pagine.
+
 ## Lingua
 - Interfaccia, messaggi d'errore e documenti: **italiano**.
 - Codice, nomi di variabili e commenti: inglese.

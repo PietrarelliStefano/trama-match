@@ -309,6 +309,15 @@ export interface EspnMatch {
   swapped: boolean;
 }
 
+/** A match recognised from a video file name (ESPN), with what a new match needs. */
+export interface VideoGuess {
+  date: string | null;
+  duration: number;
+  file_name: string;
+  error?: string;
+  matches: (EspnMatch & { league: string; league_name: string; home_color: string; away_color: string; venue: string })[];
+}
+
 export interface LineupMatch {
   id: string;
   date: string;

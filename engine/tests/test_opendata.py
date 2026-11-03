@@ -223,3 +223,17 @@ def test_espn_match_events_with_seconds_and_stoppage_time():
         ("giallo", 2, 2170.0, "away"),         # second half: from its own kickoff
     ]
     assert events[0]["players"] == ["Thorstvedt"]
+
+
+def test_video_file_names_give_the_date_and_the_teams():
+    from datetime import date
+
+    from matchmind.opendata import espn
+
+    assert espn._file_date("FROSINONE-SASSUOLO-SA-G07-20261016-TACT") == date(2026, 10, 16)
+    assert espn._file_date("Lazio Parma 24-10-2026") == date(2026, 10, 24)
+    assert espn._file_date("partita 1T") is None
+    words = {"frosinone", "sassuolo", "sa", "g07", "20261016", "tact"}
+    assert espn._named("Frosinone", words) and espn._named("Sassuolo", words)
+    assert not espn._named("Inter", words)
+    assert espn._named("Hellas Verona", {"verona", "milan"}) and espn._named("AC Milan", {"verona", "milan"})

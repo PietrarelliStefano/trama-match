@@ -91,11 +91,17 @@ def _match(e: dict[str, Any]) -> dict[str, Any] | None:
         raw = raw.get("displayValue") if isinstance(raw, dict) else raw
         return int(raw) if played and str(raw or "").isdigit() else None
 
+    def colour(c: dict[str, Any]) -> str:
+        value = str(c["team"].get("color") or "")
+        return f"#{value.lower()}" if re.fullmatch(r"[0-9a-fA-F]{6}", value) else ""
+
     return {
         "id": str(e["id"]), "date": e["date"][:10],
         "home": sides["home"]["team"]["displayName"], "away": sides["away"]["team"]["displayName"],
         "home_id": str(sides["home"]["team"]["id"]), "away_id": str(sides["away"]["team"]["id"]),
         "home_goals": goals(sides["home"]), "away_goals": goals(sides["away"]), "played": played,
+        "home_color": colour(sides["home"]), "away_color": colour(sides["away"]),
+        "venue": (comp.get("venue") or {}).get("fullName", ""),
     }
 
 
@@ -308,3 +314,53 @@ def home_team(doc: dict[str, Any]) -> dict[str, str]:
         if c.get("homeAway") == "home":
             return {"id": str(c.get("id") or c.get("team", {}).get("id")), "name": c.get("team", {}).get("displayName", "")}
     raise SourceError("ESPN: squadra di casa non trovata")
+
+
+# Abbreviations often found in video file names → league.
+_HINTS = {"sa": "serie_a", "seriea": "serie_a", "sb": "serie_b", "serieb": "serie_b", "ci": "coppa_italia",
+          "coppaitalia": "coppa_italia", "ucl": "champions", "cl": "champions", "uel": "europa", "uecl": "conference",
+          "pl": "premier_league", "epl": "premier_league", "laliga": "liga", "bl": "bundesliga", "l1": "ligue_1"}
+_DATES = (re.compile(r"(?<!\d)(20\d{2})[-_. ]?(\d{2})[-_. ]?(\d{2})(?!\d)"), re.compile(r"(?<!\d)(\d{2})[-_.](\d{2})[-_.](20\d{2})(?!\d)"))
+
+
+def _file_date(text: str) -> date | None:
+    for k, rx in enumerate(_DATES):
+        for m in rx.finditer(text):
+            y, mo, d = (m.group(1), m.group(2), m.group(3)) if k == 0 else (m.group(3), m.group(2), m.group(1))
+            try:
+                return date(int(y), int(mo), int(d))
+            except ValueError:
+                continue
+    return None
+
+
+def _named(team: str, words: set[str]) -> bool:
+    """The team is named in the file: all the words of its normalised name, or one long enough to tell it."""
+    from .names import normalise
+
+    parts = [w for w in normalise(team).split() if len(w) > 2]
+    return bool(parts) and (all(w in words for w in parts) or any(len(w) >= 6 and w in words for w in parts))
+
+
+def guess_from_name(name: str, cache_dir: Path) -> dict[str, Any]:
+    """The match a video file is about, from its name ("FROSINONE-SASSUOLO-SA-G07-20261016-TACT.mp4"):
+    the date in it, then the matches of that day (±1) whose two teams are both named."""
+    stem = Path(name).stem
+    day = _file_date(stem)
+    words = set(re.sub(r"[^a-z0-9]+", " ", stem.lower()).split())
+    if day is None:
+        return {"date": None, "matches": []}
+    hinted = [_HINTS[w] for w in words if w in _HINTS]
+    order = list(dict.fromkeys(hinted + list(LEAGUES)))
+    for league in order:
+        found = []
+        for offset in (0, -1, 1):
+            try:
+                day_matches = scoreboard(league, day + timedelta(days=offset), cache_dir)
+            except SourceError:
+                continue
+            found += [m | {"league": league, "league_name": LEAGUES[league][1]}
+                      for m in day_matches if _named(m["home"], words) and _named(m["away"], words)]
+        if found:
+            return {"date": day.isoformat(), "matches": found}
+    return {"date": day.isoformat(), "matches": []}

@@ -1,5 +1,6 @@
 import type {
   EspnMatch,
+  VideoGuess,
   MatchEvent,
   ExternalImport,
   ExternalProvider,
@@ -48,6 +49,7 @@ export const api = {
   health: () => request<Health>("GET", "/api/health"),
 
   listProjects: () => request<ProjectSummary[]>("GET", "/api/projects"),
+  guessFromVideo: (path: string) => request<VideoGuess>("POST", "/api/espn/guess", { path }),
   espnLeagues: () => request<{ id: string; name: string }[]>("GET", "/api/espn/leagues"),
   searchEspn: (projectId: string, league: string) =>
     request<{ league: string; matches: EspnMatch[] }>("GET", `/api/projects/${projectId}/espn/search?league=${enc(league)}`),
