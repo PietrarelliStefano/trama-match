@@ -1,5 +1,6 @@
 import type {
   EspnMatch,
+  MatchEvent,
   ExternalImport,
   ExternalProvider,
   ExternalSample,
@@ -52,6 +53,8 @@ export const api = {
     request<{ league: string; matches: EspnMatch[] }>("GET", `/api/projects/${projectId}/espn/search?league=${enc(league)}`),
   importEspn: (projectId: string, body: { league: string; event_id: string; swapped: boolean }) =>
     request<{ project: Project; players: Player[]; formations: Record<TeamSide, string> }>("POST", `/api/projects/${projectId}/espn/import`, body),
+  matchEvents: (projectId: string) =>
+    request<{ events: MatchEvent[]; linked: boolean }>("GET", `/api/projects/${projectId}/espn/match-events`),
   logoUrl: (name: string) => `/api/logos/${enc(name)}`,
   externalProviders: () => request<{ providers: ExternalProvider[]; samples: ExternalSample[] }>("GET", "/api/external/providers"),
   importExternal: (projectId: string, body: ExternalImport) =>

@@ -1,5 +1,5 @@
 /** Values computed from the tags instead of tagged by hand. */
-import type { Part, TagEvent, Video } from "../api/types";
+import type { MatchEvent, Part, TagEvent, Video } from "../api/types";
 import type { Team } from "./codebook";
 import { isMoment } from "./tagging";
 
@@ -99,6 +99,36 @@ export function matchMinute(video: Pick<Video, "part" | "kickoff_offset"> & { se
   if (elapsed < 0) return null;
   const minute = Math.floor(elapsed / 60) + 1;
   return minute > length ? `${base + length}+${minute - length}'` : `${base + minute}'`;
+}
+
+const PERIOD_PARTS: Record<number, Part> = { 1: "1T", 2: "2T", 3: "1TS", 4: "2TS" };
+
+/** Video and video time of a period's kickoff, from the marks of the Gara page (null when not set). */
+export function periodStart(videos: Pick<Video, "id" | "part" | "kickoff_offset" | "second_half">[], period: number): { videoId: string; t: number } | null {
+  const own = videos.find((v) => v.part === PERIOD_PARTS[period] && v.kickoff_offset != null);
+  if (own) return { videoId: own.id, t: own.kickoff_offset! };
+  const whole = videos.filter((v) => v.part === "ALTRO");
+  if (whole.length === 1 && (period === 1 || period === 2)) {
+    const mark = period === 1 ? whole[0].kickoff_offset : whole[0].second_half;
+    if (mark != null) return { videoId: whole[0].id, t: mark };
+  }
+  return null;
+}
+
+/** A match event placed on a video: where it happened, by the kickoff marks. */
+export interface PlacedMatchEvent extends MatchEvent {
+  id: string;
+  videoId: string;
+  t: number;
+}
+
+export function placeMatchEvents(events: MatchEvent[], videos: Pick<Video, "id" | "part" | "kickoff_offset" | "second_half">[]): PlacedMatchEvent[] {
+  const out: PlacedMatchEvent[] = [];
+  events.forEach((e, i) => {
+    const start = periodStart(videos, e.period);
+    if (start) out.push({ ...e, id: `espn-${i}`, videoId: start.videoId, t: start.t + e.seconds });
+  });
+  return out;
 }
 
 /** Where tagging resumes on a video: after its last tag, else at kickoff, else at the start. */

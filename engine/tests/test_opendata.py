@@ -195,3 +195,31 @@ def test_espn_lineup_roles_substitutions_and_minutes():
     assert got["In panchina"] == (12, "", False, None, None, 0)
     assert [p["name"] for p in lu["home"]["players"]][:3] == ["Portiere", "Terzino", "Espulso"]
     assert espn.role("AM-R") == "C" and espn.role("CD-L") == "D" and espn.role("CF") == "A"
+
+
+def test_espn_match_events_with_seconds_and_stoppage_time():
+    from matchmind.opendata import espn
+
+    doc = {
+        "header": {"competitions": [{"competitors": [{"homeAway": "home", "id": "4057", "team": {"displayName": "Frosinone"}},
+                                                     {"homeAway": "away", "id": "3997", "team": {"displayName": "Sassuolo"}}]}]},
+        "keyEvents": [
+            {"type": {"type": "goal"}, "period": {"number": 1}, "clock": {"value": 2185.0, "displayValue": "37'"},
+             "team": {"id": "3997"}, "participants": [{"athlete": {"displayName": "Thorstvedt"}}], "text": "Goal!"},
+            {"type": {"type": "yellow-card"}, "period": {"number": 2}, "clock": {"value": 4870.0, "displayValue": "82'"}, "team": {"id": "3997"}},
+            {"type": {"type": "start-delay"}, "period": {"number": 1}, "clock": {"value": 100.0, "displayValue": "2'"}},
+        ],
+        "commentary": [
+            {"play": {"type": {"type": "shot-on-target"}, "period": {"number": 1}, "clock": {"value": 2700.0, "displayValue": "45'+2'"},
+                      "team": {"displayName": "Frosinone"}}},
+            {"play": {"type": {"type": "goal"}, "period": {"number": 1}, "clock": {"value": 2185.0, "displayValue": "37'"},
+                      "team": {"displayName": "Sassuolo"}}},
+        ],
+    }
+    events = espn.match_events(doc, espn.home_team(doc))
+    assert [(e["kind"], e["period"], e["seconds"], e["side"]) for e in events] == [
+        ("gol", 1, 2185.0, "away"),            # once: the commentary copy of the goal is dropped
+        ("tiro_porta", 1, 2790, "home"),       # 45'+2': the middle of the 47th minute (46:30)
+        ("giallo", 2, 2170.0, "away"),         # second half: from its own kickoff
+    ]
+    assert events[0]["players"] == ["Thorstvedt"]

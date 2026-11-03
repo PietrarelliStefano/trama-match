@@ -610,6 +610,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"project": project, "players": players,
                 "formations": {side: lu[side]["formation"] for side in ("home", "away")}}
 
+    @app.get("/api/projects/{project_id}/espn/match-events")
+    def espn_match_events(project_id: str) -> dict[str, Any]:
+        """The linked ESPN match's goals, cards, substitutions, shots, corners and offsides, by the project's sides."""
+        from ..opendata.names import similarity
+
+        project = store.get_project(project_id, with_videos=False)
+        if not project.get("espn_event"):
+            return {"events": [], "linked": False}
+        try:
+            doc = espn.summary(project["espn_league"], project["espn_event"], opendata_cache)
+            home = espn.home_team(doc)
+        except (opendata.SourceError, ValueError, KeyError) as exc:
+            raise HTTPException(502, f"ESPN non raggiungibile (serve Internet): {exc}") from exc
+        swapped = similarity(project["home_name"], home["name"]) < similarity(project["away_name"], home["name"])
+        events = espn.match_events(doc, home)
+        if swapped:
+            for e in events:
+                e["side"] = {"home": "away", "away": "home"}.get(e["side"], "")
+        return {"events": events, "linked": True}
+
     @app.get("/api/logos/{name}")
     def team_logo(name: str) -> FileResponse:
         if not re.fullmatch(r"espn-\d+\.png", name) or not (logos_dir / name).is_file():

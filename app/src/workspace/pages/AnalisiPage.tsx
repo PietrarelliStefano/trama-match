@@ -4,7 +4,8 @@ import { PART_LABELS, type Player, type Project, type TagEvent, type TeamSide } 
 import { buildCodebook, type CodebookSettings, type EventCode, type MomentCode } from "../../analysis/codebook";
 import { CodebookEditor } from "../../analysis/CodebookEditor";
 import { CodeWindow } from "../../analysis/CodeWindow";
-import { matchMinute, possessionNumbers, situationAt, startTime } from "../../analysis/derive";
+import { matchMinute, placeMatchEvents, possessionNumbers, situationAt, startTime, type PlacedMatchEvent } from "../../analysis/derive";
+import type { TimelineMark } from "../../analysis/Timeline";
 import { EventList } from "../../analysis/EventList";
 import { ExportDialog } from "../../analysis/ExportDialog";
 import { groupsFor, Inspector } from "../../analysis/Inspector";
@@ -22,7 +23,7 @@ import { useVideoAnalysis } from "../../ai/useVideoAnalysis";
 import { attackDirection } from "../../ai/ai";
 import { TopDownView, topDownSnapshot } from "../../ai/TopDownView";
 import { propose } from "../../ai/proposals";
-import { benchmark } from "../../ai/quality";
+import { benchmark, benchmarkEspn } from "../../ai/quality";
 import { ReviewQueue } from "../../ai/ReviewQueue";
 import { acceptOps, rejectOps, replaceProposalsOps } from "../../ai/review";
 import { formatTime } from "../../lib/format";
@@ -126,6 +127,29 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
   const book = useMemo(() => buildCodebook(settings), [settings]);
   const opponent = other(team);
   const teamNames = { home: project.home_name, away: project.away_name };
+
+  // Goals, cards and substitutions (and shots, for the quality figures) of the ESPN match linked in Gara.
+  const [matchEvents, setMatchEvents] = useState<PlacedMatchEvent[]>([]);
+  useEffect(() => {
+    if (!project.espn_event) return;
+    api
+      .matchEvents(project.id)
+      .then((r) => setMatchEvents(placeMatchEvents(r.events, project.videos)))
+      .catch(() => setMatchEvents([]));
+  }, [project.id, project.espn_event, project.videos]);
+  const marks = useMemo((): TimelineMark[] => {
+    const sign: Record<string, [string, string, string]> = {
+      gol: ["⚽", "#ffffff", "Gol"], giallo: ["▮", "#f5d300", "Ammonizione"], rosso: ["▮", "#e5484d", "Espulsione"], cambio: ["⇄", "#9aa7ff", "Cambio"],
+    };
+    return matchEvents
+      .filter((e) => e.videoId === video.id && sign[e.kind])
+      .map((e) => {
+        const [icon, color, what] = sign[e.kind];
+        const who = e.side ? teamNames[e.side] : "";
+        return { id: e.id, t: e.t, icon, color, title: `${e.minute} ${what}${who ? ` · ${who}` : ""}${e.players.length ? `: ${e.players.join(", ")}` : ""}` };
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [matchEvents, video.id, project.home_name, project.away_name]);
   const colors = useMemo(() => teamColors(project), [project]);
 
   useEffect(() => {
@@ -327,9 +351,12 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
   // With outside data on this video: the AI's events, made without looking at the imported ones, against them.
   const benchmarkImported = () => {
     const imported = state.events.filter((e) => e.video_id === video.id && e.origin === "import" && e.status === "confirmed");
-    if (!imported.length || !analysis.data || !analysis.info) return null;
+    const espnHere = matchEvents.filter((e) => e.videoId === video.id);
+    if ((!imported.length && !espnHere.length) || !analysis.data || !analysis.info) return null;
     const mine = propose({ data: analysis.data, map: analysis.info.team_map, videoId: video.id, names: teamNames, existing: [] }).filter((e) => e.kind === "event");
-    return benchmark(mine, imported, ["tiro", "cross", "ingresso_area"], book);
+    const rows = benchmark(mine, imported, ["tiro", "cross", "ingresso_area"], book);
+    const espnRow = benchmarkEspn(mine, espnHere, video.id);
+    return espnRow ? [...rows, espnRow] : rows;
   };
   const acceptProposals = (items: TagEvent[], editAfter = false) => {
     store.apply(acceptOps(store.events.filter((e) => e.video_id === video.id), items));
@@ -451,6 +478,7 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
             duration={duration}
             openId={open?.id ?? null}
             selectedId={selectedId ?? proposalId}
+            marks={marks}
             getTime={getTime}
             isPlaying={isPlaying}
             onSelect={(ev) => select(ev?.id ?? null)}

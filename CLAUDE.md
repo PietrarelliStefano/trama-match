@@ -23,6 +23,7 @@ App di video analisi calcistica per un match analyst (uso personale, Mac M1 Pro 
 - Ogni azione utente = un batch di ops (`AnalysisStore`): applicato subito in locale, salvato in ordine, annullabile come un passo.
 - Momenti: segmenti continui ed esclusivi; quello in registrazione ha `end == start`. I codici `oneTouch` (con `lead`/`lag`) creano invece una clip fissa attorno all'istante e chiudono il momento aperto al suo inizio.
 - Partita intera in un video (parte `ALTRO`): `video.second_half` (migrazione v6); `derive.matchMinute` riparte da 46', `ai.alignHalves` ribalta le posizioni del 2° tempo all'arrivo dell'analisi e `TopDownView` (`flipFrom`) le ridisegna come nel video.
+- Eventi ESPN sul video: `derive.periodStart` / `placeMatchEvents` (stessi segni di Gara dell'importazione), riga "Partita" della `Timeline` (`marks`, clic = salto 12 s prima), tiri ESPN contro tiri AI in `quality.benchmarkEspn` (±25 s).
 - In Analisi ogni video si apre dopo l'ultimo tag confermato, altrimenti al calcio d'inizio (`derive.startTime`).
 - Il tag non seleziona nulla (l'inspector si apre solo da elenco o timeline). I tasti della pulsantiera sono catturati su `window` in fase di cattura con `stopPropagation`, così le estensioni del browser (es. controllo velocità su S/D) non li ricevono.
 
@@ -48,7 +49,7 @@ App di video analisi calcistica per un match analyst (uso personale, Mac M1 Pro 
 - I modelli non sono nel repo: `scripts/install-ai.sh`. Senza modelli l'API risponde 409 e l'interfaccia spiega come installarli.
 
 ## Report (fase 5)
-- Motore: `opendata/` (football-data.co.uk, Understat, nomi squadre, `lineups.py` (Understat, riserva), `espn.py` per rose con numeri, ruoli, panchina, cambi, minuti e loghi (servizio non ufficiale `site.api.espn.com`, loghi da `a.espncdn.com` in `cache/loghi`, partita e loghi salvati nel progetto: migrazione v8), cache in `cache/opendata`), `claude.py` (chiave in `segreti.json` con permessi 600, mai restituita; Claude Opus 5.5 con output JSON a schema e `fallbacks: "default"`), `report_pdf.py` (PDF ReportLab da blocchi), `reports.py` (un JSON per report in `$MATCHMIND_HOME/report/<id>/`).
+- Motore: `opendata/` (football-data.co.uk, Understat, nomi squadre, `lineups.py` (Understat, riserva), `espn.py` per rose con numeri, ruoli, panchina, cambi, minuti e loghi (servizio non ufficiale `site.api.espn.com`, loghi da `a.espncdn.com` in `cache/loghi`, partita e loghi salvati nel progetto: migrazione v8; `match_events` = gol, cartellini, cambi e tiri/corner/fuorigioco della cronaca, in secondi dal calcio d'inizio del tempo), cache in `cache/opendata`), `claude.py` (chiave in `segreti.json` con permessi 600, mai restituita; Claude Opus 5.5 con output JSON a schema e `fallbacks: "default"`), `report_pdf.py` (PDF ReportLab da blocchi), `reports.py` (un JSON per report in `$MATCHMIND_HOME/report/<id>/`).
 - Interfaccia `app/src/report/`: `aggregate.ts` (somma dal punto di vista dell'avversario, solo tag confermati), `compose.ts` (dati per Claude e blocchi per anteprima/PDF), `inputs.ts` + `names.ts` (collegamento partite ↔ gare), `ReportPage.tsx`, `ReportPreview.tsx`.
 
 ## Comandi

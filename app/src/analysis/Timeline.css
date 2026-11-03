@@ -48,3 +48,11 @@
   border: 1px dashed rgba(255, 255, 255, 0.75);
 }
 .tl-bar.proposal.selected { opacity: 0.95; }
+
+/* Signs of the match from an outside source (goals, cards, substitutions) */
+.tl-mark {
+  position: absolute; top: 50%; transform: translate(-50%, -50%); border: 0; background: var(--panel-2, #1d2127);
+  border-radius: 4px; padding: 0 3px; font-size: 11px; line-height: 16px; cursor: pointer; white-space: nowrap;
+  box-shadow: 0 0 0 1px var(--line);
+}
+.tl-mark:hover { box-shadow: 0 0 0 1px var(--accent); z-index: 2; }

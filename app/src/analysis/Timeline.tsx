@@ -26,11 +26,24 @@ interface Props {
   /** AI proposals waiting for review: one dashed row, not editable. */
   proposals?: TagEvent[];
   onProposal?: (ev: TagEvent) => void;
+  /** Moments of the match from an outside source (goals, cards, substitutions): a row of signs to jump to. */
+  marks?: TimelineMark[];
 }
+
+export interface TimelineMark {
+  id: string;
+  t: number;
+  icon: string;
+  color: string;
+  title: string;
+}
+
+/** A sign is placed with ±15 s or so: jumping lands a little before it. */
+const MARK_LEAD_S = 12;
 
 export function Timeline(props: Props) {
   const { events, team, book, duration, openId, selectedId, getTime, isPlaying, onSelect, onSeek, onResize, onPlay } = props;
-  const { proposals = [], onProposal } = props;
+  const { proposals = [], onProposal, marks = [] } = props;
   const scroll = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
   const playhead = useRef<HTMLDivElement>(null);
@@ -118,6 +131,11 @@ export function Timeline(props: Props) {
   const onPointerDown = (e: React.PointerEvent) => {
     if (e.button !== 0) return;
     const target = e.target as HTMLElement;
+    const mark = target.closest<HTMLElement>("[data-mark]");
+    if (mark) {
+      onSeek(Math.max(0, Number(mark.dataset.t) - MARK_LEAD_S));
+      return;
+    }
     const handle = target.closest<HTMLElement>("[data-edge]");
     const bar = target.closest<HTMLElement>("[data-id]");
     if (handle && bar) {
@@ -214,6 +232,22 @@ export function Timeline(props: Props) {
             <Ruler pps={pps} width={width} duration={duration} left={view.left} visible={view.width - LABEL_W} />
           </div>
           <TrackRow row={overview} overview width={width} pps={pps} readings={readings} selectedId={selectedId} openId={openId} getTime={getTime} onPlay={onPlay} />
+          {marks.length > 0 && (
+            <div className="tl-row marks">
+              <div className="tl-label" title="Gol, cartellini e cambi da ESPN: clic per andare al momento (precisione di qualche secondo)">
+                <span className="tl-sub">ESPN</span>
+                <span className="tl-name">Partita</span>
+                <span className="tl-n tabular">{marks.length}</span>
+              </div>
+              <div className="tl-track" style={{ width }}>
+                {marks.map((m) => (
+                  <button key={m.id} className="tl-mark" data-mark={m.id} data-t={m.t} style={{ left: m.t * pps, color: m.color }} title={m.title}>
+                    {m.icon}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           {proposals.length > 0 && (
             <TrackRow row={proposalRow} proposal width={width} pps={pps} readings={readings} selectedId={selectedId} openId={openId} getTime={getTime} onPlay={onPlay} />
           )}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { TagEvent, Video } from "../api/types";
 import { buildCodebook, keyConflicts, type EventCode, type MomentCode } from "./codebook";
-import { autoOutcome, matchMinute, numbersState, possessionNumbers, scoreState, situationAt, startTime } from "./derive";
+import { autoOutcome, matchMinute, numbersState, possessionNumbers, scoreState, situationAt, startTime, periodStart, placeMatchEvents } from "./derive";
 import { cellToZone, readEvent, valueName, zoneName, zoneToCell } from "./perspective";
 import {
   applyOps, clearOverlaps, invertOps, keyForCode, openMoment, pressEvent, pressMoment, resize, toggleLabel, type TagContext,
@@ -213,6 +213,16 @@ describe("double perspective", () => {
 });
 
 describe("derived values", () => {
+  it("places match events from an outside source on the videos by the kickoff marks", () => {
+    const whole = [{ id: "v", part: "ALTRO" as const, kickoff_offset: 3, second_half: 2950 }];
+    expect(periodStart(whole, 2)).toEqual({ videoId: "v", t: 2950 });
+    expect(periodStart([{ ...whole[0], second_half: null }], 2)).toBeNull();
+    const split = [{ id: "a", part: "1T" as const, kickoff_offset: 5, second_half: null }, { id: "b", part: "2T" as const, kickoff_offset: 12, second_half: null }];
+    const goal = { source: "key" as const, kind: "gol" as const, period: 2, seconds: 680, minute: "57'", side: "home" as const, text: "", players: [] };
+    expect(placeMatchEvents([goal], split)).toMatchObject([{ videoId: "b", t: 692 }]);
+    expect(placeMatchEvents([goal], whole)[0].t).toBe(3630);
+  });
+
   it("counts the minute of a whole match in one video", () => {
     const whole = { part: "ALTRO" as const, kickoff_offset: 3, second_half: 2950 };
     expect(matchMinute(whole, 2243)).toBe("38'");

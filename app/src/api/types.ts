@@ -367,3 +367,15 @@ export interface ExternalSummary {
   tags: number;
   players: number;
 }
+
+/** A moment of the match from ESPN: kind, period, seconds from that period's kickoff, side of the project. */
+export interface MatchEvent {
+  source: "key" | "commentary";
+  kind: "gol" | "giallo" | "rosso" | "cambio" | "tiro_porta" | "tiro_fuori" | "tiro_respinto" | "corner" | "fuorigioco";
+  period: number;
+  seconds: number;
+  minute: string;
+  side: "" | TeamSide;
+  text: string;
+  players: string[];
+}

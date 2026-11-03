@@ -123,3 +123,20 @@ export function benchmark(found: TagEvent[], imported: TagEvent[], codes: string
     })
     .filter((r) => r.real > 0);
 }
+
+/** ESPN gives a shot's time to within ~15 s: an AI shot this close (s) by the same team is the same. */
+export const ESPN_MATCH_S = 25;
+const ESPN_SHOTS = new Set(["tiro_porta", "tiro_fuori", "tiro_respinto", "gol"]);
+
+/** The AI's shots against ESPN's commentary of the same match (on this video). */
+export function benchmarkEspn(found: TagEvent[], espn: { kind: string; side: string; t: number }[], videoId: string): BenchmarkRow | null {
+  const real = espn.filter((e) => ESPN_SHOTS.has(e.kind) && e.side);
+  if (!real.length) return null;
+  const mine = found.filter((e) => e.code === "tiro" && e.video_id === videoId);
+  const same = (m: TagEvent, r: (typeof real)[number]) => m.owner === r.side && Math.abs((m.at ?? m.start) - r.t) <= ESPN_MATCH_S;
+  return {
+    code: "tiro_espn", name: "Tiri (cronaca ESPN, ±25 s)", real: real.length, found: mine.length,
+    right: mine.filter((m) => real.some((r) => same(m, r))).length,
+    caught: real.filter((r) => mine.some((m) => same(m, r))).length,
+  };
+}

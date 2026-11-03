@@ -240,3 +240,71 @@ def logo(team_id: str, url: str, logos_dir: Path) -> str:
     name = f"espn-{team_id}.png"
     fetch(url, logos_dir / name, max_age=365 * 24 * 3600, timeout=20)
     return name
+
+
+# ESPN play types → MatchMind kinds of match event.
+_KEY_KINDS = {"goal": "gol", "own-goal": "gol", "penalty---scored": "gol", "yellow-card": "giallo", "red-card": "rosso",
+              "substitution": "cambio"}
+_SHOT_KINDS = {"shot-on-target": "tiro_porta", "shot-off-target": "tiro_fuori", "shot-blocked": "tiro_respinto",
+               "goal": "gol", "corner-awarded": "corner", "offside": "fuorigioco"}
+PERIOD_START_S = {1: 0, 2: 2700, 3: 5400, 4: 6300}
+PERIOD_END_MIN = {1: 45, 2: 90, 3: 105, 4: 120}
+
+
+def _elapsed(period: int, value: float | None, display: str) -> float | None:
+    """Seconds from the period's kickoff. ESPN counts from the match start and stops the clock at 45'/90':
+    in stoppage time ("45'+2'") the minute written is the only measure (middle of that minute)."""
+    added = re.search(r"\+(\d+)", display or "")
+    if added and period in PERIOD_END_MIN:
+        return (PERIOD_END_MIN[period] + int(added.group(1)) - 1) * 60 + 30 - PERIOD_START_S[period] // 60 * 60
+    if value is None or period not in PERIOD_START_S:
+        return None
+    return max(0.0, float(value) - PERIOD_START_S[period])
+
+
+def match_events(doc: dict[str, Any], home: dict[str, str]) -> list[dict[str, Any]]:
+    """Goals, cards, substitutions (key events) and shots, corners, offsides (commentary), each with its period,
+    seconds from the period's kickoff and side ("home" = ESPN's home team, `home` from home_team)."""
+    out: list[dict[str, Any]] = []
+
+    def side(team: dict[str, Any] | None) -> str:
+        if not team:
+            return ""
+        if "id" in team:
+            return "home" if str(team["id"]) == home["id"] else "away"
+        if team.get("displayName"):   # the commentary names the team only
+            return "home" if team["displayName"] == home["name"] else "away"
+        return ""
+
+    def add(source: str, kinds: dict[str, str], item: dict[str, Any], play: dict[str, Any]) -> None:
+        kind = kinds.get(play.get("type", {}).get("type", ""))
+        if not kind:
+            return
+        period = int(play.get("period", {}).get("number") or 0)
+        clock = play.get("clock") or item.get("clock") or item.get("time") or {}
+        display = clock.get("displayValue") or ""
+        elapsed = _elapsed(period, clock.get("value"), display)
+        if elapsed is None:
+            return
+        out.append({"source": source, "kind": kind, "period": period, "seconds": round(elapsed, 1), "minute": display,
+                    "side": side(play.get("team") or item.get("team")), "text": (play.get("text") or item.get("text") or "").strip(),
+                    "players": [p["athlete"]["displayName"] for p in (play.get("participants") or item.get("participants") or [])
+                                if p.get("athlete", {}).get("displayName")]})
+
+    for k in doc.get("keyEvents", []):
+        add("key", _KEY_KINDS, k, k)
+    for c in doc.get("commentary", []):
+        if c.get("play"):
+            add("commentary", _SHOT_KINDS, c, c["play"])
+    # Goals are both key events and commentary: keep the key event.
+    keys = {(e["period"], e["seconds"]) for e in out if e["source"] == "key" and e["kind"] == "gol"}
+    out = [e for e in out if not (e["source"] == "commentary" and e["kind"] == "gol" and (e["period"], e["seconds"]) in keys)]
+    return sorted(out, key=lambda e: (e["period"], e["seconds"]))
+
+
+def home_team(doc: dict[str, Any]) -> dict[str, str]:
+    """ESPN's home team: id and name."""
+    for c in doc.get("header", {}).get("competitions", [{}])[0].get("competitors", []):
+        if c.get("homeAway") == "home":
+            return {"id": str(c.get("id") or c.get("team", {}).get("id")), "name": c.get("team", {}).get("displayName", "")}
+    raise SourceError("ESPN: squadra di casa non trovata")
