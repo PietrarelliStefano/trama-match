@@ -20,6 +20,8 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "httpx2>=2"]
+# Mac app (scripts/make-mac-app.sh): native window instead of the browser
+desktop = ["pywebview>=5.4"]
 
 [project.scripts]
 matchmind-engine = "matchmind.main:run"

@@ -36,6 +36,16 @@ MatchMind si apre nel browser su http://127.0.0.1:8765 (Chrome o Safari). Per ch
 
 Le volte successive basta il doppio clic su **MatchMind.command** nella cartella `~/MatchMindApp` (oppure `./start.sh`). Per aggiornare all'ultima versione: `cd ~/MatchMindApp && git pull`, poi riavvia.
 
+### App per Mac (consigliata)
+
+Per avere MatchMind come un'app vera (doppio clic da Applicazioni o Launchpad, icona nel Dock, finestra sua invece del browser, ⌘Q per chiudere), una volta sola:
+
+```bash
+cd ~/MatchMindApp && ./scripts/make-mac-app.sh
+```
+
+Crea `MatchMind.app` in Applicazioni (o in `~/Applications`). L'app usa la cartella `~/MatchMindApp`: dopo un `git pull` basta riaprirla, si aggiorna da sola. Se sposti la cartella, rifai l'app. Senza Terminale i messaggi finiscono in `~/MatchMind/log` (`avvio.log`, `matchmind.log`). Il browser resta disponibile con `./start.sh`.
+
 I dati delle gare stanno in `~/MatchMind/progetti`, separati dal codice: aggiornare non li tocca.
 
 ### Pre-analisi AI (facoltativa)
@@ -62,7 +72,7 @@ I dati delle gare sono salvati in `~/MatchMind/progetti` (una cartella per gara)
 app/       interfaccia (React + TypeScript, Vite)
 engine/    motore locale (Python, FastAPI, ffmpeg, SQLite)
 docs/      progettazione
-start.sh   avvio
+start.sh   avvio (browser) · scripts/make-mac-app.sh: app per Mac (MatchMind.app)
 dev.sh     sviluppo con ricarica automatica (interfaccia su :5173)
 ```
 

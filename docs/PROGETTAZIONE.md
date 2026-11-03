@@ -422,7 +422,7 @@ Architettura: ogni fonte è un **connettore** con la stessa interfaccia (squadra
 ## 8. Architettura tecnica
 
 ```
-┌──────────────────────────── App (fase finale: Tauri, .app per macOS) ──┐
+┌──────────────────── App (MatchMind.app: finestra nativa su macOS) ──────┐
 │  Interfaccia web: React + TypeScript                                   │
 │  - player (video HTML5 + canvas per le grafiche)                       │
 │  - timeline Analisi / Editor (canvas, prestazioni con migliaia di      │
@@ -442,7 +442,7 @@ Architettura: ogni fonte è un **connettore** con la stessa interfaccia (squadra
 ```
 
 Scelte e motivazioni:
-- **Interfaccia web + Tauri**: si sviluppa e si prova ovunque (anche in cloud). Alla fine si impacchetta in un'app Mac leggera, con il motore Python incluso come processo di supporto.
+- **Interfaccia web + finestra nativa**: si sviluppa e si prova ovunque (anche in cloud). Sul Mac gira come app (`MatchMind.app`, novembre 2026, su richiesta dell'analista): `scripts/make-mac-app.sh` crea un'app con icona che usa la cartella del programma, prepara motore e interfaccia se serve e apre una finestra nativa (pywebview, cioè WKWebView, il motore di Safari: H.264 riprodotto direttamente) con il motore Python nello stesso processo; chiudere la finestra o ⌘Q ferma tutto. Scelta al posto di Tauri: niente Rust né un secondo strumento da installare, e gli aggiornamenti restano un `git pull`. Un'app autonoma da distribuire (Python, ffmpeg e modelli dentro, firmata) resta possibile più avanti, se servirà darla ad altri.
 - **Python per il motore**: è il riferimento per visione artificiale e AI (PyTorch, OpenCV, modelli pubblici).
 - **ffmpeg** per export, tagli e unioni: affidabile, e veloce sul Mac grazie all'accelerazione hardware.
 - **Export delle grafiche**: le grafiche sono descritte come dati (JSON). L'interfaccia le disegna in anteprima; per l'export lo **stesso codice di disegno** genera le sovrimpressioni fotogramma per fotogramma, composte poi con ffmpeg. Questo evita differenze tra anteprima ed export.
@@ -464,7 +464,7 @@ matchmind/
 │   ├── report/      generazione report e PDF
 │   └── llm/
 ├── models/          (scaricati, non nel repository) pesi dei modelli
-├── desktop/         impacchettamento Tauri (fase finale)
+├── scripts/make-mac-app.sh   MatchMind.app (engine/matchmind/desktop.py: motore + finestra)
 └── samples/         (non nel repository) video di prova
 ```
 
@@ -474,7 +474,7 @@ matchmind/
 
 - Si sviluppa in questo ambiente cloud. L'interfaccia si prova nel browser, il motore gira qui (su CPU: più lento, sufficiente per spezzoni brevi di prova).
 - Il codice viene salvato su **GitHub** a ogni passo.
-- A fine progetto: impacchettamento con Tauri e **build automatica della `.app`** su GitHub Actions (macchine macOS), con modelli ottimizzati per Apple Silicon.
+- App per Mac: `MatchMind.app` creata sul Mac da `scripts/make-mac-app.sh`. Più avanti, se servirà distribuirla: `.app` autonoma e firmata costruita su GitHub Actions (macchine macOS), con modelli ottimizzati per Apple Silicon.
 - Anche prima della `.app` il progetto si potrà avviare sul Mac con un comando, per provarlo con la GPU dell'M1.
 - **Accesso alla rete dell'ambiente cloud**: oggi sono bloccati YouTube, Google Drive, Kaggle e Hugging Face. Hugging Face serve comunque per scaricare i pesi dei modelli, Kaggle per alcuni dataset di prova. Vanno aggiunti ai domini consentiti nelle impostazioni dell'ambiente.
 
