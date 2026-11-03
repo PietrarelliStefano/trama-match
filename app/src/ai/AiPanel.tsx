@@ -143,6 +143,7 @@ function MiniPitch({ project, data, info, getTime, onChange }: { project: Projec
   const homeAttacks = attackDirection(data, info.team_map, "home");
   const homeLeft = homeAttacks === "right";
   const flip = () => onChange({ ...info.team_map, home_attacks: homeAttacks === "left" ? "right" : "left" });
+  const confirm = () => onChange({ ...info.team_map, home_attacks: homeAttacks });
 
   useEffect(() => {
     let raf = 0;
@@ -184,13 +185,20 @@ function MiniPitch({ project, data, info, getTime, onChange }: { project: Projec
       <canvas ref={canvas} />
       <div className="ai-minipitch-legend muted">
         <span>Porta {homeLeft ? project.home_name : project.away_name}</span>
-        <button
-          className="btn ghost sm"
-          onClick={flip}
-          title={info.team_map.home_attacks ? "Direzione d'attacco confermata" : "Direzione d'attacco stimata: correggila se è sbagliata"}
-        >
-          {info.team_map.home_attacks ? "Inverti porte ⇄" : "Stimata · inverti ⇄"}
-        </button>
+        <span className="ai-minipitch-dir">
+          {!info.team_map.home_attacks && (
+            <button className="btn sm" onClick={confirm} title="La stima è giusta: confermala (serve anche ad assegnare i portieri)">
+              Stimata · conferma ✓
+            </button>
+          )}
+          <button
+            className="btn ghost sm"
+            onClick={flip}
+            title={info.team_map.home_attacks ? "Direzione d'attacco confermata: invertila se è sbagliata" : "La stima è sbagliata: inverti le porte"}
+          >
+            Inverti porte ⇄
+          </button>
+        </span>
         <span>Porta {homeLeft ? project.away_name : project.home_name}</span>
       </div>
     </div>
