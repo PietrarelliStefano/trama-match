@@ -310,3 +310,24 @@ def test_replays_are_found_where_the_scoreboard_disappears():
     # Without cuts in and out (a tactical camera panning) the same stretch is live play.
     assert not any(finder.finish(times, cuts=[0.0]))
     assert not any(f for t, f in zip(times, flags) if t < 29 or t > 41)  # the opening seconds are not a replay
+
+
+def test_dark_green_and_yellow_shirts_are_not_taken_for_grass():
+    import cv2
+
+    from matchmind.vision import lines, teams
+
+    frame = np.zeros((720, 1280, 3), np.uint8)
+    frame[:] = (40, 120, 60)                       # floodlit grass (BGR)
+    frame[200:260, 100:124] = (40, 70, 20)         # dark green shirt: inside the old "grass" hues
+    frame[200:260, 300:324] = (60, 210, 225)       # yellow shirt
+    region = lines.pitch_region(frame)
+    grass = teams.grass_reference(frame, region)
+    assert grass is not None
+    green_box, yellow_box = np.array([96, 180, 128, 300.0]), np.array([296, 180, 328, 300.0])
+    assert teams.jersey_color(frame, green_box) is None          # the fixed hue range loses it
+    green = teams.jersey_color(frame, green_box, grass)
+    yellow = teams.jersey_color(frame, yellow_box, grass)
+    assert green is not None and yellow is not None
+    assert np.linalg.norm(green - yellow) > 40
+    assert np.linalg.norm(green - grass.lab) > grass.tol

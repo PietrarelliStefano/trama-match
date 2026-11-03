@@ -65,8 +65,8 @@ class Calibrator:
     def reset(self) -> None:
         self.last = None
 
-    def __call__(self, t: float, frame: np.ndarray, camera: np.ndarray) -> Calibration | None:
-        region = lines.pitch_region(frame)
+    def __call__(self, t: float, frame: np.ndarray, camera: np.ndarray, region: np.ndarray | None = None) -> Calibration | None:
+        region = lines.pitch_region(frame) if region is None else region
         mask = lines.line_mask(frame, region)
         cal: Calibration | None = None
         moved = propagate(self.last[1], camera, t - self.last[0]) if self.last and t - self.last[0] <= PROPAGATE_FOR else None
@@ -140,7 +140,9 @@ def analyze(path: Path, models: Models, fps: float = 5.0, duration: float | None
 
         det = models.detector(frame)
         camera = motion.update(frame, det.boxes)
-        cal = calibrator(t, frame, camera)
+        region = lines.pitch_region(frame)
+        cal = calibrator(t, frame, camera, region)
+        grass = teams.grass_reference(frame, region)
 
         people = np.isin(det.kinds, list(PERSON | {REFEREE}))
         heights = det.boxes[people, 3] - det.boxes[people, 1]
@@ -167,7 +169,7 @@ def analyze(path: Path, models: Models, fps: float = 5.0, duration: float | None
                         pos = [_r(px, 2), _r(py, 2)]
                 sample["objs"].append([int(track_id), kind, -2, *[_r(v) for v in b], pos])
                 if kind in PERSON or kind == REFEREE:
-                    color = teams.jersey_color(frame, det.boxes[i])
+                    color = teams.jersey_color(frame, det.boxes[i], grass)
                     if color is not None:
                         colors.append(color)
                         color_refs.append((len(samples), len(sample["objs"]) - 1))
