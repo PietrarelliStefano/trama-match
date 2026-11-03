@@ -44,8 +44,10 @@ describe("AI proposals", () => {
   it("proposes phases by zone and the transition after a recovery", () => {
     const tags = propose(ctx);
     const brief = tags.map((e) => [e.moment, e.owner, e.attack_phase, e.defense_phase, Math.round(e.start), Math.round(e.end)]);
-    expect(brief[0]).toEqual(["possesso", "home", "costruzione_bassa", expect.any(String), 0, 10]);
-    expect(brief[1]).toEqual(["transizione", "away", "contropiede", "riaggressione", 10, 18]);
+    // The transition clip starts 3 s before the recovery (how the ball was won): the possession before it ends there.
+    expect(brief[0]).toEqual(["possesso", "home", "costruzione_bassa", expect.any(String), 0, 7]);
+    // A counter-attack runs until 4 s after the ball reaches the final third (x 35 at 16 s).
+    expect(brief[1]).toEqual(["transizione", "away", "contropiede", "riaggressione", 7, 20]);
     // Away attacks left: x 20 is its final third.
     expect(brief.at(-1)!.slice(0, 3)).toEqual(["possesso", "away", "sviluppo_alto"]);
     for (const e of tags) {
@@ -101,7 +103,7 @@ describe("AI proposals", () => {
     const manual = { id: "m", video_id: "v1", kind: "moment", moment: "possesso", owner: "home", start: 0, end: 10, status: "confirmed" } as TagEvent;
     const rejected = { ...manual, id: "r", start: 20, end: 30, status: "rejected" } as TagEvent;
     const tags = propose({ ...ctx, existing: [manual, rejected] });
-    expect(tags.some((e) => e.start < 9)).toBe(false);
+    expect(tags.some((e) => e.start < 10)).toBe(false); // the transition's lead stops at the analyst's tag
     expect(tags.some((e) => e.start >= 20)).toBe(false);
     expect(tags.length).toBeGreaterThan(0);
   });

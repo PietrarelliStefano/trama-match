@@ -23,8 +23,19 @@ export const BALL_LOST_S = 3;
 export const BALL_GONE_S = 8;
 /** A ball faster than this is travelling (pass, shot, clearance): passing near a player is not a touch. */
 export const FLIGHT_MS = 12;
-/** Seconds after a recovery read as the transition (the same 8 s as a one-touch transition tag). */
-export const TRANSITION_S = 8;
+/**
+ * Clip of a transition: from TRANSITION_LEAD_S before the recovery (how the ball was won)
+ * to TRANSITION_S after it; a counter-attack runs until COUNTER_TAIL_S after the ball
+ * reaches the final third, up to COUNTER_MAX_S. Shorter clips did not show the action.
+ */
+export const TRANSITION_LEAD_S = 3;
+export const TRANSITION_S = 10;
+const COUNTER_TAIL_S = 4;
+const COUNTER_MAX_S = 15;
+/** A tactical clip shorter than this cannot be read: a shorter remainder joins the transition before it, or is not proposed. */
+export const MIN_CLIP_S = 8;
+/** A transition never grows past this by taking in the rest of the possession. */
+const TRANSITION_MAX_S = 18;
 /** Kept for less than this and with no counter-attack, a recovery says nothing: no proposal. */
 export const CONSOLIDATE_MIN_S = 6;
 /** A second recovery by the same team this soon is the same action, not a new transition. */
@@ -32,7 +43,8 @@ export const SAME_ACTION_S = 15;
 /** Most advanced players of a team, followed when the ball is not seen. */
 const FRONT_PLAYERS = 3;
 export const MIN_POSSESSION_S = 3;
-export const MIN_PHASE_S = 4;
+/** A change of zone counts only if the ball stays there this long: no possession cut into short pieces. */
+export const MIN_PHASE_S = 10;
 /** Proposals less sure than this (ball rarely seen, poor calibration, contested ball) are not shown. */
 export const MIN_SCORE = 0.5;
 /**
@@ -259,6 +271,11 @@ function playersHigh(ctx: ProposalContext, side: TeamSide, a: number, b: number,
   return n ? total / n : 0;
 }
 
+/** Start of the stretch of play containing t. */
+function stretchStart(stretches: [number, number][], t: number): number {
+  return stretches.find(([a, b]) => t >= a && t <= b)?.[0] ?? t;
+}
+
 /** End of the stretch of play containing t. */
 function stretchEnd(stretches: [number, number][], t: number): number {
   return stretches.find(([a, b]) => t >= a && t <= b)?.[1] ?? t;
@@ -377,13 +394,13 @@ export function propose(ctx: ProposalContext): TagEvent[] {
       // The transition is read over a fixed window, not up to where the ball was last
       // seen: in a counter-attack the camera often loses the ball.
       const next = list.find((q) => q.start > p.start && q.side !== owner);
-      const end = Math.min(p.start + TRANSITION_S, next ? next.start : Infinity, stretchEnd(stretches, p.start));
+      const limit = Math.min(next ? next.start : Infinity, stretchEnd(stretches, p.start));
+      let end = Math.min(p.start + TRANSITION_S, limit);
       const lastSame = lastTransition[owner];
       if (end - p.start >= 1 && !(lastSame !== undefined && p.start - lastSame < SAME_ACTION_S)) {
-        const w = window(ctx.data, p.start, end);
         // A counter-attack is quick: the ball must reach the final third within its first seconds,
         // read on the ball's plausible path (jumps of wrong detections dropped).
-        const quick = Math.min(p.start + COUNTER_S, next ? next.start : Infinity, stretchEnd(stretches, p.start));
+        const quick = Math.min(p.start + COUNTER_S, limit);
         const path = plausible(window(ctx.data, p.start, quick).ball);
         const start = path.length ? depth(path[0].x, dir[owner]) : 0;
         const reach = path.find((b) => depth(b.x, dir[owner]) >= FINAL_THIRD_M);
@@ -396,13 +413,20 @@ export function propose(ctx: ProposalContext): TagEvent[] {
         const press = near >= COUNTERPRESS_PLAYERS;
         // Consolidation means keeping the ball: a recovery lost again at once is neither.
         if (counter || end - p.start >= CONSOLIDATE_MIN_S) {
+          if (counter && reach) end = Math.min(Math.max(end, reach.t + COUNTER_TAIL_S), p.start + COUNTER_MAX_S, limit);
+          // The rest of a short possession is part of the same action.
+          // The lead never runs into a moment the analyst already tagged.
+          const clipStart = Math.max(p.start - TRANSITION_LEAD_S, stretchStart(stretches, p.start),
+            ...(ctx.existing ?? []).filter((e) => e.video_id === ctx.videoId && e.kind === "moment" && e.status !== "proposed" && e.end <= p.start + 0.5).map((e) => Math.min(e.end, p.start)));
+          if (p.end > end && p.end - end < MIN_CLIP_S && p.end - clipStart <= TRANSITION_MAX_S) end = p.end;
+          const w = window(ctx.data, p.start, end);
           lastTransition[owner] = p.start;
           out.push(moment(ctx, {
-            moment: "transizione", owner, start: p.start, end,
+            moment: "transizione", owner, start: clipStart, end,
             attack_phase: counter ? "contropiede" : "consolidamento",
             defense_phase: press ? "riaggressione" : "ripiegamento",
             ai_score: score(w, 1),
-            ai_reason: `Recupero di ${ctx.names[owner]} a ${formatTime(p.start)}: in ${Math.round(quick - p.start)} s ` +
+            ai_reason: `Recupero di ${ctx.names[owner]} a ${formatTime(p.start)} (la clip parte ${Math.round(p.start - clipStart)} s prima): in ${Math.round(quick - p.start)} s ` +
               `palla avanzata di ${Math.max(0, Math.round(ballAdvance))} m` +
               (reach ? `, nell'ultimo terzo dopo ${Math.round(reach.t - p.start)} s` : ", senza arrivare all'ultimo terzo") +
               `; giocatori più avanzati di ${Math.max(0, Math.round(frontAdvance))} m; ` +
@@ -413,7 +437,7 @@ export function propose(ctx: ProposalContext): TagEvent[] {
       from = Math.max(from, end);
     }
 
-    if (p.end - from < MIN_POSSESSION_S) continue;
+    if (p.end - from < MIN_CLIP_S) continue;
     const w = window(ctx.data, from, p.end);
     for (const run of zoneRuns(zones(w, dir[owner]), from, p.end)) {
       const rw = window(ctx.data, run.start, run.end);
@@ -433,8 +457,17 @@ export function propose(ctx: ProposalContext): TagEvent[] {
       }));
     }
   }
+  // Exclusive segments: a transition's lead takes the end of the possession before it.
+  out.sort((a, b) => a.start - b.start);
+  for (let i = 1; i < out.length; i++) {
+    const prev = out[i - 1];
+    if (out[i].start < prev.end) {
+      prev.end = Math.round(out[i].start * 1000) / 1000;
+      if (prev.ai_original) prev.ai_original = { ...prev.ai_original, end: prev.end };
+    }
+  }
   const existing = ctx.existing ?? [];
-  const moments = out.filter((e) => e.end - e.start >= 1 && (e.ai_score ?? 0) >= MIN_SCORE && !covered(existing, ctx.videoId, e.start, e.end));
+  const moments = out.filter((e) => e.end - e.start >= MIN_CLIP_S / 2).filter((e) => e.end - e.start >= 1 && (e.ai_score ?? 0) >= MIN_SCORE && !covered(existing, ctx.videoId, e.start, e.end));
   const events = ballEvents(ctx, dir, list).filter(
     (e) => (e.ai_score ?? 0) >= MIN_SCORE && !existing.some((x) => x.video_id === ctx.videoId && x.kind === "event" && x.code === e.code && x.status !== "proposed" && Math.abs((x.at ?? x.start) - (e.at ?? e.start)) <= EVENT_SAME_S),
   );
