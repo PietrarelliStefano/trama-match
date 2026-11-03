@@ -1,6 +1,6 @@
-import { useEffect, useRef } from "react";
-import type { AnalysisData, AnalysisInfo, Project, TeamSide } from "../api/types";
-import { attackDirection, clusterColor, reliability, sampleAt } from "./ai";
+import { useEffect, useRef, useState } from "react";
+import type { AnalysisData, AnalysisInfo, AnalysisObject, AnalysisSample, Project, TeamSide } from "../api/types";
+import { attackDirection, clusterColor, PITCH_LENGTH, PITCH_WIDTH, reliability, sampleAt } from "./ai";
 import { drawPitch, drawPlayers, fitPitch } from "./pitchCanvas";
 import type { VideoAnalysis } from "./useVideoAnalysis";
 import "./Ai.css";
@@ -15,6 +15,8 @@ interface Props {
   teamName: string;
   onHeatmap: () => void;
   getTime: () => number;
+  /** Start of the 2nd half in a whole-match video: the mini pitch turns there, to stay as the video shows it. */
+  secondHalf?: number | null;
 }
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
@@ -23,7 +25,7 @@ export function teamColors(project: Project): Record<TeamSide, string> {
   return { home: project.home_color, away: project.away_color };
 }
 
-export function AiPanel({ project, analysis, overlay, onOverlay, teamRight, onTeamRight, teamName, onHeatmap, getTime }: Props) {
+export function AiPanel({ project, analysis, overlay, onOverlay, teamRight, onTeamRight, teamName, onHeatmap, getTime, secondHalf }: Props) {
   const { ai, info, data, error } = analysis;
   const running = info?.status === "pending" || info?.status === "running";
 
@@ -84,7 +86,7 @@ export function AiPanel({ project, analysis, overlay, onOverlay, teamRight, onTe
             <input type="checkbox" checked={teamRight} onChange={(e) => onTeamRight(e.target.checked)} />
             Vista dall'alto: {teamName} attacca verso destra
           </label>
-          <MiniPitch project={project} data={data} info={info} getTime={getTime} onChange={(m) => void analysis.setTeamMap(m)} />
+          <MiniPitch project={project} data={data} info={info} getTime={getTime} secondHalf={secondHalf ?? null} onChange={(m) => void analysis.setTeamMap(m)} />
           <button className="btn" onClick={onHeatmap}>Heat map…</button>
         </>
       )}
@@ -138,10 +140,22 @@ function TeamMapping({ project, data, info, onChange }: { project: Project; data
   );
 }
 
-function MiniPitch({ project, data, info, getTime, onChange }: { project: Project; data: AnalysisData; info: AnalysisInfo; getTime: () => number; onChange: (m: AnalysisInfo["team_map"]) => void }) {
+/** The sample as the video shows it in the 2nd half (the analysis keeps 1st-half ends for the whole match). */
+function turned(sample: AnalysisSample): AnalysisSample {
+  const turn = (p: [number, number] | null): [number, number] | null => (p ? [PITCH_LENGTH - p[0], PITCH_WIDTH - p[1]] : null);
+  return {
+    ...sample,
+    objs: sample.objs.map((o) => [o[0], o[1], o[2], o[3], o[4], o[5], o[6], turn(o[7])] as AnalysisObject),
+    ball: sample.ball ? [sample.ball[0], sample.ball[1], sample.ball[2], turn(sample.ball[3])] : null,
+  };
+}
+
+function MiniPitch({ project, data, info, getTime, secondHalf, onChange }: { project: Project; data: AnalysisData; info: AnalysisInfo; getTime: () => number; secondHalf: number | null; onChange: (m: AnalysisInfo["team_map"]) => void }) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const [second, setSecond] = useState(false);
   const homeAttacks = attackDirection(data, info.team_map, "home");
-  const homeLeft = homeAttacks === "right";
+  // Labels as the video shows the ends now: the teams change ends at half time.
+  const homeLeft = (homeAttacks === "right") !== second;
   const flip = () => onChange({ ...info.team_map, home_attacks: homeAttacks === "left" ? "right" : "left" });
   const confirm = () => onChange({ ...info.team_map, home_attacks: homeAttacks });
 
@@ -156,8 +170,12 @@ function MiniPitch({ project, data, info, getTime, onChange }: { project: Projec
       const dpr = window.devicePixelRatio || 1;
       const w = Math.round(c.clientWidth * dpr);
       const h = Math.round(c.clientHeight * dpr);
-      const sample = sampleAt(data, getTime());
-      const key = `${w}x${h}:${sample?.t ?? "-"}`;
+      const t = getTime();
+      const isSecond = secondHalf != null && t >= secondHalf;
+      setSecond(isSecond);
+      const found = sampleAt(data, t);
+      const sample = found && isSecond ? turned(found) : found;
+      const key = `${w}x${h}:${sample?.t ?? "-"}:${isSecond}`;
       if (key === last || !w || !h) return;
       last = key;
       c.width = w;
@@ -178,16 +196,17 @@ function MiniPitch({ project, data, info, getTime, onChange }: { project: Projec
     };
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
-  }, [project, data, info.team_map, getTime]);
+  }, [project, data, info.team_map, getTime, secondHalf]);
 
   return (
     <div className="ai-minipitch">
       <canvas ref={canvas} />
       <div className="ai-minipitch-legend muted">
         <span>Porta {homeLeft ? project.home_name : project.away_name}</span>
+        {secondHalf != null && <span className="ai-minipitch-half">{second ? "2° tempo" : "1° tempo"}</span>}
         <span className="ai-minipitch-dir">
           {!info.team_map.home_attacks && (
-            <button className="btn sm" onClick={confirm} title="La stima è giusta: confermala (serve anche ad assegnare i portieri)">
+            <button className="btn sm" onClick={confirm} title="Le porte scritte qui sono come nel video in questo momento: se è così, conferma (serve anche ad assegnare i portieri)">
               Stimata · conferma ✓
             </button>
           )}

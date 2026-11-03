@@ -538,6 +538,7 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
               teamName={teamNames[team]}
               onHeatmap={() => setDialog("heatmap")}
               getTime={getTime}
+              secondHalf={video.second_half}
             />
           ) : tab === "codes" ? (
             <CodeWindow
