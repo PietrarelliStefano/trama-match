@@ -1,0 +1,68 @@
+"""Reference for tuning the AI proposals: ESPN's events of a match, placed on the video's clock.
+
+    engine/.venv/bin/python scripts/eval/espn_reference.py <progetto>/project.db riferimento.json
+
+Reads the ESPN match linked to the project (Gara → ESPN), and the kickoff and 2nd-half marks
+of its whole-match video (part ALTRO). Writes a JSON list of {kind, side, t, text}:
+- shots: gol, tiro_porta, tiro_fuori, tiro_respinto (from match_events, seconds placed on the video);
+- stoppages from the commentary: fallo, punizione, fuorigioco, cambio, ritardo, gol, corner,
+  cartellino, var — play was certainly stopped around them (ESPN times are good to ±15-30 s).
+Needs Internet (ESPN), or the match already in the opendata cache of $MATCHMIND_HOME.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "engine"))
+from matchmind.opendata import espn  # noqa: E402
+
+STOPS = (("Foul by", "fallo"), ("wins a free kick", "punizione"), ("Offside", "fuorigioco"), ("Substitution", "cambio"),
+         ("Delay in match", "ritardo"), ("Goal!", "gol"), ("Corner", "corner"), ("card", "cartellino"), ("VAR", "var"))
+
+
+def main(db: str, out: str) -> None:
+    con = sqlite3.connect(db)
+    con.row_factory = sqlite3.Row
+    project = con.execute("select espn_league, espn_event from project").fetchone()
+    if not project or not project["espn_event"]:
+        sys.exit("La gara non è collegata a una partita ESPN (Gara → ESPN).")
+    videos = con.execute("select id, part, kickoff_offset, second_half from video where part = 'ALTRO'").fetchall()
+    if len(videos) != 1 or videos[0]["kickoff_offset"] is None or videos[0]["second_half"] is None:
+        sys.exit("Serve un solo video della partita intera (parte Altro) con calcio d'inizio e inizio del 2° tempo.")
+    starts = {1: videos[0]["kickoff_offset"], 2: videos[0]["second_half"]}
+    cache = Path(os.environ.get("MATCHMIND_HOME", Path.home() / "MatchMind")).expanduser() / "cache" / "opendata"
+    cache.mkdir(parents=True, exist_ok=True)
+    doc = espn.summary(project["espn_league"], project["espn_event"], cache)
+
+    rows = []
+    for e in espn.match_events(doc, espn.home_team(doc)):
+        if e["period"] in starts and e["kind"] in ("gol", "tiro_porta", "tiro_fuori", "tiro_respinto"):
+            rows.append({"kind": e["kind"], "side": e["side"], "t": round(starts[e["period"]] + e["seconds"], 1), "text": e["text"]})
+    home = espn.home_team(doc)
+    for c in doc.get("commentary", []):
+        play = c.get("play") or {}
+        period = (play.get("period") or {}).get("number")
+        clock = (c.get("time") or {}).get("value")
+        text = c.get("text", "")
+        kind = next((k for key, k in STOPS if key in text), None)
+        if period not in starts or clock is None or not kind:
+            continue
+        # The commentary clock runs from the match start: the 2nd half starts at 45'.
+        team = (play.get("team") or {}).get("displayName")
+        rows.append({"kind": "stop:" + kind, "side": "" if not team else ("home" if team == home["name"] else "away"),
+                     "t": round(starts[period] + clock - (2700 if period == 2 else 0), 1), "text": text})
+    rows.sort(key=lambda r: r["t"])
+    Path(out).write_text(json.dumps(rows, ensure_ascii=False, indent=0), encoding="utf-8")
+    print(f"{sum(1 for r in rows if not r['kind'].startswith('stop:'))} tiri e gol, "
+          f"{sum(1 for r in rows if r['kind'].startswith('stop:'))} interruzioni → {out}")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3:
+        sys.exit(__doc__)
+    main(sys.argv[1], sys.argv[2])
