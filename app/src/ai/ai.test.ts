@@ -67,6 +67,22 @@ describe("attack direction", () => {
     expect(attackDirection(d, { "0": "home", "1": "away", home_attacks: "right" }, "home")).toBe("right");
     expect(attackDirection(d, { "0": "home", "1": "away", home_attacks: "right" }, "away")).toBe("left");
   });
+
+  it("compares the two teams, not each with the halfway line", () => {
+    // A whole match: both teams average left of the middle (calibration offset), home nearer the right goal.
+    const players = (team: number, xs: number[]) => xs.map((x, i): AnalysisObject => [team * 10 + i, 0, team, 0, 0, 0, 0, [x, 34]]);
+    const d: AnalysisData = {
+      version: 1, fps: 5, pitch: [105, 68], teams: { colors_bgr: null },
+      samples: Array.from({ length: 20 }, (_, i) => ({
+        t: i * 0.2, shot: "campo_largo" as const, cut: false, q: 1, ball: null,
+        // One sample in twenty the other way round (a counter-attack).
+        objs: [...players(1, i === 5 ? [30, 35, 40] : [45, 50, 55]), ...players(0, i === 5 ? [50, 55, 60] : [35, 40, 45])],
+      })),
+    };
+    const map = { "0": "away", "1": "home" } as const;
+    expect(attackDirection(d, map, "home")).toBe("left");
+    expect(attackDirection(d, map, "away")).toBe("right");
+  });
 });
 
 describe("duplicate dots", () => {

@@ -35,9 +35,18 @@ export const MIN_POSSESSION_S = 3;
 export const MIN_PHASE_S = 4;
 /** Proposals less sure than this (ball rarely seen, poor calibration, contested ball) are not shown. */
 export const MIN_SCORE = 0.5;
-/** Ball (or front line) advance towards goal within COUNTER_S of the recovery for a counter-attack. */
-export const COUNTER_M = 15;
-export const COUNTER_S = 5;
+/**
+ * Counter-attack: from a recovery outside the final third, the ball advances
+ * COUNTER_M towards goal and reaches the final third within COUNTER_S (tuned on
+ * a whole match against ESPN's "fast break" shots: ~30 a match, not ~120).
+ */
+export const COUNTER_M = 20;
+export const COUNTER_S = 9;
+const FINAL_THIRD_M = 70;
+/** Without the ball in sight, the front line must get this much further forward. */
+const COUNTER_FRONT_M = 25;
+/** A ball "faster" than this from one sample to the next is a wrong detection, not a kick. */
+const BALL_JUMP_MS = 35;
 /** Players of the team that lost the ball, near it in the first seconds, for a counter-press. */
 export const COUNTERPRESS_PLAYERS = 2;
 export const COUNTERPRESS_M = 6;
@@ -204,6 +213,17 @@ function window(data: AnalysisData, a: number, b: number): Window {
   return { ball, q: n ? q / n : 0, seen: n ? ball.length / n : 0 };
 }
 
+/** The ball's path without the jumps of wrong detections. */
+function plausible<T extends { t: number; x: number; y: number }>(ball: T[]): T[] {
+  const out: T[] = [];
+  for (const b of ball) {
+    const last = out[out.length - 1];
+    if (last && b.t - last.t < 1 && Math.hypot(b.x - last.x, b.y - last.y) / (b.t - last.t) > BALL_JUMP_MS) continue;
+    out.push(b);
+  }
+  return out;
+}
+
 function score(w: Window, clarity: number): number {
   return Math.round(Math.min(1, Math.max(0, 0.4 * w.seen + 0.3 * Math.min(1, w.q) + 0.3 * clarity)) * 100) / 100;
 }
@@ -361,13 +381,17 @@ export function propose(ctx: ProposalContext): TagEvent[] {
       const lastSame = lastTransition[owner];
       if (end - p.start >= 1 && !(lastSame !== undefined && p.start - lastSame < SAME_ACTION_S)) {
         const w = window(ctx.data, p.start, end);
-        // A counter-attack is quick: the advance counts within its first seconds.
-        const quick = Math.min(end, p.start + COUNTER_S);
-        const early = w.ball.filter((b) => b.t <= quick);
-        const ballAdvance = early.length ? Math.max(...early.map((b) => depth(b.x, dir[owner]))) - depth(early[0].x, dir[owner]) : 0;
+        // A counter-attack is quick: the ball must reach the final third within its first seconds,
+        // read on the ball's plausible path (jumps of wrong detections dropped).
+        const quick = Math.min(p.start + COUNTER_S, next ? next.start : Infinity, stretchEnd(stretches, p.start));
+        const path = plausible(window(ctx.data, p.start, quick).ball);
+        const start = path.length ? depth(path[0].x, dir[owner]) : 0;
+        const reach = path.find((b) => depth(b.x, dir[owner]) >= FINAL_THIRD_M);
+        const ballAdvance = path.length ? Math.max(...path.map((b) => depth(b.x, dir[owner]))) - start : 0;
         const frontAdvance = frontGain(ctx, owner, p.start, quick, dir[owner]);
-        const advance = Math.max(ballAdvance, frontAdvance);
-        const counter = advance >= COUNTER_M;
+        const counter = path.length >= 3
+          ? start < FINAL_THIRD_M - 10 && ballAdvance >= COUNTER_M && !!reach
+          : frontAdvance >= COUNTER_FRONT_M;
         const near = playersNearBall(ctx, them, p.start, p.start + 2, COUNTERPRESS_M);
         const press = near >= COUNTERPRESS_PLAYERS;
         // Consolidation means keeping the ball: a recovery lost again at once is neither.
@@ -379,7 +403,9 @@ export function propose(ctx: ProposalContext): TagEvent[] {
             defense_phase: press ? "riaggressione" : "ripiegamento",
             ai_score: score(w, 1),
             ai_reason: `Recupero di ${ctx.names[owner]} a ${formatTime(p.start)}: in ${Math.round(quick - p.start)} s ` +
-              `palla avanzata di ${Math.max(0, Math.round(ballAdvance))} m, giocatori più avanzati di ${Math.max(0, Math.round(frontAdvance))} m; ` +
+              `palla avanzata di ${Math.max(0, Math.round(ballAdvance))} m` +
+              (reach ? `, nell'ultimo terzo dopo ${Math.round(reach.t - p.start)} s` : ", senza arrivare all'ultimo terzo") +
+              `; giocatori più avanzati di ${Math.max(0, Math.round(frontAdvance))} m; ` +
               `${near.toFixed(1).replace(".", ",")} giocatori di ${ctx.names[them]} entro ${COUNTERPRESS_M} m dalla palla nei primi 2 s`,
           }));
         }
@@ -422,7 +448,10 @@ export function propose(ctx: ProposalContext): TagEvent[] {
 const EVENT_CLIP: Record<string, [number, number]> = { tiro: [8, 3], cross: [5, 3], ingresso_area: [5, 3] };
 /** An existing tag of the same code this close (s) is the same event. */
 export const EVENT_SAME_S = 3;
-/** Faster than this (m/s) towards goal, from within SHOT_RANGE_M of it: a shot (tuned on open tracking + event data). */
+/**
+ * Faster than this (m/s) towards goal, from within SHOT_RANGE_M of it: a shot (tuned on open tracking + event data,
+ * then on a whole Serie A match against ESPN's shots: 63% of the proposals right, 43% of the shots found).
+ */
 export const SHOT_MS = 12;
 export const SHOT_RANGE_M = 35;
 /** A cross: from a wide channel in the last CROSS_DEPTH_M into the box within CROSS_S. */
@@ -469,7 +498,8 @@ function ballPath(data: AnalysisData): BallPoint[] {
     for (const o of s.objs) if (o[7] && (o[2] === 0 || o[2] === 1)) near = Math.min(near, Math.hypot(o[7][0] - b[0], o[7][1] - b[1]));
     out.push({ t: s.t, x: b[0], y: b[1], near, edge: s.ball![0] < 0.03 || s.ball![0] > 0.97 });
   }
-  return out;
+  // Wrong detections (spare balls by the touchline, shirts, heads) make jumps that look like shots.
+  return plausible(out);
 }
 
 /** The ball left a player's feet at path[i] or just before it (see kicked). */
@@ -540,7 +570,8 @@ export function ballEvents(ctx: ProposalContext, dir: Record<TeamSide, "left" | 
         const possessor = holder(a.t);
         const onTarget = Math.abs(yAtLine - MID_Y) <= GOAL_HALF;
         // Wide of the posts only counts from close in: from afar it is a pass across the box.
-        if ((onTarget || (Math.abs(yAtLine - MID_Y) <= GOAL_HALF + WIDE_M && ga <= WIDE_RANGE_M)) && possessor !== other(side)) {
+        // Possession is not required: it is read a moment late, and a shot often follows a loose ball.
+        if ((onTarget || (Math.abs(yAtLine - MID_Y) <= GOAL_HALF + WIDE_M && ga <= WIDE_RANGE_M)) ) {
           const seen = seenAround(ctx, path, a.t);
           add(ballEvent(ctx, "tiro", side, a.t, 0.45 + 0.35 * seen + (possessor === side ? 0.2 : 0),
             // A ball in the air, seen on the ground, looks faster than it is: only plausible speeds are quoted.

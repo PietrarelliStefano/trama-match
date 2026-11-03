@@ -86,19 +86,49 @@ export function heatGrid(data: AnalysisData, map: AnalysisInfo["team_map"], opts
  * guessed from where its players stand on average (over a whole half a team
  * spends more time in its own half; short clips can fool it).
  */
+const directions = new WeakMap<AnalysisData, Map<string, "left" | "right">>();
+
+/**
+ * The goal `side` attacks (in the first half; alignHalves turns the second).
+ * Confirmed by the analyst (`home_attacks`), else voted sample by sample: the
+ * team whose outfield players stand nearer a goal defends it. Comparing the
+ * two teams, not each with the halfway line: over a whole match both teams
+ * average around the middle, and a small offset of the calibration put both
+ * on the same side.
+ */
 export function attackDirection(data: AnalysisData, map: AnalysisInfo["team_map"], side: TeamSide): "left" | "right" {
   if (map.home_attacks) return side === "home" ? map.home_attacks : map.home_attacks === "left" ? "right" : "left";
-  let sum = 0;
-  let n = 0;
-  for (const s of data.samples) {
-    for (const obj of s.objs) {
-      if (obj[7] && sideOf(obj, map) === side) {
-        sum += obj[7][0];
-        n += 1;
+  const key = `${map["0"]}|${map["1"]}`;
+  let cache = directions.get(data);
+  if (!cache) directions.set(data, (cache = new Map()));
+  let home = cache.get(key);
+  if (!home) {
+    let votes = 0;
+    let n = 0;
+    let sum = 0;
+    let count = 0;
+    for (const s of data.samples) {
+      const acc = { home: [0, 0], away: [0, 0] };
+      for (const obj of s.objs) {
+        const pos = obj[7];
+        const team = pos && obj[1] === 0 ? sideOf(obj, map) : null;
+        if (!team) continue;
+        acc[team][0] += pos![0];
+        acc[team][1] += 1;
+        if (team === "home") {
+          sum += pos![0];
+          count += 1;
+        }
       }
+      if (acc.home[1] < 3 || acc.away[1] < 3) continue;
+      n++;
+      if (acc.home[0] / acc.home[1] > acc.away[0] / acc.away[1]) votes++;
     }
+    // Home deeper on the right: it defends the right goal and attacks left.
+    home = n ? (votes > n / 2 ? "left" : "right") : count && sum / count > PITCH_LENGTH / 2 ? "left" : "right";
+    cache.set(key, home);
   }
-  return n && sum / n > PITCH_LENGTH / 2 ? "left" : "right";
+  return side === "home" ? home : home === "left" ? "right" : "left";
 }
 
 /** Separable box blur repeated three times ≈ gaussian, on the 105×68 grid. */
