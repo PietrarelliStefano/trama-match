@@ -30,8 +30,9 @@ def grass_reference(frame: np.ndarray, region: np.ndarray) -> Grass | None:
     if len(px) < 500:
         return None
     ref = np.median(px, axis=0)
-    # Mowing stripes and shadows: the grass spreads around its median.
-    tol = max(12.0, 2.5 * float(np.median(np.linalg.norm(px - ref, axis=1))))
+    # Mowing stripes and shadows spread the grass around its median; a wider
+    # tolerance would also eat dark green shirts (Frosinone-Sassuolo: 1.5x, 8-12).
+    tol = float(np.clip(1.5 * float(np.median(np.linalg.norm(px - ref, axis=1))), 8.0, 12.0))
     return Grass(lab=ref, tol=tol)
 
 
