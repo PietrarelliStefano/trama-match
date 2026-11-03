@@ -6,7 +6,7 @@ import type {
   ExternalProvider,
   ExternalSample,
   ExternalSummary,
-  AiStatus, AnalysisData, AnalysisInfo, ClaudeStatus, LineupMatch, OpenForm, ReportBlock, ReportDoc, ReportListItem, ReportSummary, EventOps, ExportJob, FsListing, Health, Part, Player, Project, ProjectInput, ProjectSummary, Sequence, TagEvent, TeamSide, Video,
+  AiStatus, AnalysisData, AnalysisInfo, ClaudeStatus, LineupMatch, OpenForm, ReportBlock, ReportDoc, ReportListItem, ReportSummary, TeamForm, EventOps, ExportJob, FsListing, Health, Part, Player, Project, ProjectInput, ProjectSummary, Sequence, TagEvent, TeamSide, Video,
 } from "./types";
 
 export class ApiError extends Error {
@@ -58,6 +58,8 @@ export const api = {
   matchEvents: (projectId: string) =>
     request<{ events: MatchEvent[]; linked: boolean }>("GET", `/api/projects/${projectId}/espn/match-events`),
   logoUrl: (name: string) => `/api/logos/${enc(name)}`,
+  teamForm: (league: string, team: string, before?: string) =>
+    request<TeamForm>("GET", `/api/espn/team-form?league=${enc(league)}&team=${enc(team)}${before ? `&before=${enc(before)}` : ""}`),
   externalProviders: () => request<{ providers: ExternalProvider[]; samples: ExternalSample[] }>("GET", "/api/external/providers"),
   importExternal: (projectId: string, body: ExternalImport) =>
     request<ExternalSummary>("POST", `/api/projects/${projectId}/external/import`, body),
@@ -141,7 +143,7 @@ export const api = {
   saveReport: (doc: ReportDoc) => request<ReportDoc>("PUT", `/api/reports/${enc(doc.id)}`, doc),
   deleteReport: (id: string) => request<void>("DELETE", `/api/reports/${enc(id)}`),
   /** The report as a PDF file (built by the engine from the preview blocks). */
-  reportPdf: async (id: string, body: { blocks: ReportBlock[]; title: string; footer: string; file_name: string }): Promise<Blob> => {
+  reportPdf: async (id: string, body: { blocks: ReportBlock[]; title: string; footer: string; file_name: string; max_pages?: number }): Promise<Blob> => {
     let res: Response;
     try {
       res = await fetch(`/api/reports/${enc(id)}/pdf`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });

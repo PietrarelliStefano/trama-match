@@ -237,3 +237,20 @@ def test_video_file_names_give_the_date_and_the_teams():
     assert espn._named("Frosinone", words) and espn._named("Sassuolo", words)
     assert not espn._named("Inter", words)
     assert espn._named("Hellas Verona", {"verona", "milan"}) and espn._named("AC Milan", {"verona", "milan"})
+
+
+def test_espn_box_score_reads_team_figures():
+    from matchmind.opendata import espn
+
+    doc = {"boxscore": {"teams": [
+        {"team": {"id": "1"}, "statistics": [{"name": "possessionPct", "displayValue": "58.2"},
+                                             {"name": "totalShots", "displayValue": "14"},
+                                             {"name": "accuratePasses", "displayValue": "410"},
+                                             {"name": "unknown", "displayValue": "3"},
+                                             {"name": "saves", "displayValue": "-"}]},
+        {"team": {"id": "2"}, "statistics": [{"name": "totalShots", "displayValue": "7"}]},
+    ]}}
+    box = espn.box_score(doc)
+    assert box["1"] == {"possesso": 58.2, "tiri": 14.0, "passaggi_riusciti": 410.0}
+    assert box["2"] == {"tiri": 7.0}
+    assert espn.box_score({}) == {}

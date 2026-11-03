@@ -243,10 +243,50 @@ export interface ReportMatch {
   xg?: number | null;
   xga?: number | null;
   ppda?: number | null;
+  /** ESPN box score of the team and of its opponent (possesso, passaggi, contrasti…). */
+  box_for?: EspnBox;
+  box_against?: EspnBox;
+  formation?: string;
+  scorers?: string[];
+  event_id?: string;
   /** MatchMind project of this match (its tags and AI analysis feed the report). */
   project_id?: string | null;
   /** Which side of that project is the opponent. */
   side?: TeamSide | null;
+}
+
+/** ESPN box-score figures of one team in one match (names as the engine's espn.BOX). */
+export type EspnBox = Partial<Record<
+  | "possesso" | "tiri" | "tiri_in_porta" | "corner" | "falli" | "fuorigioco" | "parate" | "passaggi" | "passaggi_riusciti"
+  | "cross" | "cross_riusciti" | "lanci" | "lanci_riusciti" | "contrasti" | "contrasti_vinti" | "intercetti" | "respinte"
+  | "gialli" | "rossi",
+  number
+>>;
+
+/** A player of the squad over the report's matches (ESPN). */
+export interface SquadPlayer {
+  name: string;
+  number: number | null;
+  role: string;
+  starts: number;
+  apps: number;
+  minutes: number;
+  goals: number;
+}
+
+export interface TeamForm {
+  team: string;
+  team_id: string;
+  league: string;
+  league_name: string;
+  /** File name under /api/logos ("" = none). */
+  logo: string;
+  matches: ReportMatch[];
+  players: SquadPlayer[];
+  formations: string[];
+  formation: string;
+  warnings: string[];
+  sources: string[];
 }
 
 export interface ReportSummary {
@@ -265,8 +305,18 @@ export interface ReportSummary {
 export interface ReportDoc {
   id: string;
   name: string;
-  /** The opponent, as the analyst calls it. */
+  /** The team the report is about (the analyst's own or an opponent), as the analyst calls it. */
   team: string;
+  /** ESPN competition the matches come from ("" = not used). */
+  espn_league?: string;
+  /** Last match day included (YYYY-MM-DD; "" = up to today). */
+  until?: string;
+  /** Logo file under /api/logos. */
+  logo?: string;
+  /** Most used formation and the one of each match. */
+  formation?: string;
+  formations?: string[];
+  players?: SquadPlayer[];
   league: string;
   season: number;
   /** Name on football-data.co.uk ("" = open data not used). */
@@ -336,7 +386,7 @@ export interface ClaudeStatus {
 }
 
 export type ReportBlock =
-  | { type: "title"; text: string; subtitle?: string }
+  | { type: "title"; text: string; subtitle?: string; logo?: string }
   | { type: "heading" | "paragraph" | "note"; text: string }
   | { type: "bullets"; items: string[] }
   | { type: "table"; columns: string[]; rows: string[][]; widths?: number[] }

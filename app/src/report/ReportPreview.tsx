@@ -9,8 +9,11 @@ export function ReportPreview({ blocks }: { blocks: ReportBlock[] }) {
           case "title":
             return (
               <header key={i} className="paper-title">
-                <h1>{b.text}</h1>
-                {b.subtitle && <p>{b.subtitle}</p>}
+                {b.logo && <img className="paper-logo" src={b.logo} alt="" />}
+                <div>
+                  <h1>{b.text}</h1>
+                  {b.subtitle && <p>{b.subtitle}</p>}
+                </div>
               </header>
             );
           case "heading":

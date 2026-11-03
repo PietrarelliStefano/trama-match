@@ -103,3 +103,18 @@ def test_summary_without_key_and_with_a_fake_client(client, monkeypatch):
     assert sent["model"] == "claude-opus-5-5" and sent["fallbacks"] == "default"
     assert sent["output_config"]["format"]["type"] == "json_schema"
     assert "Napoli" in sent["messages"][0]["content"]
+
+
+def test_pdf_is_set_smaller_to_fit_the_page_limit(tmp_path):
+    from matchmind import report_pdf
+
+    para = "Il blocco medio si alza dopo il recupero palla e la squadra accorcia in avanti con i centrocampisti. " * 6
+    blocks = [{"type": "title", "text": "Sassuolo", "subtitle": "Report squadra · ultime 5 partite"}]
+    for k in range(9):
+        blocks += [{"type": "heading", "text": f"Sezione {k + 1}"}, {"type": "paragraph", "text": para},
+                   {"type": "table", "columns": ["A", "B"], "rows": [[str(i), "x"] for i in range(14)]}]
+    free = report_pdf.build(blocks, tmp_path / "libero.pdf", "Report", "MatchMind")
+    fitted = report_pdf.build(blocks, tmp_path / "tre.pdf", "Report", "MatchMind", max_pages=3)
+    assert report_pdf.page_count(free) > 3
+    assert report_pdf.page_count(fitted) < report_pdf.page_count(free)
+    assert report_pdf.STYLES["paragraph"].fontSize == 9.5   # back to normal for the next report

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { AnalysisData, AnalysisObject, ReportDoc, TagEvent } from "../api/types";
 import { buildCodebook } from "../analysis/codebook";
 import { aggregate, phaseShare } from "./aggregate";
-import { averages, blocks, facts } from "./compose";
+import { averages, blocks, boxAverages, facts, formationsText } from "./compose";
 
 const book = buildCodebook();
 let n = 0;
@@ -73,7 +73,7 @@ describe("opponent report", () => {
     expect(JSON.stringify(facts(doc, null))).toContain("solo dati aperti");
     const b = blocks({ ...doc, summary: { sintesi: "S", fase_possesso: "P", fase_non_possesso: "NP", transizioni: "T", palle_inattive: "PI", punti_forza: ["f"], punti_deboli: ["d"], indicazioni: ["i"] } }, agg, { heatFP: "data:image/png;base64,AA" }, "2026-10-24");
     expect(b[0]).toMatchObject({ type: "title", text: "Frosinone" });
-    expect(b.some((x) => x.type === "image")).toBe(true);
+    expect(b.some((x) => x.type === "images")).toBe(true);
     expect(b.some((x) => x.type === "heading" && x.text === "Indicazioni per la partita")).toBe(true);
     expect(b.at(-1)).toMatchObject({ type: "note" });
   });
@@ -99,5 +99,58 @@ describe("linking matches to MatchMind projects", async () => {
     expect(findProject({ date: "2026-10-05", opponent: "Frosinone" } as never, "Napoli", projects)).toEqual({ id: "p1", side: "home" });
     expect(findProject({ date: "2026-10-04", opponent: "Roma" } as never, "Napoli", projects)).toBeNull();
     expect(matchesFromProjects("Napoli", projects).map((m) => [m.opponent, m.venue])).toEqual([["Frosinone", "casa"], ["Lecce", "trasferta"]]);
+  });
+});
+
+describe("team report from ESPN", async () => {
+  const { dayAfter, newDoc } = await import("./inputs");
+  const doc: ReportDoc = {
+    id: "r", name: "x", team: "Sassuolo", league: "Serie A", season: 0, source_team: "", espn_league: "serie_a", logo: "espn-3997.png",
+    formation: "4-3-3", formations: ["4-3-3", "4-2-3-1", "4-3-3"],
+    players: [{ name: "Berardi", number: 10, role: "A", starts: 3, apps: 3, minutes: 270, goals: 2 }],
+    matches: [
+      { date: "2026-10-12", opponent: "Lecce", venue: "casa", goals_for: 2, goals_against: 0, result: "V", formation: "4-3-3", scorers: ["Berardi", "Berardi"],
+        box_for: { possesso: 60, tiri: 14, tiri_in_porta: 6, corner: 5, passaggi: 500, passaggi_riusciti: 450 },
+        box_against: { possesso: 40, tiri: 6, tiri_in_porta: 1, corner: 2, passaggi: 300, passaggi_riusciti: 240 } },
+      { date: "2026-10-05", opponent: "Roma", venue: "trasferta", goals_for: 0, goals_against: 1, result: "P", formation: "4-2-3-1",
+        box_for: { possesso: 40, tiri: 8, passaggi: 300, passaggi_riusciti: 240 }, box_against: { possesso: 60, tiri: 12 } },
+    ],
+    warnings: [], sources: ["ESPN", "Understat"], summary: null, summary_at: null, notes: "",
+  };
+
+  it("defaults to the analysed team, its competition and the match day", () => {
+    const p = { analysis_team: "away", home_name: "Frosinone", away_name: "Sassuolo", competition: "Serie A 2026/27", match_date: "2026-10-17" } as const;
+    expect(newDoc(p)).toMatchObject({ team: "Sassuolo", espn_league: "serie_a", until: "2026-10-17" });
+    expect(newDoc({ ...p, analysis_team: "" }).team).toBe("Frosinone");
+    expect(dayAfter("2026-10-31")).toBe("2026-11-01");
+    expect(dayAfter("")).toBe("");
+  });
+
+  it("reads ESPN box scores where football-data has none", () => {
+    const a = averages(doc.matches);
+    expect(a.shots).toBe(11);
+    expect(a.possession).toBe(50);
+    const box = boxAverages(doc.matches);
+    expect(box.find((r) => r.label === "Precisione passaggi %")).toMatchObject({ team: 85, opponents: 80 });
+    expect(formationsText(doc.formations!)).toBe("4-3-3 (2), 4-2-3-1 (1)");
+    const f = facts(doc, null) as { modulo_piu_usato: string; rosa_per_minuti: unknown[]; partite: { tiri: string; marcatori?: string[] }[] };
+    expect(f.modulo_piu_usato).toBe("4-3-3");
+    expect(f.rosa_per_minuti).toHaveLength(1);
+    expect(f.partite[0]).toMatchObject({ tiri: "14-6", marcatori: ["Berardi", "Berardi"] });
+  });
+
+  it("lays out the report in three pages, with the logo in the title", () => {
+    const b = blocks({ ...doc, summary: { sintesi: "S", fase_possesso: "P", fase_non_possesso: "NP", transizioni: "T", palle_inattive: "", punti_forza: ["f"], punti_deboli: [], indicazioni: ["i"] } },
+      null, { logo: "data:image/png;base64,AA" }, "2026-10-24");
+    expect(b[0]).toMatchObject({ type: "title", text: "Sassuolo", logo: "data:image/png;base64,AA" });
+    expect(b.filter((x) => x.type === "pagebreak")).toHaveLength(2);
+    const table = b[1] as { columns: string[]; rows: string[][] };
+    expect(table.columns).toContain("Poss.");
+    expect(table.rows[0]).toContain("60%");
+    expect(b.some((x) => x.type === "note" && x.text.startsWith("Marcatori: Berardi 2"))).toBe(true);
+    expect(b.some((x) => x.type === "heading" && x.text.startsWith("Rosa · moduli"))).toBe(true);
+    const figures = b.find((x) => x.type === "table" && x.columns[0] === "Media ESPN") as { rows: string[][] };
+    expect(figures.rows[0]).toEqual(["Sassuolo", "400 (85%)"]);
+    expect(figures.rows[1]).toEqual(["Avversari", "300 (80%)"]);
   });
 });

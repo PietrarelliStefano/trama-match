@@ -53,7 +53,8 @@ Video → riconoscimento partita (nome file + ESPN: `espn.guess_from_name`, `New
 
 ## Report (fase 5)
 - Motore: `opendata/` (football-data.co.uk, Understat, nomi squadre, `lineups.py` (Understat, riserva), `espn.py` per rose con numeri, ruoli, panchina, cambi, minuti e loghi (servizio non ufficiale `site.api.espn.com`, loghi da `a.espncdn.com` in `cache/loghi`, partita e loghi salvati nel progetto: migrazione v8; `match_events` = gol, cartellini, cambi e tiri/corner/fuorigioco della cronaca, in secondi dal calcio d'inizio del tempo), cache in `cache/opendata`), `claude.py` (chiave in `segreti.json` con permessi 600, mai restituita; Claude Opus 5.5 con output JSON a schema e `fallbacks: "default"`), `report_pdf.py` (PDF ReportLab da blocchi), `reports.py` (un JSON per report in `$MATCHMIND_HOME/report/<id>/`).
-- Interfaccia `app/src/report/`: `aggregate.ts` (somma dal punto di vista dell'avversario, solo tag confermati), `compose.ts` (dati per Claude e blocchi per anteprima/PDF), `inputs.ts` + `names.ts` (collegamento partite ↔ gare), `ReportPage.tsx`, `ReportPreview.tsx`.
+- Report della squadra analizzata (default: `analysis_team` della gara) sulle ultime 5 partite da ESPN (`espn.team_form` → `GET /api/espn/team-form`, con xG/PPDA Understat), **massimo 3 pagine**: `report_pdf.build(..., max_pages)` rimpicciolisce e accorcia le tabelle finché ci sta; il titolo accetta `logo` (data URL).
+- Interfaccia `app/src/report/`: `aggregate.ts` (somma dal punto di vista della squadra del report, solo tag confermati), `compose.ts` (dati per Claude e blocchi per anteprima/PDF, impaginati in 3 pagine), `inputs.ts` (`newDoc`, collegamento partite ↔ gare) + `names.ts`, `ReportPage.tsx`, `ReportPreview.tsx`.
 
 ## Comandi
 - Test motore: `engine/.venv/bin/pytest -q engine`

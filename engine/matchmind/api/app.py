@@ -183,6 +183,7 @@ class PdfIn(BaseModel):
     title: str = Field(default="Report", max_length=200)
     footer: str = Field(default="", max_length=300)
     file_name: str = Field(default="report.pdf", max_length=120)
+    max_pages: int | None = Field(default=None, ge=1, le=20)
 
 
 class TeamMapIn(BaseModel):
@@ -580,6 +581,37 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def espn_leagues() -> list[dict[str, str]]:
         return [{"id": k, "name": v[1]} for k, v in espn.LEAGUES.items()]
 
+    @app.get("/api/espn/team-form")
+    def espn_team_form(league: str, team: str, before: str | None = None) -> dict[str, Any]:
+        """The team's last 5 matches with box scores, formations, squad minutes and logo (for the report)."""
+        if league not in espn.LEAGUES:
+            raise HTTPException(404, "Competizione non disponibile")
+        try:
+            form = espn.team_form(league, team, before, opendata_cache, logos_dir)
+        except (opendata.SourceError, ValueError, KeyError) as exc:
+            raise HTTPException(502, f"ESPN non raggiungibile o squadra non trovata: {exc}") from exc
+        form["sources"] = ["ESPN"]
+        form["warnings"] = []
+        # xG, xG against and PPDA from Understat, for the leagues it covers.
+        if league in opendata.LEAGUES and form["matches"]:
+            from ..opendata import understat
+            from ..opendata.names import best_match
+
+            try:
+                y, m = (int(x) for x in form["matches"][0]["date"][:7].split("-"))
+                xg, _ = understat.league_data(league, opendata.season_start((y, m)), opendata_cache)
+                name = best_match(form["team"], list(xg))
+                if name:
+                    by_date = {r["date"]: r for r in xg[name]}
+                    for match in form["matches"]:
+                        row = by_date.get(match["date"])
+                        if row:
+                            match.update(xg=row["xg"], xga=row["xga"], ppda=row["ppda"])
+                    form["sources"].append("Understat")
+            except (opendata.SourceError, ValueError, KeyError):
+                form["warnings"].append("xG e PPDA non disponibili: Understat non raggiungibile.")
+        return form
+
     @app.post("/api/espn/guess")
     def espn_guess(body: VideoGuessIn) -> dict[str, Any]:
         """The match a video file is about (teams, date, competition, colours), read from its name."""
@@ -709,7 +741,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/reports/{report_id}/pdf")
     def report_pdf_export(report_id: str, body: PdfIn) -> FileResponse:
         _report(report_id)
-        path = report_pdf.build(body.blocks, reports.pdf_path(report_id), body.title, body.footer)
+        path = report_pdf.build(body.blocks, reports.pdf_path(report_id), body.title, body.footer, max_pages=body.max_pages)
         name = re.sub(r"[^\w.\- ]+", "_", body.file_name) or "report.pdf"
         return FileResponse(path, media_type="application/pdf", filename=name)
 

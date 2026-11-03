@@ -364,3 +364,83 @@ def guess_from_name(name: str, cache_dir: Path) -> dict[str, Any]:
         if found:
             return {"date": day.isoformat(), "matches": found}
     return {"date": day.isoformat(), "matches": []}
+
+
+# Box-score figures kept for the report: ESPN name → MatchMind key.
+BOX = {"possessionPct": "possesso", "totalShots": "tiri", "shotsOnTarget": "tiri_in_porta", "wonCorners": "corner",
+       "foulsCommitted": "falli", "offsides": "fuorigioco", "saves": "parate", "totalPasses": "passaggi",
+       "accuratePasses": "passaggi_riusciti", "totalCrosses": "cross", "accurateCrosses": "cross_riusciti",
+       "totalLongBalls": "lanci", "accurateLongBalls": "lanci_riusciti", "totalTackles": "contrasti",
+       "effectiveTackles": "contrasti_vinti", "interceptions": "intercetti", "totalClearance": "respinte",
+       "yellowCards": "gialli", "redCards": "rossi"}
+
+
+def box_score(doc: dict[str, Any]) -> dict[str, dict[str, float]]:
+    """Team id → the box-score figures of BOX."""
+    out: dict[str, dict[str, float]] = {}
+    for t in doc.get("boxscore", {}).get("teams", []):
+        figures = {}
+        for s in t.get("statistics", []):
+            key = BOX.get(s.get("name", ""))
+            try:
+                if key:
+                    figures[key] = float(s.get("displayValue"))
+            except (TypeError, ValueError):
+                continue
+        out[str(t["team"]["id"])] = figures
+    return out
+
+
+def team_form(league: str, team: str, before: str | None, cache_dir: Path, logos_dir: Path | None = None, n: int = 5) -> dict[str, Any]:
+    """The team's last `n` played matches in the competition (before a date, if given), with score, venue,
+    box score for and against, formation, starters, scorers; plus the squad over those matches
+    (starts, minutes, goals) and the team logo."""
+    found = find_team(league, team, cache_dir)
+    if found is None:
+        raise SourceError(f"ESPN: squadra «{team}» non trovata in {LEAGUES[league][1]}")
+    played = [m for m in schedule(league, found["id"], cache_dir) if m["played"] and (not before or m["date"] < before)]
+    played.sort(key=lambda m: m["date"], reverse=True)
+    matches = []
+    squad: dict[str, dict[str, Any]] = {}
+    formations: list[str] = []
+    for m in played[:n]:
+        home = m["home_id"] == found["id"]
+        side, other = ("home", "away") if home else ("away", "home")
+        doc = summary(league, m["id"], cache_dir)
+        lineups = lineup(doc)
+        box = box_score(doc)
+        mine = lineups[side]
+        events = match_events(doc, home_team(doc))
+        gf, ga = (m["home_goals"], m["away_goals"]) if home else (m["away_goals"], m["home_goals"])
+        scorers = [e["players"][0] for e in events if e["kind"] == "gol" and e["side"] == side and e["players"]]
+        if mine["formation"]:
+            formations.append(mine["formation"])
+        for p in mine["players"]:
+            row = squad.setdefault(p["name"], {"name": p["name"], "number": p["number"], "role": p["role"], "starts": 0,
+                                               "apps": 0, "minutes": 0, "goals": 0})
+            row["starts"] += int(p["starter"])
+            row["apps"] += int(p["minutes"] > 0)
+            row["minutes"] += p["minutes"]
+            row["role"] = row["role"] or p["role"]
+        for s in scorers:
+            if s in squad:
+                squad[s]["goals"] += 1
+        matches.append({
+            "date": m["date"], "event_id": m["id"],
+            "opponent": m["away"] if home else m["home"], "venue": "casa" if home else "trasferta",
+            "goals_for": gf, "goals_against": ga,
+            "result": "" if gf is None or ga is None else ("V" if gf > ga else "N" if gf == ga else "P"),
+            "box_for": box.get(found["id"], {}), "box_against": box.get(m["away_id"] if home else m["home_id"], {}),
+            "formation": mine["formation"], "starters": [p["name"] for p in mine["players"] if p["starter"]],
+            "scorers": scorers,
+        })
+    logo_name = ""
+    if logos_dir is not None and found.get("logo"):
+        try:
+            logo_name = logo(found["id"], found["logo"], logos_dir)
+        except SourceError:
+            pass
+    players = sorted((p for p in squad.values() if p["apps"]), key=lambda p: (-p["minutes"], -p["starts"]))
+    common = max(set(formations), key=formations.count) if formations else ""
+    return {"team": found["name"], "team_id": found["id"], "league": league, "league_name": LEAGUES[league][1],
+            "logo": logo_name, "matches": matches, "players": players, "formations": formations, "formation": common}

@@ -1,6 +1,7 @@
 /** Linking the report's matches to MatchMind projects, and loading their tags and AI analyses. */
 import { api } from "../api/client";
-import type { ProjectSummary, ReportMatch, TeamSide } from "../api/types";
+import type { Project, ProjectSummary, ReportDoc, ReportMatch, TeamSide } from "../api/types";
+import { guessLeague } from "../workspace/pages/RosterPanel";
 import type { ReportMatchInput } from "./aggregate";
 import { sameTeam } from "./names";
 
@@ -59,4 +60,22 @@ export async function loadInputs(matches: ReportMatch[]): Promise<ReportMatchInp
       return { events, side: m.side!, analyses };
     }),
   );
+}
+
+/** The day after an ISO date (ESPN's "before" is exclusive). */
+export function dayAfter(iso: string): string {
+  const d = new Date(`${iso}T12:00:00Z`);
+  if (Number.isNaN(d.getTime())) return "";
+  d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
+}
+
+/** A new report on the analysed team of this match (home when none is set), its last 5 matches up to this one. */
+export function newDoc(project: Pick<Project, "analysis_team" | "home_name" | "away_name" | "competition" | "match_date"> & { espn_league?: string }): Partial<ReportDoc> {
+  const team = project.analysis_team === "away" ? project.away_name : project.home_name;
+  return {
+    name: `${team} · ultime 5`, team, league: "", season: 0, source_team: "", matches: [], warnings: [], sources: [],
+    summary: null, summary_at: null, notes: "",
+    espn_league: project.espn_league || guessLeague(project.competition || ""), until: project.match_date || "",
+  };
 }
