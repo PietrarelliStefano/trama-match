@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { TeamMark } from "../components/TeamMark";
 import { formatDate } from "../lib/format";
 import { navigate, PAGES, type Page } from "../lib/router";
 import { PitchMark } from "../screens/ProjectsScreen";
@@ -52,12 +53,12 @@ export function Workspace({ projectId, page }: Props) {
         {project && (
           <div className="ws-title">
             <span className="team">
-              <i className="team-dot" style={{ background: project.home_color }} />
+              <TeamMark color={project.home_color} logo={project.home_logo} size={18} />
               {project.home_name}
             </span>
             <span className="muted">–</span>
             <span className="team">
-              <i className="team-dot" style={{ background: project.away_color }} />
+              <TeamMark color={project.away_color} logo={project.away_logo} size={18} />
               {project.away_name}
             </span>
             <span className="ws-sub muted">

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
-import type { LineupMatch, Player, Project, TeamSide } from "../../api/types";
+import type { EspnMatch, Player, Project, TeamSide } from "../../api/types";
 
-type Draft = Pick<Player, "number" | "name" | "role" | "starter"> & { id?: string };
+type Draft = Pick<Player, "number" | "name" | "role" | "starter" | "minutes" | "sub_in" | "sub_out"> & { id?: string };
 
 const ROLES = ["", "P", "D", "C", "A"];
 
@@ -21,9 +21,14 @@ export function parseRoster(text: string): Draft[] {
     });
 }
 
-/** League of the open sources from the competition typed in the Gara page. */
+/** Competition on ESPN from the one typed in the Gara page. */
 export function guessLeague(competition: string): string {
   const c = competition.toLowerCase();
+  if (c.includes("serie b")) return "serie_b";
+  if (c.includes("coppa italia")) return "coppa_italia";
+  if (c.includes("champions")) return "champions";
+  if (c.includes("conference")) return "conference";
+  if (c.includes("europa")) return "europa";
   if (c.includes("serie a")) return "serie_a";
   if (c.includes("premier")) return "premier_league";
   if (c.includes("bundesliga")) return "bundesliga";
@@ -32,9 +37,24 @@ export function guessLeague(competition: string): string {
   return "";
 }
 
-const LEAGUES: [string, string][] = [["serie_a", "Serie A"], ["premier_league", "Premier League"], ["liga", "LaLiga"], ["bundesliga", "Bundesliga"], ["ligue_1", "Ligue 1"]];
+const LEAGUES: [string, string][] = [
+  ["serie_a", "Serie A"], ["serie_b", "Serie B"], ["coppa_italia", "Coppa Italia"], ["premier_league", "Premier League"],
+  ["liga", "LaLiga"], ["bundesliga", "Bundesliga"], ["ligue_1", "Ligue 1"], ["champions", "Champions League"],
+  ["europa", "Europa League"], ["conference", "Conference League"],
+];
 
-export function RosterPanel({ project }: { project: Project }) {
+/** "↑58'" for who came on, "↓74'" for who went off. */
+function subText(p: Draft): string {
+  return [p.sub_in != null ? `↑${p.sub_in}'` : "", p.sub_out != null ? `↓${p.sub_out}'` : ""].filter(Boolean).join(" ");
+}
+
+interface Props {
+  project: Project;
+  /** The project changed (ESPN match and logos). */
+  onChange?: (p: Project) => void;
+}
+
+export function RosterPanel({ project, onChange }: Props) {
   const [team, setTeam] = useState<TeamSide>(project.analysis_team || "home");
   const [all, setAll] = useState<Player[]>([]);
   const [draft, setDraft] = useState<Draft[]>([]);
@@ -44,7 +64,8 @@ export function RosterPanel({ project }: { project: Project }) {
   const timer = useRef(0);
   const [finder, setFinder] = useState(false);
   const [league, setLeague] = useState(guessLeague(project.competition));
-  const [found, setFound] = useState<{ season: number; matches: LineupMatch[] } | null>(null);
+  const [found, setFound] = useState<EspnMatch[] | null>(null);
+  const [formations, setFormations] = useState<Record<TeamSide, string> | null>(null);
   const [busy, setBusy] = useState(false);
   const [finderError, setFinderError] = useState("");
 
@@ -53,20 +74,21 @@ export function RosterPanel({ project }: { project: Project }) {
     setFinderError("");
     setFound(null);
     try {
-      const r = await api.searchLineups(project.id, league);
-      setFound({ season: r.season, matches: r.matches });
+      const r = await api.searchEspn(project.id, league);
+      setFound(r.matches);
     } catch (e) {
       setFinderError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
   };
-  const importMatch = async (m: LineupMatch) => {
-    if (!found) return;
+  const importMatch = async (m: EspnMatch) => {
     setBusy(true);
     setFinderError("");
     try {
-      const players = await api.importLineup(project.id, { league, season: found.season, match_id: m.id, swapped: m.swapped });
+      const { project: updated, players, formations: f } = await api.importEspn(project.id, { league, event_id: m.id, swapped: m.swapped });
+      onChange?.(updated);
+      setFormations(f);
       setAll(players);
       setDraft(players.filter((p) => p.team === team));
       setFinder(false);
@@ -141,7 +163,7 @@ export function RosterPanel({ project }: { project: Project }) {
         {draft.length > 0 && (
           <table className="roster">
             <thead>
-              <tr><th>N.</th><th>Nome</th><th>Ruolo</th><th title="Titolare">Tit.</th><th /></tr>
+              <tr><th>N.</th><th>Nome</th><th>Ruolo</th><th title="Titolare">Tit.</th><th title="Minuti giocati e cambi">Min</th><th /></tr>
             </thead>
             <tbody>
               {draft.map((p, i) => (
@@ -157,13 +179,22 @@ export function RosterPanel({ project }: { project: Project }) {
                     </select>
                   </td>
                   <td><input id={`rs-${i}`} type="checkbox" checked={p.starter} onChange={(e) => set(i, { starter: e.target.checked })} aria-label="Titolare" /></td>
+                  <td className="roster-min tabular muted" title={subText(p) || undefined}>
+                    {p.minutes ? `${p.minutes}'` : p.minutes === 0 ? "–" : ""}
+                    {p.sub_in != null && <span className="roster-sub in">↑</span>}
+                    {p.sub_out != null && <span className="roster-sub out">↓</span>}
+                  </td>
                   <td><button className="btn ghost sm" onClick={() => save(draft.filter((_, j) => j !== i))} aria-label="Togli">✕</button></td>
                 </tr>
               ))}
             </tbody>
           </table>
         )}
-        {draft.length > 0 && <div className="muted hint">{starters} titolari</div>}
+        {draft.length > 0 && (
+          <div className="muted hint">
+            {starters} titolari{formations?.[team] ? ` · modulo ${formations[team]}` : ""}
+          </div>
+        )}
         {pasting ? (
           <div className="roster-paste">
             <textarea
@@ -200,18 +231,18 @@ export function RosterPanel({ project }: { project: Project }) {
         {finder && (
           <div className="lineup-finder">
             <p className="muted">
-              Titolari e subentrati dalle fonti aperte (Understat), per le partite dei 5 campionati principali: cerca la partita
-              tra {project.home_name} e {project.away_name}{project.match_date ? " vicino alla data della gara" : ""}.
+              Rose da ESPN: numeri di maglia, ruoli, titolari, panchina, cambi e minuti giocati, più i loghi delle squadre. Cerca la
+              partita tra {project.home_name} e {project.away_name}{project.match_date ? " vicino alla data della gara" : " in questa stagione"}.
             </p>
             <div className="roster-actions">
-              <select className="select" value={league} onChange={(e) => setLeague(e.target.value)} aria-label="Campionato">
-                <option value="">Campionato…</option>
+              <select className="select" value={league} onChange={(e) => setLeague(e.target.value)} aria-label="Competizione">
+                <option value="">Competizione…</option>
                 {LEAGUES.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
               </select>
               <button className="btn sm primary" disabled={!league || busy} onClick={() => void search()}>{busy && !found ? "Cerco…" : "Cerca"}</button>
             </div>
-            {found && !found.matches.length && <p className="muted">Nessuna partita giocata tra queste squadre in questa stagione. Controlla i nomi o il campionato.</p>}
-            {found?.matches.map((m) => (
+            {found && !found.length && <p className="muted">Nessuna partita giocata tra queste squadre. Controlla i nomi, la data o la competizione.</p>}
+            {found?.map((m) => (
               <div key={m.id} className="lineup-match">
                 <span className="tabular">{m.date.split("-").reverse().join("/")}</span>
                 <span>{m.home} – {m.away} <b className="tabular">{m.home_goals}-{m.away_goals}</b></span>
@@ -221,7 +252,7 @@ export function RosterPanel({ project }: { project: Project }) {
               </div>
             ))}
             {finderError && <p className="report-error">{finderError}</p>}
-            <p className="muted hint">I numeri di maglia e i panchinari non entrati non sono in questa fonte: aggiungili a mano se servono.</p>
+            <p className="muted hint">Fonte: ESPN (servizio non ufficiale: se un giorno non risponde, le rose si possono sempre scrivere o incollare a mano).</p>
           </div>
         )}
       </div>

@@ -1,0 +1,242 @@
+"""Matches, line-ups, substitutions, minutes, box scores and logos from ESPN.
+
+ESPN's site uses an undocumented JSON service (site.api.espn.com): free and
+without a key, but it may change without notice. Everything read is cached;
+when the service cannot be read the analyst gets a message, never a crash.
+Times are in whole minutes: good for rosters, minutes played and references,
+not for placing clips to the second.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from datetime import date, timedelta
+from pathlib import Path
+from typing import Any
+
+from . import SourceError, fetch
+from .names import similarity
+
+BASE = "https://site.api.espn.com/apis/site/v2/sports/soccer"
+SAME_TEAM = 0.72
+FULL_TIME_MIN = 90
+
+# MatchMind league id → (ESPN league slug, name). ESPN also covers what Understat does not (Serie B, cups).
+LEAGUES: dict[str, tuple[str, str]] = {
+    "serie_a": ("ita.1", "Serie A"),
+    "serie_b": ("ita.2", "Serie B"),
+    "coppa_italia": ("ita.coppa_italia", "Coppa Italia"),
+    "premier_league": ("eng.1", "Premier League"),
+    "liga": ("esp.1", "LaLiga"),
+    "bundesliga": ("ger.1", "Bundesliga"),
+    "ligue_1": ("fra.1", "Ligue 1"),
+    "champions": ("uefa.champions", "Champions League"),
+    "europa": ("uefa.europa", "Europa League"),
+    "conference": ("uefa.europa.conf", "Conference League"),
+}
+
+# ESPN position → MatchMind role letter (P, D, C, A).
+_ROLES = {"G": "P", "GK": "P"}
+_DEFENCE = ("CD", "CB", "LB", "RB", "LWB", "RWB", "SW", "D")
+_MIDFIELD = ("DM", "CM", "AM", "LM", "RM", "M")
+_ATTACK = ("F", "CF", "LW", "RW", "ST", "S")
+
+
+def role(position: str) -> str:
+    p = (position or "").upper()
+    if p in _ROLES:
+        return _ROLES[p]
+    base = p.split("-")[0]
+    if base in _DEFENCE:
+        return "D"
+    if base in _MIDFIELD:
+        return "C"
+    if base in _ATTACK:
+        return "A"
+    return ""
+
+
+def _minute(clock: str | None) -> int | None:
+    """"74'" → 74, "90'+3'" → 90."""
+    m = re.match(r"\s*(\d+)", clock or "")
+    return int(m.group(1)) if m else None
+
+
+def _get(url: str, cache: Path, max_age: float) -> dict[str, Any]:
+    data, _ = fetch(url, cache, max_age=max_age, timeout=20)
+    try:
+        return json.loads(data.decode("utf-8"))
+    except ValueError as exc:
+        raise SourceError(f"ESPN: risposta non leggibile ({exc})") from exc
+
+
+def _slug(league: str) -> str:
+    if league not in LEAGUES:
+        raise KeyError(league)
+    return LEAGUES[league][0]
+
+
+def _match(e: dict[str, Any]) -> dict[str, Any] | None:
+    """A scoreboard or schedule entry: id, date, teams, score (None if not played), logos."""
+    comp = e["competitions"][0]
+    sides = {c["homeAway"]: c for c in comp["competitors"]}
+    if "home" not in sides or "away" not in sides:
+        return None
+    status = comp.get("status") or e.get("status") or {}
+    played = bool(status.get("type", {}).get("completed"))
+
+    def goals(c: dict[str, Any]) -> int | None:
+        raw = c.get("score")
+        raw = raw.get("displayValue") if isinstance(raw, dict) else raw
+        return int(raw) if played and str(raw or "").isdigit() else None
+
+    return {
+        "id": str(e["id"]), "date": e["date"][:10],
+        "home": sides["home"]["team"]["displayName"], "away": sides["away"]["team"]["displayName"],
+        "home_id": str(sides["home"]["team"]["id"]), "away_id": str(sides["away"]["team"]["id"]),
+        "home_goals": goals(sides["home"]), "away_goals": goals(sides["away"]), "played": played,
+    }
+
+
+def scoreboard(league: str, day: date, cache_dir: Path) -> list[dict[str, Any]]:
+    """Matches of a league on one day (the service takes no date ranges)."""
+    slug = _slug(league)
+    recent = day >= date.today() - timedelta(days=2)
+    doc = _get(f"{BASE}/{slug}/scoreboard?dates={day:%Y%m%d}&limit=200", cache_dir / f"espn_{slug}_{day:%Y%m%d}.json",
+               max_age=3600 if recent else 30 * 24 * 3600)
+    return [m for m in (_match(e) for e in doc.get("events", [])) if m]
+
+
+def teams(league: str, cache_dir: Path) -> list[dict[str, str]]:
+    slug = _slug(league)
+    doc = _get(f"{BASE}/{slug}/teams", cache_dir / f"espn_{slug}_teams.json", max_age=7 * 24 * 3600)
+    out = []
+    for t in doc.get("sports", [{}])[0].get("leagues", [{}])[0].get("teams", []):
+        team = t["team"]
+        out.append({"id": str(team["id"]), "name": team["displayName"], "logo": (team.get("logos") or [{}])[0].get("href", "")})
+    return out
+
+
+def schedule(league: str, team_id: str, cache_dir: Path) -> list[dict[str, Any]]:
+    """The team's matches this season in the league, played and to play."""
+    if not team_id.isdigit():
+        raise SourceError("Squadra ESPN non valida")
+    slug = _slug(league)
+    doc = _get(f"{BASE}/{slug}/teams/{team_id}/schedule", cache_dir / f"espn_{slug}_schedule_{team_id}.json", max_age=3600)
+    return [m for m in (_match(e) for e in doc.get("events", [])) if m]
+
+
+def find_team(league: str, name: str, cache_dir: Path) -> dict[str, str] | None:
+    scored = sorted(((similarity(name, t["name"]), t) for t in teams(league, cache_dir)), key=lambda x: -x[0])
+    return scored[0][1] if scored and scored[0][0] >= SAME_TEAM else None
+
+
+def candidates(league: str, home: str, away: str, day: str | None, cache_dir: Path, limit: int = 8) -> list[dict[str, Any]]:
+    """Played matches between the two teams, either way round: around the match date, else this season's."""
+    if day:
+        d = date.fromisoformat(day)
+        pool = [m for k in range(-2, 3) for m in scoreboard(league, d + timedelta(days=k), cache_dir)]
+    else:
+        team = find_team(league, home, cache_dir)
+        if team is None:
+            raise SourceError(f"ESPN: squadra «{home}» non trovata in questo campionato")
+        pool = schedule(league, team["id"], cache_dir)
+    out = []
+    for m in pool:
+        if not m["played"]:
+            continue
+        straight = min(similarity(home, m["home"]), similarity(away, m["away"]))
+        crossed = min(similarity(home, m["away"]), similarity(away, m["home"]))
+        best = max(straight, crossed)
+        if best >= SAME_TEAM:
+            out.append({**m, "swapped": crossed > straight, "score": round(best, 2)})
+    if day:
+        out.sort(key=lambda m: abs((date.fromisoformat(m["date"]) - date.fromisoformat(day)).days))
+    else:
+        out.sort(key=lambda m: m["date"], reverse=True)
+    return out[:limit]
+
+
+def _completed(doc: dict[str, Any]) -> bool:
+    return bool(doc.get("header", {}).get("competitions", [{}])[0].get("status", {}).get("type", {}).get("completed"))
+
+
+def summary(league: str, event_id: str, cache_dir: Path) -> dict[str, Any]:
+    """Everything about one match (rosters, key events, commentary, box score)."""
+    if not event_id.isdigit():
+        raise SourceError("Partita ESPN non valida")
+    cache = cache_dir / f"espn_summary_{event_id}.json"
+    if cache.is_file():
+        try:
+            kept = json.loads(cache.read_text(encoding="utf-8"))
+            if _completed(kept):
+                return kept   # a finished match does not change: no need to ask again
+        except ValueError:
+            pass
+    return _get(f"{BASE}/{_slug(league)}/summary?event={event_id}", cache, max_age=3600)
+
+
+def _minutes(starter: bool, sub_in: int | None, sub_out: int | None, red: int | None) -> int:
+    start = 0 if starter else sub_in
+    if start is None:
+        return 0
+    end = min(x for x in (sub_out, red, FULL_TIME_MIN) if x is not None)
+    # Whoever came on played, even if only in stoppage time.
+    return max(1 if sub_in is not None else 0, end - start)
+
+
+def lineup(doc: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Per side ("home"/"away"): team, formation, logo and the players with role, minutes and substitutions."""
+    out: dict[str, dict[str, Any]] = {}
+    for team in doc.get("rosters", []):
+        side = team.get("homeAway")
+        if side not in ("home", "away"):
+            continue
+        by_name = {p["athlete"]["displayName"]: p for p in team.get("roster", [])}
+        players = []
+        for p in team.get("roster", []):
+            sub_in = sub_out = red = None
+            for play in p.get("plays", []):
+                minute = _minute(play.get("clock", {}).get("displayValue"))
+                if play.get("substitution"):
+                    if p.get("subbedIn") and sub_in is None:
+                        sub_in = minute
+                    elif p.get("subbedOut"):
+                        sub_out = minute
+                if play.get("redCard"):
+                    red = minute
+            position = p.get("position", {}).get("abbreviation", "")
+            if position == "SUB" and p.get("subbedInFor"):
+                # A substitute takes the role of the player he replaced.
+                replaced = by_name.get(p["subbedInFor"].get("athlete", {}).get("displayName", ""))
+                position = replaced.get("position", {}).get("abbreviation", "") if replaced else ""
+            starter = bool(p.get("starter"))
+            players.append({
+                "name": p["athlete"]["displayName"],
+                "number": int(p["jersey"]) if str(p.get("jersey", "")).isdigit() else None,
+                "role": role(position),
+                "starter": starter,
+                "sub_in": sub_in,
+                "sub_out": sub_out,
+                "minutes": _minutes(starter, sub_in, sub_out, red),
+                "order": int(p.get("formationPlace") or 99) if starter else 100 + (sub_in or 99),
+            })
+        players.sort(key=lambda x: (not x["starter"], x["order"], x["sub_in"] is None))
+        out[side] = {
+            "team": team["team"]["displayName"], "team_id": str(team["team"]["id"]),
+            "formation": team.get("formation", ""), "players": players,
+            "logo": team["team"].get("logo") or (team["team"].get("logos") or [{}])[0].get("href", ""),
+        }
+    if set(out) != {"home", "away"}:
+        raise SourceError("ESPN: formazioni non ancora disponibili per questa partita")
+    return out
+
+
+def logo(team_id: str, url: str, logos_dir: Path) -> str:
+    """Downloads a team logo once; returns its file name in `logos_dir`."""
+    if not team_id.isdigit() or not url.startswith("https://a.espncdn.com/"):
+        raise SourceError("Logo non valido")
+    name = f"espn-{team_id}.png"
+    fetch(url, logos_dir / name, max_age=365 * 24 * 3600, timeout=20)
+    return name

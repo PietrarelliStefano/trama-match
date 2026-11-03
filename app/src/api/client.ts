@@ -1,4 +1,5 @@
 import type {
+  EspnMatch,
   ExternalImport,
   ExternalProvider,
   ExternalSample,
@@ -46,6 +47,12 @@ export const api = {
   health: () => request<Health>("GET", "/api/health"),
 
   listProjects: () => request<ProjectSummary[]>("GET", "/api/projects"),
+  espnLeagues: () => request<{ id: string; name: string }[]>("GET", "/api/espn/leagues"),
+  searchEspn: (projectId: string, league: string) =>
+    request<{ league: string; matches: EspnMatch[] }>("GET", `/api/projects/${projectId}/espn/search?league=${enc(league)}`),
+  importEspn: (projectId: string, body: { league: string; event_id: string; swapped: boolean }) =>
+    request<{ project: Project; players: Player[]; formations: Record<TeamSide, string> }>("POST", `/api/projects/${projectId}/espn/import`, body),
+  logoUrl: (name: string) => `/api/logos/${enc(name)}`,
   externalProviders: () => request<{ providers: ExternalProvider[]; samples: ExternalSample[] }>("GET", "/api/external/providers"),
   importExternal: (projectId: string, body: ExternalImport) =>
     request<ExternalSummary>("POST", `/api/projects/${projectId}/external/import`, body),

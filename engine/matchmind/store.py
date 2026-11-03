@@ -18,7 +18,8 @@ from . import db
 from .media import ProbeResult
 
 PROJECT_FIELDS = ("name", "competition", "match_date", "venue",
-                  "home_name", "away_name", "home_color", "away_color", "analysis_team")
+                  "home_name", "away_name", "home_color", "away_color", "analysis_team",
+                  "espn_league", "espn_event", "home_logo", "away_logo")
 EVENT_COLUMNS = {
     # API name -> column
     "id": "id", "video_id": "video_id", "kind": "kind", "moment": "moment", "owner": "owner",
@@ -203,9 +204,11 @@ class ProjectStore:
             conn.execute("DELETE FROM player WHERE team=?", (team,))
             for index, p in enumerate(players):
                 conn.execute(
-                    "INSERT INTO player(id, team, number, name, role, starter, position) VALUES(?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO player(id, team, number, name, role, starter, position, minutes, sub_in, sub_out) "
+                    "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (p.get("id") or _new_id(), team, p.get("number"), p["name"].strip(),
-                     p.get("role", ""), int(bool(p.get("starter"))), index),
+                     p.get("role", ""), int(bool(p.get("starter"))), index,
+                     p.get("minutes"), p.get("sub_in"), p.get("sub_out")),
                 )
             self.touch(conn)
         return self.list_players(project_id)

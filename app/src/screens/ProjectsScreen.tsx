@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { TeamMark } from "../components/TeamMark";
 import { api } from "../api/client";
 import type { ProjectSummary } from "../api/types";
 import { ConfirmDialog } from "../components/Dialog";
@@ -87,11 +88,11 @@ export function ProjectsScreen() {
                 </div>
                 <div className="match-teams">
                   <span className="team">
-                    <i className="team-dot" style={{ background: p.home_color }} />
+                    <TeamMark color={p.home_color} logo={p.home_logo} size={20} />
                     {p.home_name}
                   </span>
                   <span className="team">
-                    <i className="team-dot" style={{ background: p.away_color }} />
+                    <TeamMark color={p.away_color} logo={p.away_logo} size={20} />
                     {p.away_name}
                   </span>
                 </div>

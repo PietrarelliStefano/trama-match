@@ -20,8 +20,8 @@ describe("parseRoster", () => {
 
 describe("league from the competition", async () => {
   const { guessLeague } = await import("./RosterPanel");
-  it("recognises the five leagues", () => {
-    expect(["Serie A 2026/27", "Premier League", "LaLiga", "1. Bundesliga", "Ligue 1", "Coppa Italia"].map(guessLeague))
-      .toEqual(["serie_a", "premier_league", "liga", "bundesliga", "ligue_1", ""]);
+  it("recognises the competitions ESPN covers", () => {
+    expect(["Serie A 2026/27", "Serie B", "Premier League", "LaLiga", "1. Bundesliga", "Ligue 1", "Coppa Italia", "UEFA Champions League", "Amichevole"].map(guessLeague))
+      .toEqual(["serie_a", "serie_b", "premier_league", "liga", "bundesliga", "ligue_1", "coppa_italia", "champions", ""]);
   });
 });

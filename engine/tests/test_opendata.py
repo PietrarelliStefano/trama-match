@@ -160,3 +160,38 @@ def test_lineup_api(client, monkeypatch):
     home = [p for p in players if p["team"] == "home"]
     assert len(home) == 5 and sum(p["starter"] for p in home) == 4 and home[0]["role"] == "P"
     assert client.post(f"{base}/import", json={"league": "serie_a", "season": 2026, "match_id": "../x"}).status_code == 422
+
+
+def _espn_player(name, jersey, position, starter, plays=(), **flags):
+    return {"athlete": {"displayName": name}, "jersey": jersey, "position": {"abbreviation": position}, "starter": starter,
+            "formationPlace": flags.pop("place", "0"), "plays": [{"clock": {"displayValue": c}, "substitution": s, "redCard": r}
+                                                                    for c, s, r in plays], **flags}
+
+
+def test_espn_lineup_roles_substitutions_and_minutes():
+    from matchmind.opendata import espn
+
+    home = [
+        _espn_player("Portiere", "22", "G", True, place="1"),
+        _espn_player("Terzino", "2", "RB", True, [("74'", True, False)], subbedOut=True, place="2"),
+        _espn_player("Espulso", "8", "CM-L", True, [("60'", False, True)], place="3"),
+        _espn_player("Entrato", "14", "SUB", False, [("74'", True, False)], subbedIn=True, subbedInFor={"athlete": {"displayName": "Terzino"}}),
+        _espn_player("Al novantesimo", "11", "SUB", False, [("90'+2'", True, False)], subbedIn=True),
+        _espn_player("In panchina", "12", "SUB", False),
+    ]
+    away = [_espn_player("Punta", "9", "F", True, place="11")]
+    doc = {"rosters": [
+        {"homeAway": "home", "formation": "4-3-3", "team": {"id": "4057", "displayName": "Frosinone", "logos": [{"href": "https://a.espncdn.com/x.png"}]}, "roster": home},
+        {"homeAway": "away", "formation": "4-2-3-1", "team": {"id": "3997", "displayName": "Sassuolo", "logo": "https://a.espncdn.com/y.png"}, "roster": away},
+    ]}
+    lu = espn.lineup(doc)
+    assert lu["home"]["formation"] == "4-3-3" and lu["home"]["logo"] == "https://a.espncdn.com/x.png"
+    got = {p["name"]: (p["number"], p["role"], p["starter"], p["sub_in"], p["sub_out"], p["minutes"]) for p in lu["home"]["players"]}
+    assert got["Portiere"] == (22, "P", True, None, None, 90)
+    assert got["Terzino"] == (2, "D", True, None, 74, 74)
+    assert got["Espulso"] == (8, "C", True, None, None, 60)
+    assert got["Entrato"] == (14, "D", False, 74, None, 16)          # the role of the player he replaced
+    assert got["Al novantesimo"][3:] == (90, None, 1)
+    assert got["In panchina"] == (12, "", False, None, None, 0)
+    assert [p["name"] for p in lu["home"]["players"]][:3] == ["Portiere", "Terzino", "Espulso"]
+    assert espn.role("AM-R") == "C" and espn.role("CD-L") == "D" and espn.role("CF") == "A"

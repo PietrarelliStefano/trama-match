@@ -120,6 +120,7 @@ h1, h2, h3 { margin: 0; text-wrap: balance; font-weight: 600; }
 .badge.danger { color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, transparent); }
 
 .team-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.18); }
+.team-logo { flex: none; object-fit: contain; vertical-align: middle; }
 
 .spinner {
   width: 14px; height: 14px; border-radius: 50%;

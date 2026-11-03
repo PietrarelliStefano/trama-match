@@ -24,6 +24,7 @@ from ..jobs import JobRunner
 from ..store import PARTS, NotFound, ProjectStore
 from .. import claude, opendata, report_pdf
 from ..opendata import form as opendata_form
+from ..opendata import espn
 from ..opendata import lineups as opendata_lineups
 from ..reports import ReportStore
 
@@ -59,6 +60,12 @@ class ExternalImportIn(BaseModel):
     roster: bool = True
 
 
+class EspnImportIn(BaseModel):
+    league: str
+    event_id: str
+    swapped: bool = False
+
+
 class VideoIn(BaseModel):
     path: str
     part: str = "1T"
@@ -77,6 +84,9 @@ class PlayerIn(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     role: str = Field(default="", max_length=20)
     starter: bool = False
+    minutes: int | None = Field(default=None, ge=0, le=200)
+    sub_in: int | None = Field(default=None, ge=0, le=200)
+    sub_out: int | None = Field(default=None, ge=0, le=200)
 
 
 class RosterIn(BaseModel):
@@ -558,6 +568,53 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             roster = [{"number": None, "name": p["name"], "role": p["role"], "starter": p["starter"]} for p in lu[side]]
             players = store.replace_players(project_id, side, roster)
         return players
+
+    # -- ESPN: line-ups, substitutions, minutes, logos ------------------------
+    logos_dir = settings.home / "cache" / "loghi"
+
+    @app.get("/api/espn/leagues")
+    def espn_leagues() -> list[dict[str, str]]:
+        return [{"id": k, "name": v[1]} for k, v in espn.LEAGUES.items()]
+
+    @app.get("/api/projects/{project_id}/espn/search")
+    def espn_search(project_id: str, league: str) -> dict[str, Any]:
+        if league not in espn.LEAGUES:
+            raise HTTPException(404, "Competizione non disponibile")
+        project = store.get_project(project_id, with_videos=False)
+        try:
+            found = espn.candidates(league, project["home_name"], project["away_name"], project.get("match_date") or None, opendata_cache)
+        except (opendata.SourceError, ValueError, KeyError) as exc:
+            raise HTTPException(502, f"ESPN non raggiungibile (serve Internet): {exc}") from exc
+        return {"league": league, "matches": found, "source": "espn.com"}
+
+    @app.post("/api/projects/{project_id}/espn/import")
+    def espn_import(project_id: str, body: EspnImportIn) -> dict[str, Any]:
+        """Both rosters (numbers, roles, starters, bench, minutes) and the team logos; the match is remembered."""
+        store.get_project(project_id, with_videos=False)
+        try:
+            lu = espn.lineup(espn.summary(body.league, body.event_id, opendata_cache))
+        except (opendata.SourceError, ValueError, KeyError) as exc:
+            raise HTTPException(502, f"ESPN non raggiungibile (serve Internet): {exc}") from exc
+        if body.swapped:
+            lu = {"home": lu["away"], "away": lu["home"]}
+        players: list[dict[str, Any]] = []
+        for side in ("home", "away"):
+            players = store.replace_players(project_id, side, lu[side]["players"])
+        changes = {"espn_league": body.league, "espn_event": body.event_id}
+        for side in ("home", "away"):
+            try:
+                changes[f"{side}_logo"] = espn.logo(lu[side]["team_id"], lu[side]["logo"], logos_dir)
+            except opendata.SourceError:
+                pass   # no logo: the colour dot stays
+        project = store.update_project(project_id, changes)
+        return {"project": project, "players": players,
+                "formations": {side: lu[side]["formation"] for side in ("home", "away")}}
+
+    @app.get("/api/logos/{name}")
+    def team_logo(name: str) -> FileResponse:
+        if not re.fullmatch(r"espn-\d+\.png", name) or not (logos_dir / name).is_file():
+            raise HTTPException(404, "Logo non trovato")
+        return FileResponse(logos_dir / name, media_type="image/png", headers={"Cache-Control": "max-age=604800"})
 
     @app.get("/api/settings/claude")
     def claude_status() -> dict[str, Any]:

@@ -141,6 +141,16 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE event ADD COLUMN ai_original TEXT;
     """,
+    # v8: ESPN: the match it was matched with, team logos, minutes played and substitutions
+    """
+    ALTER TABLE project ADD COLUMN espn_league TEXT NOT NULL DEFAULT '';
+    ALTER TABLE project ADD COLUMN espn_event TEXT NOT NULL DEFAULT '';
+    ALTER TABLE project ADD COLUMN home_logo TEXT NOT NULL DEFAULT '';
+    ALTER TABLE project ADD COLUMN away_logo TEXT NOT NULL DEFAULT '';
+    ALTER TABLE player ADD COLUMN minutes INTEGER;
+    ALTER TABLE player ADD COLUMN sub_in INTEGER;
+    ALTER TABLE player ADD COLUMN sub_out INTEGER;
+    """,
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)

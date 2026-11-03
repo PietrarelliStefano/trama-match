@@ -62,3 +62,7 @@
 .external-help { font-size: var(--fs-sm); margin: 0; }
 .external .check { display: flex; gap: 8px; align-items: center; font-size: var(--fs-sm); }
 .external .field { display: grid; gap: 4px; font-size: var(--fs-sm); }
+.roster-min { white-space: nowrap; font-size: var(--fs-sm); }
+.roster-sub { margin-left: 2px; font-size: 11px; }
+.roster-sub.in { color: var(--ok, #4cc38a); }
+.roster-sub.out { color: var(--danger, #e5484d); }

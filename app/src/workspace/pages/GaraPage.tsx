@@ -93,7 +93,7 @@ export function GaraPage({ project, onChange, reload }: Props) {
           </div>
         </section>
 
-        <RosterPanel project={project} />
+        <RosterPanel project={project} onChange={onChange} />
         <ExternalDataPanel project={project} onImported={reload} />
       </div>
 

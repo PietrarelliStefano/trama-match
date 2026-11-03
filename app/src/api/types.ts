@@ -50,6 +50,11 @@ export interface ProjectSummary {
   created_at: string;
   updated_at: string;
   analysis_team: "" | "home" | "away";
+  /** ESPN: the match the rosters came from, and the team logos (file names served by /api/logos). */
+  espn_league?: string;
+  espn_event?: string;
+  home_logo?: string;
+  away_logo?: string;
   video_count: number;
   duration: number;
 }
@@ -94,6 +99,10 @@ export interface Player {
   role: string;
   starter: boolean;
   position: number;
+  /** Minutes played and the minutes of substitution (from ESPN, when imported). */
+  minutes?: number | null;
+  sub_in?: number | null;
+  sub_out?: number | null;
 }
 
 export type LabelMap = Record<string, string | string[]>;
@@ -287,6 +296,17 @@ export interface OpenForm {
   matches: ReportMatch[];
   warnings: string[];
   sources: string[];
+}
+
+export interface EspnMatch {
+  id: string;
+  date: string;
+  home: string;
+  away: string;
+  home_goals: number | null;
+  away_goals: number | null;
+  /** ESPN lists the teams the other way round from the project. */
+  swapped: boolean;
 }
 
 export interface LineupMatch {
