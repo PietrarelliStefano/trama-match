@@ -94,6 +94,7 @@ class EventIn(BaseModel):
     status: Literal["confirmed", "proposed", "rejected"] = "confirmed"
     ai_score: float | None = Field(default=None, ge=0, le=1)
     ai_reason: str = Field(default="", max_length=500)
+    ai_original: dict[str, Any] | None = None
 
 
 class EventBatch(BaseModel):

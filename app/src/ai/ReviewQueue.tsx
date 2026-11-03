@@ -3,10 +3,13 @@ import type { TagEvent, TeamSide } from "../api/types";
 import { MOMENTO_INFO, type Codebook } from "../analysis/codebook";
 import { readEvent } from "../analysis/perspective";
 import { formatTime } from "../lib/format";
+import { QualityDialog } from "./QualityDialog";
 import { ordered } from "./review";
 
 interface Props {
   proposals: TagEvent[];
+  /** Every item of the project, for the quality figures. */
+  events: TagEvent[];
   team: TeamSide;
   book: Codebook;
   /** The analysis is ready: proposals can be made. */
@@ -22,8 +25,9 @@ interface Props {
 const THRESHOLD = 0.7;
 
 /** AI proposals waiting for the analyst: A accept, E accept and edit, X reject, ← → move, Enter play. */
-export function ReviewQueue({ proposals, team, book, canPropose, selectedId, onSelect, onPropose, onAccept, onReject, onPlay }: Props) {
+export function ReviewQueue({ proposals, events, team, book, canPropose, selectedId, onSelect, onPropose, onAccept, onReject, onPlay }: Props) {
   const [by, setBy] = useState<"time" | "score">("time");
+  const [showQuality, setShowQuality] = useState(false);
   const list = useMemo(() => ordered(proposals, by), [proposals, by]);
   const index = list.findIndex((p) => p.id === selectedId);
   const selected = index >= 0 ? list[index] : null;
@@ -75,9 +79,13 @@ export function ReviewQueue({ proposals, team, book, canPropose, selectedId, onS
 
   return (
     <div className="rq">
+      {showQuality && <QualityDialog events={events} team={team} book={book} onClose={() => setShowQuality(false)} />}
       <div className="rq-head">
         <button className={`btn sm${proposals.length ? "" : " primary"}`} onClick={onPropose} disabled={!canPropose} title={canPropose ? "" : "Serve prima la pre-analisi AI (scheda AI)"}>
           {proposals.length ? "Rifai le proposte" : "Proponi i tag"}
+        </button>
+        <button className="btn ghost sm" onClick={() => setShowQuality(true)} title="Quante proposte erano giuste, per tipo">
+          Qualità AI
         </button>
         {list.length > 0 && (
           <select className="select sm" value={by} onChange={(e) => setBy(e.target.value as "time" | "score")} aria-label="Ordina">

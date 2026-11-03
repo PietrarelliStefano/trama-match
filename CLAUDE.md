@@ -42,6 +42,8 @@ App di video analisi calcistica per un match analyst (uso personale, Mac M1 Pro 
 - Per verificare la calibrazione disegna le linee del modello sui fotogrammi **letti con `read_frames`** (estrarli con `ffmpeg -ss` dà fotogrammi diversi).
 - Replay: `vision/overlay.py` (tabellone che sparisce, con stacchi di regia all'inizio e alla fine; mai all'inizio o alla fine del video); i campioni replay hanno `shot: "replay"` e niente oggetti.
 - Proposte AI (fase 4): `app/src/ai/proposals.ts` (regole → momenti neutri `origin: "ai"`, `status: "proposed"`, con `ai_score`/`ai_reason`), `review.ts` (accetta/scarta/rifai come ops), `ReviewQueue.tsx`. Solo `isConfirmed` conta come tag: filtra sempre con quello.
+- Eventi dalla traiettoria del pallone (`proposals.ballEvents`): tiro, cross, ingresso in area, solo se il pallone parte dai piedi di un giocatore con un movimento credibile (niente salti, niente bordi dell'immagine).
+- Qualità AI: ogni proposta salva `ai_original` (migrazione v7); `quality.ts` confronta con le decisioni dell'analista (giuste, tempi corretti, cambiate, scartate, non proposte), `QualityDialog.tsx` dalla scheda Proposte.
 - I modelli non sono nel repo: `scripts/install-ai.sh`. Senza modelli l'API risponde 409 e l'interfaccia spiega come installarli.
 
 ## Report (fase 5)

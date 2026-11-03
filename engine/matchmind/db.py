@@ -137,6 +137,10 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE video ADD COLUMN second_half REAL;
     """,
+    # v7: what the AI proposed in the first place, to measure its quality after the analyst's edits
+    """
+    ALTER TABLE event ADD COLUMN ai_original TEXT;
+    """,
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)

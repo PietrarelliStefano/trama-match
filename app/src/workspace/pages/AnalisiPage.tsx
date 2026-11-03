@@ -479,6 +479,7 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
           ) : tab === "queue" ? (
             <ReviewQueue
               proposals={proposals}
+              events={state.events}
               team={team}
               book={book}
               canPropose={!!analysis.data}

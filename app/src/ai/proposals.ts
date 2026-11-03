@@ -267,13 +267,19 @@ function frontGain(ctx: ProposalContext, side: TeamSide, a: number, b: number, d
 }
 
 function moment(ctx: ProposalContext, fields: Partial<TagEvent> & Pick<TagEvent, "moment" | "owner" | "start" | "end">): TagEvent {
-  return {
+  return withOriginal({
     id: newId(), video_id: ctx.videoId, kind: "moment", attack_phase: "", defense_phase: "", code: "", at: null,
     labels: {}, players: [], note: "", origin: "ai", status: "proposed", ai_score: null, ai_reason: "",
     ...fields,
     start: Math.round(fields.start * 1000) / 1000,
     end: Math.round(fields.end * 1000) / 1000,
-  };
+  });
+}
+
+/** Keeps a copy of what the AI proposed, so its quality can be measured after the analyst's edits. */
+export function withOriginal(e: TagEvent): TagEvent {
+  const { kind, moment: m, owner, attack_phase, defense_phase, code, start, end } = e;
+  return { ...e, ai_original: { kind, moment: m, owner, attack_phase, defense_phase, code, start, end } };
 }
 
 /** Zone (0 own third, 1 middle, 2 final third) of the ball for the team attacking `dir`, smoothed over ~2 s. */
@@ -402,5 +408,154 @@ export function propose(ctx: ProposalContext): TagEvent[] {
     }
   }
   const existing = ctx.existing ?? [];
-  return out.filter((e) => e.end - e.start >= 1 && (e.ai_score ?? 0) >= MIN_SCORE && !covered(existing, ctx.videoId, e.start, e.end));
+  const moments = out.filter((e) => e.end - e.start >= 1 && (e.ai_score ?? 0) >= MIN_SCORE && !covered(existing, ctx.videoId, e.start, e.end));
+  const events = ballEvents(ctx, dir, list).filter(
+    (e) => (e.ai_score ?? 0) >= MIN_SCORE && !existing.some((x) => x.video_id === ctx.videoId && x.kind === "event" && x.code === e.code && x.status !== "proposed" && Math.abs((x.at ?? x.start) - (e.at ?? e.start)) <= EVENT_SAME_S),
+  );
+  return [...moments, ...events];
+}
+
+// ---------------------------------------------------------------------------
+// Events read from the ball's path: shots, crosses, entries into the box.
+
+/** Lead and lag (s) of the clip around each event, as the codebook's buttons. */
+const EVENT_CLIP: Record<string, [number, number]> = { tiro: [8, 3], cross: [5, 3], ingresso_area: [5, 3] };
+/** An existing tag of the same code this close (s) is the same event. */
+export const EVENT_SAME_S = 3;
+/** Faster than this (m/s) towards goal, from within SHOT_RANGE_M of it: a shot. */
+export const SHOT_MS = 15;
+export const SHOT_RANGE_M = 35;
+/** A cross: from a wide channel in the last CROSS_DEPTH_M into the box within CROSS_S. */
+export const CROSS_DEPTH_M = 30;
+export const CROSS_S = 1.6;
+/** Faster than this the "ball" did not fly there: a wrong detection elsewhere. */
+export const CROSS_MAX_MS = 45;
+const BOX_DEPTH = 16.5;
+const BOX_HALF = 20.16;
+const GOAL_HALF = 3.66;
+const MID_Y = 34;
+/** Two events of the same kind closer than this (s) are one. */
+const EVENT_GAP_S = 4;
+
+interface BallPoint {
+  t: number;
+  x: number;
+  y: number;
+  /** Distance (m) of the nearest player, any team. */
+  near: number;
+  /** Close to the left or right edge of the picture, where wrong detections gather. */
+  edge: boolean;
+}
+
+/** A player this close to the ball when it is kicked: someone kicked it. */
+const KICKER_M = 3;
+/** Before a kick the ball moves at a dribbling pace from where it was: no jump from a wrong detection. */
+const CONTROL_MS = 12;
+
+function ballPath(data: AnalysisData): BallPoint[] {
+  const out: BallPoint[] = [];
+  for (const s of data.samples) {
+    const b = s.ball?.[3];
+    if (!b || !PLAY.has(s.shot)) continue;
+    let near = Infinity;
+    for (const o of s.objs) if (o[7] && (o[2] === 0 || o[2] === 1)) near = Math.min(near, Math.hypot(o[7][0] - b[0], o[7][1] - b[1]));
+    out.push({ t: s.t, x: b[0], y: b[1], near, edge: s.ball![0] < 0.03 || s.ball![0] > 0.97 });
+  }
+  return out;
+}
+
+/** The ball at path[i] is at a player's feet and got there from the previous sample at a plausible pace. */
+function kicked(path: BallPoint[], i: number): boolean {
+  const a = path[i];
+  const before = path[i - 1];
+  if (!a || !before || a.near > KICKER_M) return false;
+  const dt = a.t - before.t;
+  return dt > 0 && dt <= 0.5 && Math.hypot(a.x - before.x, a.y - before.y) / dt <= CONTROL_MS;
+}
+
+/** Distance (m) from the goal line that `side` attacks. */
+const toGoal = (x: number, dir: "left" | "right") => (dir === "right" ? PITCH_LENGTH - x : x);
+const inBox = (p: BallPoint, dir: "left" | "right") => toGoal(p.x, dir) <= BOX_DEPTH && Math.abs(p.y - MID_Y) <= BOX_HALF;
+
+function ballEvent(ctx: ProposalContext, code: string, owner: TeamSide, t: number, score: number, reason: string): TagEvent {
+  const [lead, lag] = EVENT_CLIP[code];
+  return withOriginal({
+    id: newId(), video_id: ctx.videoId, kind: "event", moment: "", owner, attack_phase: "", defense_phase: "", code,
+    at: Math.round(t * 1000) / 1000, start: Math.round(Math.max(0, t - lead) * 1000) / 1000, end: Math.round((t + lag) * 1000) / 1000,
+    labels: {}, players: [], note: "", origin: "ai", status: "proposed", ai_score: Math.round(score * 100) / 100, ai_reason: reason,
+  });
+}
+
+/** Share of the samples around t (±1 s, in play) where the ball was seen. */
+function seenAround(ctx: ProposalContext, path: BallPoint[], t: number): number {
+  const n = ctx.data.samples.filter((s) => Math.abs(s.t - t) <= 1 && PLAY.has(s.shot)).length;
+  return n ? Math.min(1, path.filter((p) => Math.abs(p.t - t) <= 1).length / n) : 0;
+}
+
+export function ballEvents(ctx: ProposalContext, dir: Record<TeamSide, "left" | "right">, list: Possession[]): TagEvent[] {
+  const path = ballPath(ctx.data);
+  const out: TagEvent[] = [];
+  const last: Record<string, number> = {};
+  const add = (e: TagEvent) => {
+    const key = `${e.code}:${e.owner}`;
+    if (last[key] !== undefined && e.at! - last[key] < EVENT_GAP_S) return;
+    last[key] = e.at!;
+    out.push(e);
+  };
+  const holder = (t: number) => list.find((p) => t >= p.start - 0.5 && t <= p.end + 0.5)?.side ?? null;
+  for (let i = 1; i < path.length; i++) {
+    const a = path[i - 1];
+    const b = path[i];
+    const dt = b.t - a.t;
+    if (dt <= 0 || dt > 0.5) continue;
+    for (const side of ["home", "away"] as const) {
+      const d = dir[side];
+      // Shot: fast, from shooting range, heading for the goal mouth.
+      const ga = toGoal(a.x, d);
+      const gb = toGoal(b.x, d);
+      const speed = Math.hypot(b.x - a.x, b.y - a.y) / dt;
+      // After the shot the ball stays where it went (the next sample agrees), or vanishes by the goal.
+      const after = path[i + 1];
+      const lands = after && after.t - b.t <= 0.6 ? Math.hypot(after.x - b.x, after.y - b.y) <= 8 : gb <= 6;
+      if (ga <= SHOT_RANGE_M && gb < ga && speed >= SHOT_MS && !b.edge && lands && kicked(path, i - 1)) {
+        const k = gb / (ga - gb); // steps left to the goal line at this pace
+        const yAtLine = b.y + (b.y - a.y) * k;
+        const possessor = holder(a.t);
+        if (Math.abs(yAtLine - MID_Y) <= GOAL_HALF + 4 && possessor !== other(side)) {
+          const seen = seenAround(ctx, path, a.t);
+          add(ballEvent(ctx, "tiro", side, a.t, 0.45 + 0.35 * seen + (possessor === side ? 0.2 : 0),
+            // A ball in the air, seen on the ground, looks faster than it is: only plausible speeds are quoted.
+            `Palla ${speed <= 40 ? `a ${Math.round(speed)} m/s` : "molto veloce"} verso la porta da ${Math.round(ga)} m, diretta ${Math.abs(yAtLine - MID_Y) <= GOAL_HALF ? "nello specchio" : "vicino al palo"}`));
+        }
+      }
+    }
+  }
+  // Crosses and entries into the box: the side in possession, attacking its goal.
+  for (let i = 0; i < path.length; i++) {
+    const a = path[i];
+    const side = holder(a.t);
+    if (!side) continue;
+    const d = dir[side];
+    // The cross starts where the ball leaves the wing towards the middle.
+    const next = path[i + 1];
+    const leaves = !!next && next.t - a.t <= 0.5 && Math.abs(a.y - MID_Y) - Math.abs(next.y - MID_Y) >= 2;
+    const wide = leaves && kicked(path, i) && toGoal(a.x, d) <= CROSS_DEPTH_M && Math.abs(a.y - MID_Y) > BOX_HALF;
+    for (let j = i + 1; j < path.length && path[j].t - a.t <= CROSS_S; j++) {
+      const b = path[j];
+      if (!inBox(b, d)) continue;
+      const flight = Math.hypot(b.x - a.x, b.y - a.y) / (b.t - a.t);
+      if (wide && Math.abs(b.y - a.y) >= 8 && !b.edge && flight <= CROSS_MAX_MS) {
+        add(ballEvent(ctx, "cross", side, a.t, 0.5 + 0.5 * seenAround(ctx, path, a.t),
+          `Palla dalla fascia (${Math.round(Math.abs(a.y - MID_Y) - BOX_HALF)} m fuori dall'area) dentro l'area in ${(b.t - a.t).toFixed(1).replace(".", ",")} s`));
+      }
+      break;
+    }
+    const prev = path[i - 1];
+    if (prev && a.t - prev.t <= 0.5 && !inBox(prev, d) && inBox(a, d)) {
+      // Stays in the box for a moment: not a ball flying through it.
+      const stays = path.filter((p) => p.t > a.t && p.t <= a.t + 0.8 && inBox(p, d)).length >= 2;
+      if (stays) add(ballEvent(ctx, "ingresso_area", side, a.t, 0.45 + 0.55 * seenAround(ctx, path, a.t), `Palla di ${ctx.names[side]} entrata nell'area avversaria`));
+    }
+  }
+  return out.sort((x, y) => x.at! - y.at!);
 }

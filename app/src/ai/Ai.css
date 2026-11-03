@@ -54,3 +54,13 @@
 .rq-reason { margin: 6px 0; font-size: var(--fs-xs); line-height: 1.4; }
 .rq-actions { display: flex; gap: 4px; flex-wrap: wrap; }
 .rq-keys { margin: 0; font-size: var(--fs-xs); }
+
+/* Quality of the AI proposals */
+.q-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
+.q-table th, .q-table td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+.q-table th:first-child, .q-table td:first-child { text-align: left; }
+.q-table th { color: var(--muted); font-weight: 600; cursor: help; }
+.q-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 8px; vertical-align: middle; }
+.q-prec { font-weight: 700; }
+.q-total td { font-weight: 700; border-top: 1px solid var(--line-strong); }
+.q-note { margin-top: 12px; font-size: var(--fs-sm); }

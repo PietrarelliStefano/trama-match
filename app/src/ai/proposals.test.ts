@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AnalysisData, AnalysisObject, AnalysisSample, TagEvent } from "../api/types";
-import { possessions, propose } from "./proposals";
+import { ballEvents, possessions, propose } from "./proposals";
 
 const names = { home: "Casa", away: "Ospiti" };
 const map = { "0": "home", "1": "away", home_attacks: "right" } as const;
@@ -104,5 +104,41 @@ describe("AI proposals", () => {
     expect(tags.some((e) => e.start < 9)).toBe(false);
     expect(tags.some((e) => e.start >= 20)).toBe(false);
     expect(tags.length).toBeGreaterThan(0);
+  });
+});
+
+describe("events from the ball's path", () => {
+  const map = { "0": "home", "1": "away", home_attacks: "right" } as const;
+  /** Home attacks right; the ball follows `path(t)` for 6 s, a home player always on it. */
+  function play(path: (t: number) => [number, number]): AnalysisData {
+    const samples: AnalysisSample[] = [];
+    for (let i = 0; i <= 30; i++) {
+      const t = i * 0.2;
+      const [x, y] = path(t);
+      samples.push({
+        t, shot: "campo_largo", cut: i === 0, q: 1, H: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+        objs: [[1, 0, 0, 0, 0, 0, 0, [x - 0.5, y]], [2, 0, 1, 0, 0, 0, 0, [x - 20, y + 10]]], ball: [0.5, 0.5, 0.9, [x, y]],
+      });
+    }
+    return { version: 1, fps: 5, pitch: [105, 68], teams: { colors_bgr: null }, samples };
+  }
+  const events = (data: AnalysisData) => {
+    const ctx = { data, map, videoId: "v1", names };
+    return ballEvents(ctx, { home: "right", away: "left" }, possessions(ctx)).map((e) => [e.code, e.owner, Math.round(e.at!)]);
+  };
+
+  it("finds a shot heading for the goal mouth", () => {
+    // Dribbles up to x 80, then shoots at 25 m/s towards the centre of the right goal.
+    const shot = play((t) => (t < 3 ? [65 + t * 5, 34] : [80 + (t - 3) * 25, 34]));
+    expect(events(shot)).toContainEqual(["tiro", "home", 3]);
+  });
+
+  it("finds a cross from the wing into the box, and the ball entering the box", () => {
+    // Along the right wing (y 62) to x 95, then crossed to the penalty spot.
+    const cross = play((t) => (t < 3 ? [80 + t * 5, 62] : t < 4 ? [95 - (t - 3) * 1, 62 - (t - 3) * 26] : [94, 36]));
+    const found = events(cross);
+    expect(found).toContainEqual(["cross", "home", 3]);
+    expect(found.some(([code]) => code === "ingresso_area")).toBe(true);
+    expect(found.some(([code]) => code === "tiro")).toBe(false);
   });
 });

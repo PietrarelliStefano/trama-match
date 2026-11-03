@@ -119,7 +119,11 @@ export interface TagEvent {
   /** AI proposals: reliability 0..1 and the reason, in words. */
   ai_score?: number | null;
   ai_reason?: string;
+  /** What the AI proposed in the first place (kept when the analyst edits it), for the quality figures. */
+  ai_original?: AiOriginal | null;
 }
+
+export type AiOriginal = Pick<TagEvent, "kind" | "moment" | "owner" | "attack_phase" | "defense_phase" | "code" | "start" | "end">;
 
 export interface EventOps {
   upsert: TagEvent[];
