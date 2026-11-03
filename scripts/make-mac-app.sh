@@ -26,7 +26,7 @@ fi
 echo "Preparo motore e interfaccia (la prima volta può richiedere qualche minuto)…"
 "$REPO/start.sh" --prepare
 
-echo "Creo $APP…"
+echo "Creo ${APP}…"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
