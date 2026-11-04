@@ -1,0 +1,6 @@
+.sc-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 28px; }
+.sc-section { display: grid; gap: 6px; align-content: start; }
+.sc-section h3 { margin: 0 0 2px; font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.sc-row { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 10px; align-items: baseline; font-size: var(--fs-sm); }
+.sc-row kbd { font: 11px var(--mono); padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line-strong); background: var(--bg); color: var(--fg); justify-self: start; white-space: nowrap; }
+@media (max-width: 760px) { .sc-grid { grid-template-columns: 1fr; } }

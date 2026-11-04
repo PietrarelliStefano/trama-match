@@ -21,6 +21,7 @@ Video → riconoscimento partita (nome file + ESPN: `espn.guess_from_name`, `New
   - API in `src/api/client.ts`, tipi in `src/api/types.ts`: tienili allineati al motore.
   - Navigazione via hash (`src/lib/router.ts`): `#/p/<id>/<pagina>`.
 - Funziona offline: niente risorse da CDN o font remoti.
+- Menu del Mac (solo nella finestra dell'app): `engine/matchmind/menus.py` costruisce la barra (pywebview, in italiano) e ogni voce fa eseguire alla pagina un comando con `window.matchmind.command(id)`; la pagina li gestisce con `useCommands` (`app/src/lib/commands.ts`, `useCommands.ts`). Un comando nuovo va in `COMMANDS` di entrambi (un test li confronta), nel menu e nella pagina che lo possiede; le scorciatoie nel menu vincono su quelle della pagina.
 
 ## Tagging (fase 1)
 - Logica pura e testata in `app/src/analysis/`: `codebook.ts` (pulsantiera), `perspective.ts` (lettura dal punto di vista della squadra analizzata), `tagging.ts` (operazioni → ops), `derive.ts` (valori calcolati), `exporters.ts`.

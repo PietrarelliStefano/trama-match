@@ -1,0 +1,99 @@
+import { describe, expect, it } from "vitest";
+import { CommandBus, COMMANDS, isCommand, type CommandEnv } from "./commands";
+import type { Route } from "./router";
+
+/** A bus on a pretend window: the route is a variable, time moves when the test says so. */
+function setup(start: Route) {
+  const state = { route: start, notices: [] as string[], timers: [] as (() => void)[] };
+  const env: CommandEnv = {
+    route: () => state.route,
+    navigate: (r) => void (state.route = r),
+    later: (fn) => void state.timers.push(fn),
+    notice: (t) => void state.notices.push(t),
+  };
+  return { bus: new CommandBus(env), state };
+}
+const inProject = (page: "gara" | "analisi" | "editor" | "export" | "report" = "gara"): Route => ({ screen: "project", projectId: "p1", page });
+
+describe("comandi del menu", () => {
+  it("conosce solo i suoi comandi", () => {
+    expect(COMMANDS.every(isCommand)).toBe(true);
+    expect(isCommand("cancella:tutto")).toBe(false);
+    const { bus, state } = setup(inProject());
+    bus.run("cancella:tutto");
+    expect(state.notices).toEqual([]);
+  });
+
+  it("esegue il comando della pagina aperta", () => {
+    const { bus } = setup(inProject("analisi"));
+    const done: string[] = [];
+    bus.register("analisi:rules", () => done.push("regole"));
+    bus.run("analisi:rules");
+    expect(done).toEqual(["regole"]);
+  });
+
+  it("dopo che la pagina se ne va il comando non c'è più", () => {
+    const { bus, state } = setup(inProject("analisi"));
+    const off = bus.register("go:gara", () => undefined);
+    off();
+    state.route = { screen: "projects" };
+    bus.run("go:gara");
+    expect(state.notices).toEqual(["Apri prima una gara."]);
+  });
+
+  it("un comando dell'Analisi porta alla pagina e parte quando è aperta", () => {
+    const { bus, state } = setup(inProject("gara"));
+    const done: string[] = [];
+    bus.run("analisi:rules");
+    expect(state.route).toEqual(inProject("analisi"));
+    expect(done).toEqual([]);
+    bus.register("analisi:rules", () => done.push("regole"));
+    expect(done).toEqual(["regole"]);
+    state.timers.forEach((t) => t());
+    expect(state.notices).toEqual([]);           // it ran: no complaint afterwards
+  });
+
+  it("senza video l'Analisi non risponde e lo dice", () => {
+    const { bus, state } = setup(inProject("analisi"));
+    bus.run("analisi:export");
+    state.timers.forEach((t) => t());
+    expect(state.notices).toEqual(["Collega prima il video nella pagina Gara."]);
+    bus.register("analisi:export", () => state.notices.push("troppo tardi"));
+    expect(state.notices).toHaveLength(1);        // the wait is over
+  });
+
+  it("senza una gara aperta i comandi di pagina chiedono di aprirne una", () => {
+    const { bus, state } = setup({ screen: "projects" });
+    bus.run("go:editor");
+    bus.run("analisi:propose");
+    expect(state.notices).toEqual(["Apri prima una gara.", "Apri prima una gara."]);
+  });
+
+  it("«Nuova gara» da una gara apre l'elenco e poi la finestra", () => {
+    const { bus, state } = setup(inProject("editor"));
+    const done: string[] = [];
+    bus.run("projects:new");
+    expect(state.route).toEqual({ screen: "projects" });
+    bus.register("projects:new", () => done.push("nuova"));
+    expect(done).toEqual(["nuova"]);
+  });
+
+  it("un errore del comando non rompe il menu", () => {
+    const { bus, state } = setup(inProject());
+    bus.register("go:report", () => {
+      throw new Error("boom");
+    });
+    bus.run("go:report");
+    expect(state.notices).toEqual(["Il comando non è riuscito."]);
+  });
+
+  it("l'ultimo che si registra risponde, e togliere il vecchio non toglie il nuovo", () => {
+    const { bus } = setup(inProject());
+    const done: string[] = [];
+    const first = bus.register("go:gara", () => done.push("1"));
+    bus.register("go:gara", () => done.push("2"));
+    first();
+    bus.run("go:gara");
+    expect(done).toEqual(["2"]);
+  });
+});

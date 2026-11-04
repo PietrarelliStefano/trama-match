@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { TeamMark } from "../components/TeamMark";
 import { formatDate } from "../lib/format";
 import { navigate, PAGES, type Page } from "../lib/router";
+import { useCommands } from "../lib/useCommands";
 import { PitchMark } from "../screens/ProjectsScreen";
 import { AnalisiPage } from "./pages/AnalisiPage";
 import { EditorPage } from "./pages/EditorPage";
@@ -27,6 +28,8 @@ interface Props {
 export function Workspace({ projectId, page }: Props) {
   const { project, setProject, error, reload } = useProject(projectId);
   const go = (p: Page) => navigate({ screen: "project", projectId, page: p });
+  // The same pages from the menu bar (Vai).
+  useCommands({ "go:gara": () => go("gara"), "go:analisi": () => go("analisi"), "go:editor": () => go("editor"), "go:export": () => go("export"), "go:report": () => go("report") });
 
   // ⌘1…⌘5 switch page. (⇧ + digit is taken by opponent events in Analisi.)
   useEffect(() => {

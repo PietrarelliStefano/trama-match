@@ -88,14 +88,21 @@ def run() -> None:
     webview.settings["ALLOW_DOWNLOADS"] = True   # PDF del report, file esportati dal browser
     icon = os.environ.get("MATCHMIND_ICON")
     _brand(Path(icon) if icon else None)
+    menu: list = []
     if _up(url):
-        webview.create_window("MatchMind", _page_url(url, settings.static_dir), width=1440, height=900, min_size=(1100, 680),
-                              background_color="#16191d", text_select=True)
+        window = webview.create_window("MatchMind", _page_url(url, settings.static_dir), width=1440, height=900, min_size=(1100, 680),
+                                       background_color="#16191d", text_select=True)
+        from . import menus
+
+        menus.install_shortcuts()
+        menu = menus.build_menu(lambda command: window.run_js(menus.command_js(command)), settings.home, logs / "matchmind.log")
     else:
         log.error("Il motore non risponde su %s", url)
         webview.create_window("MatchMind", html=ERROR_PAGE.format(log=logs / "matchmind.log"), width=640, height=360)
     # Not private: the interface keeps small preferences (last folder opened) between launches.
-    webview.start(private_mode=False, storage_path=str(settings.home / "finestra"))
+    from .menus import LOCALIZATION
+
+    webview.start(private_mode=False, storage_path=str(settings.home / "finestra"), menu=menu, localization=LOCALIZATION)
 
     if server is not None and thread is not None:
         server.should_exit = True

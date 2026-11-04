@@ -50,6 +50,8 @@ Crea `MatchMind.app` in Applicazioni (o in `~/Applications`). Serve il compilato
 
 I dati delle gare stanno in `Dati/progetti`, separati dal codice: aggiornare non li tocca.
 
+L'app ha la sua barra dei menu: **File**, **Vai** (le cinque pagine, ⌘1…⌘5), **Analisi** e **Aiuto**, con l'elenco delle scorciatoie. Nel browser (`./start.sh`) la barra non c'è: restano le scorciatoie da tastiera.
+
 ### Pre-analisi AI (facoltativa)
 
 Una volta sola, con la connessione attiva (circa 15 minuti; poi funziona offline):

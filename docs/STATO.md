@@ -137,9 +137,16 @@ Le regole con cui l'AI decide le fasi sono impostazioni dell'app: Analisi → Pr
 
 **Predefiniti, provvisori**: blocco basso sotto 28 m, medio 28–45, alto da 45; pressing alto con 3 giocatori nei primi 40 m; zone della palla 35 / 70 m; il resto come prima. Scelti sui dati liberi (Metrica: 25° e 75° percentile della linea a 28 e 45 m) e controllati su Frosinone–Sassuolo: 36 blocchi bassi, 37 medi, 29 pressing alto (prima 40 / 44 / 17 sulle 101 proposte di possesso, con la regola sulla zona della palla). Non si sa ancora quale dei due sia più giusto: serve la revisione dell'analista in coda («Qualità AI»). Anteprima e proposte dell'intera partita: circa 3 s.
 
-**Non fatto**: regole diverse per una singola gara, profili con nome e importazione/esportazione del file; gioco diretto e difesa su palla lunga (mai proposti, serve la palla lunga misurata); menu nativi del Mac.
+**Non fatto**: regole diverse per una singola gara, profili con nome e importazione/esportazione del file; gioco diretto e difesa su palla lunga (mai proposti, serve la palla lunga misurata).
 
 **Errore che conta di più** (prova sui dati liberi Metrica, non sul video): una linea sbagliata di 3 m cambia fascia al 14% delle finestre, di 6 m al 29%; giocatori non rilevati 20%: 11%; rumore e salti quasi nulla. Quindi per le fasi di squadra conta soprattutto che la calibrazione sia giusta in metri.
+
+## Menu del Mac
+
+Barra dei menu nativa nella finestra dell'app (non nel browser): **File** (Nuova gara ⌘N, Tutte le gare, Esporta i tag, Export del montaggio), **Vai** (Gara, Analisi, Editor, Export, Report: ⌘1…⌘5), **Analisi** (Rifai le proposte AI, Regole delle proposte, Cambia squadra analizzata, Personalizza la pulsantiera), **Aiuto** (Scorciatoie da tastiera, Mostra la cartella dei dati, Mostra il registro); più Modifica e Vista di pywebview, in italiano.
+Come funziona: il motore costruisce il menu (`matchmind/menus.py`) e ogni voce fa eseguire alla pagina un comando (`window.matchmind.command("<id>")`, `app/src/lib/commands.ts`). La pagina che possiede il comando lo registra finché è aperta (`useCommands`); un comando di Analisi dato da un'altra pagina porta prima lì e parte quando la pagina è pronta; se non può partire compare un messaggio in basso («Apri prima una gara.»). Gli id dei comandi sono in due posti (`COMMANDS` in Python e in TypeScript): un test li confronta.
+pywebview non offre scorciatoie né voci disattivabili: `install_shortcuts` aggiunge le scorciatoie alle voci e mette File dopo il menu dell'app, avvolgendo due metodi privati di pywebview 6.2 (se non ci sono, il menu resta com'è, senza scorciatoie). Le voci non si grigiano quando il comando non è disponibile: dicono perché.
+Controllato sulla finestra vera, scegliendo le voci come farebbe un clic e premendo ⌘3 sul menu: navigazione tra le pagine, finestre Regole, Scorciatoie e Nuova gara, messaggio senza gara aperta. Non visto a occhio sulla barra: nel controllo il nome dell'app era «Python», in MatchMind.app diventa «MatchMind».
 
 ## Lavori aperti
 

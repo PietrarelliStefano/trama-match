@@ -29,6 +29,8 @@ import { PhaseRulesDialog } from "../../ai/PhaseRulesDialog";
 import { changedRules, DEFAULT_RULES, mergeRules, type PhaseRules } from "../../ai/rules";
 import { acceptOps, rejectOps, replaceProposalsOps } from "../../ai/review";
 import { formatTime } from "../../lib/format";
+import { notify } from "../../lib/commands";
+import { useCommands } from "../../lib/useCommands";
 import { MatchLineups } from "../../analysis/Lineup";
 import "../../analysis/Analysis.css";
 import "./AnalisiPage.css";
@@ -425,6 +427,19 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
     a.click();
   };
   const switchTeam = async () => onChange(await api.updateProject(project.id, { analysis_team: opponent }));
+  // The menu bar (Analisi).
+  useCommands({
+    "analisi:propose": () => {
+      if (analysis.data && analysis.info) {
+        setTab("queue");
+        makeProposals();
+      } else notify("Serve prima la pre-analisi AI: avviala nella scheda AI.");
+    },
+    "analisi:rules": () => setDialog("rules"),
+    "analisi:team": () => void switchTeam(),
+    "analisi:codebook": () => setDialog("editor"),
+    "analisi:export": () => (confirmed.length ? setDialog("export") : notify("Non ci sono ancora tag da esportare.")),
+  });
 
   return (
     <div className="analisi">

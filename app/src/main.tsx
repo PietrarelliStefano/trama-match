@@ -9,6 +9,10 @@ import "@fontsource/inter/400.css";
 import "@fontsource/inter/600.css";
 import "./workspace/Workspace.css";
 import { App } from "./App";
+import { exposeToMenu } from "./lib/commands";
+
+// The menu bar of the Mac app talks to the page through this.
+exposeToMenu();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

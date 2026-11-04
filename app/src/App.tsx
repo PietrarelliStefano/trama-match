@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
 import { api } from "./api/client";
 import type { Health } from "./api/types";
-import { useRoute } from "./lib/router";
+import { CommandNotice } from "./components/CommandNotice";
+import { ShortcutsDialog } from "./components/ShortcutsDialog";
+import { useCommands } from "./lib/useCommands";
+import { navigate, useRoute } from "./lib/router";
 import { ProjectsScreen } from "./screens/ProjectsScreen";
 import { Workspace } from "./workspace/Workspace";
 
@@ -9,6 +12,8 @@ export function App() {
   const route = useRoute();
   const [health, setHealth] = useState<Health | null>(null);
   const [offline, setOffline] = useState(false);
+  const [shortcuts, setShortcuts] = useState(false);
+  useCommands({ "help:shortcuts": () => setShortcuts(true), "projects:list": () => navigate({ screen: "projects" }) });
 
   useEffect(() => {
     let timer = 0;
@@ -40,6 +45,8 @@ export function App() {
 
   return (
     <>
+      <CommandNotice />
+      {shortcuts && <ShortcutsDialog onClose={() => setShortcuts(false)} />}
       {!health.ffmpeg && (
         <div className="notice error app-banner">ffmpeg non è installato: i video non possono essere analizzati.</div>
       )}

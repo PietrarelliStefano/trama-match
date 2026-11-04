@@ -1,0 +1,67 @@
+"""The menu bar of the Mac app: its commands exist in the page, nothing is mistyped, the shortcuts parse."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("webview")
+
+from matchmind import menus  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def flatten(items, path=()):
+    for item in items:
+        if hasattr(item, "items"):
+            yield from flatten(item.items, (*path, item.title))
+        elif hasattr(item, "function"):
+            yield path, item
+
+
+def test_the_commands_are_the_ones_of_the_page():
+    source = (ROOT / "app" / "src" / "lib" / "commands.ts").read_text(encoding="utf-8")
+    block = re.search(r"export const COMMANDS = \[(.*?)\] as const", source, re.S).group(1)
+    assert tuple(re.findall(r'"([^"]+)"', block)) == menus.COMMANDS
+
+
+def test_every_item_runs_a_known_command_or_the_engine_s_own_action(tmp_path):
+    sent: list[str] = []
+    bar = menus.build_menu(sent.append, tmp_path, tmp_path / "matchmind.log")
+    assert [m.title for m in bar] == ["File", "Vai", "Analisi", "Aiuto"]
+    own = {"Mostra la cartella dei dati", "Mostra il registro"}
+    for path, item in flatten(bar):
+        if item.title in own:
+            continue
+        item.function()
+    assert set(sent) <= set(menus.COMMANDS)
+    assert {"projects:new", "go:analisi", "analisi:rules", "help:shortcuts"} <= set(sent)
+
+
+def test_vai_has_the_five_pages_with_command_1_to_5(tmp_path):
+    vai = next(m for m in menus.build_menu(lambda c: None, tmp_path) if m.title == "Vai")
+    assert [(i.title, i.shortcut) for i in vai.items] == [
+        ("Gara", "cmd+1"), ("Analisi", "cmd+2"), ("Editor", "cmd+3"), ("Export", "cmd+4"), ("Report", "cmd+5")]
+
+
+def test_no_two_items_share_a_shortcut(tmp_path):
+    keys = [i.shortcut for _, i in flatten(menus.build_menu(lambda c: None, tmp_path)) if i.shortcut]
+    assert len(keys) == len(set(keys))
+
+
+def test_the_command_goes_to_the_page_as_a_call():
+    assert menus.command_js("go:gara") == 'window.matchmind && window.matchmind.command("go:gara")'
+
+
+def test_shortcut_parts():
+    assert menus.shortcut_parts("cmd+n") == ("n", {"cmd"})
+    assert menus.shortcut_parts("shift+cmd+G") == ("g", {"shift", "cmd"})
+
+
+def test_an_unknown_command_is_refused_when_the_menu_is_built(tmp_path, monkeypatch):
+    monkeypatch.setattr(menus, "COMMANDS", ("go:gara",))
+    with pytest.raises(ValueError):
+        menus.build_menu(lambda c: None, tmp_path)

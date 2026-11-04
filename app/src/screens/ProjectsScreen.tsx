@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useCommands } from "../lib/useCommands";
 import { TeamMark } from "../components/TeamMark";
 import { api } from "../api/client";
 import type { ProjectSummary } from "../api/types";
@@ -12,6 +13,7 @@ export function ProjectsScreen() {
   const [projects, setProjects] = useState<ProjectSummary[] | null>(null);
   const [error, setError] = useState("");
   const [creating, setCreating] = useState(false);
+  useCommands({ "projects:new": () => setCreating(true) });
   const [deleting, setDeleting] = useState<ProjectSummary | null>(null);
   const [sampling, setSampling] = useState(false);
 
