@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fieldFromPitch, inFrontOf, keyPixels, KEY_HEIGHT as H, KEY_WIDTH as W, pitchKey } from "./pitchKey";
+import { fieldFromPitch, inFrontOf, keyPixels, KEY_HEIGHT as H, KEY_WIDTH as W, pitchKey, keyBoth } from "./pitchKey";
 
 /** Stands above, mown stripes, a white line and a player, on a frame of the key's size. */
 function frame(shirt: [number, number, number] = [245, 236, 0]): Uint8ClampedArray {
@@ -120,5 +120,23 @@ describe("linee larghe vicino alla telecamera", () => {
     const { foreground } = pitchKey(image)!;
     expect(at(foreground, 450, 485)).toBe(false);
     expect(at(foreground, 309, 272)).toBe(true);
+  });
+});
+
+describe("le due versioni del key", () => {
+  it("il solo bordo è dentro quella completa, che in più ha chi sta sul campo", () => {
+    const both = keyBoth(frame(), null, [])!;
+    const alpha = (a: Uint8ClampedArray, x: number, y: number) => a[(y * W + x) * 4 + 3] === 255;
+    for (let i = 0; i < W * H; i++) if (both.edge[i * 4 + 3] === 255) expect(both.full[i * 4 + 3]).toBe(255);
+    expect(alpha(both.full, 309, 272)).toBe(true);     // the player
+    expect(alpha(both.edge, 309, 272)).toBe(false);
+    expect(alpha(both.edge, 450, 50)).toBe(true);      // outside the field, in both
+    expect(alpha(both.full, 450, 50)).toBe(true);
+    expect(alpha(both.edge, 450, 350)).toBe(false);
+  });
+
+  it("senza prato non c'è nessuna delle due", () => {
+    const crowd = new Uint8ClampedArray(W * H * 4).map((_, i) => (i % 4 === 3 ? 255 : (Math.trunc(i / 4) * 37) % 80));
+    expect(keyBoth(crowd, null, [])).toBeNull();
   });
 });

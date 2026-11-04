@@ -357,7 +357,8 @@ Due livelli:
 | Recupero palla / palla persa | passaggio di possesso all'altra squadra (con contesto: contrasto, intercetto) |
 | Transizione +/− | cambio di possesso, più la finestra dei secondi successivi |
 | Costruzione / attacco posizionale / contropiede | zona del campo in cui inizia il possesso, numero di avversari dietro la palla, velocità di progressione |
-| Pressing alto / riaggressione | n. avversari entro una certa distanza dal portatore nella sua metà campo, oltre una soglia; subito dopo una perdita = riaggressione |
+| Pressing alto / blocco medio e basso | altezza della linea di chi difende (4 giocatori di movimento più arretrati) e giocatori avanti nel campo di chi ha palla; soglie modificabili (Analisi → Proposte → Regole) |
+| Riaggressione | giocatori della squadra che ha perso palla vicini alla palla subito dopo la perdita |
 | Ingresso in area / cross | traiettoria della palla rispetto alle aree |
 | Tiro | palla veloce verso lo specchio della porta |
 | Palla inattiva | palla ferma, posizione (bandierina → corner; linea laterale → rimessa; area piccola → rimessa dal fondo; altrove → punizione) e disposizione dei giocatori |

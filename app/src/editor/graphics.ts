@@ -175,7 +175,34 @@ export function rebase(g: Graphic, scene?: Scene): Graphic {
   return { ...g, points: g.points.map((p) => apply(frame.now, apply(frame.fromRef, p))), ground: scene.time };
 }
 
+/** Half the time window, in seconds, over which a followed point is steadied. */
+export const STEADY_S = 0.3;
+// Gaussian weights of the samples across the window (σ = half the half-window).
+const STEADY_TAPS = [-1, -2 / 3, -1 / 3, 0, 1 / 3, 2 / 3, 1].map((o) => ({ o, w: Math.exp(-(o * o) / (2 * 0.5 * 0.5)) }));
+const STEADY_SUM = STEADY_TAPS.reduce((s, x) => s + x.w, 0);
+
+/**
+ * Where a followed point is at t. A track comes from a box 5 times a second, and the box shakes with the player's
+ * stride: drawn as it is, a ring changes direction at every keyframe and wobbles around a runner. So the path is
+ * averaged over ±STEADY_S, symmetrically so that it does not lag; the window narrows towards the ends of the track
+ * and towards a keyframe placed by hand, and those are reached exactly.
+ */
 export function interpolate(keys: Keyframe[], t: number): Point | null {
+  if (!keys.length) return null;
+  let half = Math.min(STEADY_S, t - keys[0].t, keys[keys.length - 1].t - t);
+  for (const k of keys) if (k.hand) half = Math.min(half, Math.abs(t - k.t));
+  if (half <= 0.001) return along(keys, t);
+  let [x, y] = [0, 0];
+  for (const { o, w } of STEADY_TAPS) {
+    const p = along(keys, t + o * half)!;
+    x += p.x * w;
+    y += p.y * w;
+  }
+  return { x: x / STEADY_SUM, y: y / STEADY_SUM };
+}
+
+/** The straight path between the keyframes, as they are. */
+function along(keys: Keyframe[], t: number): Point | null {
   if (!keys.length) return null;
   if (t <= keys[0].t) return { x: keys[0].x, y: keys[0].y };
   const last = keys[keys.length - 1];

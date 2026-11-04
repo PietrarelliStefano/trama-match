@@ -7,6 +7,7 @@ import {
 import type { GroundView } from "./ground";
 import { activeAt, bendArrow, itemAt, setKeyframe, sourceTime, trackClock, videoTime, type BannerInfo, type Graphic, type GraphicType, type Placed, type Point } from "./model";
 import { PlayerMasker, type BoxSample } from "./playerMask";
+import { clockFromVideo, presentedTimeOf } from "./videoFrames";
 import type { StudioLook } from "./theme";
 import { newId } from "../analysis/tagging";
 import "./Viewer.css";
@@ -177,8 +178,8 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
         const el = single ? slots[single.index % 2].current : null;
         let t = c.t + (now - c.last) / 1000;
         if (single && el && el.readyState >= 2 && !el.paused && !el.seeking && single.item.kind === "clip") {
-          const fromVideo = single.start + (el.currentTime - single.item.src_in) / single.item.speed;
-          if (Math.abs(fromVideo - t) < 0.5) t = fromVideo;
+          // By the frame on screen, not by the video's clock: the graphics move with the picture, not between its frames.
+          t = clockFromVideo(t, single.start, single.item.src_in, single.item.speed, presentedTimeOf(el));
         }
         c.t = Math.max(c.t, t);
         if (c.t >= tot) {
@@ -242,6 +243,14 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
           under.globalCompositeOperation = "destination-out";
           under.drawImage(mask, 0, 0, W, H);
           under.restore();
+        }
+        // The picture too, on the same canvas: the page shows <video> and canvas each at its own pace, and a mask
+        // made for one frame over the next one leaves a sliver of the graphic on a running player, at every frame.
+        const crossing = p.overlapIn > 0 && local < p.overlapIn;
+        if (video && !crossing && video.readyState >= 2 && video.videoWidth) {
+          const k = Math.min(W / video.videoWidth, H / video.videoHeight);
+          const [fw, fh] = [video.videoWidth * k, video.videoHeight * k];
+          ctx.drawImage(video, (W - fw) / 2, (H - fh) / 2, fw, fh);
         }
         ctx.drawImage(layer, 0, 0);
         pitchLayer = layer;

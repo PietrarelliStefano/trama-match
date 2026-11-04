@@ -545,6 +545,20 @@ export interface KeyRequest {
   edgeOnly: boolean;
 }
 
+/**
+ * Both versions of the mask from one run of the key: the edge of the field alone (what is kept while playing) and
+ * with what stands on it (what is kept when stopped). Null when the frame has no pitch to speak of.
+ */
+export function keyBoth(rgba: Uint8ClampedArray, pitch: Mat | null, boxes: [number, number, number, number][]): { edge: Uint8ClampedArray; full: Uint8ClampedArray } | null {
+  const found = pitchKey(rgba, KEY_WIDTH, KEY_HEIGHT, pitch);
+  if (!found) return null;
+  const edge = new Uint8ClampedArray(KEY_WIDTH * KEY_HEIGHT * 4);
+  const full = new Uint8ClampedArray(KEY_WIDTH * KEY_HEIGHT * 4);
+  inFrontOf({ ...found, foreground: new Uint8Array(found.field.length) }, edge, boxes);
+  inFrontOf(found, full, boxes);
+  return { edge, full };
+}
+
 /** The mask of a frame of the key's size; null when it has no pitch to speak of. `edgeOnly`: nothing of who stands on the field. */
 export function keyPixels(rgba: Uint8ClampedArray, pitch: Mat | null, boxes: [number, number, number, number][], edgeOnly: boolean): Uint8ClampedArray | null {
   const found = pitchKey(rgba, KEY_WIDTH, KEY_HEIGHT, pitch);

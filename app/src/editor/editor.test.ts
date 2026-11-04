@@ -761,3 +761,41 @@ describe("title card", () => {
     expect(req.items[0].overlays).toEqual([{ start: 0, end: 2, file: "i0_0.png" }]);
   });
 });
+
+describe("punti seguiti: percorso stabile", () => {
+  /** A runner at constant speed, with the box shaking up and down by 3 px at each sample, 5 times a second. */
+  const shaky = Array.from({ length: 26 }, (_, i) => ({ t: i * 0.2, x: 0.1 + i * 0.01, y: 0.5 + (i % 2 ? 3 : -3) / 1080 }));
+
+  it("toglie il tremolio del riquadro senza restare indietro", () => {
+    const wobble = (f: (t: number) => number) => {
+      let most = 0;
+      for (let t = 1; t < 4; t += 0.04) most = Math.max(most, Math.abs(f(t + 0.04) - 2 * f(t) + f(t - 0.04)));
+      return most * 1080;
+    };
+    const straight = (t: number) => {
+      const i = Math.floor(t / 0.2);
+      const f = t / 0.2 - i;
+      return shaky[i].y + (shaky[i + 1].y - shaky[i].y) * f;
+    };
+    expect(wobble((t) => interpolate(shaky, t)!.y)).toBeLessThan(wobble(straight) / 3);
+    // Along the direction of the run it stays with the player: a straight line stays that line.
+    expect(interpolate(shaky, 2)!.x).toBeCloseTo(0.2, 3);
+  });
+
+  it("agli estremi della traccia arriva esattamente ai punti", () => {
+    expect(interpolate(shaky, 0)).toEqual({ x: shaky[0].x, y: shaky[0].y });
+    expect(interpolate(shaky, 5)).toEqual({ x: shaky[25].x, y: shaky[25].y });
+  });
+
+  it("un punto messo a mano resta dov'è", () => {
+    const list = shaky.map((k, i) => (i === 10 ? { ...k, y: 0.6, hand: true } : k));
+    expect(interpolate(list, 2)!.y).toBeCloseTo(0.6, 6);
+    // Later than that, past the window, it is the steadied path again.
+    expect(Math.abs(interpolate(list, 3)!.y - 0.5)).toBeLessThan(2 / 1080);
+  });
+
+  it("setKeyframe segna il punto come messo a mano", () => {
+    const g = setKeyframe({ points: [{ x: 0, y: 0 }] } as Graphic, 0, 1, { x: 0.5, y: 0.5 });
+    expect(g.tracks!["0"][0].hand).toBe(true);
+  });
+});

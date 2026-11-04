@@ -21,6 +21,8 @@ export interface Keyframe {
   t: number;
   x: number;
   y: number;
+  /** Placed by hand: the path goes exactly through it, it is not steadied away. */
+  hand?: boolean;
 }
 
 export interface Graphic {
@@ -522,7 +524,7 @@ export function updateGraphics(doc: SequenceDoc, changes: [string, Partial<Graph
 export function setKeyframe(g: Graphic, index: number, t: number, p: Point): Graphic {
   const key = String(index);
   const kept = (g.tracks?.[key] ?? []).filter((k) => Math.abs(k.t - t) >= 0.02);
-  const list = [...kept, { t: round(t), x: p.x, y: p.y }].sort((a, b) => a.t - b.t);
+  const list = [...kept, { t: round(t), x: p.x, y: p.y, hand: true }].sort((a, b) => a.t - b.t);
   return { ...g, tracks: { ...g.tracks, [key]: list } };
 }
 

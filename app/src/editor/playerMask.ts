@@ -6,7 +6,10 @@
  * runs are dropped, unless the player is on both sides of them. Keep them in step.
  */
 import { apply, type GroundView, type Mat } from "./ground";
-import { keyPixels, KEY_HEIGHT, KEY_WIDTH, type KeyRequest } from "./pitchKey";
+import { keyBoth, keyPixels, KEY_HEIGHT, KEY_WIDTH, type KeyRequest } from "./pitchKey";
+import { presentedTime, presentedTimeOf } from "./videoFrames";
+
+export { presentedTime };
 
 
 export const COLOR_DISTANCE = 55;
@@ -198,19 +201,24 @@ export function markPlayer(frame: Uint8ClampedArray, out: Uint8ClampedArray, w: 
 export class PlayerMasker {
   private frame = document.createElement("canvas");
   private mask = document.createElement("canvas");
+  /** What is on the mask canvas: the quick mask of a frame ("quick", with `key`) or the engine's ("precise:<address>"). */
+  private shown = "";
   private key = "";
-  // The pitch's chroma key costs more than the boxes: while playing it is not redone for every frame.
+  // The pitch's chroma key costs more than the boxes: while playing it is not redone for every frame, and it is
+  // kept in two versions, so that play and pause never show the other one's.
   private keyFrame = document.createElement("canvas");
-  private keyMask = document.createElement("canvas");
+  private keyEdge = document.createElement("canvas");   // the edge of the field alone: while playing, with boxes
+  private keyFull = document.createElement("canvas");   // with what stands on the field: stopped, or without boxes
   private keyAt = { src: "", t: -1, has: false, edgeOnly: false };
   private keyWorker: Worker | null | undefined;
   private keyId = 0;     // only the answer to the latest request counts
   private keyBusy = false;
+  private keyFor: "edge" | "full" = "edge";   // the version the request in the worker is for
   private precise: { url: string; picture: HTMLImageElement | null } | null = null;
   private preciseTimer = 0;
 
   constructor() {
-    for (const c of [this.keyFrame, this.keyMask]) {
+    for (const c of [this.keyFrame, this.keyEdge, this.keyFull]) {
       c.width = KEY_WIDTH;
       c.height = KEY_HEIGHT;
     }
@@ -223,11 +231,12 @@ export class PlayerMasker {
   /** The mask for what the video shows now (16:9 frame), or null if there is no picture yet. */
   of(video: HTMLVideoElement, samples: BoxSample[], view?: GroundView | null, preciseUrl?: string | null): HTMLCanvasElement | null {
     if (video.readyState < 2 || !video.videoWidth) return null;
+    const t = presentedTimeOf(video);
     const exact = this.preciseMask(video, preciseUrl);
     if (exact) return exact;
-    const pitch = view?.lines ? view(video.currentTime) : null;
-    const key = `${video.currentSrc}:${video.currentTime}:${samples.length}:${samples[0]?.t}:${!!pitch}`;
-    if (key === this.key) return this.mask;
+    const pitch = view?.lines ? view(t) : null;
+    const key = `${video.currentSrc}:${t}:${samples.length}:${samples[0]?.t}:${!!pitch}:${video.paused}`;
+    if (key === this.key && this.shown === "quick") return this.mask;
     const ctx = this.frame.getContext("2d", { willReadFrequently: true })!;
     const k = Math.min(WORK_WIDTH / video.videoWidth, WORK_HEIGHT / video.videoHeight);
     const [fw, fh] = [video.videoWidth * k, video.videoHeight * k];
@@ -241,16 +250,17 @@ export class PlayerMasker {
           return [p.x * WORK_WIDTH, p.y * WORK_HEIGHT];
         })
       : undefined;
-    for (const [x1, y1, x2, y2] of boxesAt(samples, video.currentTime)) {
+    const boxes = boxesAt(samples, t);
+    for (const [x1, y1, x2, y2] of boxes) {
       markPlayer(data, out.data, WORK_WIDTH, WORK_HEIGHT, [fx + x1 * fw, fy + y1 * fh, fx + x2 * fw, fy + y2 * fh], lines);
     }
     const mask = this.mask.getContext("2d")!;
     mask.putImageData(out, 0, 0);
     // The calibration is in frame coordinates: it only serves the key when the video fills the frame.
-    if (this.chromaKey(video, fx === 0 && fy === 0 ? pitch : null, boxesAt(samples, video.currentTime), samples.length > 0)) {
-      mask.drawImage(this.keyMask, fx, fy, fw, fh);
-    }
+    const keyCanvas = this.chromaKey(video, t, fx === 0 && fy === 0 ? pitch : null, boxes, samples.length > 0);
+    if (keyCanvas) mask.drawImage(keyCanvas, fx, fy, fw, fh);
     this.key = key;
+    this.shown = "quick";
     return this.mask;
   }
 
@@ -270,7 +280,6 @@ export class PlayerMasker {
         const picture = new Image();
         picture.onload = () => {
           slot.picture = picture;
-          this.key = ""; // the quick mask below it is no longer what is on the canvas
         };
         picture.src = url;
       }, PRECISE_AFTER_MS);
@@ -278,41 +287,59 @@ export class PlayerMasker {
     }
     const picture = this.precise.picture;
     if (!picture) return null;
+    const id = `precise:${url}`;
+    if (this.shown === id) return this.mask;   // drawn already: nothing changes while stopped
     const ctx = this.mask.getContext("2d")!;
     const k = Math.min(WORK_WIDTH / video.videoWidth, WORK_HEIGHT / video.videoHeight);
     const [fw, fh] = [video.videoWidth * k, video.videoHeight * k];
     ctx.clearRect(0, 0, WORK_WIDTH, WORK_HEIGHT);
     ctx.drawImage(picture, (WORK_WIDTH - fw) / 2, (WORK_HEIGHT - fh) / 2, fw, fh);
+    this.shown = id;
     return this.mask;
   }
 
   /**
-   * Refreshes the key's canvas; false when the frame has no pitch to speak of. While playing the key is not redone
-   * at every frame: what stands on the field would leave a trail behind the runners, so with boxes to show them
-   * only the edge of the field is kept, which moves slowly.
+   * The key's canvas to put on the mask, refreshed if it is time; null when the frame has no pitch to speak of.
+   * While playing it is not redone at every frame: what stands on the field would leave a trail behind the runners,
+   * so with boxes to show them only the edge of the field is kept, which moves slowly. Stopped, both versions come
+   * from one run on the page; playing, the edge comes from a worker, and until its answer the last one stands, which
+   * after a pause is the one of that very frame.
    */
-  private chromaKey(video: HTMLVideoElement, pitch: Mat | null, boxes: Box[], hasBoxes: boolean): boolean {
-    const [src, t] = [video.currentSrc, video.currentTime];
+  private chromaKey(video: HTMLVideoElement, t: number, pitch: Mat | null, boxes: Box[], hasBoxes: boolean): HTMLCanvasElement | null {
+    const src = video.currentSrc;
     const edgeOnly = !video.paused && hasBoxes;
-    if (!video.paused && src === this.keyAt.src && edgeOnly === this.keyAt.edgeOnly && Math.abs(t - this.keyAt.t) < KEY_REUSE_S) return this.keyAt.has;
+    const current = () => (this.keyAt.has ? (edgeOnly ? this.keyEdge : this.keyFull) : null);
+    const sameKind = src === this.keyAt.src && edgeOnly === this.keyAt.edgeOnly;
+    if (!video.paused && sameKind && Math.abs(t - this.keyAt.t) < KEY_REUSE_S) return current();
     const worker = video.paused ? null : this.worker();
-    if (worker && this.keyBusy) return src === this.keyAt.src && this.keyAt.has;
+    if (worker && this.keyBusy) return src === this.keyAt.src ? current() : null;
     const ctx = this.keyFrame.getContext("2d", { willReadFrequently: true })!;
     ctx.drawImage(video, 0, 0, KEY_WIDTH, KEY_HEIGHT);
     const frame = ctx.getImageData(0, 0, KEY_WIDTH, KEY_HEIGHT).data;
     const id = ++this.keyId;
     if (worker) {
-      // Done away from the page: until the answer the mask keeps the edge it has, which moves slowly.
+      // Done away from the page: until the answer the mask keeps what it has.
       this.keyAt = { src, t, has: src === this.keyAt.src && this.keyAt.has, edgeOnly };
       this.keyBusy = true;
+      this.keyFor = edgeOnly ? "edge" : "full";
       const request: KeyRequest = { id, frame: frame.buffer as ArrayBuffer, pitch, boxes, edgeOnly };
       worker.postMessage(request, [request.frame]);
-      return this.keyAt.has;
+      return current();
     }
+    if (video.paused) {
+      const both = keyBoth(frame, pitch, boxes);
+      this.keyAt = { src, t, has: !!both, edgeOnly };
+      if (both) {
+        this.keyEdge.getContext("2d")!.putImageData(new ImageData(both.edge, KEY_WIDTH, KEY_HEIGHT), 0, 0);
+        this.keyFull.getContext("2d")!.putImageData(new ImageData(both.full, KEY_WIDTH, KEY_HEIGHT), 0, 0);
+      }
+      return current();
+    }
+    // Playing, with no worker to give it to: the one version that is wanted.
     const pixels = keyPixels(frame, pitch, boxes, edgeOnly);
     this.keyAt = { src, t, has: !!pixels, edgeOnly };
-    if (pixels) this.keyMask.getContext("2d")!.putImageData(new ImageData(pixels, KEY_WIDTH, KEY_HEIGHT), 0, 0);
-    return !!pixels;
+    if (pixels) (edgeOnly ? this.keyEdge : this.keyFull).getContext("2d")!.putImageData(new ImageData(pixels, KEY_WIDTH, KEY_HEIGHT), 0, 0);
+    return current();
   }
 
   /** The worker of the key; null where it cannot start, and the key is then done on the page. */
@@ -324,7 +351,10 @@ export class PlayerMasker {
         this.keyBusy = false;
         if (data.id !== this.keyId) return;
         this.keyAt = { ...this.keyAt, has: !!data.pixels };
-        if (data.pixels) this.keyMask.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(data.pixels), KEY_WIDTH, KEY_HEIGHT), 0, 0);
+        if (data.pixels) {
+          const canvas = this.keyFor === "edge" ? this.keyEdge : this.keyFull;
+          canvas.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(data.pixels), KEY_WIDTH, KEY_HEIGHT), 0, 0);
+        }
       };
       worker.onerror = () => {
         this.keyWorker = null;
