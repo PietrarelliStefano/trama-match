@@ -124,3 +124,15 @@ def test_only_what_touches_the_graphic_is_worked_on():
     box = [600 / 960, 400 / 540, 630 / 960, 470 / 540]
     frontmask.front_mask(frame, [box], (0, 0, 960, 540), region=(0, 130, 100, 200), model=Counting())
     assert calls == []
+
+
+def test_a_neighbour_in_the_crop_does_not_count_as_finding_the_person():
+    class Neighbour:
+        def crop(self, crop):
+            mask = np.zeros(crop.shape[:2], bool)
+            mask[:6, :6] = True                                    # someone in the corner of the crop
+            return Found(mask, 1)
+
+    frame = np.full((400, 400, 3), (55, 120, 62), np.uint8)
+    _, found = playershape.shapes(Neighbour(), frame, [[180, 150, 220, 250]])
+    assert found == [False]

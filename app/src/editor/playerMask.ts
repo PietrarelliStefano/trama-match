@@ -202,7 +202,7 @@ export class PlayerMasker {
   // The pitch's chroma key costs more than the boxes: while playing it is not redone for every frame.
   private keyFrame = document.createElement("canvas");
   private keyMask = document.createElement("canvas");
-  private keyAt = { src: "", t: -1, has: false };
+  private keyAt = { src: "", t: -1, has: false, edgeOnly: false };
   private precise: { url: string; picture: HTMLImageElement | null } | null = null;
   private preciseTimer = 0;
 
@@ -243,7 +243,7 @@ export class PlayerMasker {
     }
     const mask = this.mask.getContext("2d")!;
     mask.putImageData(out, 0, 0);
-    if (this.chromaKey(video)) {
+    if (this.chromaKey(video, samples.length > 0)) {
       mask.drawImage(this.keyMask, fx, fy, fw, fh);
     }
     this.key = key;
@@ -282,17 +282,22 @@ export class PlayerMasker {
     return this.mask;
   }
 
-  /** Refreshes the key's canvas; false when the frame has no pitch to speak of. */
-  private chromaKey(video: HTMLVideoElement): boolean {
+  /**
+   * Refreshes the key's canvas; false when the frame has no pitch to speak of. While playing the key is not redone
+   * at every frame: what stands on the field would leave a trail behind the runners, so with boxes to show them
+   * only the edge of the field is kept, which moves slowly.
+   */
+  private chromaKey(video: HTMLVideoElement, hasBoxes: boolean): boolean {
     const [src, t] = [video.currentSrc, video.currentTime];
-    if (!video.paused && src === this.keyAt.src && Math.abs(t - this.keyAt.t) < KEY_REUSE_S) return this.keyAt.has;
+    const edgeOnly = !video.paused && hasBoxes;
+    if (!video.paused && src === this.keyAt.src && edgeOnly === this.keyAt.edgeOnly && Math.abs(t - this.keyAt.t) < KEY_REUSE_S) return this.keyAt.has;
     const ctx = this.keyFrame.getContext("2d", { willReadFrequently: true })!;
     ctx.drawImage(video, 0, 0, KEY_WIDTH, KEY_HEIGHT);
     const found = pitchKey(ctx.getImageData(0, 0, KEY_WIDTH, KEY_HEIGHT).data);
-    this.keyAt = { src, t, has: !!found };
+    this.keyAt = { src, t, has: !!found, edgeOnly };
     if (found) {
       const image = new ImageData(KEY_WIDTH, KEY_HEIGHT);
-      inFrontOf(found, image.data);
+      inFrontOf(edgeOnly ? { ...found, foreground: new Uint8Array(found.field.length) } : found, image.data);
       this.keyMask.getContext("2d")!.putImageData(image, 0, 0);
     }
     return !!found;

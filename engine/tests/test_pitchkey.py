@@ -57,3 +57,16 @@ def test_a_coloured_picture_is_not_a_pitch():
     hsv[..., 1:] = 200
     picture = cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)
     assert pitchkey.key(picture) is None
+
+
+def test_a_wide_line_near_the_camera_is_not_a_player():
+    frame = _frame()
+    cv2.line(frame, (0, 950), (1919, 1000), (225, 235, 230), 16)  # wide enough to survive the thin-line rule
+    _, fg = pitchkey.key(frame)
+    assert not _at(fg, 900, 975)
+    assert _at(fg, 618, 545)
+
+
+def test_a_white_shirt_is_not_a_line():
+    _, fg = pitchkey.key(_frame(shirt=(235, 240, 240)))
+    assert _at(fg, 618, 545)

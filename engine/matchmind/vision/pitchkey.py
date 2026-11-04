@@ -36,7 +36,8 @@ MIN_BLOCK_GRASS = 0.25 # a block with less grass than this takes the colour of i
 COLOR_DISTANCE = 55    # sum over the three channels: as in playermask, a pixel this far from the local grass stands out
 # What stands on the field.
 MIN_AREA = 28          # px of the working frame: smaller pieces are noise
-LINE_SAT, LINE_VAL = 80, 90   # white and pale, seen through the grass
+LINE_SAT, LINE_VAL = 110, 90  # white and pale, seen through the grass
+LINE_LONG = 5.0        # a pale piece this many times longer than its mean width is a line, however wide near the camera
 LINE_WIDTH = 2         # radius: pale parts thinner than this are lines, not bodies
 LINE_MEAN_WIDTH = 3.0  # area over longest side: thinner than this (px) is a line or a curve of one, whatever its colour
 
@@ -151,6 +152,11 @@ def key(frame: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
     body = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (LINE_WIDTH * 2 + 1, LINE_WIDTH * 2 + 1))
     thick = cv2.dilate(cv2.morphologyEx(pale, cv2.MORPH_OPEN, body), body).astype(bool)
     on &= ~(pale.astype(bool) & ~thick)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats((on & white).astype(np.uint8), connectivity=8)
+    for c in range(1, count):
+        x, y, w, h, area = stats[c]
+        if max(w, h) * max(w, h) >= LINE_LONG * area:
+            on[y:y + h, x:x + w] &= labels[y:y + h, x:x + w] != c
     count, labels, stats, _ = cv2.connectedComponentsWithStats(on.astype(np.uint8), connectivity=8)
     foreground = np.zeros(on.shape, bool)
     for c in range(1, count):

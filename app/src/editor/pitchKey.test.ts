@@ -51,3 +51,15 @@ describe("chroma key del campo", () => {
     expect(opaque(450, 350)).toBe(false);
   });
 });
+
+describe("linee larghe vicino alla telecamera", () => {
+  it("non sono giocatori, una maglia bianca sì", () => {
+    const image = frame([240, 240, 235]);
+    for (let y = 480; y < 490; y++) {
+      for (let x = 0; x < W; x++) image.set([235, 240, 230, 255], (y * W + x) * 4);
+    }
+    const { foreground } = pitchKey(image)!;
+    expect(at(foreground, 450, 485)).toBe(false);
+    expect(at(foreground, 309, 272)).toBe(true);
+  });
+});
