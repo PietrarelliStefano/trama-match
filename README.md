@@ -10,11 +10,13 @@ Applicazione per la video analisi calcistica: tagging manuale e assistito dall'A
 | Fase | Contenuto | Stato |
 |---|---|---|
 | 0 | Fondamenta: gare, import video con riproduzione immediata, salvataggio | ✅ completata |
-| 1 | Gara + Analisi manuale: rose, pulsantiera doppia, timeline, descrittori, export XML/CSV | ✅ completata |
-| 2 | Editor (montaggio, fermo immagine, rallenty, dissolvenze, grafiche base) + Export video | ✅ completata |
-| 3 | Visione: campo, giocatori, tracking, heat map | 🟡 prima parte (pre-analisi, mini-campo, heat map) |
-| 4 | Proposte di tag dall'AI con coda di revisione | 🟡 prima parte (possesso, transizioni, fasi per zona) |
-| 5 | Report avversario (ultime 5 partite) in PDF, con dati aperti e sintesi di Claude | 🟡 prima versione |
+| 1 | Gara + Analisi manuale: rose, formazioni con i cambi, pulsantiera doppia, timeline, descrittori, export XML/CSV | ✅ completata |
+| 2 | Editor (montaggio, fermo immagine, rallenty, dissolvenze, grafiche, disegni in 3D sul campo, lente, banner, clip esterne) + Export video | ✅ completata |
+| 3 | Visione: campo, giocatori, tracking, heat map, vista dall'alto; chroma key del campo e sagome dei giocatori nell'editor | ✅ completata |
+| 4 | Proposte di tag dall'AI con coda di revisione e misura della qualità | 🟡 in taratura (fasi di gioco ancora da verificare; tiri e cross da migliorare) |
+| 5 | Report della squadra analizzata (ultime 5 partite, massimo 3 pagine) in PDF, con dati aperti e sintesi di Claude | ✅ completata |
+
+I numeri e i lavori aperti sono in [docs/STATO.md](docs/STATO.md).
 
 ## Avvio sul Mac
 
@@ -56,13 +58,19 @@ Una volta sola, con la connessione attiva (circa 15 minuti; poi funziona offline
 ./scripts/install-ai.sh
 ```
 
-Scarica due modelli aperti (rilevamento di giocatori, arbitro e pallone; punti del campo) e li converte per ONNX Runtime in `Dati/models`. Lo strumento di conversione resta in una cartella temporanea e viene cancellato alla fine. Sul Mac i modelli girano con Core ML (GPU e Neural Engine).
+Scarica tre modelli aperti (rilevamento di giocatori, arbitro e pallone; punti del campo; sagome delle persone) e li converte per ONNX Runtime in `Dati/models`. Se ne hai già alcuni scarica solo quelli che mancano: dopo un aggiornamento basta rilanciarlo. Lo strumento di conversione resta in una cartella temporanea e viene cancellato alla fine. Sul Mac i modelli girano con Core ML (GPU e Neural Engine).
 
 Nella pagina Analisi, scheda **AI**: avvia la pre-analisi, controlla l'affidabilità, associa i colori delle maglie alle squadre, mostra i rilevamenti sul video, il mini-campo e le heat map.
 
+Il modello delle sagome (`yolo11s-seg`, licenza AGPL-3.0: va bene per uso personale, da rivedere se MatchMind venisse distribuito) serve all'editor, per tenere i giocatori davanti ai disegni. Senza, l'app funziona con regole sul colore, meno precise; con, l'export è più lento se il disegno copre molti giocatori.
+
+### Dati delle partite (richiede Internet)
+
+Rose, cambi, gol e cartellini arrivano da ESPN quando colleghi la partita nella pagina Gara. Formazioni e posti in campo arrivano anche da FotMob: all'apertura di Analisi, se la gara ha la data, vengono cercati una sola volta e restano salvati nella gara. Sono servizi non ufficiali: se non rispondono l'app continua con ciò che ha già.
+
 ### Report (richiede Internet)
 
-La pagina Report crea un PDF sull'avversario dalle sue ultime 5 partite: dati aperti (football-data.co.uk, Understat), le tue analisi in MatchMind e una sintesi scritta da Claude. Per la sintesi serve una chiave API di Anthropic (platform.claude.com → Settings → API keys): si incolla nella pagina e resta salvata solo sul Mac.
+La pagina Report crea un PDF di massimo 3 pagine su una squadra (di base quella analizzata nella gara) dalle sue ultime 5 partite: dati aperti (ESPN, xG e PPDA da Understat), le tue analisi in MatchMind e una sintesi scritta da Claude. Per la sintesi serve una chiave API di Anthropic (platform.claude.com → Settings → API keys): si incolla nella pagina e resta salvata solo sul Mac.
 
 I dati delle gare sono salvati in `Dati/progetti` (una cartella per gara). I video restano dove sono, di solito in `Video`: MatchMind ne salva solo il percorso, quindi se ne sposti uno va aggiornato.
 
