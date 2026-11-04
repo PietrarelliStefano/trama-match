@@ -2,8 +2,8 @@
 
 No fixed green: the frame's own grass colour is estimated first, as light, stripes and pitches differ.
 `field` is where a graphic may show: the pitch's own outline when the calibration knows it, as the
-grass's colour wobbles from frame to frame and climbs green boards, otherwise the grass with what
-stands on it. `foreground` is who stands on the field, so that a player the analysis has missed
+grass's colour wobbles from frame to frame and climbs green boards, with only grass counting along
+its edge, otherwise the grass with what stands on it. `foreground` is who stands on the field, so that a player the analysis has missed
 (or a video without one) stays in front: only pieces shaped like a person, because lines, shadows
 and patches of grass that also differ from the grass around them flickered in front of the graphic.
 Inside the analysis's boxes the key says nothing: `playermask.py` is more precise there.
@@ -48,7 +48,9 @@ BODY_HEIGHT = (14, 140)
 BODY_MAX_WIDTH = 70
 BODY_MIN_RATIO = 1.1   # height over width
 BODY_MIN_FILL = 0.3    # share of its box
-FIELD_MARGIN = 1.5     # metres around the lines: boards can stand closer than the grass goes
+FIELD_MARGIN = 1.5     # metres around the lines the grass may still count as field
+EDGE_INSIDE = 1.0      # metres inside the lines where the colour still decides: the calibration can be this much off
+EDGE_CLOSE = 2         # radius in px of the working frame: joins the grass across the touchline at the edge
 BOX_MARGIN = 6         # px of the working frame around the analysis's boxes
 
 
@@ -138,9 +140,9 @@ def _filled_largest(on: np.ndarray) -> np.ndarray:
     return ~(lab2[1:-1, 1:-1] == lab2[0, 0]) if seen else largest
 
 
-def field_from_pitch(pitch: np.ndarray) -> np.ndarray:
+def field_from_pitch(pitch: np.ndarray, margin: float = FIELD_MARGIN) -> np.ndarray:
     """The pitch's outline with a margin, from `pitch` = metres → frame 0..1, as a boolean image of the working size."""
-    x0, y0, x1, y1 = -FIELD_MARGIN, -FIELD_MARGIN, 105 + FIELD_MARGIN, 68 + FIELD_MARGIN
+    x0, y0, x1, y1 = -margin, -margin, 105 + margin, 68 + margin
     # Many points on each side: a corner behind the camera does not project, and only that piece is lost.
     n = 40
     t = np.arange(n) / n
@@ -171,7 +173,10 @@ def key(frame: np.ndarray, pitch: np.ndarray | None = None) -> tuple[np.ndarray,
     hsv = cv2.cvtColor(work, cv2.COLOR_BGR2HSV)
     grass = _grass(hsv, model)
     if pitch is not None:
-        field = field_from_pitch(pitch)
+        # Along the edge only the grass counts, or a graphic would climb the boards standing there.
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (EDGE_CLOSE * 2 + 1, EDGE_CLOSE * 2 + 1))
+        joined = cv2.morphologyEx(grass.astype(np.uint8), cv2.MORPH_CLOSE, kernel).astype(bool)
+        field = field_from_pitch(pitch, -EDGE_INSIDE) | (field_from_pitch(pitch) & joined)
     else:
         # The field's shape, from the grass joined across lines and players.
         small_grass = _grass(cv2.cvtColor(small, cv2.COLOR_BGR2HSV), model)

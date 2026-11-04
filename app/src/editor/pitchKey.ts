@@ -39,6 +39,8 @@ const BODY_MAX_WIDTH = 70;
 const BODY_MIN_RATIO = 1.1;
 const BODY_MIN_FILL = 0.3;
 const FIELD_MARGIN = 1.5;
+const EDGE_INSIDE = 1;
+const EDGE_CLOSE = 1;
 const BOX_MARGIN = 6;
 
 type Disk = [number, number][];
@@ -335,8 +337,8 @@ function keepBodies(on: Uint8Array, w: number, h: number): Uint8Array {
 }
 
 /** The pitch's outline with a margin, from metres → frame 0..1. */
-export function fieldFromPitch(pitch: Mat, w: number, h: number): Uint8Array {
-  const [x0, y0, x1, y1] = [-FIELD_MARGIN, -FIELD_MARGIN, 105 + FIELD_MARGIN, 68 + FIELD_MARGIN];
+export function fieldFromPitch(pitch: Mat, w: number, h: number, margin = FIELD_MARGIN): Uint8Array {
+  const [x0, y0, x1, y1] = [-margin, -margin, 105 + margin, 68 + margin];
   const points: [number, number][] = [];
   const add = (x: number, y: number) => {
     // A corner behind the camera does not project: only that piece is lost.
@@ -426,6 +428,13 @@ export function pitchKey(rgba: Uint8ClampedArray, w = KEY_WIDTH, h = KEY_HEIGHT,
   for (let i = 0; i < grass.length; i++) {
     writeHsv(hsv, i * 3, rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2]);
     grass[i] = isGrass(hsv, i, model) ? 1 : 0;
+  }
+  if (pitch) {
+    // Along the edge only the grass counts, or a graphic would climb the boards standing there.
+    const edge = disk(EDGE_CLOSE);
+    const joined = erode(dilate(grass, w, h, edge), w, h, edge);
+    const inner = fieldFromPitch(pitch, w, h, -EDGE_INSIDE);
+    for (let i = 0; i < field.length; i++) field[i] = inner[i] || (field[i] && joined[i]) ? 1 : 0;
   }
   // What stands on it: far from the grass around it, and not a thin pale line.
   const local = localGrass(rgba, grass, field, w, h);

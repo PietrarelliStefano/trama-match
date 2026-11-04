@@ -90,3 +90,17 @@ def test_inside_the_boxes_of_the_analysis_the_key_says_nothing():
     assert pitchkey.in_front(_frame(), None, box)[545, 618] < 0.1
     other = [[1000 / 1920, 500 / 1080, 1036 / 1920, 590 / 1080]]
     assert pitchkey.in_front(_frame(), None, other)[545, 618] > 0.9
+
+
+def test_a_board_inside_the_margin_of_the_outline_is_not_field():
+    """Calibrated, the margin around the lines holds grass only: a purple board standing there stays uncovered."""
+    frame = np.full((1080, 1920, 3), (50, 120, 70), np.uint8)
+    frame[:300] = (130, 30, 110)
+    scale = np.array([[1 / 105, 0, 0], [0, 1 / 68 * (1 - 300 / 1080), 300 / 1080], [0, 0, 1]])
+    frame[300:318] = (130, 30, 110)  # just over the line side of the outline's margin
+    found = pitchkey.key(frame, scale)
+    assert found is not None
+    field, _ = found
+    x = 480
+    assert not field[300 * 540 // 1080 + 2, x]   # the board inside the margin
+    assert field[400 * 540 // 1080, x]           # the pitch

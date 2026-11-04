@@ -107,6 +107,8 @@ class JobRunner:
                     last = now
                     self.store.set_export_state(project_id, export_id, status="running", progress=value)
 
+            for item in items:
+                item.models_home = self.home
             outputs = render.run_export(plan["name"], plan["mode"], items, out, Path(job["folder"]), workdir, progress)
             self.store.set_export_state(project_id, export_id, status="done", progress=1,
                                         outputs=[str(p) for p in outputs])

@@ -208,3 +208,12 @@ def test_roster_keeps_espn_position(client):
     # Saving the list again (as the roster editor does) keeps the position.
     again = client.put(f"{url}/home", json={"players": saved}).json()
     assert {p["name"]: p["pos"] for p in again} == {"Cittadini": "CD-L", "Palmisani": "G"}
+
+
+def test_front_mask_is_a_png_of_the_picture(client, media_dir: Path):
+    project = _create(client)
+    video = client.post(f"/api/projects/{project['id']}/videos", json={"path": str(media_dir / "partita.mp4")}).json()
+    url = f"/api/projects/{project['id']}/videos/{video['id']}/front-mask"
+    got = client.get(url, params={"t": 0.5})
+    assert got.status_code == 200 and got.headers["content-type"] == "image/png" and got.content[:4] == b"\x89PNG"
+    assert client.get(url, params={"t": 500}).status_code == 404

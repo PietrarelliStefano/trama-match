@@ -23,6 +23,8 @@ const MIN_PIECE = 40;
 const LINE_MAX_SATURATION = 110;
 const LINE_MIN_VALUE = 100;
 const KEY_REUSE_S = 0.2;
+// On a stopped picture the engine's mask (player shapes) replaces the quick one, after this pause.
+const PRECISE_AFTER_MS = 150;
 
 export type Box = [number, number, number, number];
 
@@ -201,6 +203,8 @@ export class PlayerMasker {
   private keyFrame = document.createElement("canvas");
   private keyMask = document.createElement("canvas");
   private keyAt = { src: "", t: -1, has: false };
+  private precise: { url: string; picture: HTMLImageElement | null } | null = null;
+  private preciseTimer = 0;
 
   constructor() {
     for (const c of [this.keyFrame, this.keyMask]) {
@@ -214,8 +218,10 @@ export class PlayerMasker {
   }
 
   /** The mask for what the video shows now (16:9 frame), or null if there is no picture yet. */
-  of(video: HTMLVideoElement, samples: BoxSample[], view?: GroundView | null): HTMLCanvasElement | null {
+  of(video: HTMLVideoElement, samples: BoxSample[], view?: GroundView | null, preciseUrl?: string | null): HTMLCanvasElement | null {
     if (video.readyState < 2 || !video.videoWidth) return null;
+    const exact = this.preciseMask(video, preciseUrl);
+    if (exact) return exact;
     const pitch = view?.lines ? view(video.currentTime) : null;
     const key = `${video.currentSrc}:${video.currentTime}:${samples.length}:${samples[0]?.t}:${!!pitch}`;
     if (key === this.key) return this.mask;
@@ -242,6 +248,38 @@ export class PlayerMasker {
       mask.drawImage(this.keyMask, fx, fy, fw, fh);
     }
     this.key = key;
+    return this.mask;
+  }
+
+  /** The engine's mask for a stopped picture, once it has arrived; asked for after a short pause, once per frame. */
+  private preciseMask(video: HTMLVideoElement, url?: string | null): HTMLCanvasElement | null {
+    if (!url || !video.paused || video.seeking) {
+      window.clearTimeout(this.preciseTimer);
+      this.preciseTimer = 0;
+      this.precise = null;
+      return null;
+    }
+    if (this.precise?.url !== url) {
+      window.clearTimeout(this.preciseTimer);
+      const slot: { url: string; picture: HTMLImageElement | null } = { url, picture: null };
+      this.precise = slot;
+      this.preciseTimer = window.setTimeout(() => {
+        const picture = new Image();
+        picture.onload = () => {
+          slot.picture = picture;
+          this.key = ""; // the quick mask below it is no longer what is on the canvas
+        };
+        picture.src = url;
+      }, PRECISE_AFTER_MS);
+      return null;
+    }
+    const picture = this.precise.picture;
+    if (!picture) return null;
+    const ctx = this.mask.getContext("2d")!;
+    const k = Math.min(WORK_WIDTH / video.videoWidth, WORK_HEIGHT / video.videoHeight);
+    const [fw, fh] = [video.videoWidth * k, video.videoHeight * k];
+    ctx.clearRect(0, 0, WORK_WIDTH, WORK_HEIGHT);
+    ctx.drawImage(picture, (WORK_WIDTH - fw) / 2, (WORK_HEIGHT - fh) / 2, fw, fh);
     return this.mask;
   }
 

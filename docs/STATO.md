@@ -120,7 +120,14 @@ Limitato dopo il confronto su Frosinone–Sassuolo, perché sul video risultava 
 
 I disegni sotto ai giocatori si fermano al bordo del campo e lasciano davanti ciò che ci sta sopra, anche senza pre-analisi e sulle clip esterne (`vision/pitchkey.py`, `editor/pitchKey.ts`). Controllato a occhio su fotogrammi di Frosinone–Sassuolo e di una clip esterna; l'anteprima coincide col motore per il 98–100% sul campo e l'85–95% su ciò che ci sta sopra, su 5 fotogrammi. Costo: circa 25 ms a fotogramma nell'export, circa 60 ms nell'anteprima (in riproduzione si ricalcola ogni 0,2 s). L'export con il key su una clip vera non è ancora stato controllato a occhio. Per riconoscere una immagine che non è un campo si usa la larghezza della banda di tinte che contiene il 70% del verde: al massimo 28 su partite vere, 60 o più su una immagine di prova. Una prima soglia sulla banda del 90% scartava 18 fotogrammi veri su 24: misurare sempre su partite intere.
 
-**Da fare, deciso dall'analista: anche un modello di sagome dei giocatori**, sui fotogrammi delle clip, oltre al chroma key. Serve scaricare un modello (`yolo11s-seg`, circa 20 MB) e convertirlo in ONNX: non è stato ancora fatto.
+L'export con il key e le sagome è stato controllato a occhio su due clip reali di Frosinone–Sassuolo e della clip esterna, con un livello rosso su tutta l'immagine.
+
+### Sagome dei giocatori
+
+Modello `yolo11s-seg` (`Dati/models/segment.onnx`, 40 MB, AGPL-3.0: per uso personale va bene, da rivedere se MatchMind venisse distribuito), installato da `scripts/install-ai.sh`, che ora scarica solo i modelli che mancano. Se manca, tutto funziona con le regole sul colore.
+`vision/playershape.py` lo esegue su un ritaglio attorno a ogni persona (circa 13 ms a ritaglio, 300 ms con tutti i 23 giocatori di un fotogramma); `vision/frontmask.py` unisce sagome, key e regola del colore. Trovato il giocatore in 13–21 box su 22–25, sugli altri resta la regola del colore; con un box sfasato di qualche fotogramma regge meglio del colore, che taglia il corpo a metà. Il contorno del modello è largo: sul bordo si toglie ciò che è troppo vicino al colore del prato, all'interno no, o una maglia color prato si svuoterebbe.
+Costo nell'export, con il disegno su tutta l'immagine (caso peggiore): 2 s di clip in circa 22 s, contro 3,7 s senza modello. Si lavora solo sui giocatori toccati dal disegno, quindi con disegni piccoli costa meno, ma questo non è stato misurato. Senza pre-analisi il modello gira su ciò che trova il key (2 s in 15–21 s).
+Anteprima: in riproduzione regole veloci; a video fermo arriva dal motore la maschera precisa (`GET /videos/{id}/front-mask`), la stessa logica dell'export. Controllato che la richiesta parta e riesca; il risultato a schermo è stato guardato solo a campo largo.
 
 ## Lavori aperti
 

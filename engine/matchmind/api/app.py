@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -425,6 +425,39 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             boxes = playermask.sample_boxes(sample)
             out.append({"t": sample["t"], "cut": bool(sample.get("cut")), "boxes": [[track, *box] for track, box in boxes.items()]})
         return {"available": True, "samples": out}
+
+    @app.get("/api/projects/{project_id}/videos/{video_id}/front-mask")
+    def front_mask(project_id: str, video_id: str, t: float = Query(ge=0)) -> Response:
+        """PNG of the video's frame at t: opaque where a graphic on the pitch must not show, as in the export.
+        The stopped picture in the editor uses it; while playing the preview has its own quicker rules."""
+        import cv2
+        import numpy as np
+
+        from ..vision import frontmask, ground, playermask, playershape, pointtrack
+        from ..vision.frames import read_frames
+
+        video = store.get_video(project_id, video_id)
+        path = Path(video["path"])
+        if not path.is_file():
+            raise HTTPException(404, "Video non trovato")
+        scale = min(1280 / video["width"], 720 / video["height"])
+        width, height = round(video["width"] * scale) // 2 * 2, round(video["height"] * scale) // 2 * 2
+        frame = next((np.ascontiguousarray(f) for _, f in read_frames(path, 25.0, width, height, start=t, duration=0.08)), None)
+        if frame is None:
+            raise HTTPException(404, "Fotogramma non disponibile")
+        analysis = store.analysis_path(project_id, video_id)
+        samples = pointtrack.load_samples(analysis) if analysis.is_file() else []
+        boxes = playermask.boxes_at(samples, [s["t"] for s in samples], t) if samples else []
+        # The same outline of the pitch and the same removal of its lines as while exporting. The calibration is on the 16:9 frame.
+        pitch = None
+        if samples and abs(width / height - 16 / 9) < 0.01:
+            pitch = ground.matrix_at(ground.stretch(path, analysis, t, t, video["width"], video["height"]), t)
+        mask = frontmask.front_mask(frame, boxes, (0, 0, width, height), None, pitch, playershape.load(settings.home))
+        image = np.dstack([np.full((height, width, 3), 255, np.uint8), (mask * 255).astype(np.uint8)])
+        ok, png = cv2.imencode(".png", image)
+        if not ok:
+            raise HTTPException(500, "Maschera non disponibile")
+        return Response(png.tobytes(), media_type="image/png", headers={"Cache-Control": "max-age=3600"})
 
     @app.get("/api/projects/{project_id}/videos/{video_id}/ground")
     def ground_plane(project_id: str, video_id: str, start: float = Query(ge=0), end: float = Query(ge=0)) -> dict[str, Any]:

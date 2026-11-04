@@ -109,6 +109,11 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
     return entry && entry !== "loading" && entry.available ? entry.samples : null;
   };
 
+  const frontMaskUrl = (itemId: string, t: number) => {
+    const it = docRef.current.items.find((x) => x.id === itemId);
+    return it && it.kind !== "card" ? api.frontMaskUrl(project.id, it.video_id, t) : null;
+  };
+
   const placed = useMemo(() => layout(seq.doc), [seq.doc]);
   const total = totalLength(placed);
   const colors = useMemo(() => {
@@ -400,6 +405,7 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
             total={total}
             sources={sources}
             boxesOf={boxesOf}
+            frontMaskUrl={frontMaskUrl}
             viewOf={viewOfItem}
             tool={tool}
             selectedGraphicId={selectedGraphicId}
