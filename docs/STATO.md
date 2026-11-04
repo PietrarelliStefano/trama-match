@@ -112,6 +112,14 @@ Disegni sotto i giocatori: controllati a occhio su fotogrammi veri (maglie giall
 
 Disegni sul campo in 3D, misure su Frosinone–Sassuolo: la calibrazione della pre-analisi combacia con le linee in circa 11 inquadrature su 12 (a occhio); quelle sbagliate hanno punteggio di allineamento vicino a 0,1 contro circa 0,4 delle buone, per questo `ground.py` le ricontrolla (circa 2–4 s per 10–13 s di clip). Tremolio di un punto fermo sul campo: mediana 1 px a 1080p, 0,4 px dopo la levigatura (95° percentile 6,7 → 2,3 px).
 
+Masking dei giocatori, provato su fotogrammi veri. I pezzi di linee bianche dentro i box dei giocatori sono tolti usando le linee del campo proiettate con la calibrazione (circa 8 ms a fotogramma a 1080p). Scartata l'apertura morfologica con la componente centrale: toglie le linee ma anche gambe e giocatori interi. Limiti che restano: chi la pre-analisi non vede (soprattutto a bordo campo) finisce sotto; le ombre sotto i piedi restano davanti al disegno; se la calibrazione è spostata di oltre 10 px resta un pezzo di linea. Possibile passo successivo: un modello AI di ritaglio, non provato.
+
+## Chroma key del campo nell'editor
+
+I disegni sotto ai giocatori si fermano al bordo del campo e lasciano davanti ciò che ci sta sopra, anche senza pre-analisi e sulle clip esterne (`vision/pitchkey.py`, `editor/pitchKey.ts`). Controllato a occhio su fotogrammi di Frosinone–Sassuolo e di una clip esterna; l'anteprima coincide col motore per il 98–100% sul campo e l'85–95% su ciò che ci sta sopra, su 5 fotogrammi. Costo: circa 25 ms a fotogramma nell'export, circa 60 ms nell'anteprima (in riproduzione si ricalcola ogni 0,2 s). L'export con il key su una clip vera non è ancora stato controllato a occhio. Per riconoscere una immagine che non è un campo si usa la larghezza della banda di tinte che contiene il 70% del verde: al massimo 28 su partite vere, 60 o più su una immagine di prova. Una prima soglia sulla banda del 90% scartava 18 fotogrammi veri su 24: misurare sempre su partite intere.
+
+**Da fare, deciso dall'analista: anche un modello di sagome dei giocatori**, sui fotogrammi delle clip, oltre al chroma key. Serve scaricare un modello (`yolo11s-seg`, circa 20 MB) e convertirlo in ONNX: non è stato ancora fatto.
+
 ## Lavori aperti
 
 1. **Fasi di gioco** (transizioni, pressing alto / blocco medio / blocco basso, costruzione): non verificabili con ESPN.

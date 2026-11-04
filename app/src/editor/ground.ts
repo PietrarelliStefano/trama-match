@@ -14,12 +14,15 @@ export interface GroundSample {
 }
 
 /** The matrix at a moment of the video, or null where the picture has no trustworthy calibration. */
-export type GroundView = (time: number) => Mat | null;
+export type GroundView = ((time: number) => Mat | null) & {
+  /** The pitch lines in metres, closely spaced. */
+  lines?: number[][];
+};
 
 const MAX_GAP_S = 1;
 
-export function groundView(samples: GroundSample[]): GroundView {
-  return (time) => {
+export function groundView(samples: GroundSample[], lines?: number[][]): GroundView {
+  const view: GroundView = (time) => {
     if (!samples.length) return null;
     let hi = 0;
     while (hi < samples.length && samples[hi].t < time) hi++;
@@ -35,6 +38,8 @@ export function groundView(samples: GroundSample[]): GroundView {
     const nearest = time - a.t <= b.t - time ? a : b;
     return Math.abs(nearest.t - time) <= MAX_GAP_S / 2 ? nearest.G : null;
   };
+  view.lines = lines;
+  return view;
 }
 
 export function apply(m: Mat, p: Point): Point {

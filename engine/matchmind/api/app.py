@@ -150,6 +150,12 @@ class OverlayIn(BaseModel):
     file: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}\.png$")
 
 
+class LensIn(BaseModel):
+    square: bool = False
+    # [frame, spot x, spot y, lens x, lens y, radius, zoom] for each frame the lens shows.
+    frames: list[list[float]] = []
+
+
 class ExportItemIn(BaseModel):
     kind: Literal["clip", "freeze", "card"]
     video_id: str = ""
@@ -163,6 +169,7 @@ class ExportItemIn(BaseModel):
     transition_duration: float = Field(default=0, ge=0, le=5)
     overlays: list[OverlayIn] = []
     under: list[OverlayIn] = []
+    lenses: list[LensIn] = []
 
 
 class OutputIn(BaseModel):
@@ -422,14 +429,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/projects/{project_id}/videos/{video_id}/ground")
     def ground_plane(project_id: str, video_id: str, start: float = Query(ge=0), end: float = Query(ge=0)) -> dict[str, Any]:
         """The pitch as the camera sees it in a stretch of video, for graphics lying on it."""
-        from ..vision import ground
+        from ..vision import ground, playermask
 
         video = store.get_video(project_id, video_id)
         analysis = store.analysis_path(project_id, video_id)
         path = Path(video["path"]) if not video["missing"] else Path(video["proxy_path"] or "")
         if not analysis.is_file() or not path.is_file():
             return {"available": False, "samples": []}
-        return {"available": True, "samples": ground.stretch(path, analysis, start, end, video["width"], video["height"])}
+        return {
+            "available": True,
+            "samples": ground.stretch(path, analysis, start, end, video["width"], video["height"]),
+            # So that preview and export look for the white lines in the same places.
+            "lines": [[round(float(x), 2), round(float(y), 2)] for x, y in playermask.PITCH_LINES],
+        }
 
     # -- exports -----------------------------------------------------------
     @app.post("/api/projects/{project_id}/export-layers", status_code=201)

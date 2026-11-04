@@ -1,12 +1,13 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import {
-  alphaAt, bounds, canGoUnder, canLabel, defaultFade, defaults, drawCard, drawGraphic, hitTest, markerNear, MARKER_RX, MARKER_RY, pointsAt, rebase,
-  sceneOf, settledAt, trackHandles, translate, type Scene,
+  alphaAt, basePoint, bounds, canGoUnder, LENS_RADIUS, lensAt, tracePlate, canLabel, defaultFade, defaults, drawCard, drawGraphic, hitTest, markerNear, MARKER_RX, MARKER_RY, pointsAt, rebase,
+  reshapePoints, sceneOf, settledAt, trackHandles, translate, type Scene,
   drawBanner,
 } from "./graphics";
 import type { GroundView } from "./ground";
 import { activeAt, bendArrow, itemAt, setKeyframe, sourceTime, trackClock, videoTime, type BannerInfo, type Graphic, type GraphicType, type Placed, type Point } from "./model";
 import { PlayerMasker, type BoxSample } from "./playerMask";
+import type { StudioLook } from "./theme";
 import { newId } from "../analysis/tagging";
 import "./Viewer.css";
 
@@ -31,6 +32,7 @@ interface Props {
   /** The pitch as seen in an item's stretch of video, if known. */
   viewOf: (itemId: string) => GroundView | null;
   bannerOf: (itemId: string) => BannerInfo | null;
+  look?: StudioLook;
   tool: Tool | null;
   selectedGraphicId: string | null;
   /** The graphic whose points are being moved over time. */
@@ -50,7 +52,7 @@ interface Props {
 interface Drag {
   graphic: Graphic;
   itemId: string;
-  mode: "create" | "move" | "point" | "bend" | "track";
+  mode: "create" | "move" | "point" | "bend" | "track" | "lensMove" | "lensSize";
   pointIndex: number;
   origin: Point;
   original: Graphic;
@@ -214,11 +216,12 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
       if (p.item.kind === "card") {
         ctx.save();
         ctx.globalAlpha = p.overlapIn > 0 && local < p.overlapIn ? local / p.overlapIn : 1;
-        drawCard(ctx, p.item, W, H);
+        drawCard(ctx, p.item, W, H, true, latest.current.look);
         ctx.restore();
       }
       const list = p.item.graphics.map((g) => (d && d.graphic.id === g.id ? d.graphic : g));
       const scene = sceneOf(list, trackClock(p.item, local), latest.current.viewOf(p.item.id), videoTime(p.item, local));
+      let pitchLayer: HTMLCanvasElement | null = null;
       // What lies on the pitch is drawn apart, with the players cut out of it.
       if (p.item.kind !== "card" && list.some((g) => g.under && alphaAt(g, local) > 0)) {
         const layer = (underCanvas.current ??= document.createElement("canvas"));
@@ -231,7 +234,7 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
         for (const g of list) drawGraphic(under, g, local, W, H, scene, "under");
         const samples = latest.current.boxesOf(p.item.id);
         const video = (p.index % 2 === 0 ? videoA : videoB).current;
-        const mask = samples && video ? (masker.current ??= new PlayerMasker()).of(video, samples) : null;
+        const mask = video ? (masker.current ??= new PlayerMasker()).of(video, samples ?? [], latest.current.viewOf(p.item.id)) : null;
         if (mask) {
           under.save();
           under.globalCompositeOperation = "destination-out";
@@ -239,6 +242,11 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
           under.restore();
         }
         ctx.drawImage(layer, 0, 0);
+        pitchLayer = layer;
+      }
+      if (p.item.kind !== "card") {
+        const video = (p.index % 2 === 0 ? videoA : videoB).current;
+        for (const g of list) if (g.type === "lens") drawLensPicture(ctx, g, local, W, H, scene, video, pitchLayer);
       }
       for (const g of list) drawGraphic(ctx, g, local, W, H, scene, "over");
       const banner = latest.current.bannerOf(p.item.id);
@@ -283,7 +291,7 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
     const base = defaults(type);
     return { itemId: p.item.id, place: p, g: {
         id: newId(), type, start, duration, fadeIn: fade, fadeOut: fade, points, ...base, under: canGoUnder(type),
-        ground: canGoUnder(type) && p.item.kind !== "card" ? videoTime(p.item, local) : undefined,
+        ground: (canGoUnder(type) || type === "lens") && p.item.kind !== "card" ? videoTime(p.item, local) : undefined,
       } };
   };
 
@@ -416,24 +424,30 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
     if (selected) {
       const { scene, itemId } = selected;
       const g = rebase(selected.g, scene);
+      if (g.type === "lens") {
+        const [, center] = pointsAt(g, scene);
+        const r = g.radius ?? LENS_RADIUS;
+        const away = Math.hypot(pt.x - center.x, (pt.y - center.y) * (9 / 16));
+        if (Math.abs(away - r) < HANDLE * 0.8) {
+          drag.current = { graphic: g, itemId, mode: "lensSize", pointIndex: -1, origin: pt, original: g, scene };
+          capture();
+          return;
+        }
+      }
       const begin = (mode: Drag["mode"], pointIndex = -1) => {
         drag.current = { graphic: g, itemId, mode, pointIndex, origin: pt, original: g, scene };
         capture();
       };
-      if (!g.tracks && g.type !== "text" && g.type !== "timer" && g.type !== "freehand") {
-        if (g.type === "arrow") {
-          const pts = pointsAt(g, scene);
-          if (dist({ x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 }, pt) < HANDLE) return begin("bend");
-        }
-        const index = pointsAt(g, scene).findIndex((q) => dist(q, pt) < HANDLE);
-        if (index >= 0 && !g.fillOnly) return begin("point", index);
-      }
+      const pts = pointsAt(g, scene);
+      if (g.type === "arrow" && !g.tracks && dist({ x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 }, pt) < HANDLE) return begin("bend");
+      const index = reshapePoints(g).find((i) => dist(pts[i], pt) < HANDLE);
+      if (index !== undefined) return begin("point", index);
     }
     const hit = [...candidates].reverse().find((c) => hitTest(c.g, pt, 0.015, c.scene));
     props.onSelectGraphic(hit?.g.id ?? null);
     if (hit) {
       const start = rebase(hit.g, hit.scene);
-      drag.current = { graphic: start, itemId: hit.itemId, mode: "move", pointIndex: -1, origin: pt, original: start, scene: hit.scene };
+      drag.current = { graphic: start, itemId: hit.itemId, mode: start.type === "lens" ? "lensMove" : "move", pointIndex: -1, origin: pt, original: start, scene: hit.scene };
       capture();
     }
   };
@@ -454,12 +468,23 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
     if (!d) return;
     if (d.mode === "move") {
       d.graphic = translate(d.original, pt.x - d.origin.x, pt.y - d.origin.y);
+    } else if (d.mode === "lensMove") {
+      const glass = d.original.points[1];
+      d.graphic = { ...d.original, points: [d.original.points[0], { x: glass.x + pt.x - d.origin.x, y: glass.y + pt.y - d.origin.y }] };
+    } else if (d.mode === "lensSize") {
+      const [, center] = pointsAt(d.original, d.scene);
+      d.graphic = { ...d.original, radius: Math.max(0.02, Math.min(0.4, Math.hypot(pt.x - center.x, (pt.y - center.y) * (9 / 16)))) };
+    } else if (d.mode === "point" && d.graphic.type === "lens") {
+      d.graphic = { ...d.original, points: [pt, d.original.points[1]] };
     } else if (d.mode === "point") {
-      d.graphic = { ...d.graphic, points: d.graphic.points.map((q, i) => (i === d.pointIndex ? pt : q)) };
+      const at = basePoint(d.original, pt, d.scene);
+      d.graphic = { ...d.graphic, points: d.graphic.points.map((q, i) => (i === d.pointIndex ? at : q)) };
     } else if (d.mode === "bend") {
       d.graphic = bendArrow(d.original, pt);
     } else if (d.mode === "track") {
       d.graphic = setKeyframe(d.original, d.pointIndex, d.scene.clock, pt);
+    } else if (d.graphic.type === "lens") {
+      d.graphic = { ...d.graphic, radius: Math.max(0.02, Math.hypot(pt.x - d.origin.x, (pt.y - d.origin.y) * (9 / 16))) };
     } else if (d.graphic.type === "freehand") {
       const last = d.graphic.points[d.graphic.points.length - 1];
       if (Math.hypot(last.x - pt.x, last.y - pt.y) > 0.004) d.graphic = { ...d.graphic, points: [...d.graphic.points, pt] };
@@ -492,7 +517,9 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
     if (d.mode === "create") {
       let g = d.graphic;
       const [a, b] = [g.points[0], g.points[g.points.length - 1]];
-      if (g.type !== "freehand" && Math.hypot(a.x - b.x, a.y - b.y) < 0.01) {
+      // A click without dragging gives a lens of the usual size.
+      if (g.type === "lens" && (g.radius ?? 0) < 0.03) g = { ...g, radius: LENS_RADIUS };
+      if (g.type !== "freehand" && g.type !== "lens" && Math.hypot(a.x - b.x, a.y - b.y) < 0.01) {
         // A click without dragging: give the shape a sensible size.
         const far = { x: a.x + 0.12, y: a.y + 0.08 };
         g = { ...g, points: g.type === "curve" ? [a, { x: a.x + 0.06, y: a.y - 0.04 }, far] : [a, far] };
@@ -507,7 +534,9 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
         setLabelEdit({ id: g.id, field: "label", at: c, value: "" });
       }
     } else if (d.graphic !== d.original) {
-      if (d.mode === "move") {
+      if (d.mode === "lensMove" || d.mode === "lensSize" || (d.mode === "point" && d.graphic.type === "lens")) {
+        props.onUpdateGraphic(d.graphic.id, { points: d.graphic.points, radius: d.graphic.radius, ground: d.graphic.ground });
+      } else if (d.mode === "move") {
         props.onMoveGraphic(d.graphic.id, d.graphic.points[0].x - d.original.points[0].x, d.graphic.points[0].y - d.original.points[0].y, (o) => rebase(o, d.scene));
       } else if (d.mode === "track") {
         props.onUpdateGraphic(d.graphic.id, { tracks: d.graphic.tracks });
@@ -596,11 +625,42 @@ function toolHint(tool: Tool): string {
       return "Clicca un giocatore alla volta, o trascina per scegliere la taglia; Invio o doppio clic per chiudere";
     case "disc":
       return "Trascina un riquadro attorno al giocatore";
+    case "lens":
+      return "Clicca il punto da ingrandire, o trascina per scegliere la grandezza";
     case "freehand":
       return "Disegna trascinando";
     default:
       return "Trascina per disegnare";
   }
+}
+
+/**
+ * The picture inside a lens: the video and what lies on the pitch, magnified. Only the preview
+ * has <video>: the export does the same on the frames, in `render.py`.
+ */
+function drawLensPicture(
+  ctx: CanvasRenderingContext2D, g: Graphic, local: number, W: number, H: number, scene: Scene,
+  video: HTMLVideoElement | null, pitchLayer: HTMLCanvasElement | null,
+) {
+  const view = lensAt(g, local, scene);
+  if (!view || !video || video.readyState < 2 || !video.videoWidth) return;
+  const r = view.radius * W;
+  if (r < 1) return;
+  const [cx, cy, tx, ty] = [view.center.x * W, view.center.y * H, view.target.x * W, view.target.y * H];
+  const half = r / view.zoom;
+  // The video lies in the frame centred, with bars when it is not 16:9.
+  const k = Math.min(W / video.videoWidth, H / video.videoHeight);
+  const [fx, fy] = [(W - video.videoWidth * k) / 2, (H - video.videoHeight * k) / 2];
+  ctx.save();
+  ctx.beginPath();
+  tracePlate(ctx, cx, cy, r, view.square);
+  ctx.clip();
+  ctx.fillStyle = "#000";
+  ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(video, (tx - half - fx) / k, (ty - half - fy) / k, (half * 2) / k, (half * 2) / k, cx - r, cy - r, r * 2, r * 2);
+  if (pitchLayer) ctx.drawImage(pitchLayer, tx - half, ty - half, half * 2, half * 2, cx - r, cy - r, r * 2, r * 2);
+  ctx.restore();
 }
 
 function square(ctx: CanvasRenderingContext2D, p: Point, W: number, H: number, half: number) {
@@ -626,9 +686,7 @@ function drawSelection(ctx: CanvasRenderingContext2D, g: Graphic, W: number, H: 
     ctx.setLineDash([]);
   }
   ctx.fillStyle = "#e6ad46";
-  if (!g.tracks && g.type !== "text" && g.type !== "timer" && g.type !== "freehand" && !g.fillOnly) {
-    for (const p of pts) square(ctx, p, W, H, 4 * dpr);
-  }
+  for (const i of reshapePoints(g)) square(ctx, pts[i], W, H, 4 * dpr);
   ctx.fillStyle = "#ffffff";
   if (g.type === "arrow" && !g.tracks) dot(ctx, { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 }, W, H, 6 * dpr);
   if (g.type === "curve") {

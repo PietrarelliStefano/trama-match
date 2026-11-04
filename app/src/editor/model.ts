@@ -5,6 +5,7 @@
 import type { TagEvent } from "../api/types";
 import { newId } from "../analysis/tagging";
 import { translate } from "./graphics";
+import type { StudioLook, StudioTheme } from "./theme";
 
 export interface Point {
   /** 0..1 across the 16:9 frame */
@@ -13,7 +14,7 @@ export interface Point {
 }
 
 export type GraphicType =
-  | "text" | "arrow" | "curve" | "line" | "disc" | "circle" | "rect" | "zone" | "spotlight" | "freehand" | "timer";
+  | "text" | "arrow" | "curve" | "line" | "disc" | "circle" | "rect" | "zone" | "spotlight" | "lens" | "freehand" | "timer";
 
 /** A position of one point of a graphic; `t` as given by `trackClock`. */
 export interface Keyframe {
@@ -48,6 +49,10 @@ export interface Graphic {
   rotation?: number;
   /** Thick marker with a dark outline and no fill. */
   ring?: boolean;
+  /** How thick the ring is, as a share of the marker's size. */
+  band?: number;
+  /** The line that closes the shape of a group's coloured area: it goes away with the area. */
+  closes?: boolean;
   /** A small light running around the ring. */
   glow?: "white" | "match";
   /** Enters from white, opening vertically. */
@@ -58,6 +63,12 @@ export interface Graphic {
   cone?: boolean;
   /** Lies on the pitch: players stay in front of it. */
   under?: boolean;
+  /** Lens: how much it magnifies. Its points are the spot magnified, then where the lens is. */
+  zoom?: number;
+  /** Lens: half its size, as a share of the frame's width. */
+  radius?: number;
+  /** Lens: a rectangle instead of a circle. */
+  square?: boolean;
   /** Spotlight: also darken the rest of the picture. */
   darken?: boolean;
   /**
@@ -114,7 +125,7 @@ export interface TitleCard {
   text: string;
   credit_label: string;
   credits: string;
-  /** Crest as a data URL, so the sequence carries it and the canvas can export it. */
+  /** Only on older cards: the crest now comes from the sequence's theme. */
   logo?: string;
 }
 
@@ -137,6 +148,8 @@ export interface SequenceDoc {
   version: 1;
   items: Item[];
   banner?: BannerSettings;
+  /** Crest and colours chosen for this sequence. */
+  theme?: StudioTheme;
 }
 
 /** What one item's banner says. */
@@ -146,6 +159,7 @@ export interface BannerInfo {
   title: string;
   text: string;
   team: string;
+  look?: StudioLook;
 }
 
 export const emptyDoc = (): SequenceDoc => ({ version: 1, items: [] });
@@ -419,7 +433,7 @@ export function removeWithGroup(doc: SequenceDoc, graphicId: string): SequenceDo
 
 /** Fields a change of one graphic passes on to its group. */
 const GROUP_FIELDS: (keyof Graphic)[] = ["color", "dashed", "under"];
-const SAME_TYPE_FIELDS: (keyof Graphic)[] = ["width", "fill", "ring", "glow", "flash", "beam", "fadeIn", "fadeOut"];
+const SAME_TYPE_FIELDS: (keyof Graphic)[] = ["width", "fill", "ring", "band", "glow", "flash", "beam", "fadeIn", "fadeOut"];
 
 /**
  * Change a graphic; its group follows: colour for all, style for the same
@@ -464,7 +478,7 @@ export function moveGraphic(doc: SequenceDoc, graphicId: string, dx: number, dy:
 }
 
 /** Add a line between two markers of a group. */
-export function connectMarkers(doc: SequenceDoc, aId: string, bId: string): SequenceDoc {
+export function connectMarkers(doc: SequenceDoc, aId: string, bId: string, closes = false): SequenceDoc {
   const a = findGraphic(doc, aId);
   const b = findGraphic(doc, bId);
   if (!a || !b || a.item !== b.item || aId === bId) return doc;
@@ -472,26 +486,36 @@ export function connectMarkers(doc: SequenceDoc, aId: string, bId: string): Sequ
   const copy: Graphic = {
     id: newId(), type: "line", start: line?.start ?? a.graphic.start, duration: line?.duration ?? a.graphic.duration,
     fadeIn: line?.fadeIn ?? 0.4, fadeOut: line?.fadeOut ?? 0.4, color: a.graphic.color, width: line?.width ?? 8,
-    points: [a.graphic.points[0], b.graphic.points[0]], anchors: [aId, bId], group: a.graphic.group, under: a.graphic.under, ground: a.graphic.ground,
+    points: [a.graphic.points[0], b.graphic.points[0]], anchors: [aId, bId], group: a.graphic.group, under: a.graphic.under, ground: a.graphic.ground, ...(closes ? { closes } : {}),
   };
   // Under the markers, like the other lines of the group.
   const graphics = [copy, ...a.item.graphics];
   return withItems(doc, doc.items.map((it) => (it === a.item ? { ...it, graphics } : it)));
 }
 
-/** The coloured area between the markers of a group, on or off. */
+/** The coloured area between the markers of a group, on or off, with the line that closes its shape. */
 export function setGroupFill(doc: SequenceDoc, group: string, on: boolean): SequenceDoc {
-  return withItems(doc, doc.items.map((it) => {
+  let closing: [string, string] | null = null;
+  const next = withItems(doc, doc.items.map((it) => {
     const markers = it.graphics.filter((g) => g.group === group && g.type === "circle");
     if (!markers.length) return it;
-    const rest = it.graphics.filter((g) => !(g.group === group && g.fillOnly));
+    const rest = it.graphics.filter((g) => !(g.group === group && (g.fillOnly || g.closes)));
     if (!on) return { ...it, graphics: rest };
     const area: Graphic = {
       id: newId(), type: "zone", start: markers[0].start, duration: markers[0].duration, fadeIn: markers[0].fadeIn, fadeOut: markers[0].fadeOut,
       color: markers[0].color, width: 0, fill: 0.28, points: markers.map((m) => m.points[0]), anchors: markers.map((m) => m.id), group, fillOnly: true, under: markers[0].under, ground: markers[0].ground,
     };
+    const [first, last] = [markers[0].id, markers[markers.length - 1].id];
+    const joined = rest.some((g) => g.type === "line" && g.group === group && g.anchors?.includes(first) && g.anchors.includes(last));
+    if (markers.length > 2 && !joined) closing = [last, first];
     return { ...it, graphics: [area, ...rest] };
   }));
+  return closing ? connectMarkers(next, closing[0], closing[1], true) : next;
+}
+
+/** Several graphics changed as one step. */
+export function updateGraphics(doc: SequenceDoc, changes: [string, Partial<Graphic>][]): SequenceDoc {
+  return changes.reduce((d, [id, patch]) => updateGraphic(d, id, patch), doc);
 }
 
 /** Write or replace the position of one point at this time. */
@@ -543,6 +567,7 @@ export function normalizeDoc(raw: unknown): SequenceDoc {
   return {
     version: 1,
     ...(doc?.banner ? { banner: doc.banner } : {}),
+    ...(doc?.theme ? { theme: doc.theme } : {}),
     items: items.map((it) => {
       const base: Partial<Item> = it;
       return {
@@ -575,7 +600,7 @@ function sameAction(prev: ClipItem | FreezeItem, it: ClipItem | FreezeItem, last
 }
 
 /** The banner of each item, by id: empty when the banner is off. Cards have none and do not count. */
-export function bannerInfos(doc: SequenceDoc): Map<string, BannerInfo> {
+export function bannerInfos(doc: SequenceDoc, look?: StudioLook): Map<string, BannerInfo> {
   const out = new Map<string, BannerInfo>();
   if (!doc.banner?.on) return out;
   const team = doc.banner.team;
@@ -601,8 +626,26 @@ export function bannerInfos(doc: SequenceDoc): Map<string, BannerInfo> {
     prev = it;
     if (it.kind === "clip") lastClip = it;
   }
-  for (const { id, ...row } of rows) out.set(id, { ...row, total: number, team });
+  for (const { id, ...row } of rows) out.set(id, { ...row, total: number, team, ...(look ? { look } : {}) });
   return out;
+}
+
+/**
+ * Changes crest and colours of the sequence. Title cards follow: they lose the crest of their
+ * own when the crest changes, and those showing the old team's name take the new one.
+ */
+export function applyTheme(doc: SequenceDoc, patch: StudioTheme, teamName: (side: "home" | "away") => string, current: "home" | "away"): SequenceDoc {
+  const theme = { ...doc.theme, ...patch };
+  const crestChanged = "logo" in patch || "noLogo" in patch || "side" in patch;
+  const [before, after] = [teamName(current), teamName(theme.side ?? current)];
+  const items = !crestChanged ? doc.items : doc.items.map((it) => {
+    if (it.kind !== "card" || !it.title) return it;
+    const { logo: _dropped, ...title } = it.title;
+    if (title.team === before) title.team = after;
+    return { ...it, title, label: titleLabel(title) };
+  });
+  const banner = doc.banner && theme.side ? { ...doc.banner, team: after } : doc.banner;
+  return { ...doc, items, theme, ...(banner ? { banner } : {}) };
 }
 
 /** Turns the banner on or off; on, it fills in the notes of tags added before the banner existed. */

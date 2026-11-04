@@ -83,6 +83,11 @@
 .ei-listrow > span { flex: 1; min-width: 0; }
 .ei-note { font-size: var(--fs-xs); margin: 0; }
 .ei-text { height: auto; padding: 8px 10px; resize: vertical; }
+.ei-look-color { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px; align-items: center; }
+.ei-look-color .input { height: 28px; }
+.ei-look-logo { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; align-items: center; }
+.ei-look-logo img { width: 40px; height: 40px; object-fit: contain; }
+.ei-look-logo input { min-width: 0; font-size: var(--fs-xs); }
 .ei-banner { display: grid; gap: 8px; padding: 10px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
 .ei-stale { display: grid; gap: 8px; font-size: var(--fs-sm); border-color: var(--warn); }
 .ei input[type="range"] { accent-color: var(--accent); }

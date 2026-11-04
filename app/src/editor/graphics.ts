@@ -3,6 +3,7 @@
  * layers sent to the export, so the exported video matches the editor.
  */
 import { apply, invert, type GroundView, type Mat } from "./ground";
+import { lookFrom, type StudioLook } from "./theme";
 import type { BannerInfo, CardItem, TitleCard, Graphic, GraphicType, Keyframe, Point } from "./model";
 
 export const GRAPHIC_LABELS: Record<GraphicType, string> = {
@@ -15,6 +16,7 @@ export const GRAPHIC_LABELS: Record<GraphicType, string> = {
   rect: "Rettangolo",
   zone: "Collega",
   spotlight: "Faretto",
+  lens: "Lente",
   freehand: "Mano libera",
   timer: "Cronometro",
 };
@@ -37,13 +39,15 @@ export function defaultFade(type: GraphicType): number {
     case "text":
     case "timer":
       return 0;
+    case "lens":
+      return 0.4;
     default:
       return 1;
   }
 }
 
 /** Things on the ground go under the players; words stay readable on top. */
-export const canGoUnder = (type: GraphicType) => type !== "text" && type !== "timer";
+export const canGoUnder = (type: GraphicType) => type !== "text" && type !== "timer" && type !== "lens";
 
 /** What a canvas layer holds: under the players, or over everything. */
 export type Layer = "under" | "over";
@@ -63,6 +67,8 @@ export function defaults(type: GraphicType): Pick<Graphic, "color" | "width" | "
       return { color: "#ffd400", width: 6, fill: 0 };
     case "spotlight":
       return { color: "#ffffff", width: 3, fill: 0.35, cone: true, darken: false };
+    case "lens":
+      return { color: "#ffffff", width: 4 };
     default:
       return { color: "#ffd400", width: 7, dashed: false };
   }
@@ -131,10 +137,41 @@ function groundFrame(g: Graphic, scene?: Scene): GroundFrame | null {
   return ref ? { now: scene.now, fromNow: invert(scene.now), fromRef: invert(ref) } : null;
 }
 
+/** Where the glass of a lens is when the spot it magnifies is at `target`. */
+const shifted = (g: Graphic, target: Point): Point => ({
+  x: target.x + (g.points[1] ?? g.points[0]).x - g.points[0].x,
+  y: target.y + (g.points[1] ?? g.points[0]).y - g.points[0].y,
+});
+
+export const LENS_RADIUS = 0.09;
+export const LENS_ZOOM = 2;
+
+export interface LensView {
+  target: Point;
+  center: Point;
+  /** Half the size, as a share of the frame's width. */
+  radius: number;
+  zoom: number;
+  square: boolean;
+}
+
+/** A lens at this moment, or null when not shown: on the way in it opens and the zoom rises. */
+export function lensAt(g: Graphic, local: number, scene?: Scene): LensView | null {
+  const alpha = alphaAt(g, local);
+  if (g.type !== "lens" || alpha <= 0) return null;
+  const k = easeOutCubic(alpha);
+  const [target, center] = pointsAt(g, scene);
+  return { target, center, radius: (g.radius ?? LENS_RADIUS) * k, zoom: 1 + ((g.zoom ?? LENS_ZOOM) - 1) * k, square: !!g.square };
+}
+
 /** Same graphic, with its points written in the picture on screen: edits happen in this picture. */
 export function rebase(g: Graphic, scene?: Scene): Graphic {
   const frame = groundFrame(g, scene);
   if (!frame || !scene) return g;
+  if (g.type === "lens") {
+    const target = apply(frame.now, apply(frame.fromRef, g.points[0]));
+    return { ...g, points: [target, shifted(g, target)], ground: scene.time };
+  }
   return { ...g, points: g.points.map((p) => apply(frame.now, apply(frame.fromRef, p))), ground: scene.time };
 }
 
@@ -177,6 +214,12 @@ export function pointsAt(g: Graphic, scene?: Scene): Point[] {
   let pts = g.points;
   const frame = groundFrame(g, scene);
   const follow = (p: Point) => (frame ? apply(frame.now, apply(frame.fromRef, p)) : p);
+  if (g.type === "lens") {
+    // The spot stays on its player or on the grass; the glass keeps its distance from the spot.
+    const track = scene && g.tracks?.["0"] ? interpolate(g.tracks["0"], scene.clock) : null;
+    const target = track ?? follow(pts[0]);
+    return [target, shifted(g, target)];
+  }
   if (scene && g.tracks && pts.length) {
     if (movesAsBlock(g)) {
       const pos = g.tracks["0"] ? interpolate(g.tracks["0"], scene.clock) : null;
@@ -345,6 +388,9 @@ function glowPhase(id: string): number {
   for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
   return (h % 1000) / 1000;
 }
+
+/** Thickness of a ring, as a share of the marker's size. */
+export const RING_BAND = 0.32;
 
 const GLOW_PERIOD = 2.6;
 const GLOW_TAIL = (70 * Math.PI) / 180;
@@ -666,7 +712,7 @@ function drawOnGround(
       if (g.beam) {
         drawBeam(ctx, ellipseBox(e, frame, w, h), color, Math.max(0.25, Math.min(0.95, (g.fill ?? 0.35) * 2)), alpha, ellipseBox(e, frame, w, h).cy - h * BEAM_HEIGHT);
       } else if (g.ring) {
-        const band = 0.32;
+        const band = g.band ?? RING_BAND;
         if (g.fill && g.type === "disc") {
           ctx.fillStyle = withAlpha(color, g.fill);
           ctx.beginPath();
@@ -781,6 +827,12 @@ function drawOnGround(
   }
 }
 
+/** The outline of a lens: a circle, or a rectangle a little wider than tall. */
+export function tracePlate(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, square: boolean) {
+  if (square) ctx.rect(x - r, y - r, r * 2, r * 2);
+  else ctx.arc(x, y, r, 0, Math.PI * 2);
+}
+
 /** Draw one graphic on a canvas of size w×h (the 16:9 frame). */
 export function drawGraphic(ctx: CanvasRenderingContext2D, g: Graphic, local: number, w: number, h: number, scene?: Scene, layer?: Layer) {
   const alpha = alphaAt(g, local);
@@ -859,7 +911,7 @@ export function drawGraphic(ctx: CanvasRenderingContext2D, g: Graphic, local: nu
         drawBeam(ctx, e, color, Math.max(0.25, Math.min(0.95, (g.fill ?? 0.35) * 2)), alpha, e.cy - h * BEAM_HEIGHT);
       } else if (g.ring) {
         ctx.shadowBlur = 0;
-        const ringW = Math.max(4 * k, Math.min(e.rx, e.ry) * 0.32);
+        const ringW = Math.max(4 * k, Math.min(e.rx, e.ry) * (g.band ?? RING_BAND));
         const inner: Ellipse = { ...e, rx: Math.max(1, e.rx - ringW / 2), ry: Math.max(1, e.ry - ringW / 2) };
         if (g.fill && g.type === "disc") {
           ctx.fillStyle = withAlpha(color, g.fill);
@@ -945,6 +997,34 @@ export function drawGraphic(ctx: CanvasRenderingContext2D, g: Graphic, local: nu
       }
       break;
     }
+    case "lens": {
+      // The rim and the mark on the spot; the magnified picture goes under them, by another path.
+      const view = lensAt(g, local, scene);
+      if (!view || view.radius * w < 1) break;
+      ctx.globalAlpha = 1;
+      const r = view.radius * w;
+      const [cx, cy, tx, ty] = [view.center.x * w, view.center.y * h, view.target.x * w, view.target.y * h];
+      const small = r / view.zoom;
+      const apart = Math.hypot(cx - tx, cy - ty);
+      if (apart > r + small) {
+        const [ux, uy] = [(cx - tx) / apart, (cy - ty) / apart];
+        const edge = (radius: number) => {
+          if (!view.square) return radius;
+          return radius / Math.max(Math.abs(ux), Math.abs(uy));
+        };
+        ctx.beginPath();
+        ctx.moveTo(tx + ux * edge(small), ty + uy * edge(small));
+        ctx.lineTo(cx - ux * edge(r), cy - uy * edge(r));
+        ctx.stroke();
+        ctx.beginPath();
+        tracePlate(ctx, tx, ty, small, view.square);
+        ctx.stroke();
+      }
+      ctx.beginPath();
+      tracePlate(ctx, cx, cy, r, view.square);
+      ctx.stroke();
+      break;
+    }
     case "text":
     case "timer": {
       const text = g.type === "timer" ? timerText(g, local) : (g.text ?? "");
@@ -990,9 +1070,9 @@ export function drawAll(
 /** The whole picture of a title card: background and centred text. */
 export const inLayer = (g: Graphic, layer: Layer) => (layer === "under" ? !!g.under : !g.under || darkens(g));
 
-export function drawCard(ctx: CanvasRenderingContext2D, card: Pick<CardItem, "label" | "title">, w: number, h: number, withBackground = true) {
+export function drawCard(ctx: CanvasRenderingContext2D, card: Pick<CardItem, "label" | "title">, w: number, h: number, withBackground = true, look?: StudioLook) {
   if (card.title) {
-    drawTitleCard(ctx, card.title, w, h);
+    drawTitleCard(ctx, card.title, w, h, look);
     return;
   }
   ctx.save();
@@ -1011,8 +1091,8 @@ export function drawCard(ctx: CanvasRenderingContext2D, card: Pick<CardItem, "la
   ctx.restore();
 }
 
-const STUDIO_BACKGROUND = "#0c1623";
-const STUDIO_ACCENT = "#7fcbf0";
+/** With no team to take them from. */
+const NEUTRAL_LOOK = lookFrom("home", "#e6ad46", undefined, null);
 const BANNER_TITLE = '700 {size}px "Barlow Condensed", "Arial Narrow", sans-serif';
 const BANNER_NUMBER = '800 {size}px "Barlow Condensed", "Arial Narrow", sans-serif';
 const BANNER_TEXT = '400 {size}px Inter, -apple-system, Helvetica, Arial, sans-serif';
@@ -1024,6 +1104,7 @@ export async function bannerFonts(info: BannerInfo): Promise<void> {
     document.fonts.load(BANNER_TITLE.replace("{size}", "52"), words.toUpperCase()),
     document.fonts.load(BANNER_NUMBER.replace("{size}", "88"), String(info.number)),
     document.fonts.load(BANNER_TEXT.replace("{size}", "22"), info.text || "a"),
+    info.look?.logo ? logoReady(info.look.logo) : undefined,
   ]);
 }
 
@@ -1035,25 +1116,40 @@ function fitted(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): 
   return `${text.slice(0, end).trimEnd()}…`;
 }
 
-/** The band along the bottom: number, title and description, team and position in the sequence. Measures at 1080p. */
+/** The band along the bottom: crest, title and description, number. Measures at 1080p. */
 export function drawBanner(ctx: CanvasRenderingContext2D, info: BannerInfo, w: number, h: number) {
   const s = h / 1080;
   const x = (px: number) => (px / 1920) * w;
   const font = (template: string, size: number) => template.replace("{size}", String(size * s));
+  const look = info.look ?? NEUTRAL_LOOK;
   ctx.save();
-  ctx.fillStyle = STUDIO_BACKGROUND;
+  ctx.fillStyle = look.background;
   ctx.fillRect(0, h - 120 * s, w, 120 * s);
-  ctx.fillStyle = STUDIO_ACCENT;
+  ctx.fillStyle = look.accent;
   ctx.fillRect(0, h - 120 * s, x(162), 120 * s);
+  ctx.fillRect(x(1758), h - 120 * s, w - x(1758), 120 * s);
   ctx.fillRect(0, h - 6 * s, w, 6 * s);
-  ctx.fillStyle = "rgba(255, 255, 255, 0.1)";
-  ctx.fillRect(x(1716), h - 120 * s, Math.max(1, s), 114 * s);
 
   ctx.textBaseline = "alphabetic";
-  ctx.textAlign = "center";
-  ctx.fillStyle = STUDIO_BACKGROUND;
-  ctx.font = font(BANNER_NUMBER, 88);
-  ctx.fillText(String(info.number).padStart(2, "0"), x(81), h - 25 * s);
+  const logo = look.logo ? imageOf(look.logo) : null;
+  if (logo) {
+    const fit = Math.min(x(126) / logo.naturalWidth, (96 * s) / logo.naturalHeight);
+    const [lw, lh] = [logo.naturalWidth * fit, logo.naturalHeight * fit];
+    // A shadow detaches a crest whose border has the same colour as the block.
+    ctx.save();
+    ctx.shadowColor = "rgba(0, 0, 0, 0.55)";
+    ctx.shadowBlur = 8 * s;
+    ctx.shadowOffsetY = 2 * s;
+    ctx.drawImage(logo, x(81) - lw / 2, h - 63 * s - lh / 2, lw, lh);
+    ctx.restore();
+  } else if (!look.logo) {
+    // No crest: the name, shrunk to fit and never cut.
+    const team = info.team.toUpperCase();
+    ctx.textAlign = "center";
+    ctx.fillStyle = look.onAccent;
+    ctx.font = BANNER_TITLE.replace("{size}", String(sizeToFit(ctx, BANNER_TITLE, [team], 34 * s, x(140))));
+    ctx.fillText(team, x(81), h - 51 * s);
+  }
 
   ctx.textAlign = "left";
   ctx.fillStyle = "#f2f5fa";
@@ -1066,13 +1162,10 @@ export function drawBanner(ctx: CanvasRenderingContext2D, info: BannerInfo, w: n
     ctx.fillText(fitted(ctx, info.text, x(1470)), x(210), h - 24 * s);
   }
 
-  ctx.textAlign = "right";
-  ctx.fillStyle = "#f2f5fa";
-  ctx.font = font(BANNER_TITLE, 34);
-  ctx.fillText(fitted(ctx, info.team.toUpperCase(), x(120)), x(1844), h - 62 * s);
-  ctx.fillStyle = STUDIO_ACCENT;
-  ctx.font = font(BANNER_TITLE, 24);
-  ctx.fillText(`${info.number}  /  ${info.total}`, x(1844), h - 26 * s);
+  ctx.textAlign = "center";
+  ctx.fillStyle = look.onAccent;
+  ctx.font = font(BANNER_NUMBER, 88);
+  ctx.fillText(String(info.number).padStart(2, "0"), x(1839), h - 25 * s);
   ctx.restore();
 }
 
@@ -1091,8 +1184,14 @@ function imageOf(src: string): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
+/** A crest decoded, so that it can be drawn right away. */
+async function logoReady(src: string): Promise<void> {
+  imageOf(src);
+  await images.get(src)!.decode().catch(() => undefined);
+}
+
 /** Fonts and crest of a title card: wait for these before drawing it for export. */
-export async function titleAssets(t: TitleCard): Promise<void> {
+export async function titleAssets(t: TitleCard, look?: StudioLook): Promise<void> {
   const words = `${t.eyebrow}${t.team}${t.phase}`.toUpperCase();
   await Promise.all([
     document.fonts.load(BANNER_NUMBER.replace("{size}", "300"), words),
@@ -1100,9 +1199,9 @@ export async function titleAssets(t: TitleCard): Promise<void> {
     document.fonts.load(BANNER_TEXT.replace("{size}", "30"), `${t.text}${t.credit_label}` || "a"),
     document.fonts.load(TITLE_TEXT_BOLD.replace("{size}", "28"), t.credits || "a"),
   ]);
-  if (t.logo) {
-    imageOf(t.logo);
-    await images.get(t.logo)!.decode().catch(() => undefined);
+  const crest = t.logo ?? look?.logo;
+  if (crest) {
+    await logoReady(crest);
   }
 }
 
@@ -1123,17 +1222,17 @@ function sizeToFit(ctx: CanvasRenderingContext2D, template: string, lines: strin
 }
 
 /** The opening card, opaque so it also covers the plain background of the export. Measures at 1080p. */
-export function drawTitleCard(ctx: CanvasRenderingContext2D, t: TitleCard, w: number, h: number) {
+export function drawTitleCard(ctx: CanvasRenderingContext2D, t: TitleCard, w: number, h: number, look: StudioLook = NEUTRAL_LOOK) {
   const s = h / 1080;
   const x = (px: number) => (px / 1920) * w;
   const COLUMN = x(860);
   ctx.save();
-  ctx.fillStyle = STUDIO_BACKGROUND;
+  ctx.fillStyle = look.background;
   ctx.fillRect(0, 0, w, h);
-  ctx.fillStyle = STUDIO_ACCENT;
+  ctx.fillStyle = look.accent;
   ctx.fillRect(x(120), 110 * s, x(56), 6 * s);
   ctx.fillRect(0, 1070 * s, w, 10 * s);
-  ctx.fillStyle = "#293b50";
+  ctx.fillStyle = "rgba(255, 255, 255, 0.16)";
   ctx.fillRect(x(120), 894 * s, x(800), Math.max(1, s));
 
   ctx.textAlign = "left";
@@ -1149,7 +1248,7 @@ export function drawTitleCard(ctx: CanvasRenderingContext2D, t: TitleCard, w: nu
   fillSpaced(ctx, team, x(120), 454 * s, -teamSize * 0.013);
 
   const rows = t.phase.toUpperCase().split("\n").slice(0, 2);
-  ctx.fillStyle = STUDIO_ACCENT;
+  ctx.fillStyle = look.accent;
   ctx.font = BANNER_TITLE.replace("{size}", String(sizeToFit(ctx, BANNER_TITLE, rows, 104 * s, COLUMN)));
   rows.forEach((row, i) => ctx.fillText(row, x(120), (578 + i * 98) * s));
 
@@ -1165,7 +1264,9 @@ export function drawTitleCard(ctx: CanvasRenderingContext2D, t: TitleCard, w: nu
   ctx.font = TITLE_TEXT_BOLD.replace("{size}", String(28 * s));
   ctx.fillText(fitted(ctx, t.credits, x(800)), x(120), 977 * s);
 
-  const logo = t.logo ? imageOf(t.logo) : null;
+  // A crest of the card's own only on cards made before crests belonged to the sequence.
+  const crest = t.logo ?? look.logo;
+  const logo = crest ? imageOf(crest) : null;
   if (logo) {
     const fit = Math.min(x(823) / logo.naturalWidth, (550 * s) / logo.naturalHeight);
     const lw = logo.naturalWidth * fit;
@@ -1209,6 +1310,11 @@ export function bounds(g: Graphic, scene?: Scene): { x0: number; y0: number; x1:
   let y0 = Math.min(...ys);
   let x1 = Math.max(...xs);
   let y1 = Math.max(...ys);
+  if (g.type === "lens") {
+    const r = g.radius ?? LENS_RADIUS;
+    const c = pts[1];
+    return { x0: c.x - r, y0: c.y - r * ASPECT, x1: c.x + r, y1: c.y + r * ASPECT };
+  }
   if (g.type === "circle" || g.type === "spotlight") {
     const [c, e] = [pts[0], pts[1] ?? pts[0]];
     const rx = Math.abs(e.x - c.x);
@@ -1289,6 +1395,11 @@ export function curvePoints(pts: Point[], steps = 24): Point[] {
 export function hitTest(g: Graphic, p: Point, tolerance = 0.015, scene?: Scene): boolean {
   const pts = pointsAt(g, scene);
   if (!pts.length) return false;
+  if (g.type === "lens") {
+    const r = (g.radius ?? LENS_RADIUS) + tolerance / 2;
+    const [dx, dy] = [p.x - pts[1].x, (p.y - pts[1].y) / ASPECT];
+    return g.square ? Math.abs(dx) <= r && Math.abs(dy) <= r : Math.hypot(dx, dy) <= r;
+  }
   const outline = groundOutline(g, scene);
   if (outline) {
     if (g.beam && g.type === "circle") {
@@ -1353,6 +1464,49 @@ export function translate(g: Graphic, dx: number, dy: number): Graphic {
 }
 
 /** Bigger or smaller around the centre, for shapes made of centre/corners. */
+/** Whole width and height of a shape in frame units, for those with a simple box. */
+export function sizeOf(g: Graphic): { w: number; h: number } | null {
+  const [a, b] = [g.points[0], g.points[1] ?? g.points[0]];
+  if (g.type === "circle" || g.type === "spotlight") return { w: Math.abs(b.x - a.x) * 2, h: Math.abs(b.y - a.y) * 2 };
+  if (g.type === "rect") return { w: Math.abs(b.x - a.x), h: Math.abs(b.y - a.y) };
+  return null;
+}
+
+/** The same shape with a new width and height, around the same centre. */
+export function withSize(g: Graphic, w: number, h: number): Graphic {
+  const [a, b] = [g.points[0], g.points[1] ?? g.points[0]];
+  const [sx, sy] = [b.x >= a.x ? 1 : -1, b.y >= a.y ? 1 : -1];
+  if (g.type === "circle" || g.type === "spotlight") return { ...g, points: [a, { x: a.x + (sx * w) / 2, y: a.y + (sy * h) / 2 }] };
+  if (g.type !== "rect") return g;
+  const [cx, cy] = [(a.x + b.x) / 2, (a.y + b.y) / 2];
+  return { ...g, points: [{ x: cx - (sx * w) / 2, y: cy - (sy * h) / 2 }, { x: cx + (sx * w) / 2, y: cy + (sy * h) / 2 }] };
+}
+
+/** Which points can be dragged to reshape a graphic; a tracked one keeps its centre on the player. */
+export function reshapePoints(g: Graphic): number[] {
+  if (g.type === "text" || g.type === "timer" || g.type === "freehand" || g.fillOnly) return [];
+  // The spot of a lens, once the glass has moved off it: on it, dragging moves the glass away.
+  if (g.type === "lens") {
+    const [a, b] = [g.points[0], g.points[1] ?? g.points[0]];
+    return g.tracks || Math.hypot(a.x - b.x, a.y - b.y) < 0.002 ? [] : [0];
+  }
+  const all = g.points.map((_, i) => i);
+  if (!g.tracks) return all;
+  if (g.type === "circle" || g.type === "spotlight") return [1];
+  return g.type === "rect" || g.type === "disc" ? all : [];
+}
+
+/** Where to write a point dragged to `shown` on screen, for a graphic that follows a track. */
+export function basePoint(g: Graphic, shown: Point, scene?: Scene): Point {
+  if (!g.tracks || !movesAsBlock(g)) return shown;
+  const now = centerOf(g.type, pointsAt(g, scene));
+  const base = centerOf(g.type, g.points);
+  const frame = groundFrame(g, scene);
+  if (!frame) return { x: shown.x - now.x + base.x, y: shown.y - now.y + base.y };
+  const [m, n, b] = [apply(frame.fromNow, shown), apply(frame.fromNow, now), apply(frame.fromRef, base)];
+  return apply(frame.now, { x: m.x - n.x + b.x, y: m.y - n.y + b.y });
+}
+
 export function resize(g: Graphic, factor: number): Graphic {
   const [a, b] = [g.points[0], g.points[1] ?? g.points[0]];
   if (g.type === "circle" || g.type === "spotlight") {

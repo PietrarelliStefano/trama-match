@@ -62,6 +62,8 @@ class Item:
     # Graphics that lie on the pitch: players stay in front of them, using the analysis if there is one.
     under: list[Overlay] = field(default_factory=list)
     analysis: Path | None = None
+    # Magnifiers: {"square": bool, "frames": [[frame, spot x, spot y, lens x, lens y, radius, zoom]]}.
+    lenses: list[dict] = field(default_factory=list)
 
     @property
     def length(self) -> float:
@@ -223,18 +225,56 @@ def _video_fit(item: Item, out: Output) -> tuple[float, float, float, float]:
     return (out.width - fw) / 2, (out.height - fh) / 2, fw, fh
 
 
-def _composite_under(item: Item, out: Output, dest: Path, workdir: Path, progress: Progress | None) -> Path:
-    """The item's picture with the graphics that lie under the players, as an intermediate video."""
+def apply_lens(frame, row: list[float], square: bool) -> None:
+    """Magnifies a spot of the frame into the lens, in place, working from the frame's own pixels."""
     import cv2
     import numpy as np
 
-    from .vision import playermask, pointtrack
+    h, w = frame.shape[:2]
+    _, tx, ty, cx, cy, radius, zoom = row
+    r = radius * w
+    if r < 1:
+        return
+    px, py = cx * w, cy * h
+    x0, y0 = int(np.floor(px - r)) - 1, int(np.floor(py - r)) - 1
+    size = int(np.ceil(r * 2)) + 3
+    # Destination (x0 + u, y0 + v) shows the source around (tx, ty): sub-pixel, so a moving lens does not shake.
+    matrix = np.array([[zoom, 0, px - x0 - zoom * tx * w], [0, zoom, py - y0 - zoom * ty * h]], dtype=np.float64)
+    patch = cv2.warpAffine(frame, matrix, (size, size), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_CONSTANT, borderValue=(0, 0, 0))
+    # Antialiased at four times the size.
+    big = np.zeros((size * 4, size * 4), np.uint8)
+    centre = (int(round((px - x0) * 4)), int(round((py - y0) * 4)))
+    if square:
+        cv2.rectangle(big, (int(round((px - x0 - r) * 4)), int(round((py - y0 - r) * 4))),
+                      (int(round((px - x0 + r) * 4)), int(round((py - y0 + r) * 4))), 255, -1)
+    else:
+        cv2.circle(big, centre, int(round(r * 4)), 255, -1)
+    alpha = cv2.resize(big, (size, size), interpolation=cv2.INTER_AREA).astype(np.float32)[..., None] / 255.0
+    X0, Y0, X1, Y1 = max(0, x0), max(0, y0), min(w, x0 + size), min(h, y0 + size)
+    if X1 <= X0 or Y1 <= Y0:
+        return
+    a = alpha[Y0 - y0:Y1 - y0, X0 - x0:X1 - x0]
+    part = frame[Y0:Y1, X0:X1].astype(np.float32)
+    frame[Y0:Y1, X0:X1] = (part * (1 - a) + patch[Y0 - y0:Y1 - y0, X0 - x0:X1 - x0].astype(np.float32) * a).astype(np.uint8)
+
+
+def _composite_under(item: Item, out: Output, dest: Path, workdir: Path, progress: Progress | None) -> Path:
+    """The item's picture with the graphics that lie under the players and the magnifiers, as an intermediate video."""
+    import cv2
+    import numpy as np
+
+    from .vision import ground, pitchkey, playermask, pointtrack
 
     samples: list[dict] = []
     if item.analysis is not None and item.analysis.is_file():
         samples = pointtrack.load_samples(item.analysis)
     times = [s["t"] for s in samples]
     fit = _video_fit(item, out)
+    camera: list[dict] = []
+    if samples:
+        info = media.probe(item.source)
+        first, last = (item.at, item.at) if item.kind == "freeze" else (item.src_in, item.src_out)
+        camera = ground.stretch(item.source, item.analysis, first, last, info.width, info.height)
     path = workdir / f"{dest.stem}_under.mkv"
     encode = ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "12"] if "libx264" in _encoders() else ["-c:v", "ffv1"]
     writer = subprocess.Popen(["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24",
@@ -242,6 +282,7 @@ def _composite_under(item: Item, out: Output, dest: Path, workdir: Path, progres
                               stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
     assert writer.stdin is not None
     spans = sorted(item.under, key=lambda o: o.start)
+    lens_rows = [(lens, {int(row[0]): row for row in lens["frames"]}) for lens in item.lenses]
     current: Path | None = None
     layer = rgb = alpha = None
     region = (0, 0, 0, 0)
@@ -250,8 +291,15 @@ def _composite_under(item: Item, out: Output, dest: Path, workdir: Path, progres
         for n, raw in enumerate(_frames_of(item, out, workdir, dest.stem)):
             t = n / out.fps
             span = next((o for o in spans if o.start <= t < o.end), None)
-            if span is None:
+            glasses = [(lens["square"], rows[n]) for lens, rows in lens_rows if n in rows]
+            if span is None and not glasses:
                 writer.stdin.write(raw)
+                continue
+            frame = np.frombuffer(raw, np.uint8).reshape(out.height, out.width, 3).copy()
+            if span is None:
+                for is_square, row in glasses:
+                    apply_lens(frame, row, is_square)
+                writer.stdin.write(frame.tobytes())
                 continue
             if span.path != current:
                 current = span.path
@@ -264,16 +312,26 @@ def _composite_under(item: Item, out: Output, dest: Path, workdir: Path, progres
                 alpha = layer[:, :, 3].astype(np.float32) / 255.0
             x0, y0, x1, y1 = region
             if x1 <= x0:
-                writer.stdin.write(raw)
+                for is_square, row in glasses:
+                    apply_lens(frame, row, is_square)
+                writer.stdin.write(frame.tobytes())
                 continue
-            frame = np.frombuffer(raw, np.uint8).reshape(out.height, out.width, 3).copy()
             source_t = item.at if item.kind == "freeze" else item.src_in + t * item.speed
             a = alpha[y0:y1, x0:x1]
+            # The boxes of the analysis, when there is one, and in any case the chroma key of the pitch.
             if samples:
-                mask = playermask.player_mask(frame, playermask.boxes_at(samples, times, source_t), fit, region)
+                mask = playermask.player_mask(frame, playermask.boxes_at(samples, times, source_t), fit, region, ground.matrix_at(camera, source_t))
                 a = a * (1 - mask[y0:y1, x0:x1])
+            fx, fy, fw, fh = (int(v) for v in fit)
+            keyed = pitchkey.in_front(frame[fy:fy + fh, fx:fx + fw])
+            if keyed is not None:
+                full = np.zeros(frame.shape[:2], np.float32)
+                full[fy:fy + fh, fx:fx + fw] = keyed
+                a = a * (1 - full[y0:y1, x0:x1])
             part = frame[y0:y1, x0:x1].astype(np.float32)
             frame[y0:y1, x0:x1] = (part * (1 - a[..., None]) + rgb[y0:y1, x0:x1] * a[..., None]).astype(np.uint8)
+            for is_square, row in glasses:
+                apply_lens(frame, row, is_square)
             writer.stdin.write(frame.tobytes())
             if progress and n % 10 == 0:
                 progress(n / count)
@@ -302,7 +360,7 @@ def render_segment(item: Item, out: Output, dest: Path, workdir: Path, progress:
         video = f"[0:v]{_frame_filter(out)}[base]"
 
     next_input = 1
-    if item.under:
+    if item.under or item.lenses:
         half = (lambda f: progress(f * 0.5)) if progress else None
         prepared = _composite_under(item, out, dest, workdir, half)
         if progress:

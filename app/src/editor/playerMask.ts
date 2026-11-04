@@ -2,8 +2,12 @@
  * Where the players are, pixel by pixel, so that graphics can lie on the pitch under them.
  * Same algorithm as `engine/matchmind/vision/playermask.py`, which does it for the export:
  * inside each person's box a pixel belongs to the player if it differs from the local pitch
- * colour (the median of the box's border). Keep them in step.
+ * colour (the median of the box's border); white pixels where the calibration says a pitch line
+ * runs are dropped, unless the player is on both sides of them. Keep them in step.
  */
+import { apply, type GroundView } from "./ground";
+import { inFrontOf, KEY_HEIGHT, KEY_WIDTH, pitchKey } from "./pitchKey";
+
 
 export const COLOR_DISTANCE = 55;
 const PAD_X = 0.25;
@@ -12,6 +16,13 @@ const PAD_BOTTOM = 0.06;
 const MAX_GAP_S = 1;
 const WORK_WIDTH = 1280;
 const WORK_HEIGHT = 720;
+// For a 1920 px wide frame.
+const LINE_REACH = 11;
+const BODY_GAP = 5;
+const MIN_PIECE = 40;
+const LINE_MAX_SATURATION = 110;
+const LINE_MIN_VALUE = 100;
+const KEY_REUSE_S = 0.2;
 
 export type Box = [number, number, number, number];
 
@@ -51,11 +62,97 @@ function median(values: number[]): number {
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
+function diskOffsets(radius: number): [number, number][] {
+  const out: [number, number][] = [];
+  for (let dy = -radius; dy <= radius; dy++) for (let dx = -radius; dx <= radius; dx++) if (dx * dx + dy * dy <= radius * radius) out.push([dx, dy]);
+  return out;
+}
+
+/** Closes gaps in a small boolean image: dilation, then erosion, with what is outside not counting against. */
+function closed(on: Uint8Array, w: number, h: number, disk: [number, number][]): Uint8Array {
+  const grown = new Uint8Array(on.length);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (!on[y * w + x]) continue;
+      for (const [dx, dy] of disk) {
+        const [X, Y] = [x + dx, y + dy];
+        if (X >= 0 && X < w && Y >= 0 && Y < h) grown[Y * w + X] = 1;
+      }
+    }
+  }
+  const out = new Uint8Array(on.length);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      out[y * w + x] = disk.every(([dx, dy]) => {
+        const [X, Y] = [x + dx, y + dy];
+        return X < 0 || X >= w || Y < 0 || Y >= h || grown[Y * w + X];
+      }) ? 1 : 0;
+    }
+  }
+  return out;
+}
+
+/** Without the white pitch lines; `near` are points of the lines in pixels of the frame. */
+function withoutLines(frame: Uint8ClampedArray, frameW: number, player: Uint8Array, X0: number, Y0: number, w: number, h: number, near: [number, number][]) {
+  const scale = frameW / 1920;
+  const strip = new Uint8Array(w * h);
+  const reach = diskOffsets(Math.max(2, Math.round(LINE_REACH * scale)));
+  for (const [px, py] of near) {
+    const [cx, cy] = [Math.trunc(px) - X0, Math.trunc(py) - Y0];
+    for (const [dx, dy] of reach) {
+      const [X, Y] = [cx + dx, cy + dy];
+      if (X >= 0 && X < w && Y >= 0 && Y < h) strip[Y * w + X] = 1;
+    }
+  }
+  const kept = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const at = y * w + x;
+      if (!player[at]) continue;
+      const i = ((y + Y0) * frameW + x + X0) * 4;
+      const value = Math.max(frame[i], frame[i + 1], frame[i + 2]);
+      const low = Math.min(frame[i], frame[i + 1], frame[i + 2]);
+      const saturation = value > 0 ? ((value - low) * 255) / value : 0;
+      kept[at] = strip[at] && saturation < LINE_MAX_SATURATION && value > LINE_MIN_VALUE ? 0 : 1;
+    }
+  }
+  const whole = closed(kept, w, h, diskOffsets(Math.max(1, Math.round(BODY_GAP * scale))));
+  const out = new Uint8Array(w * h);
+  for (let i = 0; i < out.length; i++) out[i] = kept[i] || (whole[i] && player[i]) ? 1 : 0;
+  // Small pieces left by the cut go away.
+  const seen = new Uint8Array(w * h);
+  const smallest = MIN_PIECE * scale * scale;
+  for (let start = 0; start < out.length; start++) {
+    if (!out[start] || seen[start]) continue;
+    const piece = [start];
+    let onStrip = false;
+    seen[start] = 1;
+    for (let n = 0; n < piece.length; n++) {
+      const at = piece[n];
+      if (strip[at]) onStrip = true;
+      const [x, y] = [at % w, Math.floor(at / w)];
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const [X, Y] = [x + dx, y + dy];
+          if (X < 0 || X >= w || Y < 0 || Y >= h) continue;
+          const next = Y * w + X;
+          if (out[next] && !seen[next]) {
+            seen[next] = 1;
+            piece.push(next);
+          }
+        }
+      }
+    }
+    if (piece.length < smallest && onStrip) for (const at of piece) out[at] = 0;
+  }
+  return out;
+}
+
 /**
  * Marks as opaque in `out` (RGBA) the player's pixels of one box of `frame` (RGBA, same size).
- * The box is in pixels of the frame.
+ * The box is in pixels of the frame; `lines` are the pitch lines in pixels, when known.
  */
-export function markPlayer(frame: Uint8ClampedArray, out: Uint8ClampedArray, w: number, h: number, box: Box) {
+export function markPlayer(frame: Uint8ClampedArray, out: Uint8ClampedArray, w: number, h: number, box: Box, lines?: [number, number][]) {
   const [x1, y1, x2, y2] = box;
   const [bw, bh] = [x2 - x1, y2 - y1];
   const X0 = Math.max(0, Math.floor(x1 - PAD_X * bw));
@@ -79,21 +176,37 @@ export function markPlayer(frame: Uint8ClampedArray, out: Uint8ClampedArray, w: 
     take(X1 - 1, y);
   }
   const [r, g, b] = [median(border[0]), median(border[1]), median(border[2])];
-  for (let y = Y0; y < Y1; y++) {
-    for (let x = X0; x < X1; x++) {
-      const i = (y * w + x) * 4;
-      if (Math.abs(frame[i] - r) + Math.abs(frame[i + 1] - g) + Math.abs(frame[i + 2] - b) > COLOR_DISTANCE) out[i + 3] = 255;
+  const [pw, ph] = [X1 - X0, Y1 - Y0];
+  let player = new Uint8Array(pw * ph);
+  for (let y = 0; y < ph; y++) {
+    for (let x = 0; x < pw; x++) {
+      const i = ((y + Y0) * w + x + X0) * 4;
+      if (Math.abs(frame[i] - r) + Math.abs(frame[i + 1] - g) + Math.abs(frame[i + 2] - b) > COLOR_DISTANCE) player[y * pw + x] = 1;
     }
+  }
+  const margin = (LINE_REACH * w) / 1920;
+  const near = lines?.filter(([x, y]) => x > X0 - margin && x < X1 + margin && y > Y0 - margin && y < Y1 + margin);
+  if (near?.length) player = withoutLines(frame, w, player, X0, Y0, pw, ph, near);
+  for (let y = 0; y < ph; y++) {
+    for (let x = 0; x < pw; x++) if (player[y * pw + x]) out[((y + Y0) * w + x + X0) * 4 + 3] = 255;
   }
 }
 
-/** Reads the picture of a <video> and gives a canvas that is opaque on the players. */
+/** Reads the picture of a <video> and gives a canvas that is opaque where a graphic on the pitch must not show. */
 export class PlayerMasker {
   private frame = document.createElement("canvas");
   private mask = document.createElement("canvas");
   private key = "";
+  // The pitch's chroma key costs more than the boxes: while playing it is not redone for every frame.
+  private keyFrame = document.createElement("canvas");
+  private keyMask = document.createElement("canvas");
+  private keyAt = { src: "", t: -1, has: false };
 
   constructor() {
+    for (const c of [this.keyFrame, this.keyMask]) {
+      c.width = KEY_WIDTH;
+      c.height = KEY_HEIGHT;
+    }
     for (const c of [this.frame, this.mask]) {
       c.width = WORK_WIDTH;
       c.height = WORK_HEIGHT;
@@ -101,9 +214,10 @@ export class PlayerMasker {
   }
 
   /** The mask for what the video shows now (16:9 frame), or null if there is no picture yet. */
-  of(video: HTMLVideoElement, samples: BoxSample[]): HTMLCanvasElement | null {
+  of(video: HTMLVideoElement, samples: BoxSample[], view?: GroundView | null): HTMLCanvasElement | null {
     if (video.readyState < 2 || !video.videoWidth) return null;
-    const key = `${video.currentSrc}:${video.currentTime}:${samples.length}:${samples[0]?.t}`;
+    const pitch = view?.lines ? view(video.currentTime) : null;
+    const key = `${video.currentSrc}:${video.currentTime}:${samples.length}:${samples[0]?.t}:${!!pitch}`;
     if (key === this.key) return this.mask;
     const ctx = this.frame.getContext("2d", { willReadFrequently: true })!;
     const k = Math.min(WORK_WIDTH / video.videoWidth, WORK_HEIGHT / video.videoHeight);
@@ -112,11 +226,37 @@ export class PlayerMasker {
     ctx.drawImage(video, fx, fy, fw, fh);
     const data = ctx.getImageData(0, 0, WORK_WIDTH, WORK_HEIGHT).data;
     const out = new ImageData(WORK_WIDTH, WORK_HEIGHT);
+    const lines = pitch && view?.lines
+      ? view.lines.map(([x, y]): [number, number] => {
+          const p = apply(pitch, { x, y });
+          return [p.x * WORK_WIDTH, p.y * WORK_HEIGHT];
+        })
+      : undefined;
     for (const [x1, y1, x2, y2] of boxesAt(samples, video.currentTime)) {
-      markPlayer(data, out.data, WORK_WIDTH, WORK_HEIGHT, [fx + x1 * fw, fy + y1 * fh, fx + x2 * fw, fy + y2 * fh]);
+      markPlayer(data, out.data, WORK_WIDTH, WORK_HEIGHT, [fx + x1 * fw, fy + y1 * fh, fx + x2 * fw, fy + y2 * fh], lines);
     }
-    this.mask.getContext("2d")!.putImageData(out, 0, 0);
+    const mask = this.mask.getContext("2d")!;
+    mask.putImageData(out, 0, 0);
+    if (this.chromaKey(video)) {
+      mask.drawImage(this.keyMask, fx, fy, fw, fh);
+    }
     this.key = key;
     return this.mask;
+  }
+
+  /** Refreshes the key's canvas; false when the frame has no pitch to speak of. */
+  private chromaKey(video: HTMLVideoElement): boolean {
+    const [src, t] = [video.currentSrc, video.currentTime];
+    if (!video.paused && src === this.keyAt.src && Math.abs(t - this.keyAt.t) < KEY_REUSE_S) return this.keyAt.has;
+    const ctx = this.keyFrame.getContext("2d", { willReadFrequently: true })!;
+    ctx.drawImage(video, 0, 0, KEY_WIDTH, KEY_HEIGHT);
+    const found = pitchKey(ctx.getImageData(0, 0, KEY_WIDTH, KEY_HEIGHT).data);
+    this.keyAt = { src, t, has: !!found };
+    if (found) {
+      const image = new ImageData(KEY_WIDTH, KEY_HEIGHT);
+      inFrontOf(found, image.data);
+      this.keyMask.getContext("2d")!.putImageData(image, 0, 0);
+    }
+    return !!found;
   }
 }

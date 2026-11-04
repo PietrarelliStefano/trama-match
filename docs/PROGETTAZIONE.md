@@ -504,7 +504,7 @@ Le fasi 1-2 danno subito uno strumento utilizzabile. La fase 3 è la più incert
 ### Stato delle fasi (aggiornato)
 
 - **Fase 0, 1 e 2 completate.**
-- Della fase 2 resta fuori, da riprendere: la **lente d'ingrandimento** (serve comporre i pixel del video, non solo una sovrimpressione).
+- **Lente d'ingrandimento** (fase 2, realizzata): si sposta dal punto ingrandito, da 1,5× a 4×, segue il giocatore e resta in primo piano.
 - **Editor allineato a Barbis Clone** (novembre 2026, richiesta dell'analista): movimento delle grafiche nel tempo e aggancio ai giocatori (a mano o automatico), zona collegata, anello, luce che ruota, faro 3D, flash, etichette, rotazione, cartelli titolo, export leggero. Resta fuori di proposito il pannellino sulla timeline (colore ed elimina stanno già nell'inspector). La rotazione si regola solo dall'inspector: la maniglia sul video è stata tolta su richiesta dell'analista.
 - **Clip esterne** (decisione cambiata, richiesta dell'analista): oltre alle clip taggate di §3.3 il montaggio accetta file video esterni, con tutte le operazioni. Non entrano nelle parti di gara né nei dati.
 - **Grafiche sotto i giocatori**: i disegni a terra stanno tra prato e giocatori, usando i box della pre-analisi.

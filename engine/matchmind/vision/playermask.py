@@ -4,7 +4,12 @@ The analysis says roughly where each person is; inside that box, a pixel belongs
 player if it differs from the local pitch colour (the median of the box's border). A fixed
 "green" rule does not work: on real footage yellow shirts read as green and dark green
 shirts as grass, while mown stripes and shadows change the pitch colour across the frame.
+
+A white pitch line in the box also differs from the grass, and would stay in front of the
+graphic like a stick coming out of the player. Where the calibration says a line runs, white
+pixels are dropped; those with the player on both sides (a white sock, say) are given back.
 `app/src/editor/playerMask.ts` is the same algorithm for the preview: keep them in step.
+Outside the boxes, and without an analysis, `pitchkey.py` does the work.
 """
 
 from __future__ import annotations
@@ -14,11 +19,33 @@ from bisect import bisect_left
 import cv2
 import numpy as np
 
+from .lines import MODEL
+
 COLOR_DISTANCE = 55  # sum over the three channels, 0..255 each
 PAD_X = 0.25  # the box is widened by these fractions of its size, for arms and feet
 PAD_TOP = 0.1
 PAD_BOTTOM = 0.06
 MAX_GAP_S = 1.0  # samples further apart than this are not interpolated
+# For a 1920 px wide frame.
+LINE_REACH = 11  # how far from where a line should be, as the calibration can be a few pixels off
+BODY_GAP = 5  # white gaps up to twice this, with the player around them, belong to the player
+MIN_PIECE = 40  # pieces left by the cut smaller than this go away
+LINE_MAX_SATURATION = 110  # white or pale, seen through the grass
+LINE_MIN_VALUE = 100
+
+
+def _fine_model() -> np.ndarray:
+    """The pitch lines every quarter of a metre: up close a metre is over 30 px, wider than the reach."""
+    out = []
+    for a, b in zip(MODEL[:-1], MODEL[1:]):
+        out.append(a)
+        if np.hypot(*(b - a)) < 1.5:  # the next point is on the same line
+            out += [a + (b - a) * k / 4 for k in (1, 2, 3)]
+    out.append(MODEL[-1])
+    return np.array(out)
+
+
+PITCH_LINES = _fine_model()
 
 
 def sample_boxes(sample: dict) -> dict:
@@ -49,14 +76,40 @@ def boxes_at(samples: list[dict], times: list[float], t: float) -> list[list[flo
     return out
 
 
+def _without_lines(part: np.ndarray, player: np.ndarray, lines_near: np.ndarray, scale: float) -> np.ndarray:
+    reach = max(2, round(LINE_REACH * scale))
+    strip = np.zeros(player.shape, np.uint8)
+    for x, y in lines_near:
+        cv2.circle(strip, (int(x), int(y)), reach, 1, -1)
+    hsv = cv2.cvtColor(part.astype(np.uint8), cv2.COLOR_BGR2HSV)
+    white = (hsv[..., 1] < LINE_MAX_SATURATION) & (hsv[..., 2] > LINE_MIN_VALUE)
+    kept = player & ~(strip.astype(bool) & white)
+    gap = max(1, round(BODY_GAP * scale))
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (gap * 2 + 1, gap * 2 + 1))
+    closed = cv2.morphologyEx(kept.astype(np.uint8), cv2.MORPH_CLOSE, kernel).astype(bool)
+    out = kept | (closed & player)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(out.astype(np.uint8))
+    for c in range(1, count):
+        if stats[c, cv2.CC_STAT_AREA] < MIN_PIECE * scale * scale and strip[labels == c].any():
+            out[labels == c] = False
+    return out
+
+
 def player_mask(frame: np.ndarray, boxes: list[list[float]], fit: tuple[float, float, float, float],
-                region: tuple[int, int, int, int] | None = None) -> np.ndarray:
+                region: tuple[int, int, int, int] | None = None, pitch: np.ndarray | None = None) -> np.ndarray:
     """Float mask of the frame, 1 on players. `fit` = where the video is in the frame (x, y, w, h);
-    `region` (x0, y0, x1, y1) limits the work to where it is needed."""
+    `region` (x0, y0, x1, y1) limits the work to where it is needed; `pitch` = pitch metres → frame 0..1,
+    when known, to leave out the white lines."""
     h, w = frame.shape[:2]
     mask = np.zeros((h, w), np.uint8)
     rx0, ry0, rx1, ry1 = region or (0, 0, w, h)
     fx, fy, fw, fh = fit
+    scale = w / 1920
+    lines = None
+    if pitch is not None:
+        v = (pitch @ np.c_[PITCH_LINES, np.ones(len(PITCH_LINES))].T).T
+        lines = v[:, :2] / v[:, 2:] * [w, h]
+    margin = LINE_REACH * scale
     for x1, y1, x2, y2 in boxes:
         bw, bh = (x2 - x1) * fw, (y2 - y1) * fh
         X0 = max(0, int(fx + x1 * fw - PAD_X * bw))
@@ -67,7 +120,11 @@ def player_mask(frame: np.ndarray, boxes: list[list[float]], fit: tuple[float, f
             continue
         part = frame[Y0:Y1, X0:X1].astype(np.int16)
         border = np.concatenate([part[0], part[-1], part[:, 0], part[:, -1]])
-        pitch = np.median(border, axis=0)
-        player = np.abs(part - pitch).sum(axis=2) > COLOR_DISTANCE
+        pitch_colour = np.median(border, axis=0)
+        player = np.abs(part - pitch_colour).sum(axis=2) > COLOR_DISTANCE
+        if lines is not None:
+            near = (lines[:, 0] > X0 - margin) & (lines[:, 0] < X1 + margin) & (lines[:, 1] > Y0 - margin) & (lines[:, 1] < Y1 + margin)
+            if near.any():
+                player = _without_lines(part, player, lines[near] - [X0, Y0], scale)
         mask[Y0:Y1, X0:X1][player] = 255
     return cv2.GaussianBlur(mask, (0, 0), 0.8).astype(np.float32) / 255.0

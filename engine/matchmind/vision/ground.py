@@ -120,3 +120,18 @@ def _compute(path: str, analysis: str, mtime: float, start: float, end: float, w
 def stretch(path: Path, analysis: Path, start: float, end: float, width: int, height: int) -> list[dict]:
     """[{"t": video time, "G": pitch metres → frame, 9 numbers, or None}] around [start, end]."""
     return list(_compute(str(path), str(analysis), analysis.stat().st_mtime, round(start, 2), round(end, 2), width, height))
+
+
+def matrix_at(samples: list[dict], time: float) -> np.ndarray | None:
+    """The matrix at a moment: between the two nearest samples, or the nearest one if close. `ground.ts` does the same."""
+    if not samples:
+        return None
+    after = next((i for i, s in enumerate(samples) if s["t"] >= time), len(samples))
+    a = samples[after - 1] if after > 0 else None
+    b = samples[after] if after < len(samples) else None
+    as_matrix = lambda s: np.array(s["G"], dtype=np.float64).reshape(3, 3) if s and s["G"] else None  # noqa: E731
+    if a and b and a["G"] and b["G"] and b["t"] - a["t"] <= 1:
+        f = (time - a["t"]) / max(1e-6, b["t"] - a["t"])
+        return as_matrix(a) + (as_matrix(b) - as_matrix(a)) * f
+    near = min((s for s in (a, b) if s), key=lambda s: abs(s["t"] - time))
+    return as_matrix(near) if abs(near["t"] - time) <= 0.5 else None

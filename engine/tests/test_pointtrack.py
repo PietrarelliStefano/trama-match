@@ -58,3 +58,23 @@ def test_boxes_are_moved_between_samples():
     times = [1.0, 2.0]
     at = playermask.boxes_at(samples, times, 1.5)
     assert len(at) == 1 and abs(at[0][0] - 0.1) < 1e-6  # the empty box of external data is ignored
+
+
+def _line_scene() -> tuple[np.ndarray, list[list[float]]]:
+    frame = np.full((1080, 1920, 3), (50, 120, 70), np.uint8)
+    frame[:, 958:962] = (235, 240, 235)  # a white line, top to bottom
+    frame[500:600, 940:975] = (120, 240, 230)  # a yellow shirt over it
+    frame[545:555, 955:965] = (240, 240, 240)  # something white on the player, right on the line
+    return frame, [[900 / 1920, 450 / 1080, 1010 / 1920, 630 / 1080]]
+
+
+def test_white_pitch_lines_leave_the_mask_but_the_player_stays_whole():
+    frame, boxes = _line_scene()
+    fit = (0, 0, 1920, 1080)
+    assert playermask.player_mask(frame, boxes, fit)[460, 960] > 0.5  # without the calibration, it stays
+    # Metres → frame so that the halfway line (52.5 m) falls in the middle of the frame.
+    pitch = np.array([[1 / 105, 0, 0], [0, 1 / 68, 0], [0, 0, 1]], dtype=np.float64)
+    mask = playermask.player_mask(frame, boxes, fit, None, pitch)
+    assert mask[460, 960] < 0.1 and mask[625, 960] < 0.1
+    assert mask[530, 945] > 0.9 and mask[510, 960] > 0.9
+    assert mask[550, 960] > 0.5  # white, but with the player around it

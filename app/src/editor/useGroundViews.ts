@@ -23,7 +23,7 @@ export function useGroundViews(projectId: string) {
     cache.current.set(key, "loading");
     try {
       const res = await api.groundPlane(projectId, it.video_id, s[0], s[1]);
-      cache.current.set(key, res.available ? groundView(res.samples) : null);
+      cache.current.set(key, res.available ? groundView(res.samples, res.lines) : null);
     } catch {
       cache.current.delete(key);
     }

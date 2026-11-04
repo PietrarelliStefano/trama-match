@@ -30,3 +30,12 @@ def test_holes_are_bridged_inside_a_shot_but_never_across_a_cut():
     out = ground._fill([a, None, None, b], [False, False, True, False])
     assert np.allclose(out[1], a) and np.allclose(out[2], b)
     assert ground._fill([None, None], [False, False]) == [None, None]
+
+
+def test_matrix_between_samples_and_where_there_is_none():
+    a, b = np.eye(3).ravel().tolist(), (np.eye(3) * 3).ravel().tolist()
+    samples = [{"t": 0.0, "G": a}, {"t": 1.0, "G": b}, {"t": 2.0, "G": None}, {"t": 9.0, "G": a}]
+    assert np.allclose(ground.matrix_at(samples, 0.5), np.eye(3) * 2)
+    assert ground.matrix_at(samples, 5.0) is None
+    assert ground.matrix_at(samples, 1.9) is None
+    assert ground.matrix_at([], 1.0) is None

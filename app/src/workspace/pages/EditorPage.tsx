@@ -5,12 +5,13 @@ import type { Project, TagEvent, Video } from "../../api/types";
 import { buildCodebook, type CodebookSettings } from "../../analysis/codebook";
 import { newId } from "../../analysis/tagging";
 import { Bin, binEntries, type BinEntry } from "../../editor/Bin";
-import { EditorInspector, logoDataUrl, rememberedCredits } from "../../editor/EditorInspector";
+import { EditorInspector, rememberedCredits } from "../../editor/EditorInspector";
 import { bannerFonts, titleAssets, GRAPHIC_LABELS, pointsAt, rebase, sceneOf, trackHandles } from "../../editor/graphics";
+import { studioLook } from "../../editor/theme";
 import { useGroundViews } from "../../editor/useGroundViews";
 import {
-  addGraphic, addGraphics, addItems, bannerInfos, newTitleCard, setBanner, clipFromEvent, clipFromVideo, connectMarkers, findGraphic, insertFreeze, isStale, layout, mergeTrack, moveGraphic, moveItem, newCard,
-  patchGraphic, removeGraphic, removeItem, removeWithGroup, setDuration, setGroupFill, splitAt, totalLength, trackClock, trimItem, updateGraphic, updateItem, normalizeDoc, videoTime, type Graphic, type Item,
+  addGraphic, addGraphics, addItems, applyTheme, bannerInfos, newTitleCard, setBanner, clipFromEvent, clipFromVideo, connectMarkers, findGraphic, insertFreeze, isStale, layout, mergeTrack, moveGraphic, moveItem, newCard,
+  patchGraphic, removeGraphic, removeItem, removeWithGroup, setDuration, setGroupFill, splitAt, totalLength, trackClock, trimItem, updateGraphic, updateGraphics, updateItem, normalizeDoc, videoTime, type Graphic, type Item,
 } from "../../editor/model";
 import { SequenceTimeline } from "../../editor/SequenceTimeline";
 import { useSequences } from "../../editor/useSequences";
@@ -21,7 +22,7 @@ import { FileBrowser } from "../../components/FileBrowser";
 import { formatTime } from "../../lib/format";
 import "../../editor/Editor.css";
 
-const TOOLS: Tool[] = ["arrow", "curve", "line", "disc", "rect", "circle", "zone", "link", "spotlight", "freehand", "text", "timer"];
+const TOOLS: Tool[] = ["arrow", "curve", "line", "disc", "rect", "circle", "zone", "link", "spotlight", "lens", "freehand", "text", "timer"];
 const toolLabel = (t: Tool) => (t === "link" ? "Zona collegata" : GRAPHIC_LABELS[t]);
 
 function isTyping(target: EventTarget | null): boolean {
@@ -99,7 +100,7 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
     }
   }, [seq.doc.items, project.id, boxesLoaded]);
   useEffect(() => {
-    for (const it of seq.doc.items) if (it.graphics.some((g) => g.ground !== undefined)) void ground.load(it);
+    for (const it of seq.doc.items) if (it.graphics.some((g) => g.ground !== undefined || g.under)) void ground.load(it);
   }, [seq.doc.items, ground]);
   const viewOfItem = (itemId: string) => ground.viewOf(docRef.current.items.find((x) => x.id === itemId));
   const boxesOf = (itemId: string) => {
@@ -121,19 +122,19 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
 
   const getTime = useCallback(() => viewer.current?.time() ?? 0, []);
 
-  const banners = useMemo(() => bannerInfos(seq.doc), [seq.doc]);
+  const look = useMemo(() => studioLook(seq.doc.theme, project), [seq.doc.theme, project]);
+  const banners = useMemo(() => bannerInfos(seq.doc, look), [seq.doc, look]);
   useEffect(() => {
     // The preview draws in the fallback font until these arrive.
     for (const info of banners.values()) void bannerFonts(info);
   }, [banners]);
   useEffect(() => {
     // The same for title cards; the crest shows up as soon as it is decoded.
-    for (const it of seq.doc.items) if (it.kind === "card" && it.title) void titleAssets(it.title);
-  }, [seq.doc.items]);
+    for (const it of seq.doc.items) if (it.kind === "card" && it.title) void titleAssets(it.title, look);
+  }, [seq.doc.items, look]);
   const bannerOf = useCallback((itemId: string) => banners.get(itemId) ?? null, [banners]);
   const toggleBanner = () => {
-    const side = project.analysis_team;
-    const team = side === "home" ? project.home_name : side === "away" ? project.away_name : "";
+    const team = look.side === "home" ? project.home_name : project.away_name;
     seq.edit((doc) => setBanner(doc, !doc.banner?.on, team, (id) => eventsById.get(id)?.note ?? ""));
   };
 
@@ -143,7 +144,7 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
   };
 
   const addTitle = useCallback(() => {
-    const side = project.analysis_team || "home";
+    const side = look.side;
     const card = newTitleCard({
       team: (side === "home" ? project.home_name : project.away_name) ?? "",
       competition: project.competition, matchDate: project.match_date, credits: rememberedCredits(),
@@ -152,18 +153,7 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
     seq.edit((doc) => addItems(doc, [card], at));
     setSelectedGraphicId(null);
     setSelectedItemId(card.id);
-    const logo = side === "home" ? project.home_logo : project.away_logo;
-    if (!logo) return;
-    fetch(api.logoUrl(logo))
-      .then((r) => (r.ok ? r.blob() : Promise.reject(new Error(String(r.status)))))
-      .then((b) => logoDataUrl(b))
-      .then((url) => seq.edit((doc) => {
-        // What was typed while the crest was on its way stays.
-        const now = doc.items.find((it) => it.id === card.id);
-        return now?.kind === "card" && now.title ? updateItem(doc, card.id, { title: { ...now.title, logo: url } }) : doc;
-      }))
-      .catch(() => undefined); // No crest: the card still reads, and one can be chosen by hand.
-  }, [seq, placed, getTime, project]);
+  }, [seq, placed, getTime, project, look.side]);
 
   const split = useCallback(() => {
     const t = getTime();
@@ -405,6 +395,7 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
           <Viewer
             ref={viewer}
             bannerOf={bannerOf}
+            look={look}
             placed={placed}
             total={total}
             sources={sources}
@@ -438,7 +429,10 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
         <EditorInspector
           banner={seq.doc.banner}
           bannerInfo={selectedItem ? banners.get(selectedItem.id) ?? null : null}
-          onBannerTeam={(team) => seq.edit((doc) => ({ ...doc, banner: { on: doc.banner?.on ?? true, team } }))}
+          look={look}
+          theme={seq.doc.theme}
+          teams={{ home: project.home_name, away: project.away_name }}
+          onTheme={(patch) => seq.edit((doc) => applyTheme(doc, patch, (side) => (side === "home" ? project.home_name : project.away_name), look.side))}
           item={selectedItem}
           graphic={found?.graphic ?? null}
           graphicItem={found?.item ?? null}
@@ -454,6 +448,7 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
           onDuration={(seconds) => selectedItem && seq.edit((doc) => setDuration(doc, selectedItem.id, seconds))}
           onSelectGraphic={setSelectedGraphicId}
           onOther={(id, patch) => seq.edit((doc) => updateGraphic(doc, id, patch))}
+          onOthers={(changes) => seq.edit((doc) => updateGraphics(doc, changes))}
           onDeleteOne={(id) => seq.edit((doc) => removeGraphic(doc, id))}
           onConnect={(a, b) => seq.edit((doc) => connectMarkers(doc, a, b))}
           onGroupFill={(group, on) => seq.edit((doc) => setGroupFill(doc, group, on))}
@@ -602,6 +597,7 @@ function ToolIcon({ type }: { type: Tool }) {
     case "line": return <svg {...p}><path d="M4 20 20 4" /></svg>;
     case "disc": return <svg {...p}><circle cx="12" cy="12" r="7.5" /></svg>;
     case "circle": return <svg {...p}><ellipse cx="12" cy="13" rx="8.5" ry="5" fill="currentColor" fillOpacity=".25" /></svg>;
+    case "lens": return <svg {...p}><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 5 5M8 10.5h5M10.5 8v5" /></svg>;
     case "link": return <svg {...p}><ellipse cx="6" cy="16" rx="3.5" ry="2" /><ellipse cx="18" cy="8" rx="3.5" ry="2" /><path d="M9 14.5 15 9.5" /></svg>;
     case "spotlight": return <svg {...p}><ellipse cx="12" cy="17" rx="7" ry="3" /><path d="M9 4h6l2 10H7z" opacity=".55" /></svg>;
     case "rect": return <svg {...p}><rect x="4" y="6" width="16" height="12" rx="1" /></svg>;

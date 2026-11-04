@@ -150,6 +150,7 @@ class JobRunner:
             transition_duration=raw.get("transition_duration", 0.0),
             overlays=[render.Overlay(o["start"], o["end"], workdir / o["file"]) for o in raw.get("overlays", [])],
             under=[render.Overlay(o["start"], o["end"], workdir / o["file"]) for o in raw.get("under", [])],
+            lenses=[lens for lens in raw.get("lenses", []) if lens.get("frames")],
             analysis=analysis,
         )
 

@@ -1,6 +1,7 @@
 import type { TagEvent } from "../api/types";
 import { formatTime } from "../lib/format";
-import { canFlash, canGoUnder, canLabel, darkens, canRing, canRotate, GRAPHIC_LABELS, PALETTE, resize } from "./graphics";
+import { canFlash, canGoUnder, canLabel, darkens, canRing, canRotate, GRAPHIC_LABELS, PALETTE, resize, RING_BAND, sizeOf, withSize, LENS_RADIUS, LENS_ZOOM } from "./graphics";
+import { dominantColor, isHex, type Side, type StudioLook, type StudioTheme } from "./theme";
 import { ANIM_PRESETS, FREEZE_PRESETS, itemLength, keyframeCount, SPEEDS, straightenArrow, titleLabel, type BannerInfo, type BannerSettings, type CardItem, type ClipItem, type TitleCard, type Graphic, type Item } from "./model";
 
 interface Props {
@@ -21,6 +22,7 @@ interface Props {
   onSelectGraphic: (id: string) => void;
   /** Change another graphic of the same group. */
   onOther: (id: string, patch: Partial<Graphic>) => void;
+  onOthers: (changes: [string, Partial<Graphic>][]) => void;
   onDeleteOne: (id: string) => void;
   onConnect: (a: string, b: string) => void;
   onGroupFill: (group: string, on: boolean) => void;
@@ -40,7 +42,10 @@ interface Props {
   banner: BannerSettings | undefined;
   /** What the selected item's banner says, when it has one. */
   bannerInfo: BannerInfo | null;
-  onBannerTeam: (team: string) => void;
+  look: StudioLook;
+  theme: StudioTheme | undefined;
+  teams: Record<Side, string>;
+  onTheme: (patch: StudioTheme) => void;
 }
 
 const num = (v: number) => Math.round(v * 100) / 100;
@@ -60,7 +65,7 @@ export function EditorInspector(props: Props) {
         <li>Clicca un disegno per spostarlo; il pallino bianco curva la freccia, la rotazione è qui a destra.</li>
         <li><kbd>Spazio</kbd> play · <kbd>←</kbd> <kbd>→</kbd> ±1 s · <kbd>,</kbd> <kbd>.</kbd> fotogramma · <kbd>Canc</kbd> elimina · <kbd>⌘Z</kbd> annulla.</li>
       </ul>
-      {props.banner?.on && <BannerTeam {...props} />}
+      {props.banner?.on && <StudioLookFields {...props} />}
     </div>
   );
 }
@@ -134,25 +139,72 @@ function TitleFields({ title, onItem }: { title: TitleCard; onItem: Props["onIte
       </label>
       {line("ei-title-credit-label", "Etichetta autori", "credit_label")}
       {line("ei-title-credits", "Autori", "credits")}
-      <div className="field">
-        <span>Stemma</span>
-        <input id="ei-title-logo" type="file" accept="image/*" onChange={(e) => {
-          const file = e.target.files?.[0];
-          e.target.value = "";
-          if (file) void logoDataUrl(file).then((logo) => set({ logo })).catch(() => undefined);
-        }} />
-        {title.logo && <button className="btn sm" onClick={() => set({ logo: undefined })}>Togli lo stemma</button>}
-      </div>
     </>
   );
 }
 
-function BannerTeam({ banner, onBannerTeam }: Props) {
+/** The main colour of a crest just chosen. */
+function logoColor(url: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 64;
+      const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+      ctx.drawImage(img, 0, 0, 64, 64);
+      resolve(dominantColor(ctx.getImageData(0, 0, 64, 64).data));
+    };
+    img.onerror = () => resolve(null);
+    img.src = url;
+  });
+}
+
+/** Crest and colours of banner and title cards, for the whole sequence: they come from the team, and can be changed. */
+function StudioLookFields({ look, theme, teams, onTheme }: Props) {
+  const colorRow = (label: string, id: string, value: string, custom: string | undefined, key: "accent" | "background") => (
+    <div className="field">
+      <span>{label}</span>
+      <div className="ei-look-color">
+        <input id={id} type="color" className="color-input sm" value={value} onChange={(e) => onTheme({ [key]: e.target.value })} aria-label={label} />
+        <input id={`${id}-hex`} className="input mono" key={value} defaultValue={value} spellCheck={false} aria-label={`${label}, codice`}
+          onBlur={(e) => { if (isHex(e.target.value.trim())) onTheme({ [key]: e.target.value.trim() }); }}
+          onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />
+        <button className="btn sm" disabled={!custom} onClick={() => onTheme({ [key]: undefined })} title="Torna al colore della squadra">Auto</button>
+      </div>
+    </div>
+  );
   return (
-    <label className="field">
-      <span>Squadra nel banner</span>
-      <input id="ei-banner-team" className="input" value={banner?.team ?? ""} onChange={(e) => onBannerTeam(e.target.value)} />
-    </label>
+    <div className="ei-section ei-look">
+      <h4>Logo e colori (banner e cartelli)</h4>
+      <label className="field">
+        <span>Squadra</span>
+        <select id="ei-look-side" className="select" value={look.side} onChange={(e) => onTheme({ side: e.target.value as Side, logo: undefined, logoAccent: undefined, noLogo: undefined, accent: undefined, background: undefined })}>
+          <option value="home">{teams.home}</option>
+          <option value="away">{teams.away}</option>
+        </select>
+      </label>
+      <div className="field">
+        <span>Logo</span>
+        <div className="ei-look-logo">
+          {look.logo ? <img src={look.logo} alt="" /> : <span className="muted ei-note">Nome della squadra</span>}
+          <input id="ei-look-file" type="file" accept="image/*" onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = "";
+            if (!file) return;
+            // Big enough for the title card, not more: it is saved with every edit.
+            void logoDataUrl(file, 800).then(async (logo) => onTheme({ logo, noLogo: undefined, logoAccent: (await logoColor(logo)) ?? undefined })).catch(() => undefined);
+          }} />
+        </div>
+        <div className="ei-buttons">
+          {theme?.logo && <button className="btn sm" onClick={() => onTheme({ logo: undefined, logoAccent: undefined })}>Logo della squadra</button>}
+          {look.logo
+            ? <button className="btn sm" onClick={() => onTheme({ noLogo: true })}>Togli il logo</button>
+            : <button className="btn sm" onClick={() => onTheme({ noLogo: undefined })}>Rimetti il logo</button>}
+        </div>
+      </div>
+      {colorRow("Colore", "ei-look-accent", look.accent, theme?.accent, "accent")}
+      {colorRow("Sfondo", "ei-look-back", look.background, theme?.background, "background")}
+    </div>
   );
 }
 
@@ -182,7 +234,7 @@ function BannerFields(props: Props & { item: Item }) {
           </label>
         </>
       )}
-      <BannerTeam {...props} />
+      <StudioLookFields {...props} />
     </div>
   );
 }
@@ -196,7 +248,7 @@ function ItemPanel(props: Props & { item: Item }) {
         <span className="badge">{item.kind === "freeze" ? "Fermo immagine" : item.kind === "card" ? "Cartello" : "Clip"}</span>
         <span className="muted tabular">{formatTime(itemLength(item))}</span>
       </div>
-      {item.kind === "card" && item.title ? <TitleFields title={item.title} onItem={onItem} /> : (
+      {item.kind === "card" && item.title ? <><TitleFields title={item.title} onItem={onItem} /><StudioLookFields {...props} /></> : (
       <label className="field">
         <span>Titolo</span>
         {item.kind === "card" ? (
@@ -293,6 +345,7 @@ function GraphicPanel(props: Props & { graphic: Graphic; item: Item }) {
   const dashable = g.type === "line" || g.type === "arrow" || g.type === "curve" || g.type === "freehand";
   const attached = g.fillOnly || (g.type === "line" && g.anchors?.every(Boolean));
   const tracking = trackingId === g.id;
+  const size = sizeOf(g);
   const keys = keyframeCount(g);
   const fade = g.fadeIn === g.fadeOut ? g.fadeIn : -1;
   const here = () => {
@@ -337,10 +390,15 @@ function GraphicPanel(props: Props & { graphic: Graphic; item: Item }) {
           <span>Dimensione</span>
           <input id="eg-size" type="range" min={24} max={110} value={g.size ?? 44} onChange={(e) => onGraphic({ size: Number(e.target.value) })} />
         </label>
-      ) : !g.fillOnly && !g.ring && !g.beam && (
+      ) : g.ring && !g.beam ? (
+        <label className="field">
+          <span>Spessore dell'anello</span>
+          <input id="eg-band" type="range" min={0.1} max={0.7} step={0.02} value={g.band ?? RING_BAND} onChange={(e) => onGraphic({ band: Number(e.target.value) })} />
+        </label>
+      ) : !g.fillOnly && !g.beam && (
         <label className="field">
           <span>Spessore</span>
-          <input id="eg-width" type="range" min={2} max={18} value={g.width} onChange={(e) => onGraphic({ width: Number(e.target.value) })} />
+          <input id="eg-width" type="range" min={2} max={30} value={g.width} onChange={(e) => onGraphic({ width: Number(e.target.value) })} />
         </label>
       )}
       {fillable && (g.type !== "spotlight" || darkens(g)) && (
@@ -447,7 +505,39 @@ function GraphicPanel(props: Props & { graphic: Graphic; item: Item }) {
           </div>
         </div>
       )}
-      {(g.type === "circle" || g.type === "disc") && (
+      {g.type === "lens" && (
+        <div className="ei-section">
+          <h4>Lente</h4>
+          <label className="field">
+            <span>Ingrandimento: {(g.zoom ?? LENS_ZOOM).toFixed(1).replace(".", ",")}×</span>
+            <input id="eg-zoom" type="range" min={1.5} max={4} step={0.1} value={g.zoom ?? LENS_ZOOM} onChange={(e) => onGraphic({ zoom: Number(e.target.value) })} />
+          </label>
+          <label className="field">
+            <span>Grandezza</span>
+            <input id="eg-radius" type="range" min={0.02} max={0.4} step={0.005} value={g.radius ?? LENS_RADIUS} onChange={(e) => onGraphic({ radius: Number(e.target.value) })} />
+          </label>
+          <label className="ei-check">
+            <input id="eg-square" type="checkbox" checked={!!g.square} onChange={(e) => onGraphic({ square: e.target.checked })} />
+            Rettangolare
+          </label>
+          <div className="ei-buttons">
+            <button className="btn sm" onClick={() => onGraphic({ points: [g.points[0], g.points[0]] })}>Riporta sul punto</button>
+          </div>
+        </div>
+      )}
+      {size && (
+        <div className="ei-row">
+          <label className="field">
+            <span>Larghezza</span>
+            <input id="eg-size-w" type="range" min={0.005} max={0.6} step={0.005} value={size.w} onChange={(e) => onGraphic({ points: withSize(g, Number(e.target.value), size.h).points })} />
+          </label>
+          <label className="field">
+            <span>Profondità</span>
+            <input id="eg-size-h" type="range" min={0.005} max={0.6} step={0.005} value={size.h} onChange={(e) => onGraphic({ points: withSize(g, size.w, Number(e.target.value)).points })} />
+          </label>
+        </div>
+      )}
+      {(size || g.type === "disc" || (g.type === "zone" && !g.anchors?.some(Boolean))) && (
         <div className="ei-buttons">
           <button className="btn sm" onClick={() => onGraphic({ points: resize(g, 0.85).points })}>− Più piccolo</button>
           <button className="btn sm" onClick={() => onGraphic({ points: resize(g, 1.18).points })}>+ Più grande</button>
@@ -530,12 +620,15 @@ function GraphicPanel(props: Props & { graphic: Graphic; item: Item }) {
 }
 
 /** Linked markers: each one, the lines between them, the area inside. */
-function GroupPanel({ graphic: g, item, onSelectGraphic, onOther, onDeleteOne, onConnect, onGroupFill, onAutoTrack, onTrackMode, trackingId, trackBusy }: Props & { graphic: Graphic; item: Item }) {
+function GroupPanel({ graphic: g, item, onSelectGraphic, onOther, onOthers, onDeleteOne, onConnect, onGroupFill, onAutoTrack, onTrackMode, trackingId, trackBusy }: Props & { graphic: Graphic; item: Item }) {
   const members = item.graphics.filter((o) => o.group === g.group);
   const markers = members.filter((o) => o.type === "circle");
   const lines = members.filter((o) => o.type === "line");
   const hasFill = members.some((o) => o.fillOnly);
   const number = (id: string | null | undefined) => markers.findIndex((m) => m.id === id) + 1;
+  const resizeAll = (factor: number) => onOthers(markers.map((m) => [m.id, { points: resize(m, factor).points }]));
+  // The size of the marker selected, or of the first when a line is selected.
+  const model = sizeOf(g.type === "circle" ? g : markers[0]);
   const connect = () => {
     const a = (document.getElementById("eg-link-a") as HTMLSelectElement).value;
     const b = (document.getElementById("eg-link-b") as HTMLSelectElement).value;
@@ -544,6 +637,19 @@ function GroupPanel({ graphic: g, item, onSelectGraphic, onOther, onDeleteOne, o
   return (
     <div className="ei-section">
       <h4>Zona collegata</h4>
+      <div className="ei-listrow">
+        <span>Tutti i pallini</span>
+        <button id="eg-all-small" className="btn sm" onClick={() => resizeAll(0.85)} title="Rimpicciolisci tutti">−</button>
+        <button id="eg-all-big" className="btn sm" onClick={() => resizeAll(1.18)} title="Ingrandisci tutti">+</button>
+        <button id="eg-all-same" className="btn sm" disabled={!model} title="Dà a tutti la misura di quello selezionato"
+          onClick={() => model && onOthers(markers.map((m) => [m.id, { points: withSize(m, model.w, model.h).points }]))}>Stessa misura</button>
+      </div>
+      {lines.length > 0 && (
+        <label className="field">
+          <span>Spessore delle linee</span>
+          <input id="eg-lines-width" type="range" min={2} max={30} value={lines[0].width} onChange={(e) => onOthers(lines.map((l) => [l.id, { width: Number(e.target.value) }]))} />
+        </label>
+      )}
       {markers.map((m, i) => (
         <div key={m.id} className="ei-listrow">
           <span><button className="btn ghost sm" onClick={() => onSelectGraphic(m.id)}>Pallino {i + 1}{m.id === g.id ? " ●" : ""}</button></span>

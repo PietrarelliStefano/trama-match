@@ -1,13 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { TagEvent } from "../api/types";
 import { apply, groundView, invert, type Mat } from "./ground";
-import { alphaAt, darkens, flashColor, hitTest, inLayer, interpolate, pointsAt, rebase, resize, sceneOf, settledAt, stateKey, trackHandles, translate } from "./graphics";
+import { canGoUnder, lensAt, basePoint, reshapePoints, sizeOf, withSize, alphaAt, darkens, flashColor, hitTest, inLayer, interpolate, pointsAt, rebase, resize, sceneOf, settledAt, stateKey, trackHandles, translate } from "./graphics";
 import {
-  activeAt, bannerInfos, newTitleCard, seasonOf, setBanner, titleLabel, normalizeDoc, addGraphic, addGraphics, addItems, bendArrow, clipFromEvent, clipFromVideo, connectMarkers, emptyDoc, findGraphic, itemLength, mergeTrack, moveGraphic, newCard, patchGraphic, removeWithGroup, setDuration, setGroupFill, setKeyframe, straightenArrow, trackClock, insertFreeze, isStale, itemAt, layout, moveItem, removeGraphic,
-  sourceTime, splitAt, totalLength, trimItem, updateItem, type ClipItem, type Graphic, type SequenceDoc,
+  activeAt, applyTheme, bannerInfos, newTitleCard, seasonOf, setBanner, titleLabel, normalizeDoc, addGraphic, addGraphics, addItems, bendArrow, clipFromEvent, clipFromVideo, connectMarkers, emptyDoc, findGraphic, itemLength, mergeTrack, moveGraphic, newCard, patchGraphic, removeWithGroup, setDuration, setGroupFill, setKeyframe, straightenArrow, trackClock, insertFreeze, isStale, itemAt, layout, moveItem, removeGraphic,
+  sourceTime, splitAt, totalLength, trimItem, updateItem, type CardItem, type ClipItem, type Graphic, type SequenceDoc,
 } from "./model";
+import { updateGraphics } from "./model";
 import { buildRequest, overlaySpans } from "./plan";
-import { boxesAt, markPlayer, type BoxSample } from "./playerMask";
+import { darkFrom, dominantColor, lookFrom, luminance, studioLook, visibleAccent } from "./theme";
+import { boxesAt, markPlayer, type Box, type BoxSample } from "./playerMask";
 
 const tag = (id: string, start: number, end: number): TagEvent => ({
   id, video_id: "v1", kind: "event", moment: "", owner: "home", attack_phase: "", defense_phase: "", code: "tiro",
@@ -233,6 +235,64 @@ describe("linked markers", () => {
     expect(area.fillOnly && area.anchors).toEqual(["a", "b", "c"]);
     expect(setGroupFill(doc, "g", false).items[0].graphics.some((g) => g.fillOnly)).toBe(false);
   });
+
+  it("closes the shape when the area is coloured, and opens it again without it", () => {
+    const lines = (d: SequenceDoc) => d.items[0].graphics.filter((g) => g.type === "line");
+    const open = build();
+    const filled = setGroupFill(open, "g", true);
+    expect(lines(filled)).toHaveLength(lines(open).length + 1);
+    const closing = lines(filled).find((g) => g.closes)!;
+    expect(closing.anchors).toEqual(["c", "a"]);
+    expect(lines(setGroupFill(filled, "g", false))).toHaveLength(lines(open).length);
+    // Not twice, nor over a line drawn by hand.
+    const byHand = connectMarkers(open, "c", "a");
+    expect(lines(setGroupFill(byHand, "g", true))).toHaveLength(lines(byHand).length);
+    expect(lines(setGroupFill(setGroupFill(byHand, "g", true), "g", false))).toHaveLength(lines(byHand).length);
+  });
+
+  it("change size one by one or all together, as one step", () => {
+    const doc = updateGraphics(build(), [["a", { width: 20 }], ["b", { width: 20 }]]);
+    expect(findGraphic(doc, "a")!.graphic.width).toBe(20);
+    expect(findGraphic(doc, "b")!.graphic.width).toBe(20);
+    expect(findGraphic(doc, "c")!.graphic.width).toBe(6);
+  });
+
+  it("share ring thickness among markers, not with lines", () => {
+    const doc = patchGraphic(build(), "a", { band: 0.5 });
+    expect(findGraphic(doc, "c")!.graphic.band).toBe(0.5);
+    expect(findGraphic(doc, "l")!.graphic.band).toBeUndefined();
+  });
+});
+
+describe("sizes of shapes", () => {
+  const ellipse = graphic({ type: "circle", points: [{ x: 0.5, y: 0.5 }, { x: 0.4, y: 0.6 }] });
+  const box = graphic({ type: "rect", points: [{ x: 0.6, y: 0.2 }, { x: 0.8, y: 0.4 }] });
+
+  it("set width and depth around the same centre", () => {
+    expect(sizeOf(ellipse)!.w).toBeCloseTo(0.2);
+    const wider = withSize(ellipse, 0.4, 0.2);
+    expect(wider.points[0]).toEqual({ x: 0.5, y: 0.5 });
+    expect(sizeOf(wider)!.w).toBeCloseTo(0.4);
+    expect(sizeOf(wider)!.h).toBeCloseTo(0.2);
+    const flat = withSize(box, 0.1, 0.05);
+    expect((flat.points[0].x + flat.points[1].x) / 2).toBeCloseTo(0.7);
+    expect(sizeOf(flat)!.h).toBeCloseTo(0.05);
+    expect(sizeOf(graphic())).toBeNull();
+  });
+
+  it("can be reshaped while following a player, without moving the centre off him", () => {
+    const tracks = { "0": [{ t: 0, x: 0.8, y: 0.6 }] };
+    const tracked = { ...ellipse, tracks };
+    expect(reshapePoints(tracked)).toEqual([1]);
+    expect(reshapePoints(ellipse)).toEqual([0, 1]);
+    expect(reshapePoints(graphic({ tracks }))).toEqual([]);
+    const scene = sceneOf([tracked], 1);
+    // Dragged 0.05 from the player's centre on screen: the same offset from the shape's own centre.
+    const at = basePoint(tracked, { x: 0.85, y: 0.65 }, scene);
+    expect(at.x).toBeCloseTo(0.55);
+    expect(at.y).toBeCloseTo(0.55);
+    expect(basePoint(ellipse, { x: 0.3, y: 0.3 }, sceneOf([ellipse], 1))).toEqual({ x: 0.3, y: 0.3 });
+  });
 });
 
 describe("marks on the picture", () => {
@@ -403,6 +463,97 @@ describe("graphics on the ground", () => {
   });
 });
 
+describe("pitch lines in the player mask", () => {
+  const [w, h] = [1280, 720];
+  const scene = () => {
+    const frame = new Uint8ClampedArray(w * h * 4);
+    for (let i = 0; i < w * h; i++) frame.set([70, 120, 50, 255], i * 4);
+    const paint = (x0: number, y0: number, x1: number, y1: number, c: number[]) => {
+      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) frame.set([...c, 255], (y * w + x) * 4);
+    };
+    paint(638, 0, 642, h, [235, 240, 235]); // a white line, top to bottom
+    paint(625, 330, 650, 400, [230, 240, 120]); // a yellow shirt over it
+    paint(637, 366, 643, 372, [240, 240, 240]); // something white on the player, right on the line
+    return frame;
+  };
+  const line: [number, number][] = Array.from({ length: 180 }, (_, i) => [640, i * 4]);
+  const box: Box = [600, 300, 670, 420];
+  const at = (out: Uint8ClampedArray, x: number, y: number) => out[(y * w + x) * 4 + 3];
+
+  it("stays when nothing says a line runs there", () => {
+    const out = new Uint8ClampedArray(w * h * 4);
+    markPlayer(scene(), out, w, h, box);
+    expect(at(out, 640, 305)).toBe(255);
+    expect(at(out, 630, 350)).toBe(255);
+  });
+
+  it("goes away, while the player stays whole", () => {
+    const out = new Uint8ClampedArray(w * h * 4);
+    markPlayer(scene(), out, w, h, box, line);
+    expect(at(out, 640, 305)).toBe(0);
+    expect(at(out, 640, 415)).toBe(0);
+    expect(at(out, 630, 350)).toBe(255);
+    expect(at(out, 640, 340)).toBe(255);
+    expect(at(out, 640, 369)).toBe(255); // white, but with the player around it
+  });
+});
+
+describe("magnifying lens", () => {
+  const lens = (extra: Partial<Graphic> = {}) => graphic({ id: "m", type: "lens", start: 0, duration: 4, fadeIn: 0, fadeOut: 0, radius: 0.1, zoom: 2, points: [{ x: 0.3, y: 0.4 }, { x: 0.6, y: 0.2 }], ...extra });
+
+  it("opens on the way in, with the zoom rising", () => {
+    const g = lens({ fadeIn: 1 });
+    expect(lensAt(g, 0)?.radius ?? 0).toBeCloseTo(0);
+    const half = lensAt(g, 0.5)!;
+    expect(half.radius).toBeGreaterThan(0);
+    expect(half.radius).toBeLessThan(0.1);
+    expect(half.zoom).toBeGreaterThan(1);
+    expect(half.zoom).toBeLessThan(2);
+    expect(lensAt(g, 2)!.zoom).toBe(2);
+    expect(lensAt(g, 9)).toBeNull();
+    expect(lensAt(graphic(), 1.5)).toBeNull();
+  });
+
+  it("keeps the glass at the same distance from the spot, which follows its player", () => {
+    const g = lens({ tracks: { "0": [{ t: 0, x: 0.5, y: 0.5 }] } });
+    const [target, center] = pointsAt(g, sceneOf([g], 1));
+    expect(target).toEqual({ x: 0.5, y: 0.5 });
+    expect(center.x).toBeCloseTo(0.8);
+    expect(center.y).toBeCloseTo(0.3);
+    expect(trackHandles(g, sceneOf([g], 1))).toEqual([{ index: 0, point: { x: 0.5, y: 0.5 } }]);
+    expect(reshapePoints(g)).toEqual([]);
+    expect(reshapePoints(lens())).toEqual([0]);
+    // Still on its spot, a drag moves the glass away instead.
+    expect(reshapePoints(lens({ points: [{ x: 0.3, y: 0.4 }, { x: 0.3, y: 0.4 }] }))).toEqual([]);
+  });
+
+  it("is picked on the glass, not on the spot", () => {
+    const g = lens();
+    expect(hitTest(g, { x: 0.6, y: 0.2 })).toBe(true);
+    expect(hitTest(g, { x: 0.3, y: 0.4 })).toBe(false);
+    expect(hitTest({ ...g, square: true }, { x: 0.69, y: 0.2 + 0.09 * (16 / 9) })).toBe(true);
+    expect(hitTest(g, { x: 0.69, y: 0.2 + 0.09 * (16 / 9) })).toBe(false);
+  });
+
+  it("gives the engine its position for each frame it shows", async () => {
+    const doc = seq();
+    const item = { ...doc.items[0], graphics: [lens({ start: 1, duration: 1 })] };
+    const req = await buildRequest([item], { name: "x", mode: "sequence", folder: "/x", output: { width: 320, height: 180, fps: 25, codec: "h264", quality: "alta", audio: true } }, async () => "AA");
+    const [plan] = req.items[0].lenses;
+    expect(plan.frames).toHaveLength(25);
+    expect(plan.frames[0].slice(0, 7)).toEqual([25, 0.3, 0.4, 0.6, 0.2, 0.1, 2]);
+    expect(req.items[0].overlays.length).toBeGreaterThan(0); // the rim
+    const card = await buildRequest([newCard("Titolo")], { name: "x", mode: "sequence", folder: "/x", output: { width: 320, height: 180, fps: 25, codec: "h264", quality: "alta", audio: true } }, async () => "AA");
+    expect(card.items[0].lenses).toEqual([]);
+  });
+
+  it("does not lie under the players", () => {
+    expect(canGoUnder("lens")).toBe(false);
+    expect(inLayer(lens(), "over")).toBe(true);
+    expect(inLayer(lens(), "under")).toBe(false);
+  });
+});
+
 describe("external clips", () => {
   it("are clips of the whole video, with no tag behind them", () => {
     const clip = clipFromVideo({ id: "v9", duration: 12.5, file_name: "Allenamento.mov" });
@@ -437,6 +588,75 @@ describe("freezes and cards", () => {
     expect(sourceTime(placed[0], 1)).toBe(0);
     expect(insertFreeze(doc, 1).freeze).toBeNull();
     expect(splitAt(doc, 1).second).toBeNull();
+  });
+});
+
+describe("look of banner and title cards", () => {
+  const project = { analysis_team: "away" as const, home_color: "#f5ec00", away_color: "#669c35", home_logo: "espn-1.png", away_logo: "espn-2.png" };
+
+  it("comes from the analysed team by itself", () => {
+    const look = studioLook(undefined, project);
+    expect(look).toMatchObject({ side: "away", accent: "#669c35" });
+    expect(look.logo).toContain("espn-2.png");
+    expect(studioLook({ side: "home" }, project).accent).toBe("#f5ec00");
+  });
+
+  it("can be overridden, and goes back to the team", () => {
+    expect(studioLook({ accent: "#123456", background: "#000000" }, project)).toMatchObject({ accent: "#123456", background: "#000000" });
+    expect(studioLook({ noLogo: true }, project).logo).toBeNull();
+    const own = studioLook({ logo: "data:x", logoAccent: "#ff0000" }, project);
+    expect(own).toMatchObject({ logo: "data:x", accent: "#ff0000" });
+    expect(studioLook({ logo: "data:x", logoAccent: "#ff0000", accent: "#00ff00" }, project).accent).toBe("#00ff00");
+  });
+
+  it("stays readable whatever the team's colour", () => {
+    expect(visibleAccent("#000000")).not.toBe("#000000");
+    expect(visibleAccent("#669c35")).toBe("#669c35");
+    expect(luminance(lookFrom("home", "#ffffff", undefined, null).onAccent)).toBeLessThan(0.1);
+    expect(lookFrom("home", "#1a2b8c", undefined, null).onAccent).toBe("#ffffff");
+    expect(luminance(darkFrom("#f5ec00"))).toBeLessThan(0.05);
+  });
+
+  it("finds the main colour of a crest, ignoring white, black and see-through", () => {
+    const px = (r: number, g: number, b: number, a = 255, n = 1) => Array.from({ length: n }, () => [r, g, b, a]).flat();
+    const crest = [...px(255, 255, 255, 255, 50), ...px(0, 0, 0, 255, 50), ...px(9, 200, 9, 0, 80), ...px(200, 20, 30, 255, 10), ...px(20, 20, 200, 255, 3)];
+    expect(dominantColor(crest)).toBe("#c8141e");
+    expect(dominantColor(px(255, 255, 255, 255, 5))).toBeNull();
+  });
+
+  it("travels with the sequence and reaches the banner", () => {
+    const doc = addItems({ ...emptyDoc(), banner: { on: true, team: "Sassuolo" }, theme: { accent: "#123456" } }, [clipFromEvent(tag("a", 1, 2), "A")]);
+    expect(normalizeDoc(doc).theme).toEqual({ accent: "#123456" });
+    const look = studioLook(doc.theme, project);
+    expect(bannerInfos(doc, look).get(doc.items[0].id)?.look?.accent).toBe("#123456");
+  });
+});
+
+describe("crest and colours of a sequence", () => {
+  const names = (side: "home" | "away") => (side === "home" ? "Frosinone" : "Sassuolo");
+  const card = (over = {}) => {
+    const c = newTitleCard({ team: "Frosinone", competition: "", matchDate: "", credits: "" });
+    return { ...c, title: { ...c.title!, ...over } };
+  };
+
+  it("carries title cards along when the team changes", () => {
+    const doc = addItems({ ...emptyDoc(), banner: { on: true, team: "Frosinone" } }, [card({ logo: "data:old" })]);
+    const next = applyTheme(doc, { side: "away" }, names, "home");
+    const title = (next.items[0] as CardItem).title!;
+    expect(title.team).toBe("Sassuolo");
+    expect(title.logo).toBeUndefined();
+    expect(next.items[0].label).toBe("Sassuolo");
+    expect(next.banner?.team).toBe("Sassuolo");
+    expect(next.theme?.side).toBe("away");
+  });
+
+  it("keeps a name typed by hand, and what a change of colour does not concern", () => {
+    const doc = addItems(emptyDoc(), [card({ team: "Prima squadra", logo: "data:old" })]);
+    const team = applyTheme(doc, { side: "away" }, names, "home");
+    expect((team.items[0] as CardItem).title!.team).toBe("Prima squadra");
+    const colour = applyTheme(doc, { accent: "#123456" }, names, "home");
+    expect((colour.items[0] as CardItem).title!.logo).toBe("data:old");
+    expect(colour.items).toEqual(doc.items);
   });
 });
 

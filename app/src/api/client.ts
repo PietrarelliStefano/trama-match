@@ -118,7 +118,7 @@ export const api = {
     request<{ available: boolean; samples: BoxSample[] }>(
       "GET", `/api/projects/${enc(projectId)}/videos/${enc(videoId)}/player-boxes?start=${start}&end=${end}`),
   groundPlane: (projectId: string, videoId: string, start: number, end: number) =>
-    request<{ available: boolean; samples: GroundSample[] }>(
+    request<{ available: boolean; samples: GroundSample[]; lines?: number[][] }>(
       "GET", `/api/projects/${enc(projectId)}/videos/${enc(videoId)}/ground?start=${start}&end=${end}`),
   createLayerBatch: (projectId: string) => request<{ batch: string }>("POST", `/api/projects/${enc(projectId)}/export-layers`),
   putLayer: async (projectId: string, batch: string, file: string, png: Blob) => {

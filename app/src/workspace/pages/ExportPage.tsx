@@ -7,6 +7,7 @@ import { binEntries } from "../../editor/Bin";
 import { bannerInfos, clipFromEvent, itemLength, normalizeDoc, sequenceLengthOf, type BannerInfo, type Item } from "../../editor/model";
 import { buildRequest, canvasRenderer, type OutputOptions } from "../../editor/plan";
 import { groundView, type GroundView } from "../../editor/ground";
+import { studioLook } from "../../editor/theme";
 import { FileBrowser } from "../../components/FileBrowser";
 import { formatDate, formatTime } from "../../lib/format";
 import "./ExportPage.css";
@@ -96,11 +97,12 @@ export function ExportPage({ project }: { project: Project }) {
       }
       const viewOf = (it: Item) => views.get(it.id) ?? null;
       // Clips made directly from the tags belong to no sequence, so they have no banner.
-      const banners = source === "sequence" && sequence ? bannerInfos(normalizeDoc(sequence.doc)) : new Map<string, BannerInfo>();
+      const look = studioLook(sequence ? normalizeDoc(sequence.doc).theme : undefined, project);
+      const banners = source === "sequence" && sequence ? bannerInfos(normalizeDoc(sequence.doc), look) : new Map<string, BannerInfo>();
       const bannerOf = (it: Item) => banners.get(it.id) ?? null;
       const { batch } = await api.createLayerBatch(project.id);
       const request = await buildRequest(
-        items, { name: label, mode, folder, output }, canvasRenderer(width, height, viewOf, bannerOf),
+        items, { name: label, mode, folder, output }, canvasRenderer(width, height, viewOf, bannerOf, look),
         (done, total) => setBusy(`Preparo le grafiche… ${done}/${total}`),
         (file, png) => api.putLayer(project.id, batch, file, png as Blob),
         viewOf,
