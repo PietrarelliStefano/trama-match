@@ -26,6 +26,7 @@ IOU = 0.6
 RIM = 3               # radius, px
 GRASS_DISTANCE = 40   # sum over the three channels
 BODY_GAP = 2          # radius: holes of the trim this small are closed again
+MIN_COVER = 0.15      # a neighbour in the crop does not count: the shape must fill this share of the person's box
 PERSON = "person"
 
 
@@ -108,8 +109,11 @@ def shapes(model: ShapeModel, frame: np.ndarray, boxes: list[list[float]]) -> tu
             continue
         crop = frame[y0:y1, x0:x1]
         result = model.crop(crop)
-        mask[y0:y1, x0:x1] |= trimmed(result.mask, crop)
-        found.append(result.people > 0)
+        shape = trimmed(result.mask, crop)
+        mask[y0:y1, x0:x1] |= shape
+        bx0, by0, bx1, by1 = (int(v) for v in box)
+        own = shape[max(0, by0 - y0):max(0, by1 - y0), max(0, bx0 - x0):max(0, bx1 - x0)]
+        found.append(bool(own.size) and float(own.mean()) >= MIN_COVER)
     return mask, found
 
 

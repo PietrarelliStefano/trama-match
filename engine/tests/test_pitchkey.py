@@ -108,3 +108,16 @@ def test_a_board_is_not_field_even_when_the_calibration_puts_it_inside():
     assert field[300, 480]        # the pitch
     assert field[372, 459]        # the player is on the field
     assert foreground[372, 459]   # and stays in front
+
+
+def test_a_wide_line_near_the_camera_is_not_a_player():
+    frame = _frame()
+    cv2.line(frame, (0, 950), (1919, 1000), (225, 235, 230), 16)  # wide enough to survive the thin-line rule
+    _, fg = pitchkey.key(frame)
+    assert not _at(fg, 900, 975)
+    assert _at(fg, 618, 545)
+
+
+def test_a_white_shirt_is_not_a_line():
+    _, fg = pitchkey.key(_frame(shirt=(235, 240, 240)))
+    assert _at(fg, 618, 545)

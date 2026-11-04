@@ -136,3 +136,15 @@ def test_inside_the_boxes_of_the_analysis_the_key_says_nothing(monkeypatch):
     mask = frontmask.front_mask(frame, box, (0, 0, 1920, 1080))
     assert mask[545, 618] < 0.1   # the key leaves him to the other rules
     assert mask[545, 1218] > 0.9  # the one the analysis has missed stays in front
+
+
+def test_a_neighbour_in_the_crop_does_not_count_as_finding_the_person():
+    class Neighbour:
+        def crop(self, crop):
+            mask = np.zeros(crop.shape[:2], bool)
+            mask[:6, :6] = True                                    # someone in the corner of the crop
+            return Found(mask, 1)
+
+    frame = np.full((400, 400, 3), (55, 120, 62), np.uint8)
+    _, found = playershape.shapes(Neighbour(), frame, [[180, 150, 220, 250]])
+    assert found == [False]

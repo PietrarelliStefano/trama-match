@@ -29,7 +29,8 @@ const BLOCK = 24;
 const MIN_BLOCK_GRASS = 0.25;
 export const KEY_COLOR_DISTANCE = 55;
 const MIN_AREA = 28;
-const LINE_SAT = 80;
+const LINE_SAT = 110;
+const LINE_LONG = 5;
 const LINE_VAL = 90;
 const LINE_WIDTH = 2;
 const LINE_MEAN_WIDTH = 3;
@@ -405,6 +406,42 @@ function dropWhatIsNotPitch(outline: Uint8Array, grass: Uint8Array, w: number, h
   }
 }
 
+/** A pale piece much longer than its mean width is a line, however wide it gets near the camera. */
+function dropLongPale(on: Uint8Array, hsv: Uint8Array, w: number, h: number) {
+  const white = (i: number) => on[i] && hsv[i * 3 + 1] < LINE_SAT && hsv[i * 3 + 2] > LINE_VAL;
+  const seen = new Uint8Array(on.length);
+  const stack: number[] = [];
+  for (let start = 0; start < on.length; start++) {
+    if (seen[start] || !white(start)) continue;
+    const piece: number[] = [];
+    let [x0, x1, y0, y1] = [w, 0, h, 0];
+    seen[start] = 1;
+    stack.push(start);
+    while (stack.length) {
+      const at = stack.pop()!;
+      piece.push(at);
+      const [x, y] = [at % w, Math.trunc(at / w)];
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      if (y > y1) y1 = y;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const [X, Y] = [x + dx, y + dy];
+          if (X < 0 || X >= w || Y < 0 || Y >= h) continue;
+          const n = Y * w + X;
+          if (!seen[n] && white(n)) {
+            seen[n] = 1;
+            stack.push(n);
+          }
+        }
+      }
+    }
+    const long = Math.max(x1 - x0 + 1, y1 - y0 + 1);
+    if (long * long >= LINE_LONG * piece.length) for (const at of piece) on[at] = 0;
+  }
+}
+
 export interface PitchKey {
   /** The grass with what stands on it. */
   field: Uint8Array;
@@ -482,6 +519,7 @@ export function pitchKey(rgba: Uint8ClampedArray, w = KEY_WIDTH, h = KEY_HEIGHT,
   const body = disk(LINE_WIDTH);
   const thick = dilate(dilate(erode(pale, w, h, body), w, h, body), w, h, body);
   for (let i = 0; i < on.length; i++) if (pale[i] && !thick[i]) on[i] = 0;
+  dropLongPale(on, hsv, w, h);
   return { field, foreground: keepBodies(on, w, h) };
 }
 
