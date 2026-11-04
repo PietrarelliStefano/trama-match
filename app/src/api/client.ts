@@ -101,6 +101,8 @@ export const api = {
     request<{ upserted: number; deleted: number }>("POST", `/api/projects/${enc(projectId)}/events/batch`, ops),
 
   getCodebook: () => request<Record<string, unknown>>("GET", "/api/settings/codebook"),
+  getPhaseRules: () => request<Record<string, unknown>>("GET", "/api/settings/phases"),
+  savePhaseRules: (body: object) => request<Record<string, unknown>>("PUT", "/api/settings/phases", body),
   saveCodebook: (body: object) => request<Record<string, unknown>>("PUT", "/api/settings/codebook", body),
 
   listSequences: (projectId: string) => request<Sequence[]>("GET", `/api/projects/${enc(projectId)}/sequences`),

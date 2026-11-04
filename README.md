@@ -62,6 +62,8 @@ Scarica tre modelli aperti (rilevamento di giocatori, arbitro e pallone; punti d
 
 Nella pagina Analisi, scheda **AI**: avvia la pre-analisi, controlla l'affidabilità, associa i colori delle maglie alle squadre, mostra i rilevamenti sul video, il mini-campo e le heat map.
 
+Poi, nella scheda **Proposte**, l'AI propone possesso, transizioni e fasi (costruzione, sviluppo, pressing, blocco). **Regole** apre le soglie in metri e in secondi con cui decide: sono impostazioni tue, con un'anteprima sulla gara, e si applicano senza rifare la pre-analisi.
+
 Il modello delle sagome (`yolo11s-seg`, licenza AGPL-3.0: va bene per uso personale, da rivedere se MatchMind venisse distribuito) serve all'editor, per tenere i giocatori davanti ai disegni. Senza, l'app funziona con regole sul colore, meno precise; con, l'export è più lento se il disegno copre molti giocatori.
 
 ### Dati delle partite (richiede Internet)

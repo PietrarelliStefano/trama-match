@@ -9,6 +9,8 @@ import type { AnalysisData, AnalysisInfo, TagEvent, TeamSide } from "../api/type
 import { newId } from "../analysis/tagging";
 import { formatTime } from "../lib/format";
 import { attackDirection, PITCH_LENGTH, sideOf } from "./ai";
+import { DEFAULT_RULES, mergeRules, type PhaseRules } from "./rules";
+import type { LabelMap } from "../api/types";
 
 /** Ball within this distance of a player's feet: that player has it. */
 export const TOUCH_M = 1.5;
@@ -28,12 +30,12 @@ export const FLIGHT_MS = 12;
  * to TRANSITION_S after it; a counter-attack runs until COUNTER_TAIL_S after the ball
  * reaches the final third, up to COUNTER_MAX_S. Shorter clips did not show the action.
  */
-export const TRANSITION_LEAD_S = 3;
-export const TRANSITION_S = 10;
+export const TRANSITION_LEAD_S = DEFAULT_RULES.transitionLeadS;
+export const TRANSITION_S = DEFAULT_RULES.transitionS;
 const COUNTER_TAIL_S = 4;
 const COUNTER_MAX_S = 15;
 /** A tactical clip shorter than this cannot be read: a shorter remainder joins the transition before it, or is not proposed. */
-export const MIN_CLIP_S = 8;
+export const MIN_CLIP_S = DEFAULT_RULES.minClipS;
 /** A transition never grows past this by taking in the rest of the possession. */
 const TRANSITION_MAX_S = 18;
 /** Kept for less than this and with no counter-attack, a recovery says nothing: no proposal. */
@@ -44,29 +46,27 @@ export const SAME_ACTION_S = 15;
 const FRONT_PLAYERS = 3;
 export const MIN_POSSESSION_S = 3;
 /** A change of zone counts only if the ball stays there this long: no possession cut into short pieces. */
-export const MIN_PHASE_S = 10;
+export const MIN_PHASE_S = DEFAULT_RULES.minPhaseS;
 /** Proposals less sure than this (ball rarely seen, poor calibration, contested ball) are not shown. */
-export const MIN_SCORE = 0.5;
+export const MIN_SCORE = DEFAULT_RULES.minScore;
 /**
  * Counter-attack: from a recovery outside the final third, the ball advances
  * COUNTER_M towards goal and reaches the final third within COUNTER_S (tuned on
  * a whole match against ESPN's "fast break" shots: ~30 a match, not ~120).
  */
-export const COUNTER_M = 20;
-export const COUNTER_S = 9;
-const FINAL_THIRD_M = 70;
+export const COUNTER_M = DEFAULT_RULES.counterM;
+export const COUNTER_S = DEFAULT_RULES.counterS;
 /** Without the ball in sight, the front line must get this much further forward. */
 const COUNTER_FRONT_M = 25;
 /** A ball "faster" than this from one sample to the next is a wrong detection, not a kick. */
 const BALL_JUMP_MS = 35;
 /** Players of the team that lost the ball, near it in the first seconds, for a counter-press. */
-export const COUNTERPRESS_PLAYERS = 2;
-export const COUNTERPRESS_M = 6;
+export const COUNTERPRESS_PLAYERS = DEFAULT_RULES.counterpressPlayers;
+export const COUNTERPRESS_M = DEFAULT_RULES.counterpressM;
 /** Defenders in the opponent's first 40 m for a high press. */
-export const HIGH_PRESS_PLAYERS = 3;
+export const HIGH_PRESS_PLAYERS = DEFAULT_RULES.pressPlayers;
 
 const PLAY = new Set(["campo_largo", "campo_medio"]);
-const THIRD = PITCH_LENGTH / 3;
 const NAMES = ["terzo difensivo", "terzo centrale", "terzo offensivo"];
 
 interface Touch {
@@ -89,6 +89,8 @@ export interface ProposalContext {
   names: Record<TeamSide, string>;
   /** Existing items: proposals are not made where the analyst already tagged, or rejected one. */
   existing?: TagEvent[];
+  /** The club's own rules (Regole); what is missing is the default. */
+  rules?: Partial<PhaseRules>;
 }
 
 const other = (s: TeamSide): TeamSide => (s === "home" ? "away" : "home");
@@ -347,6 +349,26 @@ function playersHigh(ctx: ProposalContext, side: TeamSide, a: number, b: number,
   return n ? total / n : 0;
 }
 
+/**
+ * Height of the block of `side` in [a, b]: the mean distance from its own goal of its 4 deepest outfield players,
+ * as the median of the samples. Null when too few players are seen for it to mean anything.
+ */
+export function blockLine(ctx: ProposalContext, side: TeamSide, a: number, b: number, ownDir: "left" | "right"): number | null {
+  const means: number[] = [];
+  for (const s of ctx.data.samples) {
+    if (s.t < a || s.t > b || !PLAY.has(s.shot)) continue;
+    const depths: number[] = [];
+    for (const obj of s.objs) {
+      const pos = obj[7];
+      if (pos && obj[1] === 0 && sideOf(obj, ctx.map) === side) depths.push(depth(pos[0], ownDir));
+    }
+    if (depths.length < 6) continue;
+    depths.sort((x, y) => x - y);
+    means.push((depths[0] + depths[1] + depths[2] + depths[3]) / 4);
+  }
+  return means.length >= 3 ? median(means) : null;
+}
+
 /** Start of the stretch of play containing t. */
 function stretchStart(stretches: [number, number][], t: number): number {
   return stretches.find(([a, b]) => t >= a && t <= b)?.[0] ?? t;
@@ -396,8 +418,11 @@ export function withOriginal(e: TagEvent): TagEvent {
 }
 
 /** Zone (0 own third, 1 middle, 2 final third) of the ball for the team attacking `dir`, smoothed over ~2 s. */
-function zones(w: Window, dir: "left" | "right"): { t: number; zone: number }[] {
-  const raw = w.ball.map((b) => ({ t: b.t, zone: Math.min(2, Math.floor(depth(b.x, dir) / THIRD)) }));
+function zones(w: Window, dir: "left" | "right", R: PhaseRules): { t: number; zone: number }[] {
+  const raw = w.ball.map((b) => {
+    const d = depth(b.x, dir);
+    return { t: b.t, zone: d < R.buildUpEndM ? 0 : d < R.finalThirdStartM ? 1 : 2 };
+  });
   return raw.map((r) => {
     const near = raw.filter((o) => Math.abs(o.t - r.t) <= 1);
     const counts = [0, 0, 0];
@@ -407,7 +432,7 @@ function zones(w: Window, dir: "left" | "right"): { t: number; zone: number }[] 
 }
 
 /** Runs of the same zone, the short ones merged into their neighbour. */
-function zoneRuns(z: { t: number; zone: number }[], a: number, b: number): { start: number; end: number; zone: number }[] {
+function zoneRuns(z: { t: number; zone: number }[], a: number, b: number, R: PhaseRules): { start: number; end: number; zone: number }[] {
   const runs: { start: number; end: number; zone: number }[] = [];
   for (const p of z) {
     const last = runs[runs.length - 1];
@@ -421,7 +446,7 @@ function zoneRuns(z: { t: number; zone: number }[], a: number, b: number): { sta
   runs[0].start = a;
   runs[runs.length - 1].end = b;
   for (let i = 0; i < runs.length; ) {
-    if (runs.length > 1 && runs[i].end - runs[i].start < MIN_PHASE_S) {
+    if (runs.length > 1 && runs[i].end - runs[i].start < R.minPhaseS) {
       const into = i > 0 ? i - 1 : i + 1;
       runs[into].start = Math.min(runs[into].start, runs[i].start);
       runs[into].end = Math.max(runs[into].end, runs[i].end);
@@ -452,6 +477,7 @@ function covered(existing: TagEvent[], videoId: string, a: number, b: number): b
 }
 
 export function propose(ctx: ProposalContext): TagEvent[] {
+  const R = mergeRules(ctx.rules);
   const dir = { home: attackDirection(ctx.data, ctx.map, "home"), away: attackDirection(ctx.data, ctx.map, "away") };
   const out: TagEvent[] = [];
   const all = touches(ctx);
@@ -471,30 +497,30 @@ export function propose(ctx: ProposalContext): TagEvent[] {
       // seen: in a counter-attack the camera often loses the ball.
       const next = list.find((q) => q.start > p.start && q.side !== owner);
       const limit = Math.min(next ? next.start : Infinity, stretchEnd(stretches, p.start));
-      let end = Math.min(p.start + TRANSITION_S, limit);
+      let end = Math.min(p.start + R.transitionS, limit);
       const lastSame = lastTransition[owner];
       if (end - p.start >= 1 && !(lastSame !== undefined && p.start - lastSame < SAME_ACTION_S)) {
         // A counter-attack is quick: the ball must reach the final third within its first seconds,
         // read on the ball's plausible path (jumps of wrong detections dropped).
-        const quick = Math.min(p.start + COUNTER_S, limit);
+        const quick = Math.min(p.start + R.counterS, limit);
         const path = plausible(window(ctx.data, p.start, quick).ball);
         const start = path.length ? depth(path[0].x, dir[owner]) : 0;
-        const reach = path.find((b) => depth(b.x, dir[owner]) >= FINAL_THIRD_M);
+        const reach = path.find((b) => depth(b.x, dir[owner]) >= R.finalThirdStartM);
         const ballAdvance = path.length ? Math.max(...path.map((b) => depth(b.x, dir[owner]))) - start : 0;
         const frontAdvance = frontGain(ctx, owner, p.start, quick, dir[owner]);
         const counter = path.length >= 3
-          ? start < FINAL_THIRD_M - 10 && ballAdvance >= COUNTER_M && !!reach
+          ? start < R.finalThirdStartM - 10 && ballAdvance >= R.counterM && !!reach
           : frontAdvance >= COUNTER_FRONT_M;
-        const near = playersNearBall(ctx, them, p.start, p.start + 2, COUNTERPRESS_M);
-        const press = near >= COUNTERPRESS_PLAYERS;
+        const near = playersNearBall(ctx, them, p.start, p.start + 2, R.counterpressM);
+        const press = near >= R.counterpressPlayers;
         // Consolidation means keeping the ball: a recovery lost again at once is neither.
         if (counter || end - p.start >= CONSOLIDATE_MIN_S) {
           if (counter && reach) end = Math.min(Math.max(end, reach.t + COUNTER_TAIL_S), p.start + COUNTER_MAX_S, limit);
           // The rest of a short possession is part of the same action.
           // The lead never runs into a moment the analyst already tagged.
-          const clipStart = Math.max(p.start - TRANSITION_LEAD_S, stretchStart(stretches, p.start),
+          const clipStart = Math.max(p.start - R.transitionLeadS, stretchStart(stretches, p.start),
             ...(ctx.existing ?? []).filter((e) => e.video_id === ctx.videoId && e.kind === "moment" && e.status !== "proposed" && e.end <= p.start + 0.5).map((e) => Math.min(e.end, p.start)));
-          if (p.end > end && p.end - end < MIN_CLIP_S && p.end - clipStart <= TRANSITION_MAX_S) end = p.end;
+          if (p.end > end && p.end - end < R.minClipS && p.end - clipStart <= TRANSITION_MAX_S) end = p.end;
           const w = window(ctx.data, p.start, end);
           lastTransition[owner] = p.start;
           out.push(moment(ctx, {
@@ -506,27 +532,39 @@ export function propose(ctx: ProposalContext): TagEvent[] {
               `palla avanzata di ${Math.max(0, Math.round(ballAdvance))} m` +
               (reach ? `, nell'ultimo terzo dopo ${Math.round(reach.t - p.start)} s` : ", senza arrivare all'ultimo terzo") +
               `; giocatori più avanzati di ${Math.max(0, Math.round(frontAdvance))} m; ` +
-              `${near.toFixed(1).replace(".", ",")} giocatori di ${ctx.names[them]} entro ${COUNTERPRESS_M} m dalla palla nei primi 2 s`,
+              `${near.toFixed(1).replace(".", ",")} giocatori di ${ctx.names[them]} entro ${R.counterpressM} m dalla palla nei primi 2 s`,
           }));
         }
       }
       from = Math.max(from, end);
     }
 
-    if (p.end - from < MIN_CLIP_S) continue;
+    if (p.end - from < R.minClipS) continue;
     const w = window(ctx.data, from, p.end);
-    for (const run of zoneRuns(zones(w, dir[owner]), from, p.end)) {
+    for (const run of zoneRuns(zones(w, dir[owner], R), from, p.end, R)) {
       const rw = window(ctx.data, run.start, run.end);
-      let defense = ["blocco_medio", "blocco_medio", "blocco_basso"][run.zone];
-      let detail = "";
-      if (run.zone === 0) {
-        const high = playersHigh(ctx, them, run.start, run.end, dir[owner], 40);
-        if (high >= HIGH_PRESS_PLAYERS) defense = "pressing_alto";
-        detail = `; ${high.toFixed(1).replace(".", ",")} giocatori di ${ctx.names[them]} nei primi 40 m avversari`;
+      // The block of the team without the ball: by the height of its line, not by where the ball is.
+      const high = playersHigh(ctx, them, run.start, run.end, dir[owner], R.pressZoneM);
+      const line = blockLine(ctx, them, run.start, run.end, dir[them]);
+      let defense: string;
+      let detail: string;
+      if (line !== null) {
+        defense = line >= R.lineHighM ? (high >= R.pressPlayers ? "pressing_alto" : "blocco_medio") : line >= R.lineLowM ? "blocco_medio" : "blocco_basso";
+        detail = `; linea di ${ctx.names[them]} a ${Math.round(line)} m dalla propria porta, ${high.toFixed(1).replace(".", ",")} giocatori nei primi ${R.pressZoneM} m avversari`;
+      } else {
+        // Too few players seen to measure the line: where the ball is says it roughly, as before.
+        defense = run.zone === 0 && high >= R.pressPlayers ? "pressing_alto" : ["blocco_medio", "blocco_medio", "blocco_basso"][run.zone];
+        detail = "; linea difensiva non misurabile (pochi giocatori visti), fase dedotta dalla zona della palla";
+      }
+      const labels: LabelMap = {};
+      if (R.fillLabels && run.zone < 2) {
+        const near = playersNearBall(ctx, them, run.start, run.end, R.pressureM);
+        labels.pressione_avv = near >= R.pressurePlayers ? "contrastata" : "libera";
+        detail += `; pressione sul portatore: ${near.toFixed(1).replace(".", ",")} avversari entro ${R.pressureM} m (${labels.pressione_avv})`;
       }
       out.push(moment(ctx, {
         moment: "possesso", owner, start: run.start, end: run.end,
-        attack_phase: ATTACK[run.zone], defense_phase: defense,
+        attack_phase: ATTACK[run.zone], defense_phase: defense, labels,
         ai_score: score(rw, clarity),
         ai_reason: `Palla a ${ctx.names[owner]} (${Math.round(clarity * 100)}% dei tocchi), nel ${NAMES[run.zone]} per ${Math.round(run.end - run.start)} s; ` +
           `palla vista nel ${Math.round(rw.seen * 100)}% del tempo${detail}`,
@@ -543,9 +581,9 @@ export function propose(ctx: ProposalContext): TagEvent[] {
     }
   }
   const existing = ctx.existing ?? [];
-  const moments = out.filter((e) => e.end - e.start >= MIN_CLIP_S / 2).filter((e) => e.end - e.start >= 1 && (e.ai_score ?? 0) >= MIN_SCORE && !covered(existing, ctx.videoId, e.start, e.end));
+  const moments = out.filter((e) => e.end - e.start >= R.minClipS / 2).filter((e) => e.end - e.start >= 1 && (e.ai_score ?? 0) >= R.minScore && !covered(existing, ctx.videoId, e.start, e.end));
   const events = ballEvents(ctx, dir, list).filter(
-    (e) => (e.ai_score ?? 0) >= MIN_SCORE && !existing.some((x) => x.video_id === ctx.videoId && x.kind === "event" && x.code === e.code && x.status !== "proposed" && Math.abs((x.at ?? x.start) - (e.at ?? e.start)) <= EVENT_SAME_S),
+    (e) => (e.ai_score ?? 0) >= R.minScore && !existing.some((x) => x.video_id === ctx.videoId && x.kind === "event" && x.code === e.code && x.status !== "proposed" && Math.abs((x.at ?? x.start) - (e.at ?? e.start)) <= EVENT_SAME_S),
   );
   return [...moments, ...events];
 }

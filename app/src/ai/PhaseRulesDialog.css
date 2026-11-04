@@ -1,0 +1,29 @@
+.pr-scheme { width: 100%; max-width: 460px; height: auto; display: block; margin: 4px auto 14px; }
+.pr-pitch { fill: #1d3a2a; }
+.pr-line { fill: none; stroke: rgba(255, 255, 255, 0.28); stroke-width: 0.35; }
+.pr-threshold { stroke: var(--accent); stroke-width: 0.6; stroke-dasharray: 2 1.2; }
+.pr-note { fill: rgba(255, 255, 255, 0.55); font-size: 3px; }
+.pr-caption { fill: var(--muted); font-size: 3.1px; }
+.pr-band-text { fill: #fff; font-size: 2.7px; font-weight: 600; }
+.pr-tick { fill: var(--fg); font-size: 2.6px; }
+.pr-body { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 16px; align-items: start; }
+.pr-fields { display: grid; gap: 14px; min-width: 0; }
+.pr-group { display: grid; gap: 6px; }
+.pr-group h3 { margin: 0; font-size: var(--fs-sm); text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.pr-row { display: grid; grid-template-columns: minmax(0, 1fr) 72px 92px auto; gap: 8px; align-items: center; font-size: var(--fs-sm); }
+.pr-label { overflow: hidden; text-overflow: ellipsis; }
+.pr-row .input.changed { border-color: var(--accent); }
+.pr-unit { font-size: var(--fs-xs); }
+.pr-default { font-size: var(--fs-xs); }
+.pr-check { display: flex; gap: 8px; align-items: flex-start; font-size: var(--fs-sm); margin-top: 4px; }
+.pr-preview { position: sticky; top: 0; display: grid; gap: 10px; padding: 12px; background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--r-md); }
+.pr-preview h3 { margin: 0; font-size: var(--fs-md); }
+.pr-sum { display: grid; gap: 3px; }
+.pr-sum h4 { margin: 0 0 2px; font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.pr-sum-row { display: grid; grid-template-columns: minmax(0, 1fr) 36px 54px; gap: 6px; align-items: baseline; font-size: var(--fs-sm); }
+.pr-sum-row b { text-align: right; }
+.pr-sum-row .muted { text-align: right; }
+@media (max-width: 900px) { .pr-body { grid-template-columns: 1fr; } .pr-preview { position: static; } }
+.pr-spacer { flex: 1; }
+.pr-num { width: 72px; height: 28px; }
+.pr-spin { display: inline-block; width: 12px; height: 12px; vertical-align: -2px; margin-right: 4px; }

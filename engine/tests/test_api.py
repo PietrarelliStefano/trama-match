@@ -217,3 +217,15 @@ def test_front_mask_is_a_png_of_the_picture(client, media_dir: Path):
     got = client.get(url, params={"t": 0.5})
     assert got.status_code == 200 and got.headers["content-type"] == "image/png" and got.content[:4] == b"\x89PNG"
     assert client.get(url, params={"t": 500}).status_code == 404
+
+
+def test_phase_rules_are_saved_per_installation(client):
+    assert client.get("/api/settings/phases").json() == {}
+    rules = {"lineLowM": 30, "lineHighM": 48, "minScore": 0.6, "fillLabels": False}
+    assert client.put("/api/settings/phases", json=rules).json() == rules
+    assert client.get("/api/settings/phases").json() == rules
+    assert client.put("/api/settings/phases", json={"lineLowM": {"a": 1}}).status_code == 422
+    assert client.put("/api/settings/phases", json={"lineLowM": "alto"}).status_code == 422
+    assert client.get("/api/settings/phases").json() == rules          # a refused save changes nothing
+    assert client.put("/api/settings/phases", json={}).json() == {}     # "ripristina": back to the defaults
+    assert client.get("/api/settings/phases").json() == {}

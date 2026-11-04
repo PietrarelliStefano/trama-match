@@ -20,6 +20,8 @@ interface Props {
   selectedId: string | null;
   onSelect: (ev: TagEvent | null) => void;
   onPropose: () => void;
+  /** Opens the rules the proposals follow. */
+  onRules: () => void;
   onAccept: (items: TagEvent[], edit?: boolean) => void;
   onReject: (items: TagEvent[]) => void;
   onPlay: (ev: TagEvent) => void;
@@ -28,7 +30,7 @@ interface Props {
 const THRESHOLD = 0.7;
 
 /** AI proposals waiting for the analyst: A accept, E accept and edit, X reject, ← → move, Enter play. */
-export function ReviewQueue({ proposals, events, benchmark, team, book, canPropose, selectedId, onSelect, onPropose, onAccept, onReject, onPlay }: Props) {
+export function ReviewQueue({ proposals, events, benchmark, team, book, canPropose, selectedId, onSelect, onPropose, onRules, onAccept, onReject, onPlay }: Props) {
   const [by, setBy] = useState<"time" | "score">("time");
   const [showQuality, setShowQuality] = useState(false);
   const list = useMemo(() => ordered(proposals, by), [proposals, by]);
@@ -86,6 +88,9 @@ export function ReviewQueue({ proposals, events, benchmark, team, book, canPropo
       <div className="rq-head">
         <button className={`btn sm${proposals.length ? "" : " primary"}`} onClick={onPropose} disabled={!canPropose} title={canPropose ? "" : "Serve prima la pre-analisi AI (scheda AI)"}>
           {proposals.length ? "Rifai le proposte" : "Proponi i tag"}
+        </button>
+        <button className="btn ghost sm" onClick={onRules} title="Altezze, zone e durate con cui l'AI decide le fasi: le regole di questo programma">
+          Regole
         </button>
         <button className="btn ghost sm" onClick={() => setShowQuality(true)} title="Quante proposte erano giuste, per tipo">
           Qualità AI

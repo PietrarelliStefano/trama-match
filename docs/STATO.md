@@ -129,6 +129,18 @@ Modello `yolo11s-seg` (`Dati/models/segment.onnx`, 40 MB, AGPL-3.0: per uso pers
 Costo nell'export, con il disegno su tutta l'immagine (caso peggiore): 2 s di clip in circa 22 s, contro 3,7 s senza modello. Si lavora solo sui giocatori toccati dal disegno, quindi con disegni piccoli costa meno, ma questo non è stato misurato. Senza pre-analisi il modello gira su ciò che trova il key (2 s in 15–21 s).
 Anteprima: in riproduzione regole veloci; a video fermo arriva dal motore la maschera precisa (`GET /videos/{id}/front-mask`), la stessa logica dell'export. Controllato che la richiesta parta e riesca; il risultato a schermo è stato guardato solo a campo largo.
 
+## Regole delle fasi (impostazioni)
+
+Le regole con cui l'AI decide le fasi sono impostazioni dell'app: Analisi → Proposte → **Regole**. Un file per installazione (`Dati/fasi.json`, solo ciò che la squadra ha cambiato rispetto ai predefiniti; vuoto = predefiniti), quindi ogni staff ha le sue. Codice: `app/src/ai/rules.ts` (valori, limiti, controllo), `PhaseRulesDialog.tsx` (finestra con schema del campo e anteprima su questa gara, calcolata in un worker), `GET/PUT /api/settings/phases`. «Salva e rifai le proposte» applica subito; cambiare le regole non rifà la pre-analisi. Da riga di comando: `cd app && npx vite-node ../scripts/eval/phases.ts -- <analisi.json.gz> <inizio 2° tempo> 0=away,1=home,home=left lineLowM=30 …`.
+
+**Cosa è cambiato nelle proposte**: il blocco di chi difende non si legge più dalla zona della palla ma dall'altezza della linea (media dei 4 giocatori di movimento più arretrati, mediana sulla fase); pressing alto = linea alta e almeno `pressPlayers` avversari nei primi `pressZoneM` m del campo di chi ha palla; con la linea alta e senza pressione è blocco medio. Se si vedono meno di 6 giocatori la fase torna a dipendere dalla zona della palla, e la motivazione lo dice. In costruzione bassa e sviluppo medio la proposta porta anche «Pressione avversaria» (libera / contrastata), da avversari entro `pressureM` m dalla palla.
+
+**Predefiniti, provvisori**: blocco basso sotto 28 m, medio 28–45, alto da 45; pressing alto con 3 giocatori nei primi 40 m; zone della palla 35 / 70 m; il resto come prima. Scelti sui dati liberi (Metrica: 25° e 75° percentile della linea a 28 e 45 m) e controllati su Frosinone–Sassuolo: 36 blocchi bassi, 37 medi, 29 pressing alto (prima 40 / 44 / 17 sulle 101 proposte di possesso, con la regola sulla zona della palla). Non si sa ancora quale dei due sia più giusto: serve la revisione dell'analista in coda («Qualità AI»). Anteprima e proposte dell'intera partita: circa 3 s.
+
+**Non fatto**: regole diverse per una singola gara, profili con nome e importazione/esportazione del file; gioco diretto e difesa su palla lunga (mai proposti, serve la palla lunga misurata); menu nativi del Mac.
+
+**Errore che conta di più** (prova sui dati liberi Metrica, non sul video): una linea sbagliata di 3 m cambia fascia al 14% delle finestre, di 6 m al 29%; giocatori non rilevati 20%: 11%; rumore e salti quasi nulla. Quindi per le fasi di squadra conta soprattutto che la calibrazione sia giusta in metri.
+
 ## Lavori aperti
 
 1. **Fasi di gioco** (transizioni, pressing alto / blocco medio / blocco basso, costruzione): non verificabili con ESPN.

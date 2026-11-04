@@ -632,6 +632,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         tmp.replace(codebook_path)
         return body
 
+    # The rules of the AI's phase proposals (heights, zones, durations): one file per installation, so each club has its own.
+    phases_path = settings.home / "fasi.json"
+
+    @app.get("/api/settings/phases")
+    def get_phase_rules() -> dict[str, Any]:
+        """The club's own rules for the proposals (empty = the defaults, which the interface knows)."""
+        try:
+            data = json.loads(phases_path.read_text(encoding="utf-8"))
+        except (FileNotFoundError, json.JSONDecodeError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    @app.put("/api/settings/phases")
+    def put_phase_rules(body: dict[str, Any]) -> dict[str, Any]:
+        if len(body) > 60 or not all(isinstance(v, (int, float, bool)) for v in body.values()):
+            raise HTTPException(422, "Regole non valide: servono solo numeri e interruttori")
+        phases_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = phases_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(body, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(phases_path)
+        return body
+
     # -- outside tracking and event data ---------------------------------------
     @app.get("/api/external/providers")
     def external_providers() -> dict[str, Any]:

@@ -25,6 +25,8 @@ import { TopDownView, topDownSnapshot } from "../../ai/TopDownView";
 import { propose } from "../../ai/proposals";
 import { benchmark, benchmarkEspn } from "../../ai/quality";
 import { ReviewQueue } from "../../ai/ReviewQueue";
+import { PhaseRulesDialog } from "../../ai/PhaseRulesDialog";
+import { changedRules, DEFAULT_RULES, mergeRules, type PhaseRules } from "../../ai/rules";
 import { acceptOps, rejectOps, replaceProposalsOps } from "../../ai/review";
 import { formatTime } from "../../lib/format";
 import { MatchLineups } from "../../analysis/Lineup";
@@ -117,7 +119,8 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
   const [activeGroup, setActiveGroup] = useState(0);
   const [tab, setTab] = useState<"codes" | "list" | "ai" | "queue">("codes");
   const [proposalId, setProposalId] = useState<string | null>(null);
-  const [dialog, setDialog] = useState<"" | "players" | "export" | "editor" | "heatmap">("");
+  const [dialog, setDialog] = useState<"" | "players" | "export" | "editor" | "heatmap" | "rules">("");
+  const [rules, setRules] = useState<PhaseRules>(DEFAULT_RULES);
   const [showDetections, setShowDetections] = useState(false);
   const [view, setView] = useState<"video" | "top" | "side">("video");
   const [teamRight, setTeamRight] = useState(false);
@@ -179,6 +182,7 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
   };
   useEffect(() => {
     api.getCodebook().then((s) => setSettings(s as CodebookSettings)).catch(() => undefined);
+    api.getPhaseRules().then((r) => setRules(mergeRules(r))).catch(() => undefined);
     api
       .listPlayers(project.id)
       .then((list) => {
@@ -374,9 +378,9 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
   const clip = playlist ? playlist.items[playlist.index] : null;
 
   // AI proposals: made from the pre-analysis, reviewed in the queue (each action = one undo step).
-  const makeProposals = () => {
+  const makeProposals = (withRules: PhaseRules = rules) => {
     if (!analysis.data || !analysis.info) return;
-    const fresh = propose({ data: analysis.data, map: analysis.info.team_map, videoId: video.id, names: teamNames, existing: state.events });
+    const fresh = propose({ data: analysis.data, map: analysis.info.team_map, videoId: video.id, names: teamNames, existing: state.events, rules: withRules });
     store.apply(replaceProposalsOps(state.events, video.id, fresh));
     setProposalId(fresh[0]?.id ?? null);
   };
@@ -385,7 +389,7 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
     const imported = state.events.filter((e) => e.video_id === video.id && e.origin === "import" && e.status === "confirmed");
     const espnHere = matchEvents.filter((e) => e.videoId === video.id);
     if ((!imported.length && !espnHere.length) || !analysis.data || !analysis.info) return null;
-    const mine = propose({ data: analysis.data, map: analysis.info.team_map, videoId: video.id, names: teamNames, existing: [] }).filter((e) => e.kind === "event");
+    const mine = propose({ data: analysis.data, map: analysis.info.team_map, videoId: video.id, names: teamNames, existing: [], rules }).filter((e) => e.kind === "event");
     const rows = benchmark(mine, imported, ["tiro", "cross", "ingresso_area"], book);
     const espnRow = benchmarkEspn(mine, espnHere, video.id);
     return espnRow ? [...rows, espnRow] : rows;
@@ -555,7 +559,8 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
               canPropose={!!analysis.data}
               selectedId={proposalId}
               onSelect={showProposal}
-              onPropose={makeProposals}
+              onPropose={() => makeProposals()}
+              onRules={() => setDialog("rules")}
               onAccept={acceptProposals}
               onReject={rejectProposals}
               onPlay={(p) => play([p])}
@@ -680,6 +685,19 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
           events={confirmed}
           videoId={video.id}
           book={book}
+          onClose={() => setDialog("")}
+        />
+      )}
+      {dialog === "rules" && (
+        <PhaseRulesDialog
+          rules={rules}
+          analysis={analysis.data && analysis.info ? { data: analysis.data, map: analysis.info.team_map, names: teamNames } : null}
+          onSave={async (next, remake) => {
+            // Only what differs from the defaults: no changes is the empty file.
+            await api.savePhaseRules(changedRules(next));
+            setRules(next);
+            if (remake) makeProposals(next);
+          }}
           onClose={() => setDialog("")}
         />
       )}
