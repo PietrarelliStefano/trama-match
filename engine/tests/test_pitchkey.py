@@ -92,15 +92,19 @@ def test_inside_the_boxes_of_the_analysis_the_key_says_nothing():
     assert pitchkey.in_front(_frame(), None, other)[545, 618] > 0.9
 
 
-def test_a_board_inside_the_margin_of_the_outline_is_not_field():
-    """Calibrated, the margin around the lines holds grass only: a purple board standing there stays uncovered."""
+def test_a_board_is_not_field_even_when_the_calibration_puts_it_inside():
+    """The outline can be metres off on one side: a purple board reached from outside stays uncovered, a player in the middle counts as field."""
     frame = np.full((1080, 1920, 3), (50, 120, 70), np.uint8)
-    frame[:300] = (130, 30, 110)
-    scale = np.array([[1 / 105, 0, 0], [0, 1 / 68 * (1 - 300 / 1080), 300 / 1080], [0, 0, 1]])
-    frame[300:318] = (130, 30, 110)  # just over the line side of the outline's margin
-    found = pitchkey.key(frame, scale)
+    frame[:300] = (130, 30, 110)     # outside the outline
+    frame[300:420] = (130, 30, 110)  # the same board, well inside it
+    frame[700:790, 900:936] = (0, 236, 245)
+    frame[900:980, 200:900] = (240, 240, 240)  # a board with grass all around it, as the calibration is off here
+    outline = np.array([[1 / 105, 0, 0], [0, (1 - 300 / 1080) / 68, 300 / 1080], [0, 0, 1]])
+    found = pitchkey.key(frame, outline)
     assert found is not None
-    field, _ = found
-    x = 480
-    assert not field[300 * 540 // 1080 + 2, x]   # the board inside the margin
-    assert field[400 * 540 // 1080, x]           # the pitch
+    field, foreground = found
+    assert not field[180, 480]    # the board
+    assert not field[470, 275]    # the one with grass all around
+    assert field[300, 480]        # the pitch
+    assert field[372, 459]        # the player is on the field
+    assert foreground[372, 459]   # and stays in front

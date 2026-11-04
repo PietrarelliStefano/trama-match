@@ -63,6 +63,19 @@ describe("chroma key del campo", () => {
     expect(at(key.field, 5, 300)).toBe(false); // grass, but off the pitch
   });
 
+  it("con la calibrazione sbagliata i cartelloni non diventano campo, i giocatori sì", () => {
+    const rgba = frame();
+    // A board with grass all around it, inside the outline.
+    for (let y = 440; y < 480; y++) for (let x = 100; x < 450; x++) rgba.set([240, 240, 240, 255], (y * W + x) * 4);
+    const pitch = [1 / 105, 0, 0, 0, (1 - 100 / H) / 68, 100 / H, 0, 0, 1];
+    const key = pitchKey(rgba, W, H, pitch)!;
+    expect(at(key.field, 275, 460)).toBe(false); // the board
+    expect(at(key.field, 100, 30)).toBe(false); // the stands, reached from outside
+    expect(at(key.field, 309, 272)).toBe(true); // the player
+    expect(at(key.field, 500, 300)).toBe(true); // the grass
+    expect(at(key.field, 500, 401)).toBe(true); // a line across the pitch
+  });
+
   it("dentro i riquadri della pre-analisi non dice nulla", () => {
     const key = pitchKey(frame())!;
     const out = new Uint8ClampedArray(W * H * 4);

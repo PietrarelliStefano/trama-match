@@ -39,8 +39,7 @@ const BODY_MAX_WIDTH = 70;
 const BODY_MIN_RATIO = 1.1;
 const BODY_MIN_FILL = 0.3;
 const FIELD_MARGIN = 1.5;
-const EDGE_INSIDE = 1;
-const EDGE_CLOSE = 1;
+const EDGE_CLOSE = 2;
 const BOX_MARGIN = 6;
 
 type Disk = [number, number][];
@@ -337,8 +336,8 @@ function keepBodies(on: Uint8Array, w: number, h: number): Uint8Array {
 }
 
 /** The pitch's outline with a margin, from metres → frame 0..1. */
-export function fieldFromPitch(pitch: Mat, w: number, h: number, margin = FIELD_MARGIN): Uint8Array {
-  const [x0, y0, x1, y1] = [-margin, -margin, 105 + margin, 68 + margin];
+export function fieldFromPitch(pitch: Mat, w: number, h: number): Uint8Array {
+  const [x0, y0, x1, y1] = [-FIELD_MARGIN, -FIELD_MARGIN, 105 + FIELD_MARGIN, 68 + FIELD_MARGIN];
   const points: [number, number][] = [];
   const add = (x: number, y: number) => {
     // A corner behind the camera does not project: only that piece is lost.
@@ -366,6 +365,44 @@ export function fieldFromPitch(pitch: Mat, w: number, h: number, margin = FIELD_
     }
   }
   return out;
+}
+
+/** The outline without what is not grass and reaches its edge or is wider than a person: the calibration can be
+ * metres off on one side, and a graphic would climb the boards and the benches. Lines are joined over, so they do not count. */
+function dropWhatIsNotPitch(outline: Uint8Array, grass: Uint8Array, w: number, h: number): void {
+  const edge = disk(EDGE_CLOSE);
+  const joined = erode(dilate(grass, w, h, edge), w, h, edge);
+  const seen = new Uint8Array(w * h);
+  const stack: number[] = [];
+  /** The piece from `start`, with its width; pieces reached from outside are dropped as they are found. */
+  const grow = (start: number): number[] => {
+    const piece: number[] = [];
+    seen[start] = 1;
+    stack.push(start);
+    while (stack.length) {
+      const i = stack.pop()!;
+      piece.push(i);
+      const x = i % w;
+      for (const n of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w]) {
+        if (n >= 0 && n < seen.length && !seen[n] && (!joined[n] || !outline[n])) {
+          seen[n] = 1;
+          stack.push(n);
+        }
+      }
+    }
+    return piece;
+  };
+  for (let i = 0; i < seen.length; i++) {
+    if (seen[i] || (joined[i] && outline[i])) continue;
+    const piece = grow(i);
+    let [lo, hi, outside] = [w, -1, false];
+    for (const p of piece) {
+      lo = Math.min(lo, p % w);
+      hi = Math.max(hi, p % w);
+      outside ||= !outline[p];
+    }
+    if (outside || hi - lo + 1 > BODY_MAX_WIDTH) for (const p of piece) outline[p] = 0;
+  }
 }
 
 export interface PitchKey {
@@ -429,13 +466,7 @@ export function pitchKey(rgba: Uint8ClampedArray, w = KEY_WIDTH, h = KEY_HEIGHT,
     writeHsv(hsv, i * 3, rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2]);
     grass[i] = isGrass(hsv, i, model) ? 1 : 0;
   }
-  if (pitch) {
-    // Along the edge only the grass counts, or a graphic would climb the boards standing there.
-    const edge = disk(EDGE_CLOSE);
-    const joined = erode(dilate(grass, w, h, edge), w, h, edge);
-    const inner = fieldFromPitch(pitch, w, h, -EDGE_INSIDE);
-    for (let i = 0; i < field.length; i++) field[i] = inner[i] || (field[i] && joined[i]) ? 1 : 0;
-  }
+  if (pitch) dropWhatIsNotPitch(field, grass, w, h);
   // What stands on it: far from the grass around it, and not a thin pale line.
   const local = localGrass(rgba, grass, field, w, h);
   const on = new Uint8Array(w * h);

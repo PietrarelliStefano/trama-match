@@ -2,8 +2,8 @@
 
 No fixed green: the frame's own grass colour is estimated first, as light, stripes and pitches differ.
 `field` is where a graphic may show: the pitch's own outline when the calibration knows it, as the
-grass's colour wobbles from frame to frame and climbs green boards, with only grass counting along
-its edge, otherwise the grass with what stands on it. `foreground` is who stands on the field, so that a player the analysis has missed
+grass's colour wobbles from frame to frame and climbs green boards, without what is not grass and
+comes in from outside it or is wider than a person, otherwise the grass with what stands on it. `foreground` is who stands on the field, so that a player the analysis has missed
 (or a video without one) stays in front: only pieces shaped like a person, because lines, shadows
 and patches of grass that also differ from the grass around them flickered in front of the graphic.
 Inside the analysis's boxes the key says nothing: `playermask.py` is more precise there.
@@ -49,8 +49,7 @@ BODY_MAX_WIDTH = 70
 BODY_MIN_RATIO = 1.1   # height over width
 BODY_MIN_FILL = 0.3    # share of its box
 FIELD_MARGIN = 1.5     # metres around the lines the grass may still count as field
-EDGE_INSIDE = 1.0      # metres inside the lines where the colour still decides: the calibration can be this much off
-EDGE_CLOSE = 2         # radius in px of the working frame: joins the grass across the touchline at the edge
+EDGE_CLOSE = 2         # radius in px of the working frame: joins the grass across the pitch lines
 BOX_MARGIN = 6         # px of the working frame around the analysis's boxes
 
 
@@ -140,9 +139,9 @@ def _filled_largest(on: np.ndarray) -> np.ndarray:
     return ~(lab2[1:-1, 1:-1] == lab2[0, 0]) if seen else largest
 
 
-def field_from_pitch(pitch: np.ndarray, margin: float = FIELD_MARGIN) -> np.ndarray:
+def field_from_pitch(pitch: np.ndarray) -> np.ndarray:
     """The pitch's outline with a margin, from `pitch` = metres → frame 0..1, as a boolean image of the working size."""
-    x0, y0, x1, y1 = -margin, -margin, 105 + margin, 68 + margin
+    x0, y0, x1, y1 = -FIELD_MARGIN, -FIELD_MARGIN, 105 + FIELD_MARGIN, 68 + FIELD_MARGIN
     # Many points on each side: a corner behind the camera does not project, and only that piece is lost.
     n = 40
     t = np.arange(n) / n
@@ -155,6 +154,18 @@ def field_from_pitch(pitch: np.ndarray, margin: float = FIELD_MARGIN) -> np.ndar
         points = v[seen, :2] / v[seen, 2:] * [WORK_WIDTH, WORK_HEIGHT]
         cv2.fillPoly(out, [np.round(points * 8).astype(np.int32)], 1, lineType=cv2.LINE_8, shift=3)
     return out.astype(bool)
+
+
+def _without_what_comes_from_outside(outline: np.ndarray, grass: np.ndarray) -> np.ndarray:
+    """The outline without what is not grass and reaches its edge or is wider than a person: the calibration can be
+    metres off on one side, and a graphic would climb the boards and the benches. Lines are joined over, so they do not count."""
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (EDGE_CLOSE * 2 + 1, EDGE_CLOSE * 2 + 1))
+    joined = cv2.morphologyEx(grass.astype(np.uint8), cv2.MORPH_CLOSE, kernel).astype(bool)
+    _, labels, stats, _ = cv2.connectedComponentsWithStats((~joined | ~outline).astype(np.uint8), connectivity=4)
+    reached = stats[:, cv2.CC_STAT_WIDTH] > BODY_MAX_WIDTH
+    reached[np.unique(labels[~outline])] = True
+    reached[0] = False
+    return outline & ~reached[labels]
 
 
 def _is_person(w: int, h: int, area: int) -> bool:
@@ -173,10 +184,7 @@ def key(frame: np.ndarray, pitch: np.ndarray | None = None) -> tuple[np.ndarray,
     hsv = cv2.cvtColor(work, cv2.COLOR_BGR2HSV)
     grass = _grass(hsv, model)
     if pitch is not None:
-        # Along the edge only the grass counts, or a graphic would climb the boards standing there.
-        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (EDGE_CLOSE * 2 + 1, EDGE_CLOSE * 2 + 1))
-        joined = cv2.morphologyEx(grass.astype(np.uint8), cv2.MORPH_CLOSE, kernel).astype(bool)
-        field = field_from_pitch(pitch, -EDGE_INSIDE) | (field_from_pitch(pitch) & joined)
+        field = _without_what_comes_from_outside(field_from_pitch(pitch), grass)
     else:
         # The field's shape, from the grass joined across lines and players.
         small_grass = _grass(cv2.cvtColor(small, cv2.COLOR_BGR2HSV), model)
