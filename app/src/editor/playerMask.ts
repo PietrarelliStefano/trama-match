@@ -6,7 +6,7 @@
  * runs are dropped, unless the player is on both sides of them. Keep them in step.
  */
 import { apply, type GroundView, type Mat } from "./ground";
-import { inFrontOf, KEY_HEIGHT, KEY_WIDTH, pitchKey } from "./pitchKey";
+import { keyPixels, KEY_HEIGHT, KEY_WIDTH, type KeyRequest } from "./pitchKey";
 
 
 export const COLOR_DISTANCE = 55;
@@ -203,6 +203,9 @@ export class PlayerMasker {
   private keyFrame = document.createElement("canvas");
   private keyMask = document.createElement("canvas");
   private keyAt = { src: "", t: -1, has: false, edgeOnly: false };
+  private keyWorker: Worker | null | undefined;
+  private keyId = 0;     // only the answer to the latest request counts
+  private keyBusy = false;
   private precise: { url: string; picture: HTMLImageElement | null } | null = null;
   private preciseTimer = 0;
 
@@ -292,15 +295,45 @@ export class PlayerMasker {
     const [src, t] = [video.currentSrc, video.currentTime];
     const edgeOnly = !video.paused && hasBoxes;
     if (!video.paused && src === this.keyAt.src && edgeOnly === this.keyAt.edgeOnly && Math.abs(t - this.keyAt.t) < KEY_REUSE_S) return this.keyAt.has;
+    const worker = video.paused ? null : this.worker();
+    if (worker && this.keyBusy) return src === this.keyAt.src && this.keyAt.has;
     const ctx = this.keyFrame.getContext("2d", { willReadFrequently: true })!;
     ctx.drawImage(video, 0, 0, KEY_WIDTH, KEY_HEIGHT);
-    const found = pitchKey(ctx.getImageData(0, 0, KEY_WIDTH, KEY_HEIGHT).data, KEY_WIDTH, KEY_HEIGHT, pitch);
-    this.keyAt = { src, t, has: !!found, edgeOnly };
-    if (found) {
-      const image = new ImageData(KEY_WIDTH, KEY_HEIGHT);
-      inFrontOf(edgeOnly ? { ...found, foreground: new Uint8Array(found.field.length) } : found, image.data, boxes);
-      this.keyMask.getContext("2d")!.putImageData(image, 0, 0);
+    const frame = ctx.getImageData(0, 0, KEY_WIDTH, KEY_HEIGHT).data;
+    const id = ++this.keyId;
+    if (worker) {
+      // Done away from the page: until the answer the mask keeps the edge it has, which moves slowly.
+      this.keyAt = { src, t, has: src === this.keyAt.src && this.keyAt.has, edgeOnly };
+      this.keyBusy = true;
+      const request: KeyRequest = { id, frame: frame.buffer as ArrayBuffer, pitch, boxes, edgeOnly };
+      worker.postMessage(request, [request.frame]);
+      return this.keyAt.has;
     }
-    return !!found;
+    const pixels = keyPixels(frame, pitch, boxes, edgeOnly);
+    this.keyAt = { src, t, has: !!pixels, edgeOnly };
+    if (pixels) this.keyMask.getContext("2d")!.putImageData(new ImageData(pixels, KEY_WIDTH, KEY_HEIGHT), 0, 0);
+    return !!pixels;
+  }
+
+  /** The worker of the key; null where it cannot start, and the key is then done on the page. */
+  private worker(): Worker | null {
+    if (this.keyWorker !== undefined) return this.keyWorker;
+    try {
+      const worker = new Worker(new URL("./pitchKey.worker.ts", import.meta.url), { type: "module" });
+      worker.onmessage = ({ data }: MessageEvent<{ id: number; pixels: ArrayBuffer | null }>) => {
+        this.keyBusy = false;
+        if (data.id !== this.keyId) return;
+        this.keyAt = { ...this.keyAt, has: !!data.pixels };
+        if (data.pixels) this.keyMask.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(data.pixels), KEY_WIDTH, KEY_HEIGHT), 0, 0);
+      };
+      worker.onerror = () => {
+        this.keyWorker = null;
+        this.keyBusy = false;
+      };
+      this.keyWorker = worker;
+    } catch {
+      this.keyWorker = null;
+    }
+    return this.keyWorker;
   }
 }

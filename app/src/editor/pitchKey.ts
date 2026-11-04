@@ -536,3 +536,20 @@ export function inFrontOf(key: PitchKey, out: Uint8ClampedArray, boxes: [number,
   }
   for (let i = 0; i < key.field.length; i++) if (!key.field[i] || foreground[i]) out[i * 4 + 3] = 255;
 }
+
+export interface KeyRequest {
+  id: number;
+  frame: ArrayBuffer;
+  pitch: Mat | null;
+  boxes: [number, number, number, number][];
+  edgeOnly: boolean;
+}
+
+/** The mask of a frame of the key's size; null when it has no pitch to speak of. `edgeOnly`: nothing of who stands on the field. */
+export function keyPixels(rgba: Uint8ClampedArray, pitch: Mat | null, boxes: [number, number, number, number][], edgeOnly: boolean): Uint8ClampedArray | null {
+  const found = pitchKey(rgba, KEY_WIDTH, KEY_HEIGHT, pitch);
+  if (!found) return null;
+  const out = new Uint8ClampedArray(KEY_WIDTH * KEY_HEIGHT * 4);
+  inFrontOf(edgeOnly ? { ...found, foreground: new Uint8Array(found.field.length) } : found, out, boxes);
+  return out;
+}
