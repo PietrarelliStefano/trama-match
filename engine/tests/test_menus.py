@@ -7,7 +7,10 @@ from pathlib import Path
 
 import pytest
 
-pytest.importorskip("webview")
+try:
+    import webview.menu  # noqa: F401  (pywebview: only on the Mac app's extra)
+except ImportError:
+    pytest.skip("pywebview non installato", allow_module_level=True)
 
 from matchmind import menus  # noqa: E402
 

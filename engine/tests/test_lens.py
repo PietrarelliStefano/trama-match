@@ -55,4 +55,6 @@ def test_export_with_a_lens(tmp_path: Path, source: Path, kind: str):  # noqa: F
     plain = clip(source, 0.0, 1.0) if kind == "clip" else render.Item(kind="freeze", source=source, has_audio=True, at=0.5, duration=1.0)
     [without] = render.run_export("Senza", "clips", [plain], SMALL, tmp_path / "b", tmp_path / "wb")
     assert duration(with_lens) == pytest.approx(1.0, abs=0.1)
-    assert pixel(with_lens, 0.05, 240, 90) == pytest.approx(pixel(without, 0.05, 240, 90), abs=12)  # not yet shown
+    # Not yet shown. The tolerance is the encoder's: the item with a lens goes through the intermediate re-encode,
+    # the plain one does not, and CI's ffmpeg differs from the local one by ~20 in a channel. A lens shows changes of 100+.
+    assert pixel(with_lens, 0.05, 240, 90) == pytest.approx(pixel(without, 0.05, 240, 90), abs=30)

@@ -21,6 +21,12 @@ def test_window_opens_on_the_engine_and_closing_it_stops_the_engine(tmp_path, mo
 
     fake = types.ModuleType("webview")
     fake.settings = {"ALLOW_DOWNLOADS": False}
+    # The menu bar of the Mac app (menus.py) takes its classes from webview.menu: the fake has them too.
+    menu = types.ModuleType("webview.menu")
+    for name in ("Menu", "MenuAction", "MenuSeparator"):
+        setattr(menu, name, type(name, (), {"__init__": lambda self, *a, **k: None}))
+    fake.menu = menu
+    monkeypatch.setitem(sys.modules, "webview.menu", menu)
 
     def create_window(title, url=None, html=None, **kw):
         seen["window"] = (title, url, html)
