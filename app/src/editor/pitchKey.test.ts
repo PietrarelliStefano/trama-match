@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { inFrontOf, KEY_HEIGHT as H, KEY_WIDTH as W, pitchKey } from "./pitchKey";
+import { fieldFromPitch, inFrontOf, KEY_HEIGHT as H, KEY_WIDTH as W, pitchKey } from "./pitchKey";
 
 /** Stands above, mown stripes, a white line and a player, on a frame of the key's size. */
 function frame(shirt: [number, number, number] = [245, 236, 0]): Uint8ClampedArray {
@@ -34,6 +34,43 @@ describe("chroma key del campo", () => {
 
   it("stacca dal prato anche una maglia verde scuro", () => {
     expect(at(pitchKey(frame([15, 55, 20]))!.foreground, 309, 272)).toBe(true);
+  });
+
+  it("come persona tiene solo ciò che ne ha la forma, non ombre stese né macchie", () => {
+    const out = frame();
+    const paint = (x0: number, y0: number, x1: number, y1: number, c: number[]) => {
+      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) out.set([...c, 255], (y * W + x) * 4);
+    };
+    paint(500, 300, 560, 312, [20, 30, 20]); // an ombra stesa, più larga che alta
+    paint(700, 300, 702, 400, [20, 30, 20]); // una striscia sottile
+    paint(800, 300, 804, 304, [20, 30, 20]); // un puntino
+    const { foreground } = pitchKey(out)!;
+    expect(at(foreground, 309, 272)).toBe(true);
+    expect(at(foreground, 530, 306)).toBe(false);
+    expect(at(foreground, 701, 350)).toBe(false);
+    expect(at(foreground, 802, 302)).toBe(false);
+  });
+
+  it("con la calibrazione il campo è il perimetro vero, non il colore", () => {
+    // Metres → frame: the whole pitch in the middle of the frame.
+    const pitch = [0.5 / 105, 0, 0.25, 0, 0.5 / 68, 0.25, 0, 0, 1];
+    const field = fieldFromPitch(pitch, W, H);
+    expect(at(field, W / 2, H / 2)).toBe(true);
+    expect(at(field, 5, 5)).toBe(false);
+    expect(at(field, Math.round(W * 0.25) - 2, H / 2)).toBe(true); // the margin past the line
+    expect(at(field, Math.round(W * 0.25) - 12, H / 2)).toBe(false);
+    const key = pitchKey(frame(), W, H, pitch)!;
+    expect(at(key.field, 5, 300)).toBe(false); // grass, but off the pitch
+  });
+
+  it("dentro i riquadri della pre-analisi non dice nulla", () => {
+    const key = pitchKey(frame())!;
+    const out = new Uint8ClampedArray(W * H * 4);
+    inFrontOf(key, out, [[300 / W, 250 / H, 318 / W, 295 / H]]);
+    expect(out[(272 * W + 309) * 4 + 3]).toBe(0);
+    const free = new Uint8ClampedArray(W * H * 4);
+    inFrontOf(key, free, [[700 / W, 250 / H, 720 / W, 295 / H]]);
+    expect(free[(272 * W + 309) * 4 + 3]).toBe(255);
   });
 
   it("senza prato non fa nulla", () => {

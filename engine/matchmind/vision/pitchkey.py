@@ -1,10 +1,13 @@
 """Chroma key of the pitch: what is grass, where the field ends and what stands on it, without any analysis.
 
 No fixed green: the frame's own grass colour is estimated first, as light, stripes and pitches differ.
-`field` is the grass with what stands on it, so a graphic can stop at the edge of the pitch;
-`foreground` is what is on the field and is not grass, so that a player the analysis has missed
-(or a video without one) stays in front. A shirt the colour of the grass cannot be told apart here:
-there the boxes of the analysis or the player shapes do the work.
+`field` is where a graphic may show: the pitch's own outline when the calibration knows it, as the
+grass's colour wobbles from frame to frame and climbs green boards, otherwise the grass with what
+stands on it. `foreground` is who stands on the field, so that a player the analysis has missed
+(or a video without one) stays in front: only pieces shaped like a person, because lines, shadows
+and patches of grass that also differ from the grass around them flickered in front of the graphic.
+Inside the analysis's boxes the key says nothing: `playermask.py` is more precise there.
+A shirt the colour of the grass cannot be told apart here.
 `app/src/editor/pitchKey.ts` is the same algorithm for the preview: keep them in step.
 """
 
@@ -39,6 +42,14 @@ MIN_AREA = 28          # px of the working frame: smaller pieces are noise
 LINE_SAT, LINE_VAL = 80, 90   # white and pale, seen through the grass
 LINE_WIDTH = 2         # radius: pale parts thinner than this are lines, not bodies
 LINE_MEAN_WIDTH = 3.0  # area over longest side: thinner than this (px) is a line or a curve of one, whatever its colour
+# What a person looks like, in px of the working frame. Crouched people and the ball do not pass: seen on a real match,
+# what would let them through also lets through shadows and pieces of lines.
+BODY_HEIGHT = (14, 140)
+BODY_MAX_WIDTH = 70
+BODY_MIN_RATIO = 1.1   # height over width
+BODY_MIN_FILL = 0.3    # share of its box
+FIELD_MARGIN = 1.5     # metres around the lines: boards can stand closer than the grass goes
+BOX_MARGIN = 6         # px of the working frame around the analysis's boxes
 
 
 @dataclass(frozen=True)
@@ -127,8 +138,31 @@ def _filled_largest(on: np.ndarray) -> np.ndarray:
     return ~(lab2[1:-1, 1:-1] == lab2[0, 0]) if seen else largest
 
 
-def key(frame: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
-    """(field, foreground) as boolean images of the working size; None when the frame has no pitch to speak of."""
+def field_from_pitch(pitch: np.ndarray) -> np.ndarray:
+    """The pitch's outline with a margin, from `pitch` = metres → frame 0..1, as a boolean image of the working size."""
+    x0, y0, x1, y1 = -FIELD_MARGIN, -FIELD_MARGIN, 105 + FIELD_MARGIN, 68 + FIELD_MARGIN
+    # Many points on each side: a corner behind the camera does not project, and only that piece is lost.
+    n = 40
+    t = np.arange(n) / n
+    outline = np.vstack([np.c_[x0 + (x1 - x0) * t, np.full(n, y0)], np.c_[np.full(n, x1), y0 + (y1 - y0) * t],
+                         np.c_[x1 - (x1 - x0) * t, np.full(n, y1)], np.c_[np.full(n, x0), y1 - (y1 - y0) * t]])
+    v = (pitch @ np.c_[outline, np.ones(len(outline))].T).T
+    seen = v[:, 2] > 1e-6
+    out = np.zeros((WORK_HEIGHT, WORK_WIDTH), np.uint8)
+    if seen.sum() >= 3:
+        points = v[seen, :2] / v[seen, 2:] * [WORK_WIDTH, WORK_HEIGHT]
+        cv2.fillPoly(out, [np.round(points * 8).astype(np.int32)], 1, lineType=cv2.LINE_8, shift=3)
+    return out.astype(bool)
+
+
+def _is_person(w: int, h: int, area: int) -> bool:
+    return (area >= MIN_AREA and area / max(w, h) >= LINE_MEAN_WIDTH and BODY_HEIGHT[0] <= h <= BODY_HEIGHT[1]
+            and w <= BODY_MAX_WIDTH and h >= w * BODY_MIN_RATIO and area / (w * h) >= BODY_MIN_FILL)
+
+
+def key(frame: np.ndarray, pitch: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray] | None:
+    """(field, foreground) as boolean images of the working size; None when the frame has no pitch to speak of.
+    `pitch` = metres → frame 0..1, when the calibration knows it."""
     work = cv2.resize(frame, (WORK_WIDTH, WORK_HEIGHT), interpolation=cv2.INTER_AREA)
     small = cv2.resize(work, (WORK_WIDTH // SMALL, WORK_HEIGHT // SMALL), interpolation=cv2.INTER_AREA)
     model = grass_model(cv2.cvtColor(small, cv2.COLOR_BGR2HSV))
@@ -136,13 +170,17 @@ def key(frame: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
         return None
     hsv = cv2.cvtColor(work, cv2.COLOR_BGR2HSV)
     grass = _grass(hsv, model)
-    # The field's shape, from the grass joined across lines and players.
-    small_grass = _grass(cv2.cvtColor(small, cv2.COLOR_BGR2HSV), model)
-    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (CLOSE_SMALL * 2 + 1, CLOSE_SMALL * 2 + 1))
-    joined = cv2.morphologyEx(small_grass.astype(np.uint8), cv2.MORPH_CLOSE, kernel)
-    cut = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (OPEN_SMALL * 2 + 1, OPEN_SMALL * 2 + 1))
-    joined = cv2.morphologyEx(joined, cv2.MORPH_OPEN, cut).astype(bool)
-    field = cv2.resize(_filled_largest(joined).astype(np.uint8), (WORK_WIDTH, WORK_HEIGHT), interpolation=cv2.INTER_NEAREST).astype(bool)
+    if pitch is not None:
+        field = field_from_pitch(pitch)
+    else:
+        # The field's shape, from the grass joined across lines and players.
+        small_grass = _grass(cv2.cvtColor(small, cv2.COLOR_BGR2HSV), model)
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (CLOSE_SMALL * 2 + 1, CLOSE_SMALL * 2 + 1))
+        joined = cv2.morphologyEx(small_grass.astype(np.uint8), cv2.MORPH_CLOSE, kernel)
+        cut = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (OPEN_SMALL * 2 + 1, OPEN_SMALL * 2 + 1))
+        joined = cv2.morphologyEx(joined, cv2.MORPH_OPEN, cut).astype(bool)
+        # Blended up, or the edge of the field would be a staircase of the small frame's pixels.
+        field = cv2.resize(_filled_largest(joined).astype(np.float32), (WORK_WIDTH, WORK_HEIGHT), interpolation=cv2.INTER_LINEAR) > 0.5
     # What stands on it: far from the grass around it, and not a pitch line.
     on = field & (np.abs(work.astype(np.float32) - local_grass(work, grass)).sum(axis=2) > COLOR_DISTANCE)
     white = (hsv[..., 1] < LINE_SAT) & (hsv[..., 2] > LINE_VAL)
@@ -154,18 +192,21 @@ def key(frame: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
     foreground = np.zeros(on.shape, bool)
     for c in range(1, count):
         x, y, w, h, area = stats[c]
-        if area >= MIN_AREA and area / max(w, h) >= LINE_MEAN_WIDTH:
+        if _is_person(int(w), int(h), int(area)):
             foreground[y:y + h, x:x + w] |= labels[y:y + h, x:x + w] == c
     return field, foreground
 
 
-def in_front(frame: np.ndarray) -> np.ndarray | None:
-    """Float mask of the frame's size, 1 where a graphic on the pitch must not show: off the field, and on what stands on it.
-    None when the frame has no pitch to speak of (a close-up, the stands)."""
-    found = key(frame)
+def in_front(frame: np.ndarray, pitch: np.ndarray | None = None, boxes: list[list[float]] | None = None) -> np.ndarray | None:
+    """Float mask of the frame's size, 1 where a graphic on the pitch must not show: off the field, and on who stands on it.
+    `boxes` (normalised) are people another rule takes care of. None when the frame has no pitch to speak of (a close-up, the stands)."""
+    found = key(frame, pitch)
     if found is None:
         return None
     field, foreground = found
+    for x0, y0, x1, y1 in boxes or []:
+        foreground[max(0, int(y0 * WORK_HEIGHT) - BOX_MARGIN):int(y1 * WORK_HEIGHT) + BOX_MARGIN,
+                   max(0, int(x0 * WORK_WIDTH) - BOX_MARGIN):int(x1 * WORK_WIDTH) + BOX_MARGIN] = False
     mask = (~field | foreground).astype(np.uint8) * 255
     h, w = frame.shape[:2]
     return cv2.GaussianBlur(cv2.resize(mask, (w, h), interpolation=cv2.INTER_LINEAR), (0, 0), 0.8).astype(np.float32) / 255.0

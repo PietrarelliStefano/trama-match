@@ -57,3 +57,36 @@ def test_a_coloured_picture_is_not_a_pitch():
     hsv[..., 1:] = 200
     picture = cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)
     assert pitchkey.key(picture) is None
+
+
+def test_only_what_is_shaped_like_a_person_counts():
+    frame = _frame()
+    cv2.rectangle(frame, (1000, 600), (1120, 624), (20, 30, 20), -1)   # a shadow lying down, wider than tall
+    cv2.rectangle(frame, (1200, 500), (1203, 700), (20, 30, 20), -1)   # a thin strip
+    cv2.rectangle(frame, (1500, 900), (1507, 907), (20, 30, 20), -1)   # a speck
+    _, fg = pitchkey.key(frame)
+    assert _at(fg, 618, 545)
+    assert not _at(fg, 1060, 612) and not _at(fg, 1202, 600) and not _at(fg, 1503, 903)
+
+
+def test_with_the_calibration_the_field_is_the_real_outline():
+    # Metres → frame: the whole pitch in the middle of the frame.
+    pitch = np.array([[0.5 / 105, 0, 0.25], [0, 0.5 / 68, 0.25], [0, 0, 1]], dtype=np.float64)
+    field = pitchkey.field_from_pitch(pitch)
+    assert field[270, 480] and not field[5, 5]
+    assert field[270, 240 - 2] and not field[270, 240 - 12]            # the margin past the line
+    found, _ = pitchkey.key(_frame(), pitch)
+    assert not found[300, 5]                                           # grass, but off the pitch
+
+
+def test_behind_the_camera_the_outline_loses_only_that_piece():
+    pitch = np.array([[0.01, 0, 0], [0, 0.02, 0], [0, 0, 1]], dtype=np.float64)
+    pitch[2] = [0.02, 0, -0.5]                                         # x < 25 m is behind the camera
+    assert isinstance(pitchkey.field_from_pitch(pitch), np.ndarray)
+
+
+def test_inside_the_boxes_of_the_analysis_the_key_says_nothing():
+    box = [[600 / 1920, 500 / 1080, 636 / 1920, 590 / 1080]]
+    assert pitchkey.in_front(_frame(), None, box)[545, 618] < 0.1
+    other = [[1000 / 1920, 500 / 1080, 1036 / 1920, 590 / 1080]]
+    assert pitchkey.in_front(_frame(), None, other)[545, 618] > 0.9

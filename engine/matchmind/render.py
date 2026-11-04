@@ -319,11 +319,15 @@ def _composite_under(item: Item, out: Output, dest: Path, workdir: Path, progres
             source_t = item.at if item.kind == "freeze" else item.src_in + t * item.speed
             a = alpha[y0:y1, x0:x1]
             # The boxes of the analysis, when there is one, and in any case the chroma key of the pitch.
+            boxes = playermask.boxes_at(samples, times, source_t) if samples else []
+            pitch = ground.matrix_at(camera, source_t) if samples else None
             if samples:
-                mask = playermask.player_mask(frame, playermask.boxes_at(samples, times, source_t), fit, region, ground.matrix_at(camera, source_t))
+                mask = playermask.player_mask(frame, boxes, fit, region, pitch)
                 a = a * (1 - mask[y0:y1, x0:x1])
             fx, fy, fw, fh = (int(v) for v in fit)
-            keyed = pitchkey.in_front(frame[fy:fy + fh, fx:fx + fw])
+            # The calibration is in frame coordinates: it only serves the key when the video fills the frame.
+            whole = fx == 0 and fy == 0 and fw == out.width and fh == out.height
+            keyed = pitchkey.in_front(frame[fy:fy + fh, fx:fx + fw], pitch if whole else None, boxes)
             if keyed is not None:
                 full = np.zeros(frame.shape[:2], np.float32)
                 full[fy:fy + fh, fx:fx + fw] = keyed

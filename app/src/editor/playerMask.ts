@@ -5,7 +5,7 @@
  * colour (the median of the box's border); white pixels where the calibration says a pitch line
  * runs are dropped, unless the player is on both sides of them. Keep them in step.
  */
-import { apply, type GroundView } from "./ground";
+import { apply, type GroundView, type Mat } from "./ground";
 import { inFrontOf, KEY_HEIGHT, KEY_WIDTH, pitchKey } from "./pitchKey";
 
 
@@ -237,7 +237,8 @@ export class PlayerMasker {
     }
     const mask = this.mask.getContext("2d")!;
     mask.putImageData(out, 0, 0);
-    if (this.chromaKey(video)) {
+    // The calibration is in frame coordinates: it only serves the key when the video fills the frame.
+    if (this.chromaKey(video, fx === 0 && fy === 0 ? pitch : null, boxesAt(samples, video.currentTime))) {
       mask.drawImage(this.keyMask, fx, fy, fw, fh);
     }
     this.key = key;
@@ -245,16 +246,16 @@ export class PlayerMasker {
   }
 
   /** Refreshes the key's canvas; false when the frame has no pitch to speak of. */
-  private chromaKey(video: HTMLVideoElement): boolean {
+  private chromaKey(video: HTMLVideoElement, pitch: Mat | null, boxes: Box[]): boolean {
     const [src, t] = [video.currentSrc, video.currentTime];
     if (!video.paused && src === this.keyAt.src && Math.abs(t - this.keyAt.t) < KEY_REUSE_S) return this.keyAt.has;
     const ctx = this.keyFrame.getContext("2d", { willReadFrequently: true })!;
     ctx.drawImage(video, 0, 0, KEY_WIDTH, KEY_HEIGHT);
-    const found = pitchKey(ctx.getImageData(0, 0, KEY_WIDTH, KEY_HEIGHT).data);
+    const found = pitchKey(ctx.getImageData(0, 0, KEY_WIDTH, KEY_HEIGHT).data, KEY_WIDTH, KEY_HEIGHT, pitch);
     this.keyAt = { src, t, has: !!found };
     if (found) {
       const image = new ImageData(KEY_WIDTH, KEY_HEIGHT);
-      inFrontOf(found, image.data);
+      inFrontOf(found, image.data, boxes);
       this.keyMask.getContext("2d")!.putImageData(image, 0, 0);
     }
     return !!found;

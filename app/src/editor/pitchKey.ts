@@ -2,7 +2,12 @@
  * Chroma key of the pitch: what is grass, where the field ends and what stands on it, without any analysis.
  * Same algorithm as `engine/matchmind/vision/pitchkey.py`, which does it for the export: keep them in step.
  * No fixed green: the frame's own grass colour comes first, then the colour around each pixel.
+ * The field is the pitch's outline when the calibration knows it, as the grass's colour wobbles and climbs
+ * green boards; what stands on it is only what is shaped like a person, and inside the analysis's boxes
+ * the key says nothing: lines, shadows and patches of grass flickered in front of the graphic.
  */
+import type { Mat } from "./ground";
+
 export const KEY_WIDTH = 960;
 export const KEY_HEIGHT = 540;
 const SMALL = 4;
@@ -28,6 +33,13 @@ const LINE_SAT = 80;
 const LINE_VAL = 90;
 const LINE_WIDTH = 2;
 const LINE_MEAN_WIDTH = 3;
+const BODY_MIN_HEIGHT = 14;
+const BODY_MAX_HEIGHT = 140;
+const BODY_MAX_WIDTH = 70;
+const BODY_MIN_RATIO = 1.1;
+const BODY_MIN_FILL = 0.3;
+const FIELD_MARGIN = 1.5;
+const BOX_MARGIN = 6;
 
 type Disk = [number, number][];
 
@@ -283,7 +295,7 @@ function localGrass(rgba: Uint8ClampedArray, grass: Uint8Array, field: Uint8Arra
   return out;
 }
 
-/** Pieces of the foreground that are bodies: lines (thin on average, whatever their colour) and specks go away. */
+/** Pieces of the foreground shaped like a person: lines (thin on average, whatever their colour), shadows and specks go away. */
 function keepBodies(on: Uint8Array, w: number, h: number): Uint8Array {
   const out = new Uint8Array(on.length);
   const seen = new Uint8Array(on.length);
@@ -314,7 +326,42 @@ function keepBodies(on: Uint8Array, w: number, h: number): Uint8Array {
         }
       }
     }
-    if (piece.length >= MIN_AREA && piece.length / Math.max(x1 - x0 + 1, y1 - y0 + 1) >= LINE_MEAN_WIDTH) for (const at of piece) out[at] = 1;
+    const [pw, ph] = [x1 - x0 + 1, y1 - y0 + 1];
+    const person = piece.length >= MIN_AREA && piece.length / Math.max(pw, ph) >= LINE_MEAN_WIDTH && ph >= BODY_MIN_HEIGHT && ph <= BODY_MAX_HEIGHT
+      && pw <= BODY_MAX_WIDTH && ph >= pw * BODY_MIN_RATIO && piece.length / (pw * ph) >= BODY_MIN_FILL;
+    if (person) for (const at of piece) out[at] = 1;
+  }
+  return out;
+}
+
+/** The pitch's outline with a margin, from metres → frame 0..1. */
+export function fieldFromPitch(pitch: Mat, w: number, h: number): Uint8Array {
+  const [x0, y0, x1, y1] = [-FIELD_MARGIN, -FIELD_MARGIN, 105 + FIELD_MARGIN, 68 + FIELD_MARGIN];
+  const points: [number, number][] = [];
+  const add = (x: number, y: number) => {
+    // A corner behind the camera does not project: only that piece is lost.
+    const d = pitch[6] * x + pitch[7] * y + pitch[8];
+    if (d > 1e-6) points.push([((pitch[0] * x + pitch[1] * y + pitch[2]) / d) * w, ((pitch[3] * x + pitch[4] * y + pitch[5]) / d) * h]);
+  };
+  const n = 40;
+  for (let i = 0; i < n; i++) add(x0 + ((x1 - x0) * i) / n, y0);
+  for (let i = 0; i < n; i++) add(x1, y0 + ((y1 - y0) * i) / n);
+  for (let i = 0; i < n; i++) add(x1 - ((x1 - x0) * i) / n, y1);
+  for (let i = 0; i < n; i++) add(x0, y1 - ((y1 - y0) * i) / n);
+  const out = new Uint8Array(w * h);
+  if (points.length < 3) return out;
+  // Row by row, between the crossings of the outline.
+  for (let y = 0; y < h; y++) {
+    const row = y + 0.5;
+    const cuts: number[] = [];
+    for (let i = 0; i < points.length; i++) {
+      const [a, b] = [points[i], points[(i + 1) % points.length]];
+      if (a[1] <= row !== b[1] <= row) cuts.push(a[0] + ((row - a[1]) * (b[0] - a[0])) / (b[1] - a[1]));
+    }
+    cuts.sort((p, q) => p - q);
+    for (let c = 0; c + 1 < cuts.length; c += 2) {
+      for (let x = Math.max(0, Math.ceil(cuts[c] - 0.5)); x < Math.min(w, Math.ceil(cuts[c + 1] - 0.5)); x++) out[y * w + x] = 1;
+    }
   }
   return out;
 }
@@ -327,7 +374,7 @@ export interface PitchKey {
 }
 
 /** Key of an RGBA frame of KEY_WIDTH × KEY_HEIGHT; null when it has no pitch to speak of (a close-up, the stands). */
-export function pitchKey(rgba: Uint8ClampedArray, w = KEY_WIDTH, h = KEY_HEIGHT): PitchKey | null {
+export function pitchKey(rgba: Uint8ClampedArray, w = KEY_WIDTH, h = KEY_HEIGHT, pitch: Mat | null = null): PitchKey | null {
   const [sw, sh] = [Math.trunc(w / SMALL), Math.trunc(h / SMALL)];
   const smallHsv = new Uint8Array(sw * sh * 3);
   for (let y = 0; y < sh; y++) {
@@ -347,16 +394,32 @@ export function pitchKey(rgba: Uint8ClampedArray, w = KEY_WIDTH, h = KEY_HEIGHT)
   }
   const model = grassModel(smallHsv);
   if (!model) return null;
+  let field: Uint8Array;
+  if (pitch) field = fieldFromPitch(pitch, w, h);
+  else {
   // The field's shape, from the grass joined across lines and players, without what only touches it.
   const smallGrass = new Uint8Array(sw * sh);
   for (let i = 0; i < smallGrass.length; i++) smallGrass[i] = isGrass(smallHsv, i, model) ? 1 : 0;
   const [close, open] = [disk(CLOSE_SMALL), disk(OPEN_SMALL)];
   const joined = erode(dilate(smallGrass, sw, sh, close), sw, sh, close);
   const smallField = filledLargest(dilate(erode(joined, sw, sh, open), sw, sh, open), sw, sh);
-  const field = new Uint8Array(w * h);
+  // Blended up, or the edge of the field would be a staircase of the small frame's pixels.
+  field = new Uint8Array(w * h);
   for (let y = 0; y < h; y++) {
-    const row = Math.min(Math.trunc(y / SMALL), sh - 1) * sw;
-    for (let x = 0; x < w; x++) field[y * w + x] = smallField[row + Math.min(Math.trunc(x / SMALL), sw - 1)];
+    const gy = Math.min(Math.max((y + 0.5) / SMALL - 0.5, 0), sh - 1);
+    const r0 = Math.trunc(gy);
+    const r1 = Math.min(r0 + 1, sh - 1);
+    const fy = gy - r0;
+    for (let x = 0; x < w; x++) {
+      const gx = Math.min(Math.max((x + 0.5) / SMALL - 0.5, 0), sw - 1);
+      const c0 = Math.trunc(gx);
+      const c1 = Math.min(c0 + 1, sw - 1);
+      const fx = gx - c0;
+      const top = smallField[r0 * sw + c0] * (1 - fx) + smallField[r0 * sw + c1] * fx;
+      const bottom = smallField[r1 * sw + c0] * (1 - fx) + smallField[r1 * sw + c1] * fx;
+      field[y * w + x] = top * (1 - fy) + bottom * fy > 0.5 ? 1 : 0;
+    }
+  }
   }
   const hsv = new Uint8Array(w * h * 3);
   const grass = new Uint8Array(w * h);
@@ -382,7 +445,16 @@ export function pitchKey(rgba: Uint8ClampedArray, w = KEY_WIDTH, h = KEY_HEIGHT)
   return { field, foreground: keepBodies(on, w, h) };
 }
 
-/** Marks as opaque in `out` (RGBA) where a graphic on the pitch must not show: off the field, and on what stands on it. */
-export function inFrontOf(key: PitchKey, out: Uint8ClampedArray) {
-  for (let i = 0; i < key.field.length; i++) if (!key.field[i] || key.foreground[i]) out[i * 4 + 3] = 255;
+/**
+ * Marks as opaque in `out` (RGBA) where a graphic on the pitch must not show: off the field, and on who stands on it.
+ * `boxes` (normalised) are people another rule takes care of.
+ */
+export function inFrontOf(key: PitchKey, out: Uint8ClampedArray, boxes: [number, number, number, number][] = [], w = KEY_WIDTH, h = KEY_HEIGHT) {
+  const foreground = key.foreground.slice();
+  for (const [x0, y0, x1, y1] of boxes) {
+    const [X0, X1] = [Math.max(0, Math.trunc(x0 * w) - BOX_MARGIN), Math.min(w, Math.trunc(x1 * w) + BOX_MARGIN)];
+    const [Y0, Y1] = [Math.max(0, Math.trunc(y0 * h) - BOX_MARGIN), Math.min(h, Math.trunc(y1 * h) + BOX_MARGIN)];
+    for (let y = Y0; y < Y1; y++) foreground.fill(0, y * w + X0, y * w + X1);
+  }
+  for (let i = 0; i < key.field.length; i++) if (!key.field[i] || foreground[i]) out[i * 4 + 3] = 255;
 }

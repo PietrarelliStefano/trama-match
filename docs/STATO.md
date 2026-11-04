@@ -116,6 +116,8 @@ Masking dei giocatori, provato su fotogrammi veri. I pezzi di linee bianche dent
 
 ## Chroma key del campo nell'editor
 
+Limitato dopo il confronto su Frosinone–Sassuolo, perché sul video risultava peggio di prima. Pixel della maschera che cambiano da un fotogramma all'altro (mediana su 5 tratti da 1 s): solo riquadri 5.700, chroma key libero 16.300, limitato 9.000. Scartato il bordo campo ricavato dal colore, anche ricostruito: invadeva i cartelloni verdi; con 3 m di margine il perimetro calibrato saliva sui cartelloni bassi, quindi 1,5 m.
+
 I disegni sotto ai giocatori si fermano al bordo del campo e lasciano davanti ciò che ci sta sopra, anche senza pre-analisi e sulle clip esterne (`vision/pitchkey.py`, `editor/pitchKey.ts`). Controllato a occhio su fotogrammi di Frosinone–Sassuolo e di una clip esterna; l'anteprima coincide col motore per il 98–100% sul campo e l'85–95% su ciò che ci sta sopra, su 5 fotogrammi. Costo: circa 25 ms a fotogramma nell'export, circa 60 ms nell'anteprima (in riproduzione si ricalcola ogni 0,2 s). L'export con il key su una clip vera non è ancora stato controllato a occhio. Per riconoscere una immagine che non è un campo si usa la larghezza della banda di tinte che contiene il 70% del verde: al massimo 28 su partite vere, 60 o più su una immagine di prova. Una prima soglia sulla banda del 90% scartava 18 fotogrammi veri su 24: misurare sempre su partite intere.
 
 **Da fare, deciso dall'analista: anche un modello di sagome dei giocatori**, sui fotogrammi delle clip, oltre al chroma key. Serve scaricare un modello (`yolo11s-seg`, circa 20 MB) e convertirlo in ONNX: non è stato ancora fatto.
