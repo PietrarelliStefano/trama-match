@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fieldFromPitch, inFrontOf, keyPixels, KEY_HEIGHT as H, KEY_WIDTH as W, pitchKey, keyBoth } from "./pitchKey";
+import { fieldFromPitch, inFrontOf, KEY_HEIGHT as H, KEY_WIDTH as W, pitchKey, keyBoth } from "./pitchKey";
 
 /** Stands above, mown stripes, a white line and a player, on a frame of the key's size. */
 function frame(shirt: [number, number, number] = [245, 236, 0]): Uint8ClampedArray {
@@ -78,8 +78,7 @@ describe("chroma key del campo", () => {
 
   it("in riproduzione tiene solo il bordo del campo, senza chi ci sta sopra", () => {
     const alpha = (out: Uint8ClampedArray, x: number, y: number) => out[(y * W + x) * 4 + 3];
-    const whole = keyPixels(frame(), null, [], false)!;
-    const edge = keyPixels(frame(), null, [], true)!;
+    const { full: whole, edge } = keyBoth(frame(), null, [])!;
     expect(alpha(whole, 309, 272)).toBe(255);
     expect(alpha(edge, 309, 272)).toBe(0);
     expect(alpha(edge, 100, 30)).toBe(255);

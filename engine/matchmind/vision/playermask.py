@@ -22,6 +22,9 @@ import numpy as np
 from .lines import MODEL
 
 COLOR_DISTANCE = 55  # sum over the three channels, 0..255 each
+# What was player in the frame before stays so down to here: a pixel near the threshold does not blink from frame to frame.
+KEEP_DISTANCE = 35
+MIN_SPECK = 0.08     # a piece of the box this much smaller than its largest is a speck of noise, not part of anyone
 PAD_X = 0.25  # the box is widened by these fractions of its size, for arms and feet
 PAD_TOP = 0.1
 PAD_BOTTOM = 0.06
@@ -95,11 +98,23 @@ def _without_lines(part: np.ndarray, player: np.ndarray, lines_near: np.ndarray,
     return out
 
 
+def _without_specks(player: np.ndarray) -> np.ndarray:
+    """Only the sizeable pieces: isolated specks come and go at each frame around the body."""
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(player.astype(np.uint8), connectivity=8)
+    if count <= 2:
+        return player
+    areas = stats[1:, cv2.CC_STAT_AREA]
+    keep = np.zeros(count, bool)
+    keep[1:] = areas >= max(1, MIN_SPECK * areas.max())
+    return keep[labels]
+
+
 def player_mask(frame: np.ndarray, boxes: list[list[float]], fit: tuple[float, float, float, float],
-                region: tuple[int, int, int, int] | None = None, pitch: np.ndarray | None = None) -> np.ndarray:
+                region: tuple[int, int, int, int] | None = None, pitch: np.ndarray | None = None,
+                previous: np.ndarray | None = None) -> np.ndarray:
     """Float mask of the frame, 1 on players. `fit` = where the video is in the frame (x, y, w, h);
     `region` (x0, y0, x1, y1) limits the work to where it is needed; `pitch` = pitch metres → frame 0..1,
-    when known, to leave out the white lines."""
+    when known, to leave out the white lines; `previous` = the mask of the frame before, to hold what was player."""
     h, w = frame.shape[:2]
     mask = np.zeros((h, w), np.uint8)
     rx0, ry0, rx1, ry1 = region or (0, 0, w, h)
@@ -121,10 +136,14 @@ def player_mask(frame: np.ndarray, boxes: list[list[float]], fit: tuple[float, f
         part = frame[Y0:Y1, X0:X1].astype(np.int16)
         border = np.concatenate([part[0], part[-1], part[:, 0], part[:, -1]])
         pitch_colour = np.median(border, axis=0)
-        player = np.abs(part - pitch_colour).sum(axis=2) > COLOR_DISTANCE
+        distance = np.abs(part - pitch_colour).sum(axis=2)
+        player = distance > COLOR_DISTANCE
+        if previous is not None:
+            player |= (previous[Y0:Y1, X0:X1] > 0.5) & (distance > KEEP_DISTANCE)
         if lines is not None:
             near = (lines[:, 0] > X0 - margin) & (lines[:, 0] < X1 + margin) & (lines[:, 1] > Y0 - margin) & (lines[:, 1] < Y1 + margin)
             if near.any():
                 player = _without_lines(part, player, lines[near] - [X0, Y0], scale)
+        player = _without_specks(player)
         mask[Y0:Y1, X0:X1][player] = 255
     return cv2.GaussianBlur(mask, (0, 0), 0.8).astype(np.float32) / 255.0

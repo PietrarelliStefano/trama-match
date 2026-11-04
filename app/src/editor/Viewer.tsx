@@ -7,7 +7,7 @@ import {
 import type { GroundView } from "./ground";
 import { activeAt, bendArrow, itemAt, setKeyframe, sourceTime, trackClock, videoTime, type BannerInfo, type Graphic, type GraphicType, type Placed, type Point } from "./model";
 import { PlayerMasker, type BoxSample } from "./playerMask";
-import { clockFromVideo, presentedTimeOf } from "./videoFrames";
+import { clockFromVideo, holdClock, presentedTimeOf } from "./videoFrames";
 import type { StudioLook } from "./theme";
 import { newId } from "../analysis/tagging";
 import "./Viewer.css";
@@ -94,7 +94,7 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
   const canvas = useRef<HTMLCanvasElement>(null);
   const videoA = useRef<HTMLVideoElement>(null);
   const videoB = useRef<HTMLVideoElement>(null);
-  const clock = useRef({ t: 0, playing: false, last: 0 });
+  const clock = useRef({ heldMs: 0, t: 0, playing: false, last: 0 });
   const [size, setSize] = useState({ w: 640, h: 360 });
   const sizeRef = useRef(size);
   sizeRef.current = size;
@@ -177,6 +177,10 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
         const single = active.length === 1 && active[0].item.kind === "clip" ? active[0] : null;
         const el = single ? slots[single.index % 2].current : null;
         let t = c.t + (now - c.last) / 1000;
+        // A video still seeking or loading: the clock waits for it, instead of running away and making it seek again.
+        const waiting = !!single && !!el && holdClock(el.seeking, el.readyState, c.heldMs);
+        c.heldMs = waiting ? c.heldMs + (now - c.last) : 0;
+        if (waiting) t = c.t;
         if (single && el && el.readyState >= 2 && !el.paused && !el.seeking && single.item.kind === "clip") {
           // By the frame on screen, not by the video's clock: the graphics move with the picture, not between its frames.
           t = clockFromVideo(t, single.start, single.item.src_in, single.item.speed, presentedTimeOf(el));

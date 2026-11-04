@@ -33,9 +33,10 @@ def _bodies(foreground: np.ndarray, sx: float, sy: float) -> list[list[float]]:
 
 def front_mask(frame: np.ndarray, boxes: list[list[float]], fit: tuple[float, float, float, float],
                region: tuple[int, int, int, int] | None = None, pitch: np.ndarray | None = None,
-               model: ShapeModel | None = None) -> np.ndarray:
+               model: ShapeModel | None = None, previous: np.ndarray | None = None) -> np.ndarray:
     """Float mask of the frame, 1 where the graphic must not show. `boxes` normalised on the video,
-    `fit` = where the video is in the frame, `region` limits the work, `pitch` = pitch metres → frame 0..1."""
+    `fit` = where the video is in the frame, `region` limits the work, `pitch` = pitch metres → frame 0..1,
+    `previous` = this mask for the frame before, so that what was on a player does not blink."""
     h, w = frame.shape[:2]
     fx, fy, fw, fh = (int(round(v)) for v in fit)
     video = frame[fy:fy + fh, fx:fx + fw]
@@ -66,7 +67,7 @@ def front_mask(frame: np.ndarray, boxes: list[list[float]], fit: tuple[float, fl
             for box, ok in zip(wanted + extra, found):
                 if ok:
                     foreground[max(0, int(box[1])):int(box[3]) + 1, max(0, int(box[0])):int(box[2]) + 1] = False
-    mask = playermask.player_mask(frame, missed, fit, region, pitch) if missed else np.zeros((h, w), np.float32)
+    mask = playermask.player_mask(frame, missed, fit, region, pitch, previous) if missed else np.zeros((h, w), np.float32)
     inside = shape.copy()
     if keyed is not None:
         field = cv2.resize(keyed[0].astype(np.uint8), (vw, vh), interpolation=cv2.INTER_NEAREST).astype(bool)

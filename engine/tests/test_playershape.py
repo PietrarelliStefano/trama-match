@@ -148,3 +148,22 @@ def test_a_neighbour_in_the_crop_does_not_count_as_finding_the_person():
     frame = np.full((400, 400, 3), (55, 120, 62), np.uint8)
     _, found = playershape.shapes(Neighbour(), frame, [[180, 150, 220, 250]])
     assert found == [False]
+
+
+def test_colour_rule_holds_what_was_player_and_drops_specks():
+    from matchmind.vision import playermask
+
+    frame = np.full((200, 200, 3), (60, 120, 50), np.uint8)
+    frame[80:120, 90:110] = (60, 120, 90)                    # 40 from the grass: under the threshold
+    box = [[60 / 200, 50 / 200, 140 / 200, 150 / 200]]
+    fit = (0, 0, 200, 200)
+    assert playermask.player_mask(frame, box, fit)[100, 100] < 0.5
+    before = np.zeros((200, 200), np.float32)
+    before[80:120, 90:110] = 1
+    assert playermask.player_mask(frame, box, fit, previous=before)[100, 100] > 0.5
+    # A speck next to a body goes away; the body stays.
+    other = np.full((200, 200, 3), (60, 120, 50), np.uint8)
+    other[80:120, 90:110] = (0, 230, 240)
+    other[60, 70] = (0, 230, 240)
+    mask = playermask.player_mask(other, box, fit)
+    assert mask[100, 100] > 0.5 and mask[60, 70] < 0.2

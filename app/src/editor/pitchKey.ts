@@ -542,7 +542,6 @@ export interface KeyRequest {
   frame: ArrayBuffer;
   pitch: Mat | null;
   boxes: [number, number, number, number][];
-  edgeOnly: boolean;
 }
 
 /**
@@ -557,13 +556,4 @@ export function keyBoth(rgba: Uint8ClampedArray, pitch: Mat | null, boxes: [numb
   inFrontOf({ ...found, foreground: new Uint8Array(found.field.length) }, edge, boxes);
   inFrontOf(found, full, boxes);
   return { edge, full };
-}
-
-/** The mask of a frame of the key's size; null when it has no pitch to speak of. `edgeOnly`: nothing of who stands on the field. */
-export function keyPixels(rgba: Uint8ClampedArray, pitch: Mat | null, boxes: [number, number, number, number][], edgeOnly: boolean): Uint8ClampedArray | null {
-  const found = pitchKey(rgba, KEY_WIDTH, KEY_HEIGHT, pitch);
-  if (!found) return null;
-  const out = new Uint8ClampedArray(KEY_WIDTH * KEY_HEIGHT * 4);
-  inFrontOf(edgeOnly ? { ...found, foreground: new Uint8Array(found.field.length) } : found, out, boxes);
-  return out;
 }
