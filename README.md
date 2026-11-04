@@ -26,27 +26,27 @@ Una volta sola, nel Terminale:
 brew install ffmpeg node python@3.12 gh
 # 3. Accesso a GitHub (il repository è privato): scegli GitHub.com, HTTPS, accesso dal browser
 gh auth login
-# 4. Scarica il programma in ~/MatchMindApp (i tuoi dati andranno in ~/MatchMind, separati)
-cd ~ && gh repo clone PietrarelliStefano/MatchMind MatchMindApp
+# 4. Scarica il programma nella cartella MatchMind sulla Scrivania (Programma; i tuoi dati andranno in Dati, separati)
+mkdir -p ~/Desktop/MatchMind/Dati ~/Desktop/MatchMind/Video && cd ~/Desktop/MatchMind && gh repo clone PietrarelliStefano/MatchMind Programma
 # 5. Primo avvio (qualche minuto: prepara motore e interfaccia)
-cd ~/MatchMindApp && ./start.sh
+cd ~/Desktop/MatchMind/Programma && ./start.sh
 ```
 
 MatchMind si apre nel browser su http://127.0.0.1:8765 (Chrome o Safari). Per chiuderlo: Ctrl+C nel Terminale.
 
-Le volte successive basta il doppio clic su **MatchMind.command** nella cartella `~/MatchMindApp` (oppure `./start.sh`). Per aggiornare all'ultima versione: `cd ~/MatchMindApp && git pull`, poi riavvia.
+Le volte successive basta il doppio clic su **MatchMind.command** nella cartella `Programma` (oppure `./start.sh`). Per aggiornare all'ultima versione: `cd ~/Desktop/MatchMind/Programma && git pull`, poi riavvia.
 
 ### App per Mac (consigliata)
 
 Per avere MatchMind come un'app vera (doppio clic da Applicazioni o Launchpad, icona nel Dock, finestra sua invece del browser, ⌘Q per chiudere), una volta sola:
 
 ```bash
-cd ~/MatchMindApp && ./scripts/make-mac-app.sh
+cd ~/Desktop/MatchMind/Programma && ./scripts/make-mac-app.sh
 ```
 
-Crea `MatchMind.app` in Applicazioni (o in `~/Applications`). L'app usa la cartella `~/MatchMindApp`: dopo un `git pull` basta riaprirla, si aggiorna da sola. Se sposti la cartella, rifai l'app. Senza Terminale i messaggi finiscono in `~/MatchMind/log` (`avvio.log`, `matchmind.log`). Il browser resta disponibile con `./start.sh`.
+Crea `MatchMind.app` in Applicazioni (o in `~/Applications`). Serve il compilatore (`xcode-select --install`). Alla prima apertura il Mac può chiedere l'accesso alla Scrivania: clicca Consenti. L'app usa la cartella `Programma`: dopo un `git pull` basta riaprirla, si aggiorna da sola. Se sposti la cartella, rifai l'app. Senza Terminale i messaggi finiscono in `Dati/log` (`avvio.log`, `matchmind.log`). Il browser resta disponibile con `./start.sh`.
 
-I dati delle gare stanno in `~/MatchMind/progetti`, separati dal codice: aggiornare non li tocca.
+I dati delle gare stanno in `Dati/progetti`, separati dal codice: aggiornare non li tocca.
 
 ### Pre-analisi AI (facoltativa)
 
@@ -56,7 +56,7 @@ Una volta sola, con la connessione attiva (circa 15 minuti; poi funziona offline
 ./scripts/install-ai.sh
 ```
 
-Scarica due modelli aperti (rilevamento di giocatori, arbitro e pallone; punti del campo) e li converte per ONNX Runtime in `~/MatchMind/models`. Lo strumento di conversione resta in una cartella temporanea e viene cancellato alla fine. Sul Mac i modelli girano con Core ML (GPU e Neural Engine).
+Scarica due modelli aperti (rilevamento di giocatori, arbitro e pallone; punti del campo) e li converte per ONNX Runtime in `Dati/models`. Lo strumento di conversione resta in una cartella temporanea e viene cancellato alla fine. Sul Mac i modelli girano con Core ML (GPU e Neural Engine).
 
 Nella pagina Analisi, scheda **AI**: avvia la pre-analisi, controlla l'affidabilità, associa i colori delle maglie alle squadre, mostra i rilevamenti sul video, il mini-campo e le heat map.
 
@@ -64,7 +64,7 @@ Nella pagina Analisi, scheda **AI**: avvia la pre-analisi, controlla l'affidabil
 
 La pagina Report crea un PDF sull'avversario dalle sue ultime 5 partite: dati aperti (football-data.co.uk, Understat), le tue analisi in MatchMind e una sintesi scritta da Claude. Per la sintesi serve una chiave API di Anthropic (platform.claude.com → Settings → API keys): si incolla nella pagina e resta salvata solo sul Mac.
 
-I dati delle gare sono salvati in `~/MatchMind/progetti` (una cartella per gara). I video restano dove sono: MatchMind ne salva solo il percorso.
+I dati delle gare sono salvati in `Dati/progetti` (una cartella per gara). I video restano dove sono, di solito in `Video`: MatchMind ne salva solo il percorso, quindi se ne sposti uno va aggiornato.
 
 ## Struttura
 
@@ -90,4 +90,4 @@ cd app && npm install && npm test && npm run build
 ./dev.sh
 ```
 
-Variabili d'ambiente utili: `MATCHMIND_HOME` (cartella dati, default `~/MatchMind`), `MATCHMIND_PORT` (default `8765`).
+Variabili d'ambiente utili: `MATCHMIND_HOME` (cartella dati, default `Dati` accanto al programma se esiste, altrimenti `~/MatchMind`), `MATCHMIND_PORT` (default `8765`).

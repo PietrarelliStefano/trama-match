@@ -10,8 +10,8 @@ Aggiornato al **4 novembre 2026**: tienilo aggiornato alla fine di ogni blocco d
 - **L'analista** usa MatchMind per lavoro, da solo, su un Mac M1 Pro 16 GB. Scrive in italiano e va risposto in
   italiano, senza gergo tecnico superfluo; segnala i problemi guardando le clip ("37:20 propone consolidamento ma…"):
   partire sempre dal minuto e dal caso concreto.
-- **Sul Mac**: programma in `~/MatchMindApp` (clone di GitHub), dati in `~/MatchMind` (gare, report, modelli, log,
-  `segreti.json`). Aggiorna con `cd ~/MatchMindApp && git pull --ff-only`, poi riapre l'app (`MatchMind.app`, creata da
+- **Sul Mac**: tutto in `~/Desktop/MatchMind`: `Programma` (clone di GitHub), `Dati` (gare, report, modelli, log,
+  `segreti.json`), `Video`. Aggiorna con `cd ~/Desktop/MatchMind/Programma && git pull --ff-only`, poi riapre l'app (`MatchMind.app`, creata da
   `scripts/make-mac-app.sh`) o `./start.sh` (browser). Dopo un cambio delle regole AI: Proposte → "Rifai le proposte".
 - **Sviluppo in cloud**: si lavora su `main` e si fa il push a fine di ogni modifica (la sessione cloud è temporanea:
   ciò che non è su GitHub si perde). Commit con identità `Claude <noreply@anthropic.com>` (lo richiede il controllo
@@ -85,6 +85,7 @@ Sui dati aperti Metrica (partita 3): tiri 13 giusti su 23, 13 trovati su 20.
 - `pkill -f <schema>` dentro un comando Bash uccide anche la shell che lo esegue: `for p in $(pgrep -f "[u]vicorn"); do kill $p; done`, in un comando separato.
 - Il Mac ha bash 3.2: `"$VAR…"` (carattere non ASCII subito dopo il nome) dà "unbound variable"; scrivere `${VAR}…`.
 - Il python del venv rilancia quello dentro `Python.app`, e il Mac lo considera un'altra app (`org.python.python`: seconda icona nel Dock, altra finestra a ogni clic). `MatchMind.app` ne tiene una copia (`MatchMind-python`, con `__PYVENV_LAUNCHER__`), rinnovata se Python cambia. Dopo una modifica al lanciatore va rifatta l'app con `scripts/make-mac-app.sh`. Scorciatoie provate nella finestra nativa: ⌘1…⌘5, ⌘Z, ⇧⌘Z ok.
+- La Scrivania è protetta da macOS: a un'app il cui eseguibile è uno script l'accesso viene negato senza chiedere nulla (`Operation not permitted`). Per questo `MatchMind.app` ha un piccolo avviatore compilato e firmato (`MatchMind` → `launcher.sh`) e dichiara `NSDesktopFolderUsageDescription`. Prima di spostare i file in una cartella protetta, provare l'app su una copia.
 - Un'app aperta dal Finder non ha il PATH del Terminale: il lanciatore aggiunge `/opt/homebrew/bin` e nvm.
 - Dal cloud Understat può essere bloccato (connessione chiusa): il report lo segnala e va avanti; sul Mac funziona.
 - ESPN non accetta intervalli di date nello scoreboard: un giorno alla volta, o il calendario della squadra.

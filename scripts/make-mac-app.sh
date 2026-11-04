@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Crea MatchMind.app: si apre con un doppio clic (Applicazioni, Launchpad, Dock), ha la sua finestra
 # e la sua icona, e si chiude come ogni app (⌘Q). Usa questa cartella: dopo un `git pull` basta
-# riaprire l'app, che si aggiorna da sola. I dati restano in ~/MatchMind.
+# riaprire l'app, che si aggiorna da sola. I dati restano in Dati accanto al programma, o in ~/MatchMind.
 #
 # Uso (sul Mac):  ./scripts/make-mac-app.sh            → /Applications (o ~/Applications)
 #                 ./scripts/make-mac-app.sh ~/Desktop  → in un'altra cartella
@@ -60,25 +60,29 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSApplicationCategoryType</key><string>public.app-category.sports</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSHumanReadableCopyright</key><string>Uso personale</string>
+  <key>NSDesktopFolderUsageDescription</key><string>MatchMind tiene programma, dati e video nella cartella MatchMind sulla Scrivania.</string>
 </dict>
 </plist>
 PLIST
 
-# Avvio: prepara (solo se serve), poi motore + finestra. Senza Terminale: i messaggi vanno in ~/MatchMind/log.
+# Avvio: prepara (solo se serve), poi motore + finestra. Senza Terminale: i messaggi vanno nella cartella log dei dati.
 REPO_Q="$(printf '%q' "$REPO")"
-cat > "$APP/Contents/MacOS/MatchMind" <<LAUNCHER
+cat > "$APP/Contents/MacOS/launcher.sh" <<LAUNCHER
 #!/bin/bash
 REPO=$REPO_Q
 # Un'app aperta dal Finder non vede il PATH del Terminale: ffmpeg, python e node di Homebrew stanno qui.
 export PATH="/opt/homebrew/bin:/usr/local/bin:\$PATH"
 # Node installato con nvm (serve solo quando l'interfaccia va ricostruita dopo un aggiornamento).
 [ -s "\$HOME/.nvm/nvm.sh" ] && . "\$HOME/.nvm/nvm.sh" >/dev/null 2>&1
+[ -d "\$REPO/../Dati" ] && export MATCHMIND_HOME="\${MATCHMIND_HOME:-\$(cd "\$REPO/../Dati" && pwd)}"
 LOGS="\${MATCHMIND_HOME:-\$HOME/MatchMind}/log"
 mkdir -p "\$LOGS"
 fail() {
   osascript -e "display dialog \"\$1\" buttons {\"OK\"} default button 1 with icon stop with title \"MatchMind\"" >/dev/null
   exit 1
 }
+: >>"\$LOGS/avvio.log" 2>/dev/null \\
+  || fail "macOS non permette a MatchMind di usare la sua cartella. Apri Impostazioni di Sistema, Privacy e sicurezza, File e cartelle, e abilita la Scrivania per MatchMind; poi riapri l'app."
 [ -x "\$REPO/start.sh" ] || fail "Non trovo MatchMind in \$REPO. Se hai spostato la cartella, rifai l'app con scripts/make-mac-app.sh."
 if [ ! -f "\$REPO/engine/.venv/.installed" ] || [ "\$REPO/engine/pyproject.toml" -nt "\$REPO/engine/.venv/.installed" ] \\
    || [ ! -f "\$REPO/app/dist/index.html" ] || [ -n "\$(find "\$REPO/app/src" "\$REPO/app/index.html" -newer "\$REPO/app/dist/index.html" -print -quit 2>/dev/null)" ]; then
@@ -94,7 +98,13 @@ VENV_PY="\$REPO/engine/.venv/bin/python"
 HERE_PY="\$(cd "\$(dirname "\$0")" && pwd)/MatchMind-python"
 BASE_PY="\$("\$VENV_PY" -c 'import sys; print(sys.base_prefix)')/Resources/Python.app/Contents/MacOS/Python"
 if [ -x "\$BASE_PY" ]; then
-  cmp -s "\$BASE_PY" "\$HERE_PY" || cp -f "\$BASE_PY" "\$HERE_PY" 2>>"\$LOGS/avvio.log" || rm -f "\$HERE_PY"
+  if ! cmp -s "\$BASE_PY" "\$HERE_PY"; then
+    if cp -f "\$BASE_PY" "\$HERE_PY" 2>>"\$LOGS/avvio.log"; then
+      codesign --force --deep -s - -i $ID "\$(cd "\$(dirname "\$0")/../.." && pwd)" >>"\$LOGS/avvio.log" 2>&1
+    else
+      rm -f "\$HERE_PY"
+    fi
+  fi
 fi
 if [ -x "\$HERE_PY" ] && __PYVENV_LAUNCHER__="\$VENV_PY" "\$HERE_PY" -c 'import matchmind.desktop' 2>>"\$LOGS/avvio.log"; then
   export __PYVENV_LAUNCHER__="\$VENV_PY"
@@ -103,7 +113,29 @@ fi
 # Riserva: funziona comunque, con l'icona di Python accanto.
 exec "\$VENV_PY" -m matchmind.desktop >>"\$LOGS/matchmind.log" 2>&1
 LAUNCHER
-chmod +x "$APP/Contents/MacOS/MatchMind"
+chmod +x "$APP/Contents/MacOS/launcher.sh"
+
+# La Scrivania è protetta: macOS chiede il permesso solo a un'app con un eseguibile vero e firmato, non a uno script.
+command -v clang >/dev/null || { echo "Serve il compilatore: esegui 'xcode-select --install' e riprova."; exit 1; }
+cat > "$WORK/starter.c" <<'STARTER'
+#include <libgen.h>
+#include <limits.h>
+#include <mach-o/dyld.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+int main(void) {
+  char self[PATH_MAX], real[PATH_MAX], script[PATH_MAX];
+  uint32_t n = sizeof self;
+  if (_NSGetExecutablePath(self, &n) || !realpath(self, real)) return 1;
+  snprintf(script, sizeof script, "%s/launcher.sh", dirname(real));
+  execl("/bin/bash", "bash", script, (char *)NULL);
+  return 1;
+}
+STARTER
+clang -O2 -o "$APP/Contents/MacOS/MatchMind" "$WORK/starter.c"
+cp -f "$("$REPO/engine/.venv/bin/python" -c 'import sys; print(sys.base_prefix)')/Resources/Python.app/Contents/MacOS/Python" "$APP/Contents/MacOS/MatchMind-python"
+codesign --force --deep -s - -i "$ID" "$APP"
 touch "$APP"   # il Finder rilegge l'icona
 
 echo ""

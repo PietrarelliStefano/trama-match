@@ -19,8 +19,14 @@ class Settings:
         return self.home / "progetti"
 
 
+def _default_home() -> Path:
+    # A "Dati" folder next to the program wins over the classic location.
+    sibling = Path(__file__).resolve().parents[3] / "Dati"
+    return sibling if sibling.is_dir() else Path.home() / "MatchMind"
+
+
 def load_settings() -> Settings:
-    home = Path(os.environ.get("MATCHMIND_HOME", Path.home() / "MatchMind")).expanduser()
+    home = Path(os.environ.get("MATCHMIND_HOME", _default_home())).expanduser()
     static = os.environ.get("MATCHMIND_STATIC_DIR")
     if static is None:
         # Built frontend, when present next to the engine (app/dist).

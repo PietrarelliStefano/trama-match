@@ -3,6 +3,8 @@
 # Con --prepare prepara soltanto ed esce (lo usa l'app per Mac, MatchMind.app).
 set -euo pipefail
 cd "$(dirname "$0")"
+# I dati stanno in una cartella Dati accanto al programma, se c'è (altrimenti ~/MatchMind).
+[ -d ../Dati ] && export MATCHMIND_HOME="${MATCHMIND_HOME:-$(cd ../Dati && pwd)}"
 PREPARE_ONLY=0
 [ "${1:-}" = "--prepare" ] && PREPARE_ONLY=1
 
