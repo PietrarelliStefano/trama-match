@@ -62,7 +62,7 @@ Video → riconoscimento partita (nome file + ESPN: `espn.guess_from_name`, `New
 ## Comandi
 - Test motore: `engine/.venv/bin/pytest -q engine`
 - Test e build interfaccia: `cd app && npm test && npm run build` (`tsc -b` per i tipi)
-- Avvio: `./start.sh` (browser; `--prepare` prepara ed esce) · app per Mac: `scripts/make-mac-app.sh` crea `MatchMind.app` (lanciatore che usa questa cartella, `start.sh --prepare`, poi `python -m matchmind.desktop`: motore in un thread + finestra pywebview/WKWebView, extra `desktop`; log in `$MATCHMIND_HOME/log`) · sviluppo: `./dev.sh`
+- Avvio: `./start.sh` (browser; `--prepare` prepara ed esce) · app per Mac: `scripts/make-mac-app.sh` crea `MatchMind.app` (lanciatore che usa questa cartella, `start.sh --prepare`, poi `python -m matchmind.desktop` con la copia `MatchMind-python` del Python di base, così il Mac la vede come MatchMind e non come Python: motore in un thread + finestra pywebview/WKWebView, extra `desktop`; log in `$MATCHMIND_HOME/log`) · sviluppo: `./dev.sh`
 
 ## Note
 - Il Chromium di Playwright non decodifica H.264: per provare la riproduzione nei test usa un WebM (VP9).

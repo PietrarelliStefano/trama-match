@@ -88,7 +88,20 @@ fi
   || fail "MatchMind non è riuscito a prepararsi. Dettagli in \$LOGS/avvio.log"
 export MATCHMIND_ICON="\$(cd "\$(dirname "\$0")/../Resources" && pwd)/AppIcon.icns"
 cd "\$REPO"
-exec "\$REPO/engine/.venv/bin/python" -m matchmind.desktop >>"\$LOGS/matchmind.log" 2>&1
+VENV_PY="\$REPO/engine/.venv/bin/python"
+# Il python del venv rilancia quello dentro Python.app, e il Mac lo vede come un'altra app (seconda icona nel Dock).
+# Una copia dentro questa app resta MatchMind; il venv si indica con __PYVENV_LAUNCHER__. Si rinnova se Python cambia.
+HERE_PY="\$(cd "\$(dirname "\$0")" && pwd)/MatchMind-python"
+BASE_PY="\$("\$VENV_PY" -c 'import sys; print(sys.base_prefix)')/Resources/Python.app/Contents/MacOS/Python"
+if [ -x "\$BASE_PY" ]; then
+  cmp -s "\$BASE_PY" "\$HERE_PY" || cp -f "\$BASE_PY" "\$HERE_PY" 2>>"\$LOGS/avvio.log" || rm -f "\$HERE_PY"
+fi
+if [ -x "\$HERE_PY" ] && __PYVENV_LAUNCHER__="\$VENV_PY" "\$HERE_PY" -c 'import matchmind.desktop' 2>>"\$LOGS/avvio.log"; then
+  export __PYVENV_LAUNCHER__="\$VENV_PY"
+  exec "\$HERE_PY" -m matchmind.desktop >>"\$LOGS/matchmind.log" 2>&1
+fi
+# Riserva: funziona comunque, con l'icona di Python accanto.
+exec "\$VENV_PY" -m matchmind.desktop >>"\$LOGS/matchmind.log" 2>&1
 LAUNCHER
 chmod +x "$APP/Contents/MacOS/MatchMind"
 touch "$APP"   # il Finder rilegge l'icona

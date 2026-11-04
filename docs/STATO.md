@@ -3,7 +3,7 @@
 Il punto della situazione per chi riprende il progetto (una nuova sessione di Claude o l'analista).
 `CLAUDE.md` dice com'è fatto il programma, `PROGETTAZIONE.md` perché; qui: a che punto siamo,
 come si lavora con l'analista, cosa è stato tarato e con quali numeri, cosa resta aperto.
-Aggiornato al **3 novembre 2026**: tienilo aggiornato alla fine di ogni blocco di lavoro.
+Aggiornato al **4 novembre 2026**: tienilo aggiornato alla fine di ogni blocco di lavoro.
 
 ## Come si lavora
 
@@ -77,15 +77,14 @@ Sui dati aperti Metrica (partita 3): tiri 13 giusti su 23, 13 trovati su 20.
 5. **Dati evento a pagamento**: se l'analista avrà Opta (Stats Perform) o Wyscout (Hudl), aggiungere il formato in
    `external/load.py` (kloppy li legge) con un file di prova vero, e sincronizzare da solo i dati con il video facendo
    combaciare gol e tiri.
-6. **App per Mac**: da confermare sul Mac se nel Dock compare anche l'icona di Python e se le scorciatoie (⌘Z, ⌘1…⌘5)
-   arrivano alla pagina; in caso, sistemare in `engine/matchmind/desktop.py`.
-7. Idee rimandate: portieri nel 2° tempo dei video interi, importazione in un lavoro in background, partita di esempio
+6. Idee rimandate: portieri nel 2° tempo dei video interi, importazione in un lavoro in background, partita di esempio
    StatsBomb (360), metriche nel tempo (compattezza), validazione delle fasi con SkillCorner.
 
 ## Errori da non ripetere
 
 - `pkill -f <schema>` dentro un comando Bash uccide anche la shell che lo esegue: `for p in $(pgrep -f "[u]vicorn"); do kill $p; done`, in un comando separato.
 - Il Mac ha bash 3.2: `"$VAR…"` (carattere non ASCII subito dopo il nome) dà "unbound variable"; scrivere `${VAR}…`.
+- Il python del venv rilancia quello dentro `Python.app`, e il Mac lo considera un'altra app (`org.python.python`: seconda icona nel Dock, altra finestra a ogni clic). `MatchMind.app` ne tiene una copia (`MatchMind-python`, con `__PYVENV_LAUNCHER__`), rinnovata se Python cambia. Dopo una modifica al lanciatore va rifatta l'app con `scripts/make-mac-app.sh`. Scorciatoie provate nella finestra nativa: ⌘1…⌘5, ⌘Z, ⇧⌘Z ok.
 - Un'app aperta dal Finder non ha il PATH del Terminale: il lanciatore aggiunge `/opt/homebrew/bin` e nvm.
 - Dal cloud Understat può essere bloccato (connessione chiusa): il report lo segnala e va avanti; sul Mac funziona.
 - ESPN non accetta intervalli di date nello scoreboard: un giorno alla volta, o il calendario della squadra.
