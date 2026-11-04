@@ -26,7 +26,7 @@ interface Props {
   /** AI proposals waiting for review: one dashed row, not editable. */
   proposals?: TagEvent[];
   onProposal?: (ev: TagEvent) => void;
-  /** Moments of the match from an outside source (goals, cards, substitutions): a row of signs to jump to. */
+  /** Moments of the match from an outside source (goals, cards and substitutions of the analysed team): a row of signs to jump to. */
   marks?: TimelineMark[];
 }
 
@@ -234,7 +234,7 @@ export function Timeline(props: Props) {
           <TrackRow row={overview} overview width={width} pps={pps} readings={readings} selectedId={selectedId} openId={openId} getTime={getTime} onPlay={onPlay} />
           {marks.length > 0 && (
             <div className="tl-row marks">
-              <div className="tl-label" title="Gol, cartellini e cambi da ESPN: clic per andare al momento (precisione di qualche secondo)">
+              <div className="tl-label" title="Gol, cartellini e cambi della squadra analizzata da ESPN: clic per andare al momento (precisione di qualche secondo)">
                 <span className="tl-sub">ESPN</span>
                 <span className="tl-name">Partita</span>
                 <span className="tl-n tabular">{marks.length}</span>

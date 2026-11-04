@@ -55,6 +55,13 @@ export interface ProjectSummary {
   espn_event?: string;
   home_logo?: string;
   away_logo?: string;
+  /** Formation of each side as ESPN gives it ("4-2-3-1"); "" = not known. */
+  home_formation?: string;
+  away_formation?: string;
+  /** FotMob match id ("none" = looked for and not found; "" = not looked for yet). */
+  fotmob_event?: string;
+  /** JSON: what each source says, { home: { espn: "4-2-3-1", fotmob: "4-3-3" }, away: … }. */
+  formation_sources?: string;
   video_count: number;
   duration: number;
 }
@@ -105,6 +112,11 @@ export interface Player {
   minutes?: number | null;
   sub_in?: number | null;
   sub_out?: number | null;
+  /** ESPN position of the player ("CD-L", "CM", "AM", "CF-R"…); "" = from the role only. */
+  pos?: string;
+  /** Place on the pitch from FotMob: x from the own goal, y from the team's left (0–1). */
+  slot_x?: number | null;
+  slot_y?: number | null;
 }
 
 export type LabelMap = Record<string, string | string[]>;

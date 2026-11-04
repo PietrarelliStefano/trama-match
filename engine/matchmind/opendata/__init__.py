@@ -1,7 +1,8 @@
 """Open data on the top-5 European leagues, for the opponent report.
 
 - football-data.co.uk: results and basic match statistics (CSV per league and season);
-- Understat: xG, xG against and PPDA per match (no official API: read from the site).
+- Understat: xG, xG against and PPDA per match (no official API: read from the site);
+- ESPN and FotMob (espn.py, fotmob.py; no official API): rosters, formations, substitutions.
 
 Everything downloaded is cached under $MATCHMIND_HOME/cache/opendata, so a
 report can be rebuilt offline from what was last fetched.

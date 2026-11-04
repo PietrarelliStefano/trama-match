@@ -65,9 +65,39 @@ Sui dati aperti Metrica (partita 3): tiri 13 giusti su 23, 13 trovati su 20.
 - Gioco fermo (giocatori sotto 1,5 m/s, palla ferma o non vista, almeno 4 s): niente proposte, la ripresa non è un
   recupero (richiesta dell'analista: "confondi situazioni dove la palla sta ferma con ripiegamento, sviluppo alto…").
 
+## Formazioni in Analisi
+
+Riquadro sotto la pulsantiera, accanto alla timeline (stessa altezza): le due squadre su un campo solo, ognuna nella metà che difende in quel momento, con numero e cognome. La pulsantiera scorre nella parte sopra; con un tag aperto l'inspector prende tutta la colonna e il riquadro si nasconde.
+Posizioni ESPN in `player.pos` (migrazione v9), modulo in `project.home_formation` / `away_formation` (v10). Le gare importate prima si completano da sole all'apertura di Analisi (`POST /espn/formations`, una volta sola, senza toccare numeri, ruoli o titolari; senza Internet e senza cache restano i ruoli).
+Attenzione alle sigle ESPN: nel 4-2-3-1 i due mediani sono `LM`/`RM`, nel 3-4-2-1 i due trequartisti sono `CF-L`/`CF-R` e la punta `F`. Le linee vengono dalla profondità della posizione, tagliata secondo i numeri del modulo.
+Cambio campo col tempo come la vista dall'alto (`flipFrom`); «attacca a destra» del pannello AI lo blocca. Senza pre-analisi: casa a destra nel 1° tempo.
+Controllato su Frosinone–Sassuolo (copia dei dati), 1° e 2° tempo, con finestre da 1180×720 a 1728×1050. 
+Cambi: al minuto del cambio il subentrato prende il pallino di chi esce, con l'icona ⇄; passando sopra si vedono minuto e giocatore uscito. Tornando indietro nel video il cambio si annulla. Il modulo mostrato resta quello iniziale; le espulsioni non tolgono il pallino.
+
+### Fonti per formazioni e cambi (prova su Frosinone–Sassuolo, 4 novembre 2026)
+
+| Fonte | Accesso | Moduli Frosinone / Sassuolo | Posizioni | Cambi |
+|---|---|---|---|---|
+| ESPN (in uso) | senza chiave, non ufficiale | 4-2-3-1 / 4-2-3-1 | sigla (`CD-L`, `AM-R`…) | minuto e secondi dal calcio d'inizio |
+| FotMob | senza chiave, non ufficiale | 4-2-3-1 / 4-2-3-1 | coordinate del posto in campo | minuto; in più tiri con xG e statistiche per giocatore |
+| Understat (in uso, riserva) | senza chiave | nessun modulo; ruoli coerenti col 4-2-3-1 | ruolo (`DMC`, `AMR`…) | minuti giocati |
+| Tuttosport | pagina web | 4-2-3-1 / 4-3-3 | solo testo | cronaca, un cambio con 1' di scarto |
+| Fantacalcio | pagina web | 4-2-3-1 / 3-4-3 | linee | minuto |
+| WhoScored, SofaScore, FBref, Oddschecker | rispondono 403: non aggirare | non provati | | |
+| API-Football, football-data.org | serve una chiave | non provati | | |
+
+Nessuna fonte provata dà i cambi di modulo durante la gara. Regola concordata con l'analista: dati scaricati una volta per gara e salvati, mai interrogare tutte le fonti a ogni apertura.
+
+**Decisione: FotMob è la seconda fonte** (`opendata/fotmob.py`, migrazione v11). All'apertura di Analisi, se la gara ha la data e non è ancora stata cercata: elenco del giorno (i giorni vicini solo se quel giorno non c'è) più la partita, poi `project.fotmob_event` non fa più cercare (`none` = non trovata; un errore di rete invece riprova alla prossima apertura). Importare di nuovo le rose azzera la ricerca, ma rilegge la copia salvata.
+Ordine per lo schieramento: posti FotMob (`player.slot_x/slot_y`, solo con tutti gli undici e il modulo di FotMob) → posizione ESPN → ruolo. Se le fonti danno moduli diversi (`project.formation_sources`) compare ⚠ con la scelta, e il modulo scelto resta salvato. Parte da FotMob, perché ha i posti.
+I cambi restano quelli ESPN (hanno i secondi); senza partita ESPN arrivano da FotMob (solo il minuto: il cambio scatta all'inizio di quel minuto). Tiri con xG e statistiche per giocatore di FotMob non sono ancora usati.
+Nota su Frosinone–Sassuolo: 22 titolari su 22 abbinati, moduli uguali tra ESPN e FotMob. Il disaccordo è stato provato solo simulandolo su una copia. FotMob non è ufficiale: se cambia formato, la gara resta su ESPN e ruoli.
+
 ## Grafiche da Team Studio
 
-Modello: il video `Team Studio Lazio FNP.mp4`. Fatto: banner sulle clip e cartello titolo con stemma (colori fissi per ora). Da fare: cartello formazione (da ESPN ma modificabile, perché nel modello è una formazione probabile), poi un tema unico per colori e intestazione.
+Modello: il video `Team Studio Lazio FNP.mp4`. Fatto: banner sulle clip con logo e cartello titolo con stemma, con colori e logo della squadra personalizzabili (`theme.ts`). Da fare: cartello formazione (da ESPN ma modificabile, perché nel modello è una formazione probabile).
+
+FootyLogos (footylogos.com, proposto dall'analista): SVG e PNG di buona qualità e codici colore, ma senza API; la sua pagina sui diritti dice che scaricare un file non dà il permesso di usare il marchio e chiede di citare la fonte. Per questo non è integrato in automatico: un logo scaricato a mano si carica con «Logo» nell'editor.
 
 ## Editor e Barbis Clone
 
@@ -96,6 +126,8 @@ Disegni sul campo in 3D, misure su Frosinone–Sassuolo: la calibrazione della p
    combaciare gol e tiri.
 6. Idee rimandate: portieri nel 2° tempo dei video interi, importazione in un lavoro in background, partita di esempio
    StatsBomb (360), metriche nel tempo (compattezza), validazione delle fasi con SkillCorner.
+7. **Far imparare l'app dai dati** (rimandato dall'analista, 4 novembre 2026). Oggi le proposte sono regole fisse e non c'è addestramento. In ordine: taratura automatica delle soglie di tiri e cross sui dati evento, con prima/dopo e scelta dell'analista (servono una partita con video ed eventi, più una seconda per verificare); poi un modello semplice sulle decisioni in coda (`ai_original` contro la correzione) per le fasi di gioco; modelli sul tracking solo con decine di partite. Ogni modifica va provata su partite mai viste.
+8. **Confronto pre-analisi contro tracking esterno** (rimandato): stesso video e stessi dati evento come riferimento, cambiando solo le posizioni; automatico in `scripts/eval/`, senza toccare le gare.
 
 ## Errori da non ripetere
 

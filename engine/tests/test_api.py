@@ -196,3 +196,15 @@ def test_codebook_settings(client):
     body = {"codes": {"tiro": {"name": "Conclusione", "key": "1"}}}
     assert client.put("/api/settings/codebook", json=body).json() == body
     assert client.get("/api/settings/codebook").json() == body
+
+
+def test_roster_keeps_espn_position(client):
+    project = _create(client)
+    url = f"/api/projects/{project['id']}/players"
+    home = [{"number": 2, "name": "Cittadini", "role": "D", "pos": "CD-L", "starter": True},
+            {"number": 1, "name": "Palmisani", "role": "P", "pos": "G", "starter": True}]
+    saved = client.put(f"{url}/home", json={"players": home}).json()
+    assert {p["name"]: p["pos"] for p in saved} == {"Cittadini": "CD-L", "Palmisani": "G"}
+    # Saving the list again (as the roster editor does) keeps the position.
+    again = client.put(f"{url}/home", json={"players": saved}).json()
+    assert {p["name"]: p["pos"] for p in again} == {"Cittadini": "CD-L", "Palmisani": "G"}

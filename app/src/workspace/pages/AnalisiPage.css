@@ -1,5 +1,5 @@
 .analisi {
-  height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 420px; gap: 10px;
+  height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) clamp(420px, 36vw, 600px); gap: 10px; min-height: 0;
   padding: 10px max(16px, env(safe-area-inset-right, 0px)) 10px max(16px, env(safe-area-inset-left, 0px));
 }
 .analisi-left { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(220px, 1fr) minmax(190px, 40%); gap: 8px; min-height: 0; min-width: 0; }
@@ -28,6 +28,9 @@
 .save-ok { font-size: var(--fs-xs); margin-right: 4px; }
 .save-error { color: var(--danger); }
 
+/* Right column: buttons (scrolling) on top, lineups beside the timeline, same height as its row. */
+.analisi-side { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(190px, 40%); gap: 8px; min-height: 0; min-width: 0; }
+.analisi-side.inspecting { grid-template-rows: minmax(0, 1fr); }
 .analisi-right {
   display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-height: 0;
   background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden;
@@ -62,5 +65,7 @@
   .analisi { grid-template-columns: 1fr; overflow: auto; height: auto; }
   .analisi-left { grid-template-rows: auto auto 320px; }
   .analisi-player { aspect-ratio: 16 / 9; }
+  .analisi-side { grid-template-rows: auto auto; }
   .analisi-right { min-height: 520px; }
+  .lineups { min-height: 320px; }
 }

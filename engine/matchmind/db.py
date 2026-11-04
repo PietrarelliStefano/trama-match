@@ -151,6 +151,22 @@ MIGRATIONS: list[str] = [
     ALTER TABLE player ADD COLUMN sub_in INTEGER;
     ALTER TABLE player ADD COLUMN sub_out INTEGER;
     """,
+    # v9: the ESPN position (CD-L, CM, AM, CF-R…), to draw the lineup on the pitch
+    """
+    ALTER TABLE player ADD COLUMN pos TEXT NOT NULL DEFAULT '';
+    """,
+    # v10: the formation of each side as ESPN gives it ("4-2-3-1"), for the lineup graphic
+    """
+    ALTER TABLE project ADD COLUMN home_formation TEXT NOT NULL DEFAULT '';
+    ALTER TABLE project ADD COLUMN away_formation TEXT NOT NULL DEFAULT '';
+    """,
+    # v11: FotMob: the match ("none" = looked for, not there), each source's formation, each starter's place on the pitch
+    """
+    ALTER TABLE project ADD COLUMN fotmob_event TEXT NOT NULL DEFAULT '';
+    ALTER TABLE project ADD COLUMN formation_sources TEXT NOT NULL DEFAULT '';
+    ALTER TABLE player ADD COLUMN slot_x REAL;
+    ALTER TABLE player ADD COLUMN slot_y REAL;
+    """,
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)

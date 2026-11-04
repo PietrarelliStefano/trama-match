@@ -88,6 +88,11 @@ export const api = {
     `/api/projects/${enc(projectId)}/videos/${enc(video.id)}/stream?v=${video.proxy_status}`,
 
   listPlayers: (projectId: string) => request<Player[]>("GET", `/api/projects/${enc(projectId)}/players`),
+  espnFormations: (projectId: string) =>
+    request<{ project: Project; players: Player[] }>("POST", `/api/projects/${enc(projectId)}/espn/formations`),
+  fotmobLineup: (projectId: string) =>
+    request<{ project: Project; players: Player[] }>("POST", `/api/projects/${enc(projectId)}/fotmob/lineup`),
+  fotmobEvents: (projectId: string) => request<{ events: MatchEvent[] }>("GET", `/api/projects/${enc(projectId)}/fotmob/events`),
   savePlayers: (projectId: string, team: TeamSide, players: Partial<Player>[]) =>
     request<Player[]>("PUT", `/api/projects/${enc(projectId)}/players/${team}`, { players }),
 

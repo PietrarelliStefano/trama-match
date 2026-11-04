@@ -1,5 +1,5 @@
 /** Values computed from the tags instead of tagged by hand. */
-import type { MatchEvent, Part, TagEvent, Video } from "../api/types";
+import type { MatchEvent, Part, TagEvent, Video, TeamSide } from "../api/types";
 import type { Team } from "./codebook";
 import { isMoment } from "./tagging";
 
@@ -101,7 +101,7 @@ export function matchMinute(video: Pick<Video, "part" | "kickoff_offset"> & { se
   return minute > length ? `${base + length}+${minute - length}'` : `${base + minute}'`;
 }
 
-const PERIOD_PARTS: Record<number, Part> = { 1: "1T", 2: "2T", 3: "1TS", 4: "2TS" };
+export const PERIOD_PARTS: Record<number, Part> = { 1: "1T", 2: "2T", 3: "1TS", 4: "2TS" };
 
 /** Video and video time of a period's kickoff, from the marks of the Gara page (null when not set). */
 export function periodStart(videos: Pick<Video, "id" | "part" | "kickoff_offset" | "second_half">[], period: number): { videoId: string; t: number } | null {
@@ -129,6 +129,13 @@ export function placeMatchEvents(events: MatchEvent[], videos: Pick<Video, "id" 
     if (start) out.push({ ...e, id: `espn-${i}`, videoId: start.videoId, t: start.t + e.seconds });
   });
   return out;
+}
+
+const TIMELINE_KINDS: MatchEvent["kind"][] = ["gol", "giallo", "rosso", "cambio"];
+
+/** The match events shown on the timeline: goals, cards and substitutions of the analysed team only. */
+export function teamMatchEvents<T extends MatchEvent>(events: T[], team: TeamSide): T[] {
+  return events.filter((e) => TIMELINE_KINDS.includes(e.kind) && e.side === team);
 }
 
 /** Where tagging resumes on a video: after its last tag, else at kickoff, else at the start. */

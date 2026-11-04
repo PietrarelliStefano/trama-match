@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { TagEvent, Video } from "../api/types";
 import { buildCodebook, keyConflicts, type EventCode, type MomentCode } from "./codebook";
-import { autoOutcome, matchMinute, numbersState, possessionNumbers, scoreState, situationAt, startTime, periodStart, placeMatchEvents } from "./derive";
+import { autoOutcome, matchMinute, numbersState, possessionNumbers, scoreState, situationAt, startTime, periodStart, placeMatchEvents, teamMatchEvents } from "./derive";
 import { cellToZone, readEvent, valueName, zoneName, zoneToCell } from "./perspective";
 import {
   applyOps, clearOverlaps, invertOps, keyForCode, openMoment, pressEvent, pressMoment, resize, toggleLabel, type TagContext,
@@ -221,6 +221,22 @@ describe("derived values", () => {
     const goal = { source: "key" as const, kind: "gol" as const, period: 2, seconds: 680, minute: "57'", side: "home" as const, text: "", players: [] };
     expect(placeMatchEvents([goal], split)).toMatchObject([{ videoId: "b", t: 692 }]);
     expect(placeMatchEvents([goal], whole)[0].t).toBe(3630);
+  });
+
+  it("keeps only the goals, cards and substitutions of the analysed team", () => {
+    const base = { source: "key" as const, period: 1, seconds: 60, minute: "2'", text: "", players: [] };
+    const events = [
+      { ...base, kind: "gol" as const, side: "home" as const },
+      { ...base, kind: "gol" as const, side: "away" as const },
+      { ...base, kind: "cambio" as const, side: "home" as const },
+      { ...base, kind: "cambio" as const, side: "away" as const },
+      { ...base, kind: "giallo" as const, side: "home" as const },
+      { ...base, kind: "rosso" as const, side: "away" as const },
+      { ...base, kind: "tiro_porta" as const, side: "home" as const },
+      { ...base, kind: "gol" as const, side: "" as const },
+    ];
+    expect(teamMatchEvents(events, "home").map((e) => [e.kind, e.side])).toEqual([["gol", "home"], ["cambio", "home"], ["giallo", "home"]]);
+    expect(teamMatchEvents(events, "away").map((e) => [e.kind, e.side])).toEqual([["gol", "away"], ["cambio", "away"], ["rosso", "away"]]);
   });
 
   it("counts the minute of a whole match in one video", () => {

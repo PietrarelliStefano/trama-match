@@ -28,7 +28,8 @@ from ..jobs import JobRunner
 from ..store import PARTS, NotFound, ProjectStore
 from .. import claude, opendata, report_pdf
 from ..opendata import form as opendata_form
-from ..opendata import espn
+from ..opendata import espn, fotmob
+from ..opendata.names import similarity
 from ..opendata import lineups as opendata_lineups
 from ..reports import ReportStore
 
@@ -54,6 +55,8 @@ class ProjectPatch(BaseModel):
     away_name: str | None = None
     home_color: str | None = None
     away_color: str | None = None
+    home_formation: str | None = Field(default=None, max_length=20)
+    away_formation: str | None = Field(default=None, max_length=20)
 
 
 class ExternalImportIn(BaseModel):
@@ -91,6 +94,9 @@ class PlayerIn(BaseModel):
     number: int | None = Field(default=None, ge=0, le=999)
     name: str = Field(min_length=1, max_length=80)
     role: str = Field(default="", max_length=20)
+    pos: str = Field(default="", max_length=12)
+    slot_x: float | None = Field(default=None, ge=0, le=1)
+    slot_y: float | None = Field(default=None, ge=0, le=1)
     starter: bool = False
     minutes: int | None = Field(default=None, ge=0, le=200)
     sub_in: int | None = Field(default=None, ge=0, le=200)
@@ -685,6 +691,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         for side in ("home", "away"):
             roster = [{"number": None, "name": p["name"], "role": p["role"], "starter": p["starter"]} for p in lu[side]]
             players = store.replace_players(project_id, side, roster)
+        store.update_project(project_id, {"fotmob_event": ""})   # new rosters: places to be read again
         return players
 
     # -- ESPN: line-ups, substitutions, minutes, logos ------------------------
@@ -763,7 +770,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         players: list[dict[str, Any]] = []
         for side in ("home", "away"):
             players = store.replace_players(project_id, side, lu[side]["players"])
-        changes = {"espn_league": body.league, "espn_event": body.event_id}
+        changes = {"espn_league": body.league, "espn_event": body.event_id,
+                   "home_formation": lu["home"]["formation"], "away_formation": lu["away"]["formation"],
+                   # New rosters: the places on the pitch are read again from FotMob's saved copy.
+                   "fotmob_event": "",
+                   "formation_sources": json.dumps({side: {"espn": lu[side]["formation"]} for side in ("home", "away")})}
         for side in ("home", "away"):
             try:
                 changes[f"{side}_logo"] = espn.logo(lu[side]["team_id"], lu[side]["logo"], logos_dir)
@@ -772,6 +783,92 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         project = store.update_project(project_id, changes)
         return {"project": project, "players": players,
                 "formations": {side: lu[side]["formation"] for side in ("home", "away")}}
+
+    @app.post("/api/projects/{project_id}/espn/formations")
+    def espn_formations(project_id: str) -> dict[str, Any]:
+        """Formations and positions for rosters imported before they were kept: nothing else in the roster changes."""
+        project = store.get_project(project_id, with_videos=False)
+        if not project.get("espn_event"):
+            raise HTTPException(409, "Questa gara non è collegata a una partita ESPN")
+        try:
+            doc = espn.summary(project["espn_league"], project["espn_event"], opendata_cache)
+            lu = espn.lineup(doc)
+            home = espn.home_team(doc)
+        except (opendata.SourceError, ValueError, KeyError) as exc:
+            raise HTTPException(502, f"ESPN non raggiungibile (serve Internet): {exc}") from exc
+        if similarity(project["home_name"], home["name"]) < similarity(project["away_name"], home["name"]):
+            lu = {"home": lu["away"], "away": lu["home"]}
+        for side in ("home", "away"):
+            store.fill_positions(project_id, side, {p["name"]: p["pos"] for p in lu[side]["players"] if p["pos"]})
+        changes = {f"{side}_formation": lu[side]["formation"] for side in ("home", "away")}
+        changes["formation_sources"] = json.dumps({side: {"espn": lu[side]["formation"]} for side in ("home", "away")})
+        updated = store.update_project(project_id, changes)
+        return {"project": updated, "players": store.list_players(project_id)}
+
+    def _fotmob_doc(project: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+        """The saved FotMob match, and whether FotMob lists the teams the other way round from the project."""
+        doc = fotmob.details(project["fotmob_event"], opendata_cache)
+        lu = fotmob.lineup(doc)
+        straight = min(similarity(project["home_name"], lu["home"]["team"]), similarity(project["away_name"], lu["away"]["team"]))
+        crossed = min(similarity(project["home_name"], lu["away"]["team"]), similarity(project["away_name"], lu["home"]["team"]))
+        return doc, crossed > straight
+
+    @app.post("/api/projects/{project_id}/fotmob/lineup")
+    def fotmob_lineup(project_id: str) -> dict[str, Any]:
+        """Formations and starters' places from FotMob, once per match: what is found stays in the project."""
+        project = store.get_project(project_id, with_videos=False)
+        day = project.get("match_date") or ""
+        if project.get("fotmob_event") or not day:
+            return {"project": store.get_project(project_id), "players": store.list_players(project_id)}
+        try:
+            match = fotmob.find_match(project["home_name"], project["away_name"], day, opendata_cache)
+            if not match:
+                # Not on FotMob: do not ask again at every opening.
+                return {"project": store.update_project(project_id, {"fotmob_event": "none"}), "players": store.list_players(project_id)}
+            project = {**project, "fotmob_event": match["id"]}
+            doc, swapped = _fotmob_doc(project)
+            lu = fotmob.lineup(doc)
+        except (opendata.SourceError, ValueError, KeyError, TypeError) as exc:
+            raise HTTPException(502, f"FotMob non raggiungibile: {exc}") from exc
+        if swapped:
+            lu = {"home": lu["away"], "away": lu["home"]}
+        players = store.list_players(project_id)
+        try:
+            sources = json.loads(project.get("formation_sources") or "{}")
+        except ValueError:
+            sources = {}
+        changes: dict[str, Any] = {"fotmob_event": match["id"]}
+        for side in ("home", "away"):
+            roster = [p for p in players if p["team"] == side]
+            places = fotmob.places(roster, lu[side]["starters"])
+            store.set_places(project_id, places)
+            known = sources.get(side) or ({"espn": project[f"{side}_formation"]} if project.get(f"{side}_formation") else {})
+            formation = lu[side]["formation"]
+            if formation:
+                sources[side] = {**known, "fotmob": formation}
+                # FotMob's formation goes with its places; without all eleven the one already there stays.
+                if len(places) == sum(1 for p in roster if p["starter"]) or not project.get(f"{side}_formation"):
+                    changes[f"{side}_formation"] = formation
+            elif known:
+                sources[side] = known
+        changes["formation_sources"] = json.dumps(sources)
+        return {"project": store.update_project(project_id, changes), "players": store.list_players(project_id)}
+
+    @app.get("/api/projects/{project_id}/fotmob/events")
+    def fotmob_events(project_id: str) -> dict[str, Any]:
+        """Substitutions from FotMob's saved copy, for a match not linked to ESPN."""
+        project = store.get_project(project_id, with_videos=False)
+        if not project.get("fotmob_event") or project["fotmob_event"] == "none":
+            return {"events": []}
+        try:
+            doc, swapped = _fotmob_doc(project)
+        except (opendata.SourceError, ValueError, KeyError, TypeError) as exc:
+            raise HTTPException(502, f"FotMob non raggiungibile: {exc}") from exc
+        events = fotmob.substitutions(doc)
+        if swapped:
+            for e in events:
+                e["side"] = "away" if e["side"] == "home" else "home"
+        return {"events": events}
 
     @app.get("/api/projects/{project_id}/espn/match-events")
     def espn_match_events(project_id: str) -> dict[str, Any]:

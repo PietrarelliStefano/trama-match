@@ -194,6 +194,9 @@ def test_espn_lineup_roles_substitutions_and_minutes():
     assert got["Al novantesimo"][3:] == (90, None, 1)
     assert got["In panchina"] == (12, "", False, None, None, 0)
     assert [p["name"] for p in lu["home"]["players"]][:3] == ["Portiere", "Terzino", "Espulso"]
+    # The ESPN position is kept for the lineup graphic; a substitute takes the one he replaced.
+    pos = {p["name"]: p["pos"] for p in lu["home"]["players"]}
+    assert pos["Espulso"] == "CM-L" and pos["Entrato"] == "RB" and pos["In panchina"] == ""
     assert espn.role("AM-R") == "C" and espn.role("CD-L") == "D" and espn.role("CF") == "A"
 
 
@@ -254,3 +257,135 @@ def test_espn_box_score_reads_team_figures():
     assert box["1"] == {"possesso": 58.2, "tiri": 14.0, "passaggi_riusciti": 410.0}
     assert box["2"] == {"tiri": 7.0}
     assert espn.box_score({}) == {}
+
+
+def test_espn_formations_fill_rosters_imported_earlier(client, monkeypatch):
+    from matchmind.opendata import espn
+
+    roster = lambda *names: [_espn_player(n, str(i + 1), pos, True, place=str(i + 1)) for i, (n, pos) in enumerate(names)]
+    doc = {
+        "header": {"competitions": [{"competitors": [{"homeAway": "home", "id": "1", "team": {"displayName": "Frosinone"}}]}]},
+        "rosters": [
+            {"homeAway": "home", "formation": "4-2-3-1", "team": {"id": "1", "displayName": "Frosinone"}, "roster": roster(("Raimondo", "F"))},
+            {"homeAway": "away", "formation": "3-4-2-1", "team": {"id": "2", "displayName": "Sassuolo"}, "roster": roster(("Berardi", "CF-R"), ("Pinamonti", "F"))},
+        ],
+    }
+    monkeypatch.setattr(espn, "summary", lambda *a: doc)
+    # The project calls the ESPN away team "home": the sides must follow the names.
+    project = client.post("/api/projects", json={"home_name": "Sassuolo", "away_name": "Frosinone"}).json()
+    url = f"/api/projects/{project['id']}"
+    assert client.post(f"{url}/espn/formations").status_code == 409
+    monkeypatch.setattr(espn, "logo", lambda *a: "")
+    assert client.post(f"{url}/espn/import", json={"league": "serie_a", "event_id": "401874959", "swapped": True}).status_code == 200
+    client.put(f"{url}/players/home", json={"players": [
+        {"number": 25, "name": "Berardi", "role": "A"}, {"number": 9, "name": "Pinamonti", "role": "A", "pos": "CF"}]})
+    client.put(f"{url}/players/away", json={"players": [{"number": 99, "name": "Raimondo", "role": "C"}]})
+    got = client.post(f"{url}/espn/formations").json()
+    assert got["project"]["home_formation"] == "3-4-2-1" and got["project"]["away_formation"] == "4-2-3-1"
+    players = {p["name"]: p for p in got["players"]}
+    assert players["Berardi"]["pos"] == "CF-R"
+    assert players["Pinamonti"]["pos"] == "CF"                                    # a position already there stays
+    assert (players["Raimondo"]["pos"], players["Raimondo"]["number"], players["Raimondo"]["role"]) == ("F", 99, "C")
+
+
+def _fotmob_match(home="Frosinone", away="Sassuolo"):
+    starter = lambda n, name, x, y: {"name": name, "shirtNumber": str(n), "horizontalLayout": {"x": x, "y": y}}
+    return {
+        "general": {"finished": True},
+        "content": {
+            "lineup": {
+                "homeTeam": {"name": home, "formation": "4-2-3-1", "starters": [starter(22, "Lorenzo Palmisani", 0.1, 0.5), starter(9, "Antonio Raimondo", 0.87, 0.5)]},
+                "awayTeam": {"name": away, "formation": "4-3-3", "starters": [starter(49, "Arijanet Murić", 0.1, 0.5), starter(10, "Domenico Berardi", 0.68, 0.84)]},
+            },
+            "matchFacts": {"events": {"events": [
+                {"type": "Goal", "time": 9, "isHome": True},
+                {"type": "Substitution", "time": 58, "overloadTime": 0, "isHome": False, "swap": [{"name": "Kieron Bowie"}, {"name": "Domenico Berardi"}]},
+                {"type": "Substitution", "time": 45, "overloadTime": 2, "isHome": True, "swap": [{"name": "A"}, {"name": "B"}]},
+            ]}},
+        },
+    }
+
+
+def _fotmob_fetch(calls, match=None, day_home="Frosinone", day_away="Sassuolo"):
+    match = match or _fotmob_match(day_home, day_away)
+
+    def fake(url, cache, **kwargs):
+        calls.append(url)
+        if "matches?date=20261016" in url:
+            return json.dumps({"leagues": [{"matches": [
+                {"id": 1, "home": {"name": "Lazio"}, "away": {"name": "Roma"}},
+                {"id": 5749704, "home": {"name": day_home}, "away": {"name": day_away}, "status": {"finished": True}},
+            ]}]}).encode(), False
+        if "matches?date=" in url:
+            return b'{"leagues": []}', False
+        return json.dumps(match).encode(), False
+
+    return fake
+
+
+def test_fotmob_find_lineup_places_and_substitutions(tmp_path, monkeypatch):
+    from matchmind.opendata import fotmob
+
+    calls = []
+    monkeypatch.setattr(fotmob, "fetch", _fotmob_fetch(calls))
+    found = fotmob.find_match("Frosinone Calcio", "US Sassuolo", "2026-10-16", tmp_path)
+    assert found["id"] == "5749704" and found["swapped"] is False
+    assert len(calls) == 1                                       # one request when the day has the match
+    assert fotmob.find_match("Frosinone", "Cremonese", "2026-10-16", tmp_path) is None
+    doc = fotmob.details(found["id"], tmp_path)
+    lu = fotmob.lineup(doc)
+    assert lu["away"]["formation"] == "4-3-3" and lu["home"]["starters"][1] == {"name": "Antonio Raimondo", "number": 9, "x": 0.87, "y": 0.5}
+    # The number decides even if the name is spelt differently; the name helps when the number is not the same.
+    roster = [{"id": "a", "name": "Arijanet Muric", "number": 1, "starter": True}, {"id": "b", "name": "Domenico Berardi", "number": 10, "starter": True},
+              {"id": "c", "name": "Riserva", "number": 49, "starter": False}]
+    assert fotmob.places(roster, lu["away"]["starters"]) == {"a": (0.1, 0.5), "b": (0.68, 0.84)}
+    subs = fotmob.substitutions(doc)
+    assert [(s["period"], s["seconds"], s["minute"], s["side"]) for s in subs] == [(2, 720.0, "58'", "away"), (1, 2760.0, "45'+2'", "home")]
+
+
+def test_fotmob_lineup_is_asked_once_and_follows_the_sides(client, monkeypatch):
+    from matchmind.opendata import fotmob
+
+    calls = []
+    monkeypatch.setattr(fotmob, "fetch", _fotmob_fetch(calls))
+    # The project lists the teams the other way round from FotMob.
+    project = client.post("/api/projects", json={"home_name": "Sassuolo", "away_name": "Frosinone", "match_date": "2026-10-16"}).json()
+    url = f"/api/projects/{project['id']}"
+    client.put(f"{url}/players/home", json={"players": [{"number": 49, "name": "Muric", "starter": True}, {"number": 10, "name": "Berardi", "starter": True}]})
+    client.put(f"{url}/players/away", json={"players": [{"number": 22, "name": "Palmisani", "starter": True}, {"number": 9, "name": "Raimondo", "starter": False}]})
+    got = client.post(f"{url}/fotmob/lineup").json()
+    assert got["project"]["fotmob_event"] == "5749704"
+    assert got["project"]["home_formation"] == "4-3-3" and got["project"]["away_formation"] == "4-2-3-1"
+    assert json.loads(got["project"]["formation_sources"])["home"] == {"fotmob": "4-3-3"}
+    places = {p["name"]: (p["slot_x"], p["slot_y"]) for p in got["players"]}
+    assert places["Berardi"] == (0.68, 0.84) and places["Raimondo"] == (None, None)
+    asked = len(calls)
+    assert client.post(f"{url}/fotmob/lineup").status_code == 200
+    assert len(calls) == asked                                   # opening it again asks nothing
+    events = client.get(f"{url}/fotmob/events").json()["events"]
+    assert events[0]["side"] == "home" and events[0]["players"] == ["Kieron Bowie", "Domenico Berardi"]
+    # Saving the roster keeps the places.
+    saved = client.put(f"{url}/players/home", json={"players": [p for p in got["players"] if p["team"] == "home"]}).json()
+    assert {p["name"]: p["slot_x"] for p in saved if p["team"] == "home"}["Berardi"] == 0.68
+
+
+def test_fotmob_not_found_is_not_asked_again_and_failure_is(client, monkeypatch):
+    from matchmind.opendata import SourceError, fotmob
+
+    project = client.post("/api/projects", json={"home_name": "Lecco", "away_name": "Pro Vercelli", "match_date": "2026-10-16"}).json()
+    url = f"/api/projects/{project['id']}/fotmob/lineup"
+
+    def down(*a, **k):
+        raise SourceError("offline")
+
+    monkeypatch.setattr(fotmob, "fetch", down)
+    assert client.post(url).status_code == 502
+    assert client.get(f"/api/projects/{project['id']}").json()["fotmob_event"] == ""   # no answer: it will try again
+    calls = []
+    monkeypatch.setattr(fotmob, "fetch", _fotmob_fetch(calls))
+    assert client.post(url).json()["project"]["fotmob_event"] == "none"
+    asked = len(calls)
+    assert asked == 3                                            # the day and the two around it
+    client.post(url)
+    assert len(calls) == asked
+    assert client.get(f"/api/projects/{project['id']}/fotmob/events").json() == {"events": []}

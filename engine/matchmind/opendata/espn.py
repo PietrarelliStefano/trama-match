@@ -222,6 +222,7 @@ def lineup(doc: dict[str, Any]) -> dict[str, dict[str, Any]]:
                 "name": p["athlete"]["displayName"],
                 "number": int(p["jersey"]) if str(p.get("jersey", "")).isdigit() else None,
                 "role": role(position),
+                "pos": position if position != "SUB" else "",
                 "starter": starter,
                 "sub_in": sub_in,
                 "sub_out": sub_out,

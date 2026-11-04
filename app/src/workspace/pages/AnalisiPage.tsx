@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../api/client";
-import { PART_LABELS, type Player, type Project, type TagEvent, type TeamSide } from "../../api/types";
+import { PART_LABELS, type MatchEvent, type Player, type Project, type TagEvent, type TeamSide } from "../../api/types";
 import { buildCodebook, type CodebookSettings, type EventCode, type MomentCode } from "../../analysis/codebook";
 import { CodebookEditor } from "../../analysis/CodebookEditor";
 import { CodeWindow } from "../../analysis/CodeWindow";
-import { matchMinute, placeMatchEvents, possessionNumbers, situationAt, startTime, type PlacedMatchEvent } from "../../analysis/derive";
+import { matchMinute, placeMatchEvents, teamMatchEvents, possessionNumbers, situationAt, startTime, type PlacedMatchEvent } from "../../analysis/derive";
 import type { TimelineMark } from "../../analysis/Timeline";
 import { EventList } from "../../analysis/EventList";
 import { ExportDialog } from "../../analysis/ExportDialog";
@@ -27,6 +27,7 @@ import { benchmark, benchmarkEspn } from "../../ai/quality";
 import { ReviewQueue } from "../../ai/ReviewQueue";
 import { acceptOps, rejectOps, replaceProposalsOps } from "../../ai/review";
 import { formatTime } from "../../lib/format";
+import { MatchLineups } from "../../analysis/Lineup";
 import "../../analysis/Analysis.css";
 import "./AnalisiPage.css";
 
@@ -130,31 +131,62 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
 
   // Goals, cards and substitutions (and shots, for the quality figures) of the ESPN match linked in Gara.
   const [matchEvents, setMatchEvents] = useState<PlacedMatchEvent[]>([]);
+  const [rawMatchEvents, setRawMatchEvents] = useState<MatchEvent[]>([]);
   useEffect(() => {
-    if (!project.espn_event) return;
-    api
-      .matchEvents(project.id)
-      .then((r) => setMatchEvents(placeMatchEvents(r.events, project.videos)))
-      .catch(() => setMatchEvents([]));
-  }, [project.id, project.espn_event, project.videos]);
+    // Without an ESPN match, FotMob still gives the substitutions.
+    const fotmob = !!project.fotmob_event && project.fotmob_event !== "none";
+    if (!project.espn_event && !fotmob) return;
+    (project.espn_event ? api.matchEvents(project.id) : api.fotmobEvents(project.id))
+      .then((r) => {
+        setRawMatchEvents(r.events);
+        setMatchEvents(placeMatchEvents(r.events, project.videos));
+      })
+      .catch(() => {
+        setRawMatchEvents([]);
+        setMatchEvents([]);
+      });
+  }, [project.id, project.espn_event, project.fotmob_event, project.videos]);
   const marks = useMemo((): TimelineMark[] => {
     const sign: Record<string, [string, string, string]> = {
       gol: ["⚽", "#ffffff", "Gol"], giallo: ["▮", "#f5d300", "Ammonizione"], rosso: ["▮", "#e5484d", "Espulsione"], cambio: ["⇄", "#9aa7ff", "Cambio"],
     };
-    return matchEvents
-      .filter((e) => e.videoId === video.id && sign[e.kind])
+    return teamMatchEvents(matchEvents, team)
+      .filter((e) => e.videoId === video.id)
       .map((e) => {
         const [icon, color, what] = sign[e.kind];
         const who = e.side ? teamNames[e.side] : "";
         return { id: e.id, t: e.t, icon, color, title: `${e.minute} ${what}${who ? ` · ${who}` : ""}${e.players.length ? `: ${e.players.join(", ")}` : ""}` };
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [matchEvents, video.id, project.home_name, project.away_name]);
+  }, [matchEvents, team, video.id, project.home_name, project.away_name]);
   const colors = useMemo(() => teamColors(project), [project]);
 
+  // Formations and places on the pitch: asked once per match, then they stay in the project.
+  const fillLineups = async () => {
+    let current = project;
+    const apply = (r: { project: Project; players: Player[] }) => {
+      current = { ...current, ...r.project };
+      setPlayers(r.players);
+      onChange(current);
+    };
+    if (current.espn_event && !current.home_formation && !current.away_formation) {
+      // One source failing must not stop the other.
+      await api.espnFormations(current.id).then(apply).catch(() => undefined);
+    }
+    if (!current.fotmob_event && current.match_date) {
+      await api.fotmobLineup(current.id).then(apply).catch(() => undefined);
+    }
+  };
   useEffect(() => {
     api.getCodebook().then((s) => setSettings(s as CodebookSettings)).catch(() => undefined);
-    api.listPlayers(project.id).then(setPlayers).catch(() => undefined);
+    api
+      .listPlayers(project.id)
+      .then((list) => {
+        setPlayers(list);
+        return fillLineups();
+      })
+      .catch(() => undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project.id]);
 
   useEffect(() => {
@@ -494,6 +526,7 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
         </div>
       </div>
 
+      <div className={`analisi-side${selected && selectedReading ? " inspecting" : ""}`}>
       <aside className="analisi-right">
         <div className="side-tabs" role="tablist">
           <button role="tab" aria-selected={tab === "codes"} className={`side-tab${tab === "codes" ? " active" : ""}`} onClick={() => setTab("codes")}>
@@ -598,6 +631,22 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
           </div>
         )}
       </aside>
+      {!(selected && selectedReading) && (
+        <MatchLineups
+          players={players}
+          project={project}
+          team={team}
+          video={video}
+          events={rawMatchEvents}
+          onFormation={async (side, formation) => onChange(await api.updateProject(project.id, { [`${side}_formation`]: formation }))}
+          // Without a pre-analysis: home attacks right in the first half, as in the imported data.
+          direction={topData ? attackDirection(topData.data, topData.teamMap, team) : (video.part === "2T") !== (team === "away") ? "left" : "right"}
+          secondHalf={flipFrom ?? null}
+          teamRight={teamRight}
+          getTime={getTime}
+        />
+      )}
+      </div>
 
       {dialog === "players" && selected && (
         <PlayerPicker

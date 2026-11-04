@@ -19,7 +19,8 @@ from .media import ProbeResult
 
 PROJECT_FIELDS = ("name", "competition", "match_date", "venue",
                   "home_name", "away_name", "home_color", "away_color", "analysis_team",
-                  "espn_league", "espn_event", "home_logo", "away_logo")
+                  "espn_league", "espn_event", "home_logo", "away_logo", "home_formation", "away_formation",
+                  "fotmob_event", "formation_sources")
 EVENT_COLUMNS = {
     # API name -> column
     "id": "id", "video_id": "video_id", "kind": "kind", "moment": "moment", "owner": "owner",
@@ -208,14 +209,26 @@ class ProjectStore:
             conn.execute("DELETE FROM player WHERE team=?", (team,))
             for index, p in enumerate(players):
                 conn.execute(
-                    "INSERT INTO player(id, team, number, name, role, starter, position, minutes, sub_in, sub_out) "
-                    "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO player(id, team, number, name, role, starter, position, minutes, sub_in, sub_out, pos, slot_x, slot_y) "
+                    "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (p.get("id") or _new_id(), team, p.get("number"), p["name"].strip(),
                      p.get("role", ""), int(bool(p.get("starter"))), index,
-                     p.get("minutes"), p.get("sub_in"), p.get("sub_out")),
+                     p.get("minutes"), p.get("sub_in"), p.get("sub_out"), p.get("pos") or "", p.get("slot_x"), p.get("slot_y")),
                 )
             self.touch(conn)
         return self.list_players(project_id)
+
+    def fill_positions(self, project_id: str, team: str, positions: dict[str, str]) -> None:
+        """Adds the ESPN position by player name, only where the roster has none (the analyst's edits stay)."""
+        with self._closing(project_id) as conn, conn:
+            for name, pos in positions.items():
+                conn.execute("UPDATE player SET pos=? WHERE team=? AND name=? AND pos=''", (pos, team, name))
+
+    def set_places(self, project_id: str, places: dict[str, tuple[float, float]]) -> None:
+        """Each starter's place on the pitch, by player id."""
+        with self._closing(project_id) as conn, conn:
+            for player_id, (x, y) in places.items():
+                conn.execute("UPDATE player SET slot_x=?, slot_y=? WHERE id=?", (x, y, player_id))
 
     # -- events ----------------------------------------------------------
     def list_events(self, project_id: str, video_id: str | None = None) -> list[dict[str, Any]]:

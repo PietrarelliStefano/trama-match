@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
 import type { EspnMatch, Player, Project, TeamSide } from "../../api/types";
 
-type Draft = Pick<Player, "number" | "name" | "role" | "starter" | "minutes" | "sub_in" | "sub_out"> & { id?: string };
+type Draft = Pick<Player, "number" | "name" | "role" | "starter" | "minutes" | "sub_in" | "sub_out" | "pos" | "slot_x" | "slot_y"> & { id?: string };
 
 const ROLES = ["", "P", "D", "C", "A"];
 
@@ -174,7 +174,7 @@ export function RosterPanel({ project, onChange }: Props) {
                   </td>
                   <td><input id={`rname-${i}`} className="input" value={p.name} onChange={(e) => set(i, { name: e.target.value })} aria-label="Nome" /></td>
                   <td>
-                    <select id={`rr-${i}`} className="select roster-role" value={p.role} onChange={(e) => set(i, { role: e.target.value })} aria-label="Ruolo">
+                    <select id={`rr-${i}`} className="select roster-role" value={p.role} onChange={(e) => set(i, { role: e.target.value, pos: "", slot_x: null, slot_y: null })} aria-label="Ruolo">
                       {ROLES.map((r) => <option key={r} value={r}>{r || "–"}</option>)}
                     </select>
                   </td>
