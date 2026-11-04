@@ -20,6 +20,8 @@ interface Props {
   onSelectGraphic: (id: string | null) => void;
   onMove: (from: number, to: number) => void;
   onTrim: (id: string, edge: "start" | "end", delta: number) => void;
+  /** New time span of a graphic, from the start of its item. */
+  onGraphicTime: (id: string, start: number, duration: number) => void;
 }
 
 interface Lane {
@@ -27,6 +29,9 @@ interface Lane {
   start: number;
   end: number;
   lane: number;
+  /** Where its item is. */
+  itemStart: number;
+  itemEnd: number;
 }
 
 /** Graphics as bars in sequence time, stacked so overlapping ones stay visible. */
@@ -34,7 +39,7 @@ function graphicLanes(placed: Placed[]): { bars: Lane[]; lanes: number } {
   const bars: Lane[] = [];
   const ends: number[] = [];
   const all = placed
-    .flatMap((p) => p.item.graphics.map((g) => ({ graphic: g, start: p.start + g.start, end: Math.min(p.end, p.start + g.start + g.duration) })))
+    .flatMap((p) => p.item.graphics.map((g) => ({ graphic: g, start: p.start + g.start, end: Math.min(p.end, p.start + g.start + g.duration), itemStart: p.start, itemEnd: p.end })))
     .sort((a, b) => a.start - b.start);
   for (const bar of all) {
     let lane = ends.findIndex((e) => e <= bar.start + 0.01);
@@ -62,6 +67,8 @@ export function SequenceTimeline(props: Props) {
     setDragState(d);
   };
   const [trim, setTrim] = useState<{ id: string; edge: "start" | "end"; delta: number } | null>(null);
+
+  const [barDrag, setBarDrag] = useState<{ id: string; start: number; end: number } | null>(null);
 
   const span = Math.max(total, 10);
   // Content stays narrower than the box at "fit", so no scrollbar can resize it again.
@@ -151,6 +158,43 @@ export function SequenceTimeline(props: Props) {
     window.addEventListener("pointerup", up);
   };
 
+  /** Drag a graphic's bar to move it, or its ends to change when it appears and disappears. */
+  const startBarDrag = (e: React.PointerEvent, b: Lane) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    const edge = (e.target as HTMLElement).dataset.edge as "start" | "end" | undefined;
+    const x0 = e.clientX;
+    let moved = false;
+    let current = { id: b.graphic.id, start: b.start, end: b.end };
+    const move = (m: PointerEvent) => {
+      const d = (m.clientX - x0) / pps;
+      if (!moved && Math.abs(m.clientX - x0) < 3) return;
+      moved = true;
+      let [start, end] = [b.start, b.end];
+      if (edge === "start") start = Math.max(b.itemStart, Math.min(b.end - 0.1, b.start + d));
+      else if (edge === "end") end = Math.min(b.itemEnd, Math.max(b.start + 0.1, b.end + d));
+      else {
+        const shift = Math.max(b.itemStart - b.start, Math.min(b.itemEnd - b.end, d));
+        [start, end] = [b.start + shift, b.end + shift];
+      }
+      current = { id: b.graphic.id, start, end };
+      setBarDrag(current);
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      setBarDrag(null);
+      if (moved) {
+        props.onGraphicTime(b.graphic.id, current.start - b.itemStart, current.end - current.start);
+      } else {
+        props.onSelectGraphic(b.graphic.id);
+        props.onSeek(b.start + b.graphic.fadeIn + 0.001);
+      }
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+
   const ticks = useMemo(() => {
     const step = TICK_STEPS.find((s) => s * pps >= 70) ?? 900;
     const out = [];
@@ -194,7 +238,7 @@ export function SequenceTimeline(props: Props) {
               return (
                 <div
                   key={p.item.id}
-                  className={`st-item${p.item.kind === "freeze" ? " freeze" : ""}${p.item.id === selectedItemId ? " selected" : ""}${dragging ? " dragging" : ""}`}
+                  className={`st-item${p.item.kind === "freeze" ? " freeze" : ""}${p.item.kind === "card" ? " card" : ""}${p.item.id === selectedItemId ? " selected" : ""}${dragging ? " dragging" : ""}`}
                   style={{ left, width: Math.max(4, w), transform: dragging ? `translateX(${drag.dx}px)` : undefined, "--c": colors.get(p.item.id) ?? "#6b7480" } as CSSProperties}
                   onPointerDown={(e) => startItemDrag(e, p)}
                   title={`${p.item.label} · ${formatTime(length)}`}
@@ -215,21 +259,27 @@ export function SequenceTimeline(props: Props) {
           </div>
           <div className="st-lane st-graphics" style={{ height: 8 + lanes * 22 }} onPointerDown={scrub}>
             <span className="st-lane-label">G</span>
-            {bars.map((b) => (
-              <button
-                key={b.graphic.id}
-                className={`st-gbar${b.graphic.id === selectedGraphicId ? " selected" : ""}`}
-                style={{ left: b.start * pps, width: Math.max(6, (b.end - b.start) * pps), top: 4 + b.lane * 22, "--c": b.graphic.color } as CSSProperties}
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  props.onSelectGraphic(b.graphic.id);
-                  props.onSeek(b.start + 0.001);
-                }}
-                title={GRAPHIC_LABELS[b.graphic.type]}
-              >
-                {GRAPHIC_LABELS[b.graphic.type]}
-              </button>
-            ))}
+            {bars.map((b) => {
+              const shown = barDrag?.id === b.graphic.id ? barDrag : b;
+              return (
+                <div
+                  key={b.graphic.id}
+                  role="button"
+                  className={`st-gbar${b.graphic.id === selectedGraphicId ? " selected" : ""}`}
+                  style={{ left: shown.start * pps, width: Math.max(6, (shown.end - shown.start) * pps), top: 4 + b.lane * 22, "--c": b.graphic.color } as CSSProperties}
+                  onPointerDown={(e) => startBarDrag(e, b)}
+                  title={GRAPHIC_LABELS[b.graphic.type]}
+                >
+                  {GRAPHIC_LABELS[b.graphic.type]}
+                  {b.graphic.id === selectedGraphicId && (
+                    <>
+                      <span className="st-gedge" data-edge="start" />
+                      <span className="st-gedge end" data-edge="end" />
+                    </>
+                  )}
+                </div>
+              );
+            })}
           </div>
           <div className="st-playhead" ref={playhead} />
         </div>

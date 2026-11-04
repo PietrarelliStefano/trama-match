@@ -27,7 +27,7 @@ def test_window_opens_on_the_engine_and_closing_it_stops_the_engine(tmp_path, mo
 
     def start(**kw):
         seen["start"] = kw
-        with urllib.request.urlopen(f"{seen['window'][1]}/api/health") as r:
+        with urllib.request.urlopen(f"{seen['window'][1].split('/?')[0]}/api/health") as r:
             seen["health"] = json.load(r)["ok"]
 
     fake.create_window = create_window
@@ -37,7 +37,8 @@ def test_window_opens_on_the_engine_and_closing_it_stops_the_engine(tmp_path, mo
     from matchmind import desktop
 
     desktop.run()
-    assert seen["window"][:2] == ("MatchMind", f"http://127.0.0.1:{port}")
+    assert seen["window"][0] == "MatchMind"
+    assert seen["window"][1].split("/?")[0] == f"http://127.0.0.1:{port}"
     assert seen["health"] is True
     assert fake.settings["ALLOW_DOWNLOADS"] is True
     assert seen["start"]["private_mode"] is False

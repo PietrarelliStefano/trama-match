@@ -1,7 +1,7 @@
 import type { TagEvent } from "../api/types";
 import { formatTime } from "../lib/format";
-import { GRAPHIC_LABELS, PALETTE } from "./graphics";
-import { itemLength, SPEEDS, type ClipItem, type Graphic, type Item } from "./model";
+import { canFlash, canGoUnder, canLabel, darkens, canRing, canRotate, GRAPHIC_LABELS, PALETTE, resize } from "./graphics";
+import { ANIM_PRESETS, FREEZE_PRESETS, itemLength, keyframeCount, SPEEDS, straightenArrow, titleLabel, type BannerInfo, type BannerSettings, type CardItem, type ClipItem, type TitleCard, type Graphic, type Item } from "./model";
 
 interface Props {
   item: Item | null;
@@ -17,6 +17,30 @@ interface Props {
   onDuplicateGraphic: () => void;
   onDeleteItem: () => void;
   onDeleteGraphic: () => void;
+  onDuration: (seconds: number) => void;
+  onSelectGraphic: (id: string) => void;
+  /** Change another graphic of the same group. */
+  onOther: (id: string, patch: Partial<Graphic>) => void;
+  onDeleteOne: (id: string) => void;
+  onConnect: (a: string, b: string) => void;
+  onGroupFill: (group: string, on: boolean) => void;
+  /** False when this video has no pre-analysis: players cannot be told from the pitch. */
+  playersKnown: boolean;
+  analysisStatus: string;
+  /** False when the picture here has no trustworthy calibration of the pitch. */
+  groundKnown: boolean;
+  /** Lay the graphic on the grass, or stand it back up in the plane of the picture. */
+  onGround: (on: boolean) => void;
+  onAnalyse: () => void;
+  trackingId: string | null;
+  trackStatus: string;
+  trackBusy: boolean;
+  onTrackMode: (id: string | null) => void;
+  onAutoTrack: (ids: string[], fromStart: boolean) => void;
+  banner: BannerSettings | undefined;
+  /** What the selected item's banner says, when it has one. */
+  bannerInfo: BannerInfo | null;
+  onBannerTeam: (team: string) => void;
 }
 
 const num = (v: number) => Math.round(v * 100) / 100;
@@ -29,28 +53,161 @@ export function EditorInspector(props: Props) {
     <div className="ei">
       <h3>Montaggio</h3>
       <ul className="ei-help muted">
-        <li>Aggiungi clip dal pannello a sinistra (+ o doppio clic).</li>
+        <li>Aggiungi clip dal pannello a sinistra (+ o doppio clic), anche esterne al tagging.</li>
         <li>Trascina le clip nella timeline per riordinarle, tira i bordi per accorciarle.</li>
-        <li><kbd>S</kbd> taglia alla testina · <kbd>F</kbd> fermo immagine di 3 s.</li>
-        <li>Scegli uno strumento sopra il video e disegna sul fotogramma.</li>
+        <li><kbd>S</kbd> taglia alla testina · <kbd>F</kbd> fermo immagine di 3 s · <kbd>P</kbd> presenta.</li>
+        <li>Scegli uno strumento sopra il video e disegna sul fotogramma; scorri con due dita sul video per cercare il fotogramma.</li>
+        <li>Clicca un disegno per spostarlo; il pallino bianco curva la freccia, la rotazione è qui a destra.</li>
         <li><kbd>Spazio</kbd> play · <kbd>←</kbd> <kbd>→</kbd> ±1 s · <kbd>,</kbd> <kbd>.</kbd> fotogramma · <kbd>Canc</kbd> elimina · <kbd>⌘Z</kbd> annulla.</li>
       </ul>
+      {props.banner?.on && <BannerTeam {...props} />}
     </div>
   );
 }
 
-function ItemPanel({ item, isFirst, sourceEvent, stale, onItem, onTrimTo, onDeleteItem }: Props & { item: Item }) {
+const CREDITS_KEY = "matchmind.title.credits";
+
+/** The analysts' names, carried over to the next title card. A convenience: losing them costs a retype. */
+export function rememberedCredits(): string {
+  try {
+    return localStorage.getItem(CREDITS_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function rememberCredits(names: string) {
+  try {
+    localStorage.setItem(CREDITS_KEY, names);
+  } catch {
+    // Private window: nothing to keep them in.
+  }
+}
+
+/** A picture as a data URL, no wider or taller than `max`: it travels inside the sequence. */
+export function logoDataUrl(file: Blob, max = 1200): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const fit = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(img.naturalWidth * fit);
+      canvas.height = Math.round(img.naturalHeight * fit);
+      canvas.getContext("2d")!.drawImage(img, 0, 0, canvas.width, canvas.height);
+      resolve(canvas.toDataURL("image/png"));
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("Immagine non leggibile"));
+    };
+    img.src = url;
+  });
+}
+
+function TitleFields({ title, onItem }: { title: TitleCard; onItem: Props["onItem"] }) {
+  const set = (patch: Partial<TitleCard>) => {
+    const next = { ...title, ...patch };
+    onItem({ title: next, label: titleLabel(next) } as Partial<CardItem>);
+  };
+  const line = (id: string, label: string, key: "eyebrow" | "team" | "credit_label" | "credits") => (
+    <label className="field">
+      <span>{label}</span>
+      <input id={id} className="input" value={title[key]} onChange={(e) => {
+        if (key === "credits") rememberCredits(e.target.value);
+        set({ [key]: e.target.value });
+      }} />
+    </label>
+  );
+  return (
+    <>
+      {line("ei-title-eyebrow", "Intestazione", "eyebrow")}
+      {line("ei-title-team", "Squadra", "team")}
+      <label className="field">
+        <span>Fase (massimo due righe)</span>
+        <textarea id="ei-title-phase" className="input ei-text" rows={2} value={title.phase} onChange={(e) => set({ phase: e.target.value })} />
+      </label>
+      <label className="field">
+        <span>Descrizione</span>
+        <textarea id="ei-title-text" className="input ei-text" rows={2} value={title.text} onChange={(e) => set({ text: e.target.value })} />
+      </label>
+      {line("ei-title-credit-label", "Etichetta autori", "credit_label")}
+      {line("ei-title-credits", "Autori", "credits")}
+      <div className="field">
+        <span>Stemma</span>
+        <input id="ei-title-logo" type="file" accept="image/*" onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (file) void logoDataUrl(file).then((logo) => set({ logo })).catch(() => undefined);
+        }} />
+        {title.logo && <button className="btn sm" onClick={() => set({ logo: undefined })}>Togli lo stemma</button>}
+      </div>
+    </>
+  );
+}
+
+function BannerTeam({ banner, onBannerTeam }: Props) {
+  return (
+    <label className="field">
+      <span>Squadra nel banner</span>
+      <input id="ei-banner-team" className="input" value={banner?.team ?? ""} onChange={(e) => onBannerTeam(e.target.value)} />
+    </label>
+  );
+}
+
+function BannerFields(props: Props & { item: Item }) {
+  const { item, bannerInfo, onItem } = props;
+  return (
+    <div className="ei-banner">
+      <div className="ei-head">
+        <span className="badge">Banner</span>
+        {bannerInfo && <span className="muted tabular">{bannerInfo.number} / {bannerInfo.total}</span>}
+      </div>
+      <label className="ei-check">
+        <input id="ei-banner-show" type="checkbox" checked={!item.banner_hidden} onChange={(e) => onItem({ banner_hidden: e.target.checked ? undefined : true })} />
+        Mostra su questa clip
+      </label>
+      {!item.banner_hidden && (
+        <>
+          <label className="field">
+            <span>Titolo</span>
+            <input id="ei-banner-title" className="input" value={item.banner_title ?? ""} placeholder={bannerInfo?.title}
+              onChange={(e) => onItem({ banner_title: e.target.value || undefined })} />
+          </label>
+          <label className="field">
+            <span>Descrizione</span>
+            <input id="ei-banner-text" className="input" value={item.banner_text ?? ""} placeholder={bannerInfo?.text}
+              onChange={(e) => onItem({ banner_text: e.target.value || undefined })} />
+          </label>
+        </>
+      )}
+      <BannerTeam {...props} />
+    </div>
+  );
+}
+
+function ItemPanel(props: Props & { item: Item }) {
+  const { item, isFirst, sourceEvent, stale, onItem, onTrimTo, onDeleteItem, onDuration } = props;
   const clip = item.kind === "clip" ? (item as ClipItem) : null;
   return (
     <div className="ei">
       <div className="ei-head">
-        <span className="badge">{item.kind === "freeze" ? "Fermo immagine" : "Clip"}</span>
+        <span className="badge">{item.kind === "freeze" ? "Fermo immagine" : item.kind === "card" ? "Cartello" : "Clip"}</span>
         <span className="muted tabular">{formatTime(itemLength(item))}</span>
       </div>
+      {item.kind === "card" && item.title ? <TitleFields title={item.title} onItem={onItem} /> : (
       <label className="field">
         <span>Titolo</span>
-        <input id="ei-label" className="input" value={item.label} onChange={(e) => onItem({ label: e.target.value })} />
+        {item.kind === "card" ? (
+          <textarea id="ei-label" className="input ei-text" rows={2} value={item.label} onChange={(e) => onItem({ label: e.target.value })} autoFocus />
+        ) : (
+          <input id="ei-label" className="input" value={item.label} onChange={(e) => onItem({ label: e.target.value })} />
+        )}
       </label>
+      )}
+
+      {props.banner?.on && item.kind !== "card" && <BannerFields {...props} />}
 
       {clip && (
         <>
@@ -92,12 +249,17 @@ function ItemPanel({ item, isFirst, sourceEvent, stale, onItem, onTrimTo, onDele
         </>
       )}
 
-      {item.kind === "freeze" && (
-        <label className="field">
+      {item.kind !== "clip" && (
+        <div className="field">
           <span>Durata (s)</span>
           <input id="ei-freeze" className="input" type="number" min={0.5} max={60} step={0.5} value={item.duration}
-            onChange={(e) => onItem({ duration: Math.max(0.5, Number(e.target.value) || 0.5) })} />
-        </label>
+            onChange={(e) => onDuration(Math.max(0.5, Number(e.target.value) || 0.5))} />
+          <div className="ei-chips">
+            {FREEZE_PRESETS.map((v) => (
+              <button key={v} className={`btn sm${item.duration === v ? " on" : ""}`} onClick={() => onDuration(v)}>{String(v).replace(".", ",")}</button>
+            ))}
+          </div>
+        </div>
       )}
 
       <div className="ei-row">
@@ -121,11 +283,18 @@ function ItemPanel({ item, isFirst, sourceEvent, stale, onItem, onTrimTo, onDele
   );
 }
 
-function GraphicPanel({ graphic: g, item, localTime, onGraphic, onDuplicateGraphic, onDeleteGraphic }: Props & { graphic: Graphic; item: Item }) {
+const deg = (r: number) => Math.round((r * 180) / Math.PI);
+
+function GraphicPanel(props: Props & { graphic: Graphic; item: Item }) {
+  const { graphic: g, item, localTime, onGraphic, onDuplicateGraphic, onDeleteGraphic, playersKnown, analysisStatus, onAnalyse, groundKnown, onGround, trackingId, trackStatus, trackBusy, onTrackMode, onAutoTrack } = props;
   const max = itemLength(item);
   const textual = g.type === "text" || g.type === "timer";
-  const fillable = g.type === "circle" || g.type === "rect" || g.type === "zone" || g.type === "spotlight";
+  const fillable = (g.type === "circle" || g.type === "disc" || g.type === "rect" || g.type === "zone" || g.type === "spotlight") && !(g.ring && g.type === "circle");
   const dashable = g.type === "line" || g.type === "arrow" || g.type === "curve" || g.type === "freehand";
+  const attached = g.fillOnly || (g.type === "line" && g.anchors?.every(Boolean));
+  const tracking = trackingId === g.id;
+  const keys = keyframeCount(g);
+  const fade = g.fadeIn === g.fadeOut ? g.fadeIn : -1;
   const here = () => {
     const t = localTime();
     return t == null ? null : Math.max(0, Math.min(max, t));
@@ -133,13 +302,25 @@ function GraphicPanel({ graphic: g, item, localTime, onGraphic, onDuplicateGraph
   return (
     <div className="ei">
       <div className="ei-head">
-        <span className="badge">{GRAPHIC_LABELS[g.type]}</span>
+        <span className="badge">{g.fillOnly ? "Area colorata" : GRAPHIC_LABELS[g.type]}</span>
         <span className="muted ei-sub">su: {item.label}</span>
       </div>
       {g.type === "text" && (
+        <>
+          <label className="field">
+            <span>Testo</span>
+            <textarea id="eg-text" className="input ei-text" rows={2} value={g.text ?? ""} onChange={(e) => onGraphic({ text: e.target.value })} />
+          </label>
+          <label className="ei-check">
+            <input id="eg-nobox" type="checkbox" checked={!!g.noBox} onChange={(e) => onGraphic({ noBox: e.target.checked })} />
+            Senza sfondo
+          </label>
+        </>
+      )}
+      {canLabel(g) && (
         <label className="field">
-          <span>Testo</span>
-          <textarea id="eg-text" className="input ei-text" rows={2} value={g.text ?? ""} onChange={(e) => onGraphic({ text: e.target.value })} autoFocus />
+          <span>Etichetta</span>
+          <input id="eg-label" className="input" placeholder="es. 2 contro 2" value={g.label ?? ""} onChange={(e) => onGraphic({ label: e.target.value })} />
         </label>
       )}
       <div className="field">
@@ -156,16 +337,22 @@ function GraphicPanel({ graphic: g, item, localTime, onGraphic, onDuplicateGraph
           <span>Dimensione</span>
           <input id="eg-size" type="range" min={24} max={110} value={g.size ?? 44} onChange={(e) => onGraphic({ size: Number(e.target.value) })} />
         </label>
-      ) : (
+      ) : !g.fillOnly && !g.ring && !g.beam && (
         <label className="field">
           <span>Spessore</span>
           <input id="eg-width" type="range" min={2} max={18} value={g.width} onChange={(e) => onGraphic({ width: Number(e.target.value) })} />
         </label>
       )}
-      {fillable && (
+      {fillable && (g.type !== "spotlight" || darkens(g)) && (
         <label className="field">
-          <span>{g.type === "spotlight" ? "Oscuramento" : "Riempimento"}</span>
-          <input id="eg-fill" type="range" min={0} max={0.85} step={0.05} value={g.fill ?? 0} onChange={(e) => onGraphic({ fill: Number(e.target.value) })} />
+          <span>{g.type === "spotlight" ? "Quanto scurire" : g.beam ? "Intensità della luce" : "Opacità riempimento"}</span>
+          <input id="eg-fill" type="range" min={0} max={0.9} step={0.05} value={g.fill ?? 0} onChange={(e) => onGraphic({ fill: Number(e.target.value) })} />
+        </label>
+      )}
+      {g.label && canLabel(g) && (
+        <label className="field">
+          <span>Dimensione etichetta</span>
+          <input id="eg-lsize" type="range" min={18} max={90} value={g.size ?? 34} onChange={(e) => onGraphic({ size: Number(e.target.value) })} />
         </label>
       )}
       {dashable && (
@@ -174,37 +361,220 @@ function GraphicPanel({ graphic: g, item, localTime, onGraphic, onDuplicateGraph
           Tratteggiata
         </label>
       )}
-      <div className="ei-row">
-        <label className="field">
-          <span>Compare a (s)</span>
-          <input id="eg-start" className="input" type="number" min={0} max={max} step={0.1} value={num(g.start)}
-            onChange={(e) => onGraphic({ start: Math.max(0, Math.min(max - 0.1, Number(e.target.value) || 0)) })} />
-        </label>
-        <label className="field">
-          <span>Durata (s)</span>
-          <input id="eg-dur" className="input" type="number" min={0.1} max={max} step={0.1} value={num(g.duration)}
-            onChange={(e) => onGraphic({ duration: Math.max(0.1, Math.min(max - g.start, Number(e.target.value) || 0.1)) })} />
-        </label>
+      {g.type === "curve" && (
+        <div className="ei-buttons">
+          <button className="btn sm" onClick={() => { const s = straightenArrow(g); onGraphic({ type: s.type, points: s.points, tracks: s.tracks, anchors: s.anchors }); }}>Raddrizza freccia</button>
+        </div>
+      )}
+      {canGoUnder(g.type) && (
+        <div className="field">
+          <label className="ei-check">
+            <input id="eg-under" type="checkbox" checked={!!g.under} onChange={(e) => onGraphic({ under: e.target.checked })} />
+            Sotto ai giocatori
+          </label>
+          {g.under && !playersKnown && (
+            <>
+              <p className="muted ei-note">Serve la pre-analisi AI di questo video: senza, il disegno resta sopra ai giocatori.</p>
+              <button id="eg-analyse" className="btn sm" disabled={!!analysisStatus} onClick={onAnalyse}>{analysisStatus || "Avvia la pre-analisi"}</button>
+            </>
+          )}
+        </div>
+      )}
+      {canGoUnder(g.type) && (
+        <div className="field">
+          <label className="ei-check">
+            <input id="eg-ground" type="checkbox" checked={g.ground !== undefined} onChange={(e) => onGround(e.target.checked)} />
+            Sul campo (3D)
+          </label>
+          {g.ground !== undefined && !groundKnown && <p className="muted ei-note">Qui la prospettiva del campo non è affidabile (o manca la pre-analisi): il disegno resta piatto.</p>}
+        </div>
+      )}
+      {g.type === "spotlight" && (
+        <>
+          <label className="ei-check">
+            <input id="eg-cone" type="checkbox" checked={!!g.cone} onChange={(e) => onGraphic({ cone: e.target.checked })} />
+            Cono di luce
+          </label>
+          <label className="ei-check">
+            <input id="eg-darken" type="checkbox" checked={darkens(g)} onChange={(e) => onGraphic({ darken: e.target.checked })} />
+            Scurisci il resto
+          </label>
+        </>
+      )}
+      {(canRing(g) || canFlash(g)) && !g.fillOnly && (
+        <div className="ei-section">
+          <h4>Stile</h4>
+          {canRing(g) && (
+            <label className="ei-check">
+              <input id="eg-ring" type="checkbox" checked={!!g.ring && !g.beam} onChange={(e) => onGraphic({ ring: e.target.checked, beam: false, glow: e.target.checked ? g.glow : undefined })} />
+              Stile ad anello (pallino spesso)
+            </label>
+          )}
+          {g.ring && !g.beam && (
+            <div className="ei-listrow">
+              <label className="ei-check">
+                <input id="eg-glow" type="checkbox" checked={!!g.glow} onChange={(e) => onGraphic({ glow: e.target.checked ? "white" : undefined })} />
+                Luce che ruota
+              </label>
+              {g.glow && (
+                <select id="eg-glowc" className="select" value={g.glow} onChange={(e) => onGraphic({ glow: e.target.value as Graphic["glow"] })} aria-label="Colore della luce">
+                  <option value="white">Bianca</option>
+                  <option value="match">Colore dell'anello</option>
+                </select>
+              )}
+            </div>
+          )}
+          {g.type === "circle" && (
+            <label className="ei-check">
+              <input id="eg-beam" type="checkbox" checked={!!g.beam} onChange={(e) => onGraphic({ beam: e.target.checked, ring: e.target.checked ? false : g.ring })} />
+              Faro 3D (fascio di luce)
+            </label>
+          )}
+          {canFlash(g) && (
+            <label className="ei-check">
+              <input id="eg-flash" type="checkbox" checked={!!g.flash} onChange={(e) => onGraphic({ flash: e.target.checked })} />
+              Flash all'entrata
+            </label>
+          )}
+        </div>
+      )}
+      {canRotate(g) && !g.fillOnly && (
+        <div className="field">
+          <span>Rotazione: {deg(g.rotation ?? 0)}°</span>
+          <div className="ei-listrow">
+            <input id="eg-rot" type="range" min={-180} max={180} value={deg(g.rotation ?? 0)} onChange={(e) => onGraphic({ rotation: (Number(e.target.value) * Math.PI) / 180 })} />
+            <button className="btn sm" disabled={!g.rotation} onClick={() => onGraphic({ rotation: 0 })} title="Azzera la rotazione">↺</button>
+          </div>
+        </div>
+      )}
+      {(g.type === "circle" || g.type === "disc") && (
+        <div className="ei-buttons">
+          <button className="btn sm" onClick={() => onGraphic({ points: resize(g, 0.85).points })}>− Più piccolo</button>
+          <button className="btn sm" onClick={() => onGraphic({ points: resize(g, 1.18).points })}>+ Più grande</button>
+        </div>
+      )}
+
+      <div className="ei-section">
+        <h4>Tempi</h4>
+        <div className="ei-row">
+          <label className="field">
+            <span>Compare a (s)</span>
+            <input id="eg-start" className="input" type="number" min={0} max={max} step={0.1} value={num(g.start)}
+              onChange={(e) => onGraphic({ start: Math.max(0, Math.min(max - 0.1, Number(e.target.value) || 0)) })} />
+          </label>
+          <label className="field">
+            <span>Durata (s)</span>
+            <input id="eg-dur" className="input" type="number" min={0.1} max={max} step={0.1} value={num(g.duration)}
+              onChange={(e) => onGraphic({ duration: Math.max(0.1, Math.min(max - g.start, Number(e.target.value) || 0.1)) })} />
+          </label>
+        </div>
+        <div className="ei-buttons">
+          <button className="btn sm" onClick={() => { const t = here(); if (t != null) onGraphic({ start: t, duration: Math.max(0.1, g.start + g.duration - t) }); }}>Compare qui</button>
+          <button className="btn sm" onClick={() => { const t = here(); if (t != null && t > g.start) onGraphic({ duration: t - g.start }); }}>Sparisce qui</button>
+          <button className="btn sm" onClick={() => onGraphic({ start: 0, duration: max })}>{item.kind === "clip" ? "Tutta la clip" : "Tutta la durata"}</button>
+        </div>
+        <div className="field">
+          <span>Animazione di entrata e uscita (s)</span>
+          <div className="ei-chips">
+            <button className={`btn sm${fade === 0 ? " on" : ""}`} onClick={() => onGraphic({ fadeIn: 0, fadeOut: 0 })}>Nessuna</button>
+            {ANIM_PRESETS.map((v) => (
+              <button key={v} className={`btn sm${fade === v ? " on" : ""}`} onClick={() => onGraphic({ fadeIn: v, fadeOut: v })}>{String(v).replace(".", ",")}</button>
+            ))}
+          </div>
+        </div>
+        <div className="ei-row">
+          <label className="field">
+            <span>Entrata (s)</span>
+            <input id="eg-fin" className="input" type="number" min={0} max={5} step={0.1} value={g.fadeIn} onChange={(e) => onGraphic({ fadeIn: Math.max(0, Number(e.target.value) || 0) })} />
+          </label>
+          <label className="field">
+            <span>Uscita (s)</span>
+            <input id="eg-fout" className="input" type="number" min={0} max={5} step={0.1} value={g.fadeOut} onChange={(e) => onGraphic({ fadeOut: Math.max(0, Number(e.target.value) || 0) })} />
+          </label>
+        </div>
       </div>
-      <div className="ei-buttons">
-        <button className="btn sm" onClick={() => { const t = here(); if (t != null) onGraphic({ start: t, duration: Math.max(0.1, g.start + g.duration - t) }); }}>Compare qui</button>
-        <button className="btn sm" onClick={() => { const t = here(); if (t != null && t > g.start) onGraphic({ duration: t - g.start }); }}>Sparisce qui</button>
-        <button className="btn sm" onClick={() => onGraphic({ start: 0, duration: max })}>Tutta la clip</button>
+
+      <div className="ei-section">
+        <h4>Segui il giocatore</h4>
+        {attached ? (
+          <p className="muted ei-note">Segue da solo i pallini a cui è collegata.</p>
+        ) : (
+          <>
+            <div className="ei-buttons">
+              <button className={`btn sm${tracking ? " primary" : ""}`} onClick={() => onTrackMode(tracking ? null : g.id)}>{tracking ? "Fine tracciamento" : "Segui il giocatore"}</button>
+              {keys > 0 && <button className="btn sm" onClick={() => onGraphic({ tracks: undefined })}>Rimuovi tracciamento</button>}
+            </div>
+            {tracking && (
+              <>
+                <p className="muted ei-note">Vai ai vari momenti e trascina il pallino numerato sul giocatore: ogni rilascio salva una posizione, in mezzo il movimento è calcolato.</p>
+                <button id="eg-autotrack" className="btn sm" disabled={trackBusy || item.kind !== "clip"} onClick={() => onAutoTrack([g.id], false)}
+                  title={item.kind === "clip" ? "Dalla testina alla fine del disegno" : "Su un fermo immagine non c'è nulla da inseguire"}>
+                  {trackBusy ? "Tracciamento in corso…" : "Traccia automaticamente"}
+                </button>
+              </>
+            )}
+            {keys > 0 && <p className="muted ei-note tabular">{keys} posizioni salvate</p>}
+          </>
+        )}
+        {trackStatus && <p className="ei-note">{trackStatus}</p>}
       </div>
-      <div className="ei-row">
-        <label className="field">
-          <span>Dissolvenza in (s)</span>
-          <input id="eg-fin" className="input" type="number" min={0} max={2} step={0.1} value={g.fadeIn} onChange={(e) => onGraphic({ fadeIn: Math.max(0, Number(e.target.value) || 0) })} />
-        </label>
-        <label className="field">
-          <span>Dissolvenza out (s)</span>
-          <input id="eg-fout" className="input" type="number" min={0} max={2} step={0.1} value={g.fadeOut} onChange={(e) => onGraphic({ fadeOut: Math.max(0, Number(e.target.value) || 0) })} />
-        </label>
-      </div>
+
+      {g.group && <GroupPanel {...props} />}
+
       <div className="ei-actions">
         <button className="btn sm" onClick={onDuplicateGraphic}>Duplica</button>
-        <button className="btn sm danger" onClick={onDeleteGraphic}>Elimina grafica</button>
+        <button className="btn sm danger" onClick={onDeleteGraphic}>{g.group ? "Elimina tutto il gruppo" : "Elimina grafica"}</button>
       </div>
+    </div>
+  );
+}
+
+/** Linked markers: each one, the lines between them, the area inside. */
+function GroupPanel({ graphic: g, item, onSelectGraphic, onOther, onDeleteOne, onConnect, onGroupFill, onAutoTrack, onTrackMode, trackingId, trackBusy }: Props & { graphic: Graphic; item: Item }) {
+  const members = item.graphics.filter((o) => o.group === g.group);
+  const markers = members.filter((o) => o.type === "circle");
+  const lines = members.filter((o) => o.type === "line");
+  const hasFill = members.some((o) => o.fillOnly);
+  const number = (id: string | null | undefined) => markers.findIndex((m) => m.id === id) + 1;
+  const connect = () => {
+    const a = (document.getElementById("eg-link-a") as HTMLSelectElement).value;
+    const b = (document.getElementById("eg-link-b") as HTMLSelectElement).value;
+    onConnect(a, b);
+  };
+  return (
+    <div className="ei-section">
+      <h4>Zona collegata</h4>
+      {markers.map((m, i) => (
+        <div key={m.id} className="ei-listrow">
+          <span><button className="btn ghost sm" onClick={() => onSelectGraphic(m.id)}>Pallino {i + 1}{m.id === g.id ? " ●" : ""}</button></span>
+          <button className="btn sm" onClick={() => onOther(m.id, { points: resize(m, 0.85).points })} title="Rimpicciolisci">−</button>
+          <button className="btn sm" onClick={() => onOther(m.id, { points: resize(m, 1.18).points })} title="Ingrandisci">+</button>
+          <button className={`btn sm${trackingId === m.id ? " primary" : ""}`} onClick={() => { onSelectGraphic(m.id); onTrackMode(trackingId === m.id ? null : m.id); }}>{m.tracks ? "Segue ✓" : "Segui"}</button>
+        </div>
+      ))}
+      <button id="eg-trackall" className="btn sm" disabled={trackBusy || item.kind !== "clip"} onClick={() => onAutoTrack(markers.map((m) => m.id), true)}>
+        {trackBusy ? "Tracciamento in corso…" : "Traccia tutti i giocatori"}
+      </button>
+      {lines.map((l) => (
+        <div key={l.id} className="ei-listrow">
+          <span className="tabular">Linea {number(l.anchors?.[0])} ↔ {number(l.anchors?.[1])}</span>
+          <button className="btn sm" onClick={() => onDeleteOne(l.id)} title="Togli questo collegamento">✕</button>
+        </div>
+      ))}
+      {markers.length > 1 && (
+        <div className="ei-listrow">
+          <span>Collega</span>
+          <select id="eg-link-a" className="select" aria-label="Primo pallino" defaultValue={markers[markers.length - 1].id}>{markers.map((m, i) => <option key={m.id} value={m.id}>{i + 1}</option>)}</select>
+          <select id="eg-link-b" className="select" aria-label="Secondo pallino" defaultValue={markers[0].id}>{markers.map((m, i) => <option key={m.id} value={m.id}>{i + 1}</option>)}</select>
+          <button className="btn sm" onClick={connect}>+</button>
+        </div>
+      )}
+      {markers.length > 2 && (
+        <label className="ei-check">
+          <input id="eg-area" type="checkbox" checked={hasFill} onChange={(e) => onGroupFill(g.group!, e.target.checked)} />
+          Area colorata dentro
+        </label>
+      )}
     </div>
   );
 }

@@ -2,40 +2,77 @@
  * Drawing of editor graphics. The same code draws the preview and the PNG
  * layers sent to the export, so the exported video matches the editor.
  */
-import type { Graphic, GraphicType, Point } from "./model";
+import { apply, invert, type GroundView, type Mat } from "./ground";
+import type { BannerInfo, CardItem, TitleCard, Graphic, GraphicType, Keyframe, Point } from "./model";
 
 export const GRAPHIC_LABELS: Record<GraphicType, string> = {
   text: "Testo",
   arrow: "Freccia",
   curve: "Freccia curva",
   line: "Linea",
-  circle: "Cerchio",
+  disc: "Cerchio",
+  circle: "Zona",
   rect: "Rettangolo",
-  zone: "Zona",
+  zone: "Collega",
   spotlight: "Faretto",
   freehand: "Mano libera",
   timer: "Cronometro",
 };
 
-export const PALETTE = ["#ffd400", "#ffffff", "#ff3b30", "#2f8cff", "#34c759", "#111111"];
+export const PALETTE = ["#ffd400", "#ffffff", "#ff3b30", "#2f8cff", "#34c759", "#af52de", "#111111"];
 
-export function defaults(type: GraphicType): Pick<Graphic, "color" | "width" | "size" | "fill" | "dashed" | "text"> {
+export const CARD_BACKGROUND = "#15171c";
+
+/** Size of a marker placed with a click: wider than tall, flat on the ground. */
+export const MARKER_RX = 0.032;
+export const MARKER_RY = MARKER_RX * 0.42 * (16 / 9);
+
+/** Enter and exit of a new graphic, in seconds. Lines need longer to read as fluid. */
+export function defaultFade(type: GraphicType): number {
+  switch (type) {
+    case "arrow":
+    case "curve":
+    case "line":
+      return 1.6;
+    case "text":
+    case "timer":
+      return 0;
+    default:
+      return 1;
+  }
+}
+
+/** Things on the ground go under the players; words stay readable on top. */
+export const canGoUnder = (type: GraphicType) => type !== "text" && type !== "timer";
+
+/** What a canvas layer holds: under the players, or over everything. */
+export type Layer = "under" | "over";
+
+export function defaults(type: GraphicType): Pick<Graphic, "color" | "width" | "size" | "fill" | "dashed" | "text" | "cone" | "darken"> {
   switch (type) {
     case "text":
-      return { color: "#ffffff", width: 0, size: 44, text: "Testo" };
+      return { color: "#ffffff", width: 0, size: 44, text: "" };
     case "timer":
       return { color: "#ffffff", width: 0, size: 40 };
     case "zone":
-      return { color: "#ffd400", width: 4, fill: 0.28 };
-    case "rect":
     case "circle":
+      return { color: "#ffd400", width: 5, fill: 0.35, size: 34 };
+    case "rect":
+      return { color: "#ffd400", width: 5, fill: 0.35, size: 34 };
+    case "disc":
       return { color: "#ffd400", width: 6, fill: 0 };
     case "spotlight":
-      return { color: "#ffffff", width: 4, fill: 0.55 };
+      return { color: "#ffffff", width: 3, fill: 0.35, cone: true, darken: false };
     default:
       return { color: "#ffd400", width: 7, dashed: false };
   }
 }
+
+export const canRing = (g: Graphic) => g.type === "circle" || g.type === "disc";
+export const canFlash = (g: Graphic) => g.type === "circle" || g.type === "rect" || g.type === "zone";
+export const canRotate = (g: Graphic) => g.type === "circle" || g.type === "rect" || g.type === "zone";
+export const canLabel = (g: Graphic) => g.type === "circle" || g.type === "rect";
+export const isMarker = (g: Graphic) => (g.type === "circle" || g.type === "disc") && !g.beam;
 
 /** Opacity of a graphic at item-local time, or 0 when not shown. */
 export function alphaAt(g: Graphic, local: number): number {
@@ -47,20 +84,177 @@ export function alphaAt(g: Graphic, local: number): number {
   return Math.max(0, Math.min(1, a));
 }
 
+/** The first local time at which a graphic is as visible as it gets. */
+export function settledAt(g: Graphic): number {
+  return g.fadeIn + g.fadeOut < g.duration ? g.start + g.fadeIn : g.start + (g.fadeIn * g.duration) / Math.max(0.001, g.fadeIn + g.fadeOut);
+}
+
 function timerText(g: Graphic, local: number): string {
   const s = Math.max(0, Math.floor(local - g.start));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+// -- positions over time -------------------------------------------------------
+
+/** The graphics of an item at a moment; lets a graphic find the markers it is attached to. */
+export interface Scene {
+  clock: number;
+  byId: Map<string, Graphic>;
+  /** The pitch as seen in this stretch of video, if known. */
+  view?: GroundView | null;
+  /** The moment of the video on screen. */
+  time: number;
+  /** The pitch as seen right now. */
+  now: Mat | null;
+}
+
+export function sceneOf(graphics: Graphic[], clock: number, view?: GroundView | null, time = clock): Scene {
+  return { clock, byId: new Map(graphics.map((g) => [g.id, g])), view, time, now: view ? view(time) : null };
+}
+
+/** The old spotlights had no choice: without a cone they darken the picture. */
+export const darkens = (g: Graphic) => g.type === "spotlight" && (g.darken ?? !g.cone);
+
+interface GroundFrame {
+  /** Pitch → frame, now. */
+  now: Mat;
+  /** Frame → pitch, now. */
+  fromNow: Mat;
+  /** Frame → pitch, in the picture the points refer to. */
+  fromRef: Mat;
+}
+
+/** How to read a graphic on the ground now; null when it is flat, or the picture has no calibration. */
+function groundFrame(g: Graphic, scene?: Scene): GroundFrame | null {
+  if (g.ground === undefined || !scene?.now || !scene.view) return null;
+  const ref = scene.view(g.ground);
+  return ref ? { now: scene.now, fromNow: invert(scene.now), fromRef: invert(ref) } : null;
+}
+
+/** Same graphic, with its points written in the picture on screen: edits happen in this picture. */
+export function rebase(g: Graphic, scene?: Scene): Graphic {
+  const frame = groundFrame(g, scene);
+  if (!frame || !scene) return g;
+  return { ...g, points: g.points.map((p) => apply(frame.now, apply(frame.fromRef, p))), ground: scene.time };
+}
+
+export function interpolate(keys: Keyframe[], t: number): Point | null {
+  if (!keys.length) return null;
+  if (t <= keys[0].t) return { x: keys[0].x, y: keys[0].y };
+  const last = keys[keys.length - 1];
+  if (t >= last.t) return { x: last.x, y: last.y };
+  let lo = 0;
+  let hi = keys.length - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (keys[mid].t <= t) lo = mid;
+    else hi = mid;
+  }
+  const [a, b] = [keys[lo], keys[hi]];
+  const f = b.t > a.t ? (t - a.t) / (b.t - a.t) : 0;
+  return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f };
+}
+
+/** Shapes that follow one point as a block, keeping their size. */
+export function movesAsBlock(g: Graphic): boolean {
+  return g.type !== "arrow" && g.type !== "curve" && g.type !== "line" && !(g.type === "zone" && g.points.length <= 12);
+}
+
+/** The point a block follows. */
+export function centerOf(type: GraphicType, pts: Point[]): Point {
+  if (type === "disc" || type === "rect") {
+    const [a, b] = [pts[0], pts[1] ?? pts[0]];
+    return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  }
+  if (type === "zone") {
+    return { x: pts.reduce((n, p) => n + p.x, 0) / pts.length, y: pts.reduce((n, p) => n + p.y, 0) / pts.length };
+  }
+  return pts[0];
+}
+
+/** The points of a graphic at this moment: tracks first, then attachments to markers. */
+export function pointsAt(g: Graphic, scene?: Scene): Point[] {
+  let pts = g.points;
+  const frame = groundFrame(g, scene);
+  const follow = (p: Point) => (frame ? apply(frame.now, apply(frame.fromRef, p)) : p);
+  if (scene && g.tracks && pts.length) {
+    if (movesAsBlock(g)) {
+      const pos = g.tracks["0"] ? interpolate(g.tracks["0"], scene.clock) : null;
+      if (pos && frame) {
+        // The shape keeps its size in metres around where the player is.
+        const metres = pts.map((p) => apply(frame.fromRef, p));
+        const c = apply(frame.fromRef, centerOf(g.type, pts));
+        const at = apply(frame.fromNow, pos);
+        pts = metres.map((m) => apply(frame.now, { x: m.x + at.x - c.x, y: m.y + at.y - c.y }));
+      } else if (pos) {
+        const c = centerOf(g.type, pts);
+        pts = pts.map((p) => ({ x: p.x + pos.x - c.x, y: p.y + pos.y - c.y }));
+      } else {
+        pts = pts.map(follow);
+      }
+    } else {
+      pts = pts.map((p, i) => (g.tracks![String(i)] ? (interpolate(g.tracks![String(i)], scene.clock) ?? follow(p)) : follow(p)));
+    }
+  } else if (frame) {
+    pts = pts.map(follow);
+  }
+  if (scene && g.anchors) {
+    pts = pts.map((p, i) => {
+      const id = g.anchors![i];
+      const marker = id ? scene.byId.get(id) : null;
+      return marker ? centerOf(marker.type, pointsAt(marker, scene)) : p;
+    });
+  }
+  return pts;
+}
+
+/** Where to grab a graphic in tracking mode, and which track each handle writes. */
+export function trackHandles(g: Graphic, scene: Scene): { index: number; point: Point }[] {
+  const pts = pointsAt(g, scene);
+  if (movesAsBlock(g)) return [{ index: 0, point: centerOf(g.type, pts) }];
+  return pts.map((point, index) => ({ index, point })).filter((h) => !g.anchors?.[h.index]);
 }
 
 /**
  * Everything that changes how a graphic looks at this time; equal keys mean
  * an identical picture, so the export only draws a new layer when it changes.
  */
-export function stateKey(g: Graphic, local: number): string | null {
+export function stateKey(g: Graphic, local: number, scene?: Scene): string | null {
   const a = alphaAt(g, local);
   if (a <= 0.004) return null;
-  return `${g.id}:${a.toFixed(2)}${g.type === "timer" ? `:${timerText(g, local)}` : ""}`;
+  let key = `${g.id}:${a.toFixed(2)}`;
+  if (g.type === "timer") key += `:${timerText(g, local)}`;
+  if (g.glow) key += `:${Math.floor(local * 25)}`;
+  if (g.tracks || g.anchors?.some(Boolean) || (g.ground !== undefined && scene?.now)) key += `:${pointsAt(g, scene).map((p) => `${p.x.toFixed(4)},${p.y.toFixed(4)}`).join(" ")}`;
+  return key;
 }
+
+// -- colours -------------------------------------------------------------------
+
+function rgb(hex: string): [number, number, number] | null {
+  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
+  return m ? [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)] : null;
+}
+
+function withAlpha(hex: string, a: number): string {
+  const c = rgb(hex);
+  return c ? `rgba(${c[0]}, ${c[1]}, ${c[2]}, ${a})` : hex;
+}
+
+/** Towards white by `amount` (0 = same colour, 1 = white). */
+export function lighten(hex: string, amount: number): string {
+  const c = rgb(hex);
+  if (!c) return hex;
+  const h = (v: number) => Math.round(v + (255 - v) * amount).toString(16).padStart(2, "0");
+  return `#${h(c[0])}${h(c[1])}${h(c[2])}`;
+}
+
+/** Stays nearly white for most of the entrance, then bursts into the real colour. */
+export const flashColor = (hex: string, a: number) => lighten(hex, 1 - Math.pow(Math.max(0, Math.min(1, a)), 2.2));
+
+export const easeOutCubic = (x: number) => 1 - Math.pow(1 - Math.max(0, Math.min(1, x)), 3);
+
+// -- shapes --------------------------------------------------------------------
 
 const px = (p: Point, w: number, h: number): [number, number] => [p.x * w, p.y * h];
 
@@ -71,12 +265,6 @@ function arrowHead(ctx: CanvasRenderingContext2D, x: number, y: number, angle: n
   ctx.lineTo(x - size * Math.cos(angle + 0.45), y - size * Math.sin(angle + 0.45));
   ctx.closePath();
   ctx.fill();
-}
-
-function withAlpha(hex: string, a: number): string {
-  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
-  if (!m) return hex;
-  return `rgba(${parseInt(m[1], 16)}, ${parseInt(m[2], 16)}, ${parseInt(m[3], 16)}, ${a})`;
 }
 
 function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
@@ -91,35 +279,557 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
 
 export const FONT = '600 {size}px -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
 
+interface Ellipse {
+  cx: number;
+  cy: number;
+  rx: number;
+  ry: number;
+  rot: number;
+}
+
+/** The ellipse of a marker in pixels, with a circle's growth at this moment. */
+function markerShape(g: Graphic, pts: [number, number][], alpha: number): Ellipse {
+  const [a, b] = [pts[0], pts[1] ?? pts[0]];
+  if (g.type === "disc") {
+    const r = Math.max(1, (Math.hypot(b[0] - a[0], b[1] - a[1]) / 2) * alpha);
+    return { cx: (a[0] + b[0]) / 2, cy: (a[1] + b[1]) / 2, rx: r, ry: r, rot: 0 };
+  }
+  return { cx: a[0], cy: a[1], rx: Math.abs(b[0] - a[0]) || 1, ry: Math.abs(b[1] - a[1]) || 1, rot: g.rotation ?? 0 };
+}
+
+/** Point on the edge of an ellipse on the side facing `from`. */
+function ellipseEdge(e: Ellipse, from: [number, number]): [number, number] {
+  let dx = from[0] - e.cx;
+  let dy = from[1] - e.cy;
+  if (Math.hypot(dx, dy) < 1e-6) return [e.cx, e.cy];
+  const [cos, sin] = [Math.cos(-e.rot), Math.sin(-e.rot)];
+  [dx, dy] = [dx * cos - dy * sin, dx * sin + dy * cos];
+  const theta = Math.atan2(dy / e.ry, dx / e.rx);
+  const [bx, by] = [e.rx * Math.cos(theta), e.ry * Math.sin(theta)];
+  return [e.cx + bx * Math.cos(e.rot) - by * Math.sin(e.rot), e.cy + bx * Math.sin(e.rot) + by * Math.cos(e.rot)];
+}
+
+/** A line attached to a marker stops at its edge, so it never covers the player. */
+function clipToMarkers(g: Graphic, pts: [number, number][], local: number, w: number, h: number, scene?: Scene): [number, number][] {
+  if (!scene || !g.anchors || pts.length < 2) return pts;
+  const out = [...pts];
+  const ends: [number, number][] = [[0, 1], [pts.length - 1, pts.length - 2]];
+  for (const [end, towards] of ends) {
+    const id = g.anchors[end];
+    const marker = id ? scene.byId.get(id) : null;
+    if (!marker || marker.beam) continue;
+    const a = alphaAt(marker, local);
+    if (a <= 0) continue;
+    const shape = markerShape(marker, pointsAt(marker, scene).map((p) => px(p, w, h)), marker.type === "disc" ? a : 1);
+    out[end] = ellipseEdge(shape, pts[towards]);
+  }
+  return out;
+}
+
+function strokeOutlined(ctx: CanvasRenderingContext2D, color: string, width: number, trace: () => void) {
+  const outline = Math.max(1, width * 0.1);
+  ctx.strokeStyle = "#000";
+  ctx.lineWidth = width + outline * 2;
+  ctx.beginPath();
+  trace();
+  ctx.stroke();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  ctx.beginPath();
+  trace();
+  ctx.stroke();
+}
+
+function glowPhase(id: string): number {
+  let h = 0;
+  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
+  return (h % 1000) / 1000;
+}
+
+const GLOW_PERIOD = 2.6;
+const GLOW_TAIL = (70 * Math.PI) / 180;
+const GLOW_STEPS = 22;
+
+/** Small comet running around a ring; driven by time alone, so preview and export agree. */
+function drawGlow(ctx: CanvasRenderingContext2D, e: Ellipse, ringW: number, color: string, local: number, phase: number, alpha: number) {
+  const head = ((local / GLOW_PERIOD + phase) % 1) * Math.PI * 2;
+  const dot = Math.max(2, ringW * 0.8);
+  const [cos, sin] = [Math.cos(e.rot), Math.sin(e.rot)];
+  ctx.fillStyle = color;
+  for (let i = 0; i < GLOW_STEPS; i++) {
+    const f = i / (GLOW_STEPS - 1);
+    const angle = head - f * GLOW_TAIL;
+    const [lx, ly] = [e.rx * Math.cos(angle), e.ry * Math.sin(angle)];
+    ctx.globalAlpha = alpha * Math.pow(1 - f, 1.6);
+    ctx.beginPath();
+    ctx.arc(e.cx + lx * cos - ly * sin, e.cy + lx * sin + ly * cos, dot * (0.55 + 0.45 * (1 - f)), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = alpha;
+}
+
+const BEAM_HEIGHT = 0.42;
+const CONE_HEIGHT = 0.6;
+
+/**
+ * Vertical beam rising from the ground, with a glow and a bright core at its
+ * base. Soft edges come from stacked shapes: canvas filters are missing in the
+ * Mac app's web view.
+ */
+function drawBeam(ctx: CanvasRenderingContext2D, e: Ellipse, color: string, peak: number, alpha: number, top: number, narrow = 0.55, baseRy = Math.max(6, e.rx * 0.32)) {
+  const a = peak * alpha;
+  if (a <= 0.01 || e.rx < 1) return;
+  const radial = (rx: number, ry: number, inner: number) => {
+    ctx.save();
+    ctx.translate(e.cx, e.cy);
+    ctx.scale(1, ry / rx);
+    const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
+    grad.addColorStop(0, withAlpha(color, inner));
+    grad.addColorStop(1, withAlpha(color, 0));
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(0, 0, rx, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  };
+  ctx.save();
+  ctx.globalAlpha = 1;
+  ctx.shadowBlur = 0;
+  radial(e.rx * 1.15, baseRy * 1.15, a);
+  const steps = 18;
+  for (let i = 1; i <= steps; i++) {
+    const widen = i / steps;
+    const grad = ctx.createLinearGradient(e.cx, e.cy, e.cx, top);
+    grad.addColorStop(0, withAlpha(color, (a * 0.85) / steps));
+    grad.addColorStop(1, withAlpha(color, 0));
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(e.cx - e.rx * widen, e.cy);
+    ctx.lineTo(e.cx - e.rx * narrow * widen, top);
+    ctx.lineTo(e.cx + e.rx * narrow * widen, top);
+    ctx.lineTo(e.cx + e.rx * widen, e.cy);
+    ctx.closePath();
+    ctx.fill();
+  }
+  radial(e.rx * 0.6, baseRy * 0.6, Math.min(1, a * 1.6));
+  ctx.restore();
+}
+
+function drawLabel(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, size: number, alpha: number) {
+  if (alpha <= 0.05) return;
+  ctx.save();
+  ctx.shadowBlur = 0;
+  ctx.font = FONT.replace("600", "700").replace("{size}", String(size));
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.globalAlpha = 0.6 * alpha;
+  ctx.fillStyle = "#000";
+  ctx.fillText(text, x + size * 0.06, y + size * 0.06);
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = "#fff";
+  ctx.fillText(text, x, y);
+  ctx.restore();
+}
+
+// -- on the ground -------------------------------------------------------------
+
+const ASPECT_RATIO = 16 / 9;
+/** Stroke width on the ground, in metres per unit of `width`. */
+const WIDTH_M = 0.045;
+
+const toPx = (frame: GroundFrame, m: Point, w: number, h: number): [number, number] => {
+  const p = apply(frame.now, m);
+  return [p.x * w, p.y * h];
+};
+
+const unit = (v: Point): Point => {
+  const l = Math.hypot(v.x, v.y) || 1;
+  return { x: v.x / l, y: v.y / l };
+};
+
+interface GroundEllipse {
+  c: Point;
+  u: Point;
+  v: Point;
+  a: number;
+  b: number;
+}
+
+/**
+ * A round shape as an ellipse in metres: the size drawn in the picture, read on the pitch at that
+ * spot, with true right angles on the ground. The perspective then comes from the projection.
+ */
+function groundEllipse(g: Graphic, scene: Scene | undefined, frame: GroundFrame, grow = 1): GroundEllipse {
+  const [p0, p1] = [g.points[0], g.points[1] ?? g.points[0]];
+  const c0 = centerOf(g.type, g.points);
+  let [dx, dy] = [Math.abs(p1.x - p0.x), Math.abs(p1.y - p0.y)];
+  if (g.type === "disc") {
+    const r = Math.hypot(dx * ASPECT_RATIO, dy) / 2;
+    [dx, dy] = [r / ASPECT_RATIO, r];
+  }
+  const m0 = apply(frame.fromRef, c0);
+  const side = apply(frame.fromRef, { x: c0.x + (dx || 1e-3), y: c0.y });
+  const down = apply(frame.fromRef, { x: c0.x, y: c0.y + (dy || 1e-3) });
+  const across = { x: side.x - m0.x, y: side.y - m0.y };
+  const a = Math.max(0.2, Math.hypot(across.x, across.y));
+  const rawB = Math.hypot(down.x - m0.x, down.y - m0.y);
+  const b = g.type === "disc" ? a : Math.max(0.2, rawB);
+  const base = unit(across);
+  const rot = g.rotation ?? 0;
+  const u = { x: base.x * Math.cos(rot) - base.y * Math.sin(rot), y: base.x * Math.sin(rot) + base.y * Math.cos(rot) };
+  return { c: apply(frame.fromNow, centerOf(g.type, pointsAt(g, scene))), u, v: { x: -u.y, y: u.x }, a: a * grow, b: b * grow };
+}
+
+const onEllipse = (e: GroundEllipse, angle: number, k = 1, squash = 1): Point => ({
+  x: e.c.x + k * (e.a * e.u.x * Math.cos(angle) + e.b * squash * e.v.x * Math.sin(angle)),
+  y: e.c.y + k * (e.a * e.u.y * Math.cos(angle) + e.b * squash * e.v.y * Math.sin(angle)),
+});
+
+function traceEllipse(ctx: CanvasRenderingContext2D, e: GroundEllipse, frame: GroundFrame, w: number, h: number, k = 1, squash = 1) {
+  for (let i = 0; i < 72; i++) {
+    const [x, y] = toPx(frame, onEllipse(e, (i / 72) * Math.PI * 2, k, squash), w, h);
+    if (i) ctx.lineTo(x, y);
+    else ctx.moveTo(x, y);
+  }
+  ctx.closePath();
+}
+
+/** The ellipse in pixels that holds a shape on the ground: for what rises from it. */
+function ellipseBox(e: GroundEllipse, frame: GroundFrame, w: number, h: number): Ellipse {
+  const pts = Array.from({ length: 24 }, (_, i) => toPx(frame, onEllipse(e, (i / 24) * Math.PI * 2), w, h));
+  const xs = pts.map((p) => p[0]);
+  const ys = pts.map((p) => p[1]);
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  return { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, rx: (x1 - x0) / 2, ry: (y1 - y0) / 2, rot: 0 };
+}
+
+/** Where a line coming from `from` meets the edge of a marker on the ground. */
+function edgeOnGround(e: GroundEllipse, from: Point): Point {
+  const d = { x: from.x - e.c.x, y: from.y - e.c.y };
+  const along = (d.x * e.u.x + d.y * e.u.y) / e.a;
+  const across = (d.x * e.v.x + d.y * e.v.y) / e.b;
+  const l = Math.hypot(along, across);
+  return l < 1e-6 ? e.c : { x: e.c.x + d.x / l, y: e.c.y + d.y / l };
+}
+
+/** A strip of paint on the grass along a path in metres: narrower far from the camera. */
+function traceStrip(ctx: CanvasRenderingContext2D, path: Point[], width: number, frame: GroundFrame, w: number, h: number) {
+  const left: [number, number][] = [];
+  const right: [number, number][] = [];
+  path.forEach((p, i) => {
+    const [a, b] = [path[Math.max(0, i - 1)], path[Math.min(path.length - 1, i + 1)]];
+    const n = unit({ x: -(b.y - a.y), y: b.x - a.x });
+    left.push(toPx(frame, { x: p.x + (n.x * width) / 2, y: p.y + (n.y * width) / 2 }, w, h));
+    right.push(toPx(frame, { x: p.x - (n.x * width) / 2, y: p.y - (n.y * width) / 2 }, w, h));
+  });
+  ctx.moveTo(...left[0]);
+  for (const p of [...left.slice(1), ...right.reverse()]) ctx.lineTo(...p);
+  ctx.closePath();
+}
+
+/** Stretches of a path to paint: all of it, or dashes. */
+function dashesOf(path: Point[], dash: number, gap: number): Point[][] {
+  const out: Point[][] = [];
+  let current: Point[] = [path[0]];
+  let left = dash;
+  let on = true;
+  for (let i = 1; i < path.length; i++) {
+    let a = path[i - 1];
+    const b = path[i];
+    let rest = Math.hypot(b.x - a.x, b.y - a.y);
+    while (rest > left) {
+      const f = left / rest;
+      const q = { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f };
+      if (on) {
+        current.push(q);
+        out.push(current);
+      }
+      current = [q];
+      on = !on;
+      rest -= left;
+      left = on ? dash : gap;
+      a = q;
+    }
+    left -= rest;
+    if (on) current.push(b);
+  }
+  if (on && current.length > 1) out.push(current);
+  return out;
+}
+
+function paintStrip(ctx: CanvasRenderingContext2D, g: Graphic, path: Point[], width: number, frame: GroundFrame, w: number, h: number, k: number, color: string) {
+  const parts = g.dashed ? dashesOf(path, width * 3, width * 2.2) : [path];
+  ctx.beginPath();
+  for (const part of parts) traceStrip(ctx, part, width, frame, w, h);
+  ctx.lineWidth = Math.max(1, 1.4 * k);
+  ctx.strokeStyle = "rgba(0, 0, 0, 0.75)";
+  ctx.stroke();
+  ctx.fillStyle = color;
+  ctx.fill();
+}
+
+function paintArrowHead(ctx: CanvasRenderingContext2D, tip: Point, towards: Point, length: number, frame: GroundFrame, w: number, h: number, k: number, color: string) {
+  const d = unit({ x: tip.x - towards.x, y: tip.y - towards.y });
+  const base = { x: tip.x - d.x * length, y: tip.y - d.y * length };
+  const n = { x: -d.y * length * 0.5, y: d.x * length * 0.5 };
+  ctx.beginPath();
+  ctx.moveTo(...toPx(frame, tip, w, h));
+  ctx.lineTo(...toPx(frame, { x: base.x + n.x, y: base.y + n.y }, w, h));
+  ctx.lineTo(...toPx(frame, { x: base.x - n.x, y: base.y - n.y }, w, h));
+  ctx.closePath();
+  ctx.lineWidth = Math.max(1, 1.4 * k);
+  ctx.strokeStyle = "rgba(0, 0, 0, 0.75)";
+  ctx.stroke();
+  ctx.fillStyle = color;
+  ctx.fill();
+}
+
+/**
+ * The corners in metres of a rectangle on the ground: its sides run along the pitch, and it
+ * covers the box drawn in the picture. Two opposite corners alone would not do: seen at an
+ * angle, they can be nearly on the same pitch line, and the rectangle becomes a strip.
+ */
+function groundRect(g: Graphic, scene: Scene | undefined, frame: GroundFrame, grow: number): Point[] {
+  const [p0, p1] = [g.points[0], g.points[1] ?? g.points[0]];
+  const corners = [p0, { x: p1.x, y: p0.y }, p1, { x: p0.x, y: p1.y }].map((p) => apply(frame.fromRef, p));
+  const [xs, ys] = [corners.map((p) => p.x), corners.map((p) => p.y)];
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  // It moves with its centre, when tracked.
+  const at = apply(frame.fromNow, centerOf("rect", pointsAt(g, scene)));
+  const was = apply(frame.fromRef, centerOf("rect", g.points));
+  const [dx, dy] = [at.x - was.x, at.y - was.y];
+  const a = { x: x0 + dx, y: y0 + dy };
+  const b = { x: a.x + (x1 - x0) * grow, y: a.y + (y1 - y0) * grow };
+  const c = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  const [cos, sin] = [Math.cos(g.rotation ?? 0), Math.sin(g.rotation ?? 0)];
+  return [a, { x: b.x, y: a.y }, b, { x: a.x, y: b.y }].map((p) => ({
+    x: c.x + (p.x - c.x) * cos - (p.y - c.y) * sin,
+    y: c.y + (p.x - c.x) * sin + (p.y - c.y) * cos,
+  }));
+}
+
+/** Draws a graphic lying on the grass. False when this kind stays in the plane of the picture. */
+function drawOnGround(
+  ctx: CanvasRenderingContext2D, g: Graphic, frame: GroundFrame, local: number, alpha: number, color: string,
+  w: number, h: number, k: number, scene: Scene | undefined, layer: Layer | undefined,
+): boolean {
+  const labelSize = (g.size ?? 34) * k;
+  const metres = () => pointsAt(g, scene).map((p) => apply(frame.fromNow, p));
+  switch (g.type) {
+    case "line":
+    case "arrow": {
+      const path = metres();
+      let [a, b] = [path[0], path[path.length - 1]];
+      const attach = (end: Point, other: Point, id: string | null | undefined) => {
+        const marker = id && scene ? scene.byId.get(id) : null;
+        if (!marker || marker.beam || alphaAt(marker, local) <= 0) return end;
+        const mf = groundFrame(marker, scene);
+        return mf ? edgeOnGround(groundEllipse(marker, scene, mf, marker.type === "disc" ? alphaAt(marker, local) : 1), other) : end;
+      };
+      [a, b] = [attach(a, b, g.anchors?.[0]), attach(b, a, g.anchors?.[g.anchors.length - 1])];
+      const width = Math.max(0.08, g.width * WIDTH_M);
+      ctx.shadowBlur = 0;
+      if (g.type === "line") {
+        paintStrip(ctx, g, [a, b], width, frame, w, h, k, color);
+      } else {
+        const head = Math.max(1.8, width * 5);
+        const d = unit({ x: b.x - a.x, y: b.y - a.y });
+        paintStrip(ctx, g, [a, { x: b.x - d.x * head * 0.7, y: b.y - d.y * head * 0.7 }], width, frame, w, h, k, color);
+        paintArrowHead(ctx, b, a, head, frame, w, h, k, color);
+      }
+      return true;
+    }
+    case "curve": {
+      const pts = metres();
+      const line = curvePoints(pts.length >= 3 ? pts : [pts[0], pts[0], pts[pts.length - 1]]);
+      const width = Math.max(0.08, g.width * WIDTH_M);
+      const head = Math.max(1.8, width * 5);
+      let keep = line.length - 1;
+      const tip = line[keep];
+      while (keep > 1 && Math.hypot(line[keep].x - tip.x, line[keep].y - tip.y) < head * 0.7) keep--;
+      ctx.shadowBlur = 0;
+      paintStrip(ctx, g, line.slice(0, keep + 1), width, frame, w, h, k, color);
+      paintArrowHead(ctx, tip, line[keep], head, frame, w, h, k, color);
+      return true;
+    }
+    case "freehand": {
+      const pts = metres();
+      const count = g.fadeIn > 0 ? Math.max(2, Math.round(alpha * (pts.length - 1)) + 1) : pts.length;
+      ctx.shadowBlur = 0;
+      paintStrip(ctx, g, pts.slice(0, count), Math.max(0.08, g.width * WIDTH_M), frame, w, h, k, color);
+      return true;
+    }
+    case "disc":
+    case "circle": {
+      const e = groundEllipse(g, scene, frame, g.type === "disc" ? alpha : 1);
+      ctx.shadowBlur = 0;
+      if (g.beam) {
+        drawBeam(ctx, ellipseBox(e, frame, w, h), color, Math.max(0.25, Math.min(0.95, (g.fill ?? 0.35) * 2)), alpha, ellipseBox(e, frame, w, h).cy - h * BEAM_HEIGHT);
+      } else if (g.ring) {
+        const band = 0.32;
+        if (g.fill && g.type === "disc") {
+          ctx.fillStyle = withAlpha(color, g.fill);
+          ctx.beginPath();
+          traceEllipse(ctx, e, frame, w, h);
+          ctx.fill();
+        }
+        ctx.beginPath();
+        traceEllipse(ctx, e, frame, w, h);
+        traceEllipse(ctx, e, frame, w, h, 1 - band);
+        ctx.lineWidth = Math.max(1, 2 * k);
+        ctx.strokeStyle = "rgba(0, 0, 0, 0.85)";
+        ctx.stroke();
+        ctx.fillStyle = color;
+        ctx.fill("evenodd");
+        if (g.glow) {
+          const head = ((local / GLOW_PERIOD + glowPhase(g.id)) % 1) * Math.PI * 2;
+          ctx.fillStyle = g.glow === "match" ? lighten(color, 0.55) : "#ffffff";
+          for (let i = 0; i < GLOW_STEPS; i++) {
+            const f = i / (GLOW_STEPS - 1);
+            const angle = head - f * GLOW_TAIL;
+            const [from, to] = [angle - 0.09, angle + 0.09];
+            ctx.globalAlpha = alpha * Math.pow(1 - f, 1.6);
+            ctx.beginPath();
+            const corners = [onEllipse(e, from), onEllipse(e, to), onEllipse(e, to, 1 - band), onEllipse(e, from, 1 - band)];
+            corners.forEach((p, n) => (n ? ctx.lineTo(...toPx(frame, p, w, h)) : ctx.moveTo(...toPx(frame, p, w, h))));
+            ctx.closePath();
+            ctx.fill();
+          }
+          ctx.globalAlpha = alpha;
+        }
+      } else {
+        const squash = g.flash ? Math.max(0.001, easeOutCubic(alpha)) : 1;
+        if (g.flash) ctx.globalAlpha = 1;
+        ctx.beginPath();
+        traceEllipse(ctx, e, frame, w, h, 1, squash);
+        if (g.fill) {
+          ctx.fillStyle = withAlpha(color, g.fill);
+          ctx.fill();
+        }
+        ctx.lineWidth = Math.max(1, g.width * k);
+        ctx.stroke();
+      }
+      if (g.label && g.type === "circle") {
+        const [x, y] = toPx(frame, e.c, w, h);
+        drawLabel(ctx, g.label, x, y, labelSize, alpha);
+      }
+      return true;
+    }
+    case "rect": {
+      const quad = groundRect(g, scene, frame, alpha);
+      ctx.beginPath();
+      quad.forEach((p, i) => (i ? ctx.lineTo(...toPx(frame, p, w, h)) : ctx.moveTo(...toPx(frame, p, w, h))));
+      ctx.closePath();
+      ctx.shadowBlur = 0;
+      if (g.fill) {
+        ctx.fillStyle = withAlpha(color, g.fill);
+        ctx.fill();
+      }
+      ctx.lineWidth = Math.max(1, g.width * k);
+      ctx.stroke();
+      if (g.label) {
+        const [x, y] = toPx(frame, { x: (quad[0].x + quad[2].x) / 2, y: (quad[0].y + quad[2].y) / 2 }, w, h);
+        drawLabel(ctx, g.label, x, y, labelSize, alpha);
+      }
+      return true;
+    }
+    case "zone": {
+      const pts = metres();
+      const c = { x: pts.reduce((n, p) => n + p.x, 0) / pts.length, y: pts.reduce((n, p) => n + p.y, 0) / pts.length };
+      const [cos, sin] = [Math.cos(g.rotation ?? 0), Math.sin(g.rotation ?? 0)];
+      const squash = g.flash ? Math.max(0.001, easeOutCubic(alpha)) : 1;
+      if (g.flash) ctx.globalAlpha = 1;
+      ctx.shadowBlur = 0;
+      ctx.beginPath();
+      pts.forEach((p, i) => {
+        const [dx, dy] = [p.x - c.x, (p.y - c.y) * squash];
+        const q = toPx(frame, { x: c.x + dx * cos - dy * sin, y: c.y + dx * sin + dy * cos }, w, h);
+        if (i) ctx.lineTo(...q);
+        else ctx.moveTo(...q);
+      });
+      ctx.closePath();
+      ctx.fillStyle = withAlpha(color, g.fill ?? 0.28);
+      ctx.fill();
+      if (!g.fillOnly) {
+        ctx.lineWidth = Math.max(1, g.width * k);
+        ctx.stroke();
+      }
+      return true;
+    }
+    case "spotlight": {
+      const e = groundEllipse(g, scene, frame);
+      ctx.shadowBlur = 0;
+      if (layer !== "under" && darkens(g)) {
+        ctx.beginPath();
+        ctx.rect(0, 0, w, h);
+        traceEllipse(ctx, e, frame, w, h);
+        ctx.fillStyle = `rgba(0, 0, 0, ${g.fill ?? 0.55})`;
+        ctx.fill("evenodd");
+      }
+      if (layer !== "over" || !g.under) {
+        const box = ellipseBox(e, frame, w, h);
+        if (g.cone) drawBeam(ctx, box, g.color, 0.6, alpha, Math.max(0, box.cy - h * CONE_HEIGHT), 0.14, box.ry);
+        ctx.beginPath();
+        traceEllipse(ctx, e, frame, w, h);
+        ctx.lineWidth = Math.max(1, g.width * k);
+        ctx.stroke();
+      }
+      return true;
+    }
+    default:
+      return false;
+  }
+}
+
 /** Draw one graphic on a canvas of size w×h (the 16:9 frame). */
-export function drawGraphic(ctx: CanvasRenderingContext2D, g: Graphic, local: number, w: number, h: number) {
+export function drawGraphic(ctx: CanvasRenderingContext2D, g: Graphic, local: number, w: number, h: number, scene?: Scene, layer?: Layer) {
   const alpha = alphaAt(g, local);
   if (alpha <= 0) return;
+  // A spotlight is in both: the darkness also falls on the players, the light is behind them.
+  if (layer && !inLayer(g, layer)) return;
   const k = h / 1080;
-  const pts = g.points.map((p) => px(p, w, h));
+  const pts = pointsAt(g, scene).map((p) => px(p, w, h));
   if (!pts.length) return;
+  const color = g.flash ? flashColor(g.color, alpha) : g.color;
+  const lineWidth = Math.max(1, g.width * k);
+  const labelSize = (g.size ?? 34) * k;
   ctx.save();
   ctx.globalAlpha = alpha;
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
-  ctx.strokeStyle = g.color;
-  ctx.fillStyle = g.color;
-  ctx.lineWidth = Math.max(1, g.width * k);
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = lineWidth;
   ctx.shadowColor = "rgba(0,0,0,0.45)";
   ctx.shadowBlur = 6 * k;
+  const frame = groundFrame(g, scene);
+  if (frame && drawOnGround(ctx, g, frame, local, alpha, color, w, h, k, scene, layer)) {
+    ctx.restore();
+    return;
+  }
   if (g.dashed) ctx.setLineDash([g.width * 2.6 * k, g.width * 2 * k]);
 
   switch (g.type) {
-    case "line":
+    case "line": {
+      const [a, b] = clipToMarkers(g, [pts[0], pts[pts.length - 1]], local, w, h, scene);
+      ctx.shadowBlur = 0;
+      strokeOutlined(ctx, color, lineWidth, () => {
+        ctx.moveTo(...a);
+        ctx.lineTo(...b);
+      });
+      break;
+    }
     case "freehand": {
+      // A hand stroke draws itself while it enters.
+      const count = g.fadeIn > 0 ? Math.max(2, Math.round(alpha * (pts.length - 1)) + 1) : pts.length;
       ctx.beginPath();
       ctx.moveTo(...pts[0]);
-      for (const p of pts.slice(1)) ctx.lineTo(...p);
+      for (const p of pts.slice(1, count)) ctx.lineTo(...p);
       ctx.stroke();
       break;
     }
     case "arrow": {
-      const [a, b] = [pts[0], pts[pts.length - 1]];
+      const [a, b] = clipToMarkers(g, [pts[0], pts[pts.length - 1]], local, w, h, scene);
       const angle = Math.atan2(b[1] - a[1], b[0] - a[0]);
       const head = Math.max(14 * k, g.width * 3.2 * k);
       ctx.beginPath();
@@ -142,36 +852,74 @@ export function drawGraphic(ctx: CanvasRenderingContext2D, g: Graphic, local: nu
       arrowHead(ctx, b[0], b[1], angle, head);
       break;
     }
+    case "disc":
     case "circle": {
-      const [c, e] = [pts[0], pts[1] ?? pts[0]];
-      ctx.beginPath();
-      ctx.ellipse(c[0], c[1], Math.abs(e[0] - c[0]) || 1, Math.abs(e[1] - c[1]) || 1, 0, 0, Math.PI * 2);
-      if (g.fill) {
-        ctx.fillStyle = withAlpha(g.color, g.fill);
-        ctx.fill();
+      const e = markerShape(g, pts, g.type === "disc" ? alpha : 1);
+      if (g.beam) {
+        drawBeam(ctx, e, color, Math.max(0.25, Math.min(0.95, (g.fill ?? 0.35) * 2)), alpha, e.cy - h * BEAM_HEIGHT);
+      } else if (g.ring) {
+        ctx.shadowBlur = 0;
+        const ringW = Math.max(4 * k, Math.min(e.rx, e.ry) * 0.32);
+        const inner: Ellipse = { ...e, rx: Math.max(1, e.rx - ringW / 2), ry: Math.max(1, e.ry - ringW / 2) };
+        if (g.fill && g.type === "disc") {
+          ctx.fillStyle = withAlpha(color, g.fill);
+          ctx.beginPath();
+          ctx.ellipse(e.cx, e.cy, e.rx, e.ry, e.rot, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        strokeOutlined(ctx, color, ringW, () => ctx.ellipse(inner.cx, inner.cy, inner.rx, inner.ry, inner.rot, 0, Math.PI * 2));
+        if (g.glow) drawGlow(ctx, inner, ringW, g.glow === "match" ? lighten(color, 0.55) : "#ffffff", local, glowPhase(g.id), alpha);
+      } else {
+        // With the flash the ellipse opens from its centre instead of fading in.
+        const ry = g.flash ? e.ry * easeOutCubic(alpha) : e.ry;
+        if (g.flash) ctx.globalAlpha = 1;
+        ctx.beginPath();
+        ctx.ellipse(e.cx, e.cy, e.rx, Math.max(0.01, ry), e.rot, 0, Math.PI * 2);
+        if (g.fill) {
+          ctx.fillStyle = withAlpha(color, g.fill);
+          ctx.fill();
+        }
+        ctx.stroke();
       }
-      ctx.stroke();
+      if (g.label && g.type === "circle") drawLabel(ctx, g.label, e.cx, e.cy, labelSize, alpha);
       break;
     }
     case "rect": {
-      const [a, b] = [pts[0], pts[1] ?? pts[0]];
+      // A rectangle grows from its first corner while it enters.
+      const [a, full] = [pts[0], pts[1] ?? pts[0]];
+      const b: [number, number] = [a[0] + (full[0] - a[0]) * alpha, a[1] + (full[1] - a[1]) * alpha];
+      const [cx, cy] = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(g.rotation ?? 0);
+      ctx.translate(-cx, -cy);
       ctx.beginPath();
       ctx.rect(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1]));
       if (g.fill) {
-        ctx.fillStyle = withAlpha(g.color, g.fill);
+        ctx.fillStyle = withAlpha(color, g.fill);
         ctx.fill();
       }
       ctx.stroke();
+      ctx.restore();
+      if (g.label) drawLabel(ctx, g.label, cx, cy, labelSize, alpha);
       break;
     }
     case "zone": {
+      const [cx, cy] = [pts.reduce((n, p) => n + p[0], 0) / pts.length, pts.reduce((n, p) => n + p[1], 0) / pts.length];
+      if (g.flash) ctx.globalAlpha = 1;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(1, g.flash ? Math.max(0.001, easeOutCubic(alpha)) : 1);
+      ctx.rotate(g.rotation ?? 0);
+      ctx.translate(-cx, -cy);
       ctx.beginPath();
       ctx.moveTo(...pts[0]);
       for (const p of pts.slice(1)) ctx.lineTo(...p);
       ctx.closePath();
-      ctx.fillStyle = withAlpha(g.color, g.fill ?? 0.28);
+      ctx.fillStyle = withAlpha(color, g.fill ?? 0.28);
       ctx.fill();
-      ctx.stroke();
+      if (!g.fillOnly) ctx.stroke();
+      ctx.restore();
       break;
     }
     case "spotlight": {
@@ -179,14 +927,22 @@ export function drawGraphic(ctx: CanvasRenderingContext2D, g: Graphic, local: nu
       const rx = Math.abs(e[0] - c[0]) || 1;
       const ry = Math.abs(e[1] - c[1]) || 1;
       ctx.shadowBlur = 0;
-      ctx.beginPath();
-      ctx.rect(0, 0, w, h);
-      ctx.ellipse(c[0], c[1], rx, ry, 0, 0, Math.PI * 2);
-      ctx.fillStyle = `rgba(0, 0, 0, ${g.fill ?? 0.55})`;
-      ctx.fill("evenodd");
-      ctx.beginPath();
-      ctx.ellipse(c[0], c[1], rx, ry, 0, 0, Math.PI * 2);
-      ctx.stroke();
+      if (layer !== "under" && darkens(g)) {
+        ctx.beginPath();
+        ctx.rect(0, 0, w, h);
+        ctx.ellipse(c[0], c[1], rx, ry, 0, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(0, 0, 0, ${g.fill ?? 0.55})`;
+        ctx.fill("evenodd");
+      }
+      if (layer !== "over" || !g.under) {
+        if (g.cone) {
+          const top = Math.max(0, c[1] - h * CONE_HEIGHT);
+          drawBeam(ctx, { cx: c[0], cy: c[1], rx, ry, rot: 0 }, g.color, 0.6, alpha, top, 0.14, ry);
+        }
+        ctx.beginPath();
+        ctx.ellipse(c[0], c[1], rx, ry, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
       break;
     }
     case "text":
@@ -205,11 +961,17 @@ export function drawGraphic(ctx: CanvasRenderingContext2D, g: Graphic, local: nu
       const boxW = Math.max(...widths) + padX * 2;
       const boxH = lines.length * lineH + padY * 2 - (lineH - size);
       const [x, y] = pts[0];
-      ctx.fillStyle = "rgba(10, 12, 15, 0.78)";
-      roundRect(ctx, x, y, boxW, boxH, size * 0.22);
-      ctx.fill();
+      if (g.noBox) {
+        ctx.shadowColor = "rgba(0,0,0,0.85)";
+        ctx.shadowBlur = size * 0.18;
+      } else {
+        ctx.fillStyle = "rgba(10, 12, 15, 0.78)";
+        roundRect(ctx, x, y, boxW, boxH, size * 0.22);
+        ctx.fill();
+        ctx.fillStyle = g.color;
+        ctx.fillRect(x, y, Math.max(3, size * 0.12), boxH);
+      }
       ctx.fillStyle = g.color;
-      ctx.fillRect(x, y, Math.max(3, size * 0.12), boxH);
       lines.forEach((l, i) => ctx.fillText(l, x + padX, y + padY + size / 2 + i * lineH));
       break;
     }
@@ -217,23 +979,247 @@ export function drawGraphic(ctx: CanvasRenderingContext2D, g: Graphic, local: nu
   ctx.restore();
 }
 
-export function drawAll(ctx: CanvasRenderingContext2D, graphics: Graphic[], local: number, w: number, h: number) {
-  for (const g of graphics) drawGraphic(ctx, g, local, w, h);
+export function drawAll(
+  ctx: CanvasRenderingContext2D, graphics: Graphic[], local: number, w: number, h: number, clock = local, layer?: Layer,
+  view?: GroundView | null, time = clock,
+) {
+  const scene = sceneOf(graphics, clock, view, time);
+  for (const g of graphics) drawGraphic(ctx, g, local, w, h, scene, layer);
 }
 
+/** The whole picture of a title card: background and centred text. */
+export const inLayer = (g: Graphic, layer: Layer) => (layer === "under" ? !!g.under : !g.under || darkens(g));
+
+export function drawCard(ctx: CanvasRenderingContext2D, card: Pick<CardItem, "label" | "title">, w: number, h: number, withBackground = true) {
+  if (card.title) {
+    drawTitleCard(ctx, card.title, w, h);
+    return;
+  }
+  ctx.save();
+  if (withBackground) {
+    ctx.fillStyle = CARD_BACKGROUND;
+    ctx.fillRect(0, 0, w, h);
+  }
+  const size = Math.max(16, h * 0.07);
+  ctx.font = FONT.replace("600", "700").replace("{size}", String(size));
+  ctx.fillStyle = "#ffffff";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  const lines = wrap(ctx, card.label, w * 0.84);
+  const lineH = size * 1.25;
+  lines.forEach((line, i) => ctx.fillText(line, w / 2, h / 2 + (i - (lines.length - 1) / 2) * lineH));
+  ctx.restore();
+}
+
+const STUDIO_BACKGROUND = "#0c1623";
+const STUDIO_ACCENT = "#7fcbf0";
+const BANNER_TITLE = '700 {size}px "Barlow Condensed", "Arial Narrow", sans-serif';
+const BANNER_NUMBER = '800 {size}px "Barlow Condensed", "Arial Narrow", sans-serif';
+const BANNER_TEXT = '400 {size}px Inter, -apple-system, Helvetica, Arial, sans-serif';
+
+/** A canvas only uses a font already loaded: wait for this before drawing the banner for export. */
+export async function bannerFonts(info: BannerInfo): Promise<void> {
+  const words = `${info.title}${info.team}${info.number}/${info.total}`;
+  await Promise.all([
+    document.fonts.load(BANNER_TITLE.replace("{size}", "52"), words.toUpperCase()),
+    document.fonts.load(BANNER_NUMBER.replace("{size}", "88"), String(info.number)),
+    document.fonts.load(BANNER_TEXT.replace("{size}", "22"), info.text || "a"),
+  ]);
+}
+
+/** Cuts a line that does not fit, with an ellipsis. */
+function fitted(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
+  if (ctx.measureText(text).width <= maxWidth) return text;
+  let end = text.length;
+  while (end > 0 && ctx.measureText(`${text.slice(0, end)}…`).width > maxWidth) end -= 1;
+  return `${text.slice(0, end).trimEnd()}…`;
+}
+
+/** The band along the bottom: number, title and description, team and position in the sequence. Measures at 1080p. */
+export function drawBanner(ctx: CanvasRenderingContext2D, info: BannerInfo, w: number, h: number) {
+  const s = h / 1080;
+  const x = (px: number) => (px / 1920) * w;
+  const font = (template: string, size: number) => template.replace("{size}", String(size * s));
+  ctx.save();
+  ctx.fillStyle = STUDIO_BACKGROUND;
+  ctx.fillRect(0, h - 120 * s, w, 120 * s);
+  ctx.fillStyle = STUDIO_ACCENT;
+  ctx.fillRect(0, h - 120 * s, x(162), 120 * s);
+  ctx.fillRect(0, h - 6 * s, w, 6 * s);
+  ctx.fillStyle = "rgba(255, 255, 255, 0.1)";
+  ctx.fillRect(x(1716), h - 120 * s, Math.max(1, s), 114 * s);
+
+  ctx.textBaseline = "alphabetic";
+  ctx.textAlign = "center";
+  ctx.fillStyle = STUDIO_BACKGROUND;
+  ctx.font = font(BANNER_NUMBER, 88);
+  ctx.fillText(String(info.number).padStart(2, "0"), x(81), h - 25 * s);
+
+  ctx.textAlign = "left";
+  ctx.fillStyle = "#f2f5fa";
+  ctx.font = font(BANNER_TITLE, 52);
+  // With no description the title sits in the middle of the band.
+  ctx.fillText(fitted(ctx, info.title.toUpperCase(), x(1470)), x(210), h - (info.text ? 56 : 42) * s);
+  if (info.text) {
+    ctx.fillStyle = "#b4bfcc";
+    ctx.font = font(BANNER_TEXT, 22);
+    ctx.fillText(fitted(ctx, info.text, x(1470)), x(210), h - 24 * s);
+  }
+
+  ctx.textAlign = "right";
+  ctx.fillStyle = "#f2f5fa";
+  ctx.font = font(BANNER_TITLE, 34);
+  ctx.fillText(fitted(ctx, info.team.toUpperCase(), x(120)), x(1844), h - 62 * s);
+  ctx.fillStyle = STUDIO_ACCENT;
+  ctx.font = font(BANNER_TITLE, 24);
+  ctx.fillText(`${info.number}  /  ${info.total}`, x(1844), h - 26 * s);
+  ctx.restore();
+}
+
+const TITLE_TEXT_BOLD = '600 {size}px Inter, -apple-system, Helvetica, Arial, sans-serif';
+
+const images = new Map<string, HTMLImageElement>();
+
+/** A crest ready to draw, or null while it loads: the preview redraws by itself. */
+function imageOf(src: string): HTMLImageElement | null {
+  let img = images.get(src);
+  if (!img) {
+    img = new Image();
+    img.src = src;
+    images.set(src, img);
+  }
+  return img.complete && img.naturalWidth > 0 ? img : null;
+}
+
+/** Fonts and crest of a title card: wait for these before drawing it for export. */
+export async function titleAssets(t: TitleCard): Promise<void> {
+  const words = `${t.eyebrow}${t.team}${t.phase}`.toUpperCase();
+  await Promise.all([
+    document.fonts.load(BANNER_NUMBER.replace("{size}", "300"), words),
+    document.fonts.load(BANNER_TITLE.replace("{size}", "104"), words),
+    document.fonts.load(BANNER_TEXT.replace("{size}", "30"), `${t.text}${t.credit_label}` || "a"),
+    document.fonts.load(TITLE_TEXT_BOLD.replace("{size}", "28"), t.credits || "a"),
+  ]);
+  if (t.logo) {
+    imageOf(t.logo);
+    await images.get(t.logo)!.decode().catch(() => undefined);
+  }
+}
+
+/** ctx.letterSpacing is not in every WebKit: letter by letter draws the same everywhere. */
+function fillSpaced(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, space: number) {
+  let at = x;
+  for (const ch of text) {
+    ctx.fillText(ch, at, y);
+    at += ctx.measureText(ch).width + space;
+  }
+}
+
+/** Largest size up to `size` at which all the lines fit the width. */
+function sizeToFit(ctx: CanvasRenderingContext2D, template: string, lines: string[], size: number, maxWidth: number): number {
+  ctx.font = template.replace("{size}", String(size));
+  const widest = Math.max(1, ...lines.map((line) => ctx.measureText(line).width));
+  return widest > maxWidth ? (size * maxWidth) / widest : size;
+}
+
+/** The opening card, opaque so it also covers the plain background of the export. Measures at 1080p. */
+export function drawTitleCard(ctx: CanvasRenderingContext2D, t: TitleCard, w: number, h: number) {
+  const s = h / 1080;
+  const x = (px: number) => (px / 1920) * w;
+  const COLUMN = x(860);
+  ctx.save();
+  ctx.fillStyle = STUDIO_BACKGROUND;
+  ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = STUDIO_ACCENT;
+  ctx.fillRect(x(120), 110 * s, x(56), 6 * s);
+  ctx.fillRect(0, 1070 * s, w, 10 * s);
+  ctx.fillStyle = "#293b50";
+  ctx.fillRect(x(120), 894 * s, x(800), Math.max(1, s));
+
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+  ctx.fillStyle = "#9fb0c2";
+  ctx.font = BANNER_TITLE.replace("{size}", String(30 * s));
+  fillSpaced(ctx, t.eyebrow.toUpperCase(), x(196), 125 * s, 5.2 * s);
+
+  const team = t.team.toUpperCase();
+  ctx.fillStyle = "#f2f6fa";
+  const teamSize = sizeToFit(ctx, BANNER_NUMBER, [team], 300 * s, COLUMN);
+  ctx.font = BANNER_NUMBER.replace("{size}", String(teamSize));
+  fillSpaced(ctx, team, x(120), 454 * s, -teamSize * 0.013);
+
+  const rows = t.phase.toUpperCase().split("\n").slice(0, 2);
+  ctx.fillStyle = STUDIO_ACCENT;
+  ctx.font = BANNER_TITLE.replace("{size}", String(sizeToFit(ctx, BANNER_TITLE, rows, 104 * s, COLUMN)));
+  rows.forEach((row, i) => ctx.fillText(row, x(120), (578 + i * 98) * s));
+
+  ctx.fillStyle = "#b4bfcc";
+  ctx.font = BANNER_TEXT.replace("{size}", String(30 * s));
+  const lines = wrap(ctx, t.text, x(800));
+  lines.slice(0, 2).forEach((line, i) => ctx.fillText(i === 1 && lines.length > 2 ? fitted(ctx, `${line} ${lines[2]}`, x(800)) : line, x(120), (760 + i * 43) * s));
+
+  ctx.fillStyle = "#7a8a9c";
+  ctx.font = BANNER_TEXT.replace("{size}", String(18 * s));
+  fillSpaced(ctx, t.credit_label.toUpperCase(), x(120), 940 * s, 2.7 * s);
+  ctx.fillStyle = "#ffffff";
+  ctx.font = TITLE_TEXT_BOLD.replace("{size}", String(28 * s));
+  ctx.fillText(fitted(ctx, t.credits, x(800)), x(120), 977 * s);
+
+  const logo = t.logo ? imageOf(t.logo) : null;
+  if (logo) {
+    const fit = Math.min(x(823) / logo.naturalWidth, (550 * s) / logo.naturalHeight);
+    const lw = logo.naturalWidth * fit;
+    const lh = logo.naturalHeight * fit;
+    ctx.drawImage(logo, x(1428.5) - lw / 2, 495 * s - lh / 2, lw, lh);
+  }
+  ctx.restore();
+}
+
+function wrap(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
+  const out: string[] = [];
+  for (const para of text.split("\n")) {
+    let line = "";
+    for (const word of para.split(/\s+/)) {
+      const next = line ? `${line} ${word}` : word;
+      if (line && ctx.measureText(next).width > maxWidth) {
+        out.push(line);
+        line = word;
+      } else line = next;
+    }
+    out.push(line);
+  }
+  return out;
+}
+
+// -- picking -------------------------------------------------------------------
+
+const ASPECT = 16 / 9;
+
 /** Rough bounds in frame units, for selection. Text size is estimated. */
-export function bounds(g: Graphic): { x0: number; y0: number; x1: number; y1: number } {
-  const xs = g.points.map((p) => p.x);
-  const ys = g.points.map((p) => p.y);
+export function bounds(g: Graphic, scene?: Scene): { x0: number; y0: number; x1: number; y1: number } {
+  const outline = groundOutline(g, scene);
+  if (outline) {
+    const [xs, ys] = [outline.map((p) => p.x), outline.map((p) => p.y)];
+    return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
+  }
+  const pts = pointsAt(g, scene);
+  const xs = pts.map((p) => p.x);
+  const ys = pts.map((p) => p.y);
   let x0 = Math.min(...xs);
   let y0 = Math.min(...ys);
   let x1 = Math.max(...xs);
   let y1 = Math.max(...ys);
   if (g.type === "circle" || g.type === "spotlight") {
-    const [c, e] = [g.points[0], g.points[1] ?? g.points[0]];
+    const [c, e] = [pts[0], pts[1] ?? pts[0]];
     const rx = Math.abs(e.x - c.x);
     const ry = Math.abs(e.y - c.y);
     [x0, y0, x1, y1] = [c.x - rx, c.y - ry, c.x + rx, c.y + ry];
+  }
+  if (g.type === "disc") {
+    const c = centerOf("disc", pts);
+    const [a, b] = [pts[0], pts[1] ?? pts[0]];
+    const r = Math.hypot((b.x - a.x) * ASPECT, b.y - a.y) / 2;
+    [x0, y0, x1, y1] = [c.x - r / ASPECT, c.y - r, c.x + r / ASPECT, c.y + r];
   }
   if (g.type === "text" || g.type === "timer") {
     const size = (g.size ?? 44) / 1080;
@@ -245,11 +1231,147 @@ export function bounds(g: Graphic): { x0: number; y0: number; x1: number; y1: nu
   return { x0, y0, x1, y1 };
 }
 
-export function hitTest(g: Graphic, p: Point, tolerance = 0.015): boolean {
-  const b = bounds(g);
-  return p.x >= b.x0 - tolerance && p.x <= b.x1 + tolerance && p.y >= b.y0 - tolerance && p.y <= b.y1 + tolerance;
+/** The edge of a closed shape lying on the ground, in frame coordinates. */
+function groundOutline(g: Graphic, scene?: Scene): Point[] | null {
+  const frame = groundFrame(g, scene);
+  if (!frame) return null;
+  if (g.type === "circle" || g.type === "disc" || g.type === "spotlight") {
+    const e = groundEllipse(g, scene, frame);
+    return Array.from({ length: 36 }, (_, i) => apply(frame.now, onEllipse(e, (i / 36) * Math.PI * 2)));
+  }
+  if (g.type === "rect") return groundRect(g, scene, frame, 1).map((p) => apply(frame.now, p));
+  return null;
 }
 
+/** Distance to a segment with x and y in the same units. */
+function segmentDistance(p: Point, a: Point, b: Point): number {
+  const [ax, ay, bx, by, x, y] = [a.x * ASPECT, a.y, b.x * ASPECT, b.y, p.x * ASPECT, p.y];
+  const [dx, dy] = [bx - ax, by - ay];
+  const len = dx * dx + dy * dy;
+  const t = len > 0 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / len)) : 0;
+  return Math.hypot(x - ax - t * dx, y - ay - t * dy);
+}
+
+function nearPolyline(p: Point, pts: Point[], tolerance: number): boolean {
+  for (let i = 1; i < pts.length; i++) if (segmentDistance(p, pts[i - 1], pts[i]) <= tolerance) return true;
+  return false;
+}
+
+function insidePolygon(p: Point, pts: Point[]): boolean {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [a, b] = [pts[i], pts[j]];
+    if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+  }
+  return inside;
+}
+
+/** Undo a rotation around (cx, cy). */
+function unrotate(p: Point, cx: number, cy: number, rotation: number): Point {
+  if (!rotation) return p;
+  const [dx, dy] = [(p.x - cx) * ASPECT, p.y - cy];
+  const [cos, sin] = [Math.cos(-rotation), Math.sin(-rotation)];
+  return { x: cx + (dx * cos - dy * sin) / ASPECT, y: cy + dx * sin + dy * cos };
+}
+
+export function curvePoints(pts: Point[], steps = 24): Point[] {
+  const [a, c, b] = pts.length >= 3 ? pts : [pts[0], pts[0], pts[pts.length - 1]];
+  const out: Point[] = [];
+  for (let i = 0; i <= steps; i++) {
+    const s = i / steps;
+    const m = 1 - s;
+    out.push({ x: m * m * a.x + 2 * m * s * c.x + s * s * b.x, y: m * m * a.y + 2 * m * s * c.y + s * s * b.y });
+  }
+  return out;
+}
+
+/** On the mark itself, so a long diagonal arrow does not cover what is around it. */
+export function hitTest(g: Graphic, p: Point, tolerance = 0.015, scene?: Scene): boolean {
+  const pts = pointsAt(g, scene);
+  if (!pts.length) return false;
+  const outline = groundOutline(g, scene);
+  if (outline) {
+    if (g.beam && g.type === "circle") {
+      const b = bounds(g, scene);
+      if (p.x >= b.x0 && p.x <= b.x1 && p.y <= b.y1 && p.y >= b.y0 - BEAM_HEIGHT) return true;
+    }
+    const closed = [...outline, outline[0]];
+    const empty = !g.fill && !g.label && !g.ring && g.type !== "spotlight";
+    return nearPolyline(p, closed, tolerance) || (!empty && insidePolygon(p, outline));
+  }
+  switch (g.type) {
+    case "arrow":
+    case "line":
+      return nearPolyline(p, [pts[0], pts[pts.length - 1]], tolerance);
+    case "freehand":
+      return nearPolyline(p, pts, tolerance);
+    case "curve":
+      return nearPolyline(p, curvePoints(pts), tolerance);
+    case "rect": {
+      const [a, b] = [pts[0], pts[1] ?? pts[0]];
+      const c = centerOf("rect", pts);
+      const q = unrotate(p, c.x, c.y, g.rotation ?? 0);
+      const [x0, x1, y0, y1] = [Math.min(a.x, b.x), Math.max(a.x, b.x), Math.min(a.y, b.y), Math.max(a.y, b.y)];
+      const t = tolerance;
+      const inBox = q.x >= x0 - t && q.x <= x1 + t && q.y >= y0 - t && q.y <= y1 + t;
+      if (g.fill || g.label) return inBox;
+      return inBox && !(q.x > x0 + t && q.x < x1 - t && q.y > y0 + t && q.y < y1 - t);
+    }
+    case "zone": {
+      const c = centerOf("zone", pts);
+      const q = unrotate(p, c.x, c.y, g.rotation ?? 0);
+      return insidePolygon(q, pts) || (!g.fillOnly && nearPolyline(q, [...pts, pts[0]], tolerance));
+    }
+    case "circle":
+    case "disc":
+    case "spotlight": {
+      const b = bounds(g, scene);
+      const [cx, cy] = [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2];
+      if (g.beam && Math.abs(p.x - cx) <= (b.x1 - b.x0) / 2 + tolerance && p.y <= cy && p.y >= cy - BEAM_HEIGHT) return true;
+      const q = unrotate(p, cx, cy, g.rotation ?? 0);
+      const [rx, ry] = [Math.max(1e-4, (b.x1 - b.x0) / 2), Math.max(1e-4, (b.y1 - b.y0) / 2)];
+      const d = Math.hypot((q.x - cx) / (rx + tolerance / ASPECT), (q.y - cy) / (ry + tolerance));
+      if (d > 1) return false;
+      // An empty circle is only its edge, unless it is small enough to be a marker.
+      if (g.type === "disc" && !g.fill && !g.ring && rx > 0.05) return Math.hypot((q.x - cx) / Math.max(1e-4, rx - tolerance / ASPECT), (q.y - cy) / Math.max(1e-4, ry - tolerance)) >= 1;
+      return true;
+    }
+    default: {
+      const b = bounds(g, scene);
+      return p.x >= b.x0 - tolerance && p.x <= b.x1 + tolerance && p.y >= b.y0 - tolerance && p.y <= b.y1 + tolerance;
+    }
+  }
+}
+
+/** Moves the picture and everything recorded about its position. */
 export function translate(g: Graphic, dx: number, dy: number): Graphic {
-  return { ...g, points: g.points.map((p) => ({ x: p.x + dx, y: p.y + dy })) };
+  const moved: Graphic = { ...g, points: g.points.map((p) => ({ x: p.x + dx, y: p.y + dy })) };
+  if (g.tracks) {
+    moved.tracks = Object.fromEntries(Object.entries(g.tracks).map(([key, list]) => [key, list.map((k) => ({ ...k, x: k.x + dx, y: k.y + dy }))]));
+  }
+  return moved;
+}
+
+/** Bigger or smaller around the centre, for shapes made of centre/corners. */
+export function resize(g: Graphic, factor: number): Graphic {
+  const [a, b] = [g.points[0], g.points[1] ?? g.points[0]];
+  if (g.type === "circle" || g.type === "spotlight") {
+    const dx = (b.x - a.x) * factor;
+    const dy = (b.y - a.y) * factor;
+    return Math.hypot(dx, dy) < 0.004 ? g : { ...g, points: [a, { x: a.x + dx, y: a.y + dy }] };
+  }
+  const c = centerOf(g.type, g.points);
+  return { ...g, points: g.points.map((p) => ({ x: c.x + (p.x - c.x) * factor, y: c.y + (p.y - c.y) * factor })) };
+}
+
+/** The marker whose centre is near a point (a line end "sticks" to it). */
+export function markerNear(graphics: Graphic[], p: Point, scene: Scene): Graphic | null {
+  for (const g of graphics) {
+    if (!isMarker(g)) continue;
+    const c = centerOf(g.type, pointsAt(g, scene));
+    const b = bounds(g, scene);
+    const tol = Math.max(0.008, Math.min(b.x1 - b.x0, (b.y1 - b.y0) * (9 / 16)) * 0.3);
+    if (Math.hypot(p.x - c.x, (p.y - c.y) * (9 / 16)) <= tol) return g;
+  }
+  return null;
 }

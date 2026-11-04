@@ -52,9 +52,16 @@ interface Props {
   entries: BinEntry[];
   videos: Video[];
   onAdd: (entries: BinEntry[]) => void;
+  /** Videos from outside the tagging. */
+  external: Video[];
+  /** Those already used in a montage cannot be removed. */
+  usedExternal: Set<string>;
+  onAddExternal: (video: Video) => void;
+  onImportExternal: () => void;
+  onRemoveExternal: (video: Video) => void;
 }
 
-export function Bin({ entries, videos, onAdd }: Props) {
+export function Bin({ entries, videos, onAdd, external, usedExternal, onAddExternal, onImportExternal, onRemoveExternal }: Props) {
   const [code, setCode] = useState("");
   const [videoId, setVideoId] = useState("");
   const [flagged, setFlagged] = useState(false);
@@ -118,6 +125,29 @@ export function Bin({ entries, videos, onAdd }: Props) {
       <button className="btn sm" disabled={!visible.length} onClick={() => onAdd(visible)}>
         Aggiungi tutte ({visible.length})
       </button>
+      <div className="bin-head bin-external">
+        <h2>Clip esterne</h2>
+        <span className="muted tabular">{external.length}</span>
+      </div>
+      <ul className="bin-list bin-list-external">
+        {external.map((v) => (
+          <li key={v.id} className="bin-row" onDoubleClick={() => v.ready && onAddExternal(v)}>
+            <i className="bin-dot" style={{ background: "#8b95a1" }} />
+            <span className="bin-text">
+              <span className="bin-name" title={v.path}>{v.file_name}</span>
+              <span className="muted bin-meta tabular">
+                {v.missing ? "File non trovato" : v.ready ? formatTime(v.duration) : `Preparazione… ${Math.round(v.proxy_progress * 100)}%`}
+              </span>
+            </span>
+            <span className="bin-actions">
+              <button className="btn ghost sm icon" disabled={!v.ready} onClick={() => onAddExternal(v)} title="Aggiungi in fondo al montaggio" aria-label="Aggiungi">+</button>
+              <button className="btn ghost sm icon" disabled={usedExternal.has(v.id)} onClick={() => onRemoveExternal(v)}
+                title={usedExternal.has(v.id) ? "È usata in un montaggio" : "Togli dall'elenco (il file resta dov'è)"} aria-label="Togli">✕</button>
+            </span>
+          </li>
+        ))}
+      </ul>
+      <button id="bin-import" className="btn sm" onClick={onImportExternal}>Inserisci clip esterna…</button>
     </div>
   );
 }

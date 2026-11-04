@@ -65,6 +65,23 @@ Sui dati aperti Metrica (partita 3): tiri 13 giusti su 23, 13 trovati su 20.
 - Gioco fermo (giocatori sotto 1,5 m/s, palla ferma o non vista, almeno 4 s): niente proposte, la ripresa non è un
   recupero (richiesta dell'analista: "confondi situazioni dove la palla sta ferma con ripiegamento, sviluppo alto…").
 
+## Grafiche da Team Studio
+
+Modello: il video `Team Studio Lazio FNP.mp4`. Fatto: banner sulle clip e cartello titolo con stemma (colori fissi per ora). Da fare: cartello formazione (da ESPN ma modificabile, perché nel modello è una formazione probabile), poi un tema unico per colori e intestazione.
+
+## Editor e Barbis Clone
+
+L'editor ha ora le funzioni di montaggio e disegno di Barbis Clone (`~/Desktop/BarbisClone`, elenco in `CLAUDE.md`).
+"Segui il giocatore" misurato su Frosinone–Sassuolo (24 tratti da 6 s, confronto con le tracce AI): tracker MIL a piena
+risoluzione entro 50 px a fine tratto nel 75% dei casi (circa 13 s per punto); a metà risoluzione 54–62% e non più veloce;
+un algoritmo su misura con confronto di sagome si è fermato al 46% ed è stato scartato. CSRT, usato da Barbis, non c'è nel
+pacchetto OpenCV del motore. Se c'è la pre-analisi si usano le sue tracce (immediate): non sono misurate contro un riferimento
+indipendente, solo controllate a occhio su una clip.
+
+Disegni sotto i giocatori: controllati a occhio su fotogrammi veri (maglie gialle e verdi, arbitro, anche su una clip esterna), non misurati. Limiti noti: chi la pre-analisi non vede finisce sotto il disegno, e nei box una linea bianca o un'ombra forte può restare davanti.
+
+Disegni sul campo in 3D, misure su Frosinone–Sassuolo: la calibrazione della pre-analisi combacia con le linee in circa 11 inquadrature su 12 (a occhio); quelle sbagliate hanno punteggio di allineamento vicino a 0,1 contro circa 0,4 delle buone, per questo `ground.py` le ricontrolla (circa 2–4 s per 10–13 s di clip). Tremolio di un punto fermo sul campo: mediana 1 px a 1080p, 0,4 px dopo la levigatura (95° percentile 6,7 → 2,3 px).
+
 ## Lavori aperti
 
 1. **Fasi di gioco** (transizioni, pressing alto / blocco medio / blocco basso, costruzione): non verificabili con ESPN.
@@ -82,6 +99,7 @@ Sui dati aperti Metrica (partita 3): tiri 13 giusti su 23, 13 trovati su 20.
 
 ## Errori da non ripetere
 
+- La finestra dell'app (WKWebView) può tenersi in cache `index.html` e riaprire una versione vecchia senza chiedere nulla al motore. Ora la pagina esce con `Cache-Control: no-cache` e la finestra apre `/?v=<data della build>`. Per capire quale versione gira: cerca `GET /assets/index-` in `Dati/log/matchmind.log`.
 - `pkill -f <schema>` dentro un comando Bash uccide anche la shell che lo esegue: `for p in $(pgrep -f "[u]vicorn"); do kill $p; done`, in un comando separato.
 - Il Mac ha bash 3.2: `"$VAR…"` (carattere non ASCII subito dopo il nome) dà "unbound variable"; scrivere `${VAR}…`.
 - Il python del venv rilancia quello dentro `Python.app`, e il Mac lo considera un'altra app (`org.python.python`: seconda icona nel Dock, altra finestra a ogni clic). `MatchMind.app` ne tiene una copia (`MatchMind-python`, con `__PYVENV_LAUNCHER__`), rinnovata se Python cambia. Dopo una modifica al lanciatore va rifatta l'app con `scripts/make-mac-app.sh`. Scorciatoie provate nella finestra nativa: ⌘1…⌘5, ⌘Z, ⇧⌘Z ok.

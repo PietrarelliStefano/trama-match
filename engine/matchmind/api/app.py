@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import base64
+import bisect
 import binascii
 import json
 import os
 import re
+import secrets
+import shutil
 import subprocess
 import sys
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
@@ -141,8 +145,8 @@ class OverlayIn(BaseModel):
 
 
 class ExportItemIn(BaseModel):
-    kind: Literal["clip", "freeze"]
-    video_id: str
+    kind: Literal["clip", "freeze", "card"]
+    video_id: str = ""
     name: str = ""
     src_in: float = Field(default=0, ge=0)
     src_out: float = Field(default=0, ge=0)
@@ -152,6 +156,7 @@ class ExportItemIn(BaseModel):
     transition: Literal["cut", "dissolve"] = "cut"
     transition_duration: float = Field(default=0, ge=0, le=5)
     overlays: list[OverlayIn] = []
+    under: list[OverlayIn] = []
 
 
 class OutputIn(BaseModel):
@@ -159,8 +164,20 @@ class OutputIn(BaseModel):
     height: int = Field(default=1080, ge=180, le=2160)
     fps: int = Field(default=25, ge=10, le=60)
     codec: Literal["h264", "hevc"] = "h264"
-    quality: Literal["alta", "media"] = "alta"
+    quality: Literal["alta", "media", "leggera"] = "alta"
     audio: bool = True
+
+
+class TrackPointIn(BaseModel):
+    idx: int
+    x: float = Field(ge=-0.1, le=1.1)
+    y: float = Field(ge=-0.1, le=1.1)
+
+
+class TrackIn(BaseModel):
+    points: list[TrackPointIn] = Field(min_length=1, max_length=24)
+    start: float = Field(ge=0)
+    end: float = Field(ge=0)
 
 
 class ClaudeKeyIn(BaseModel):
@@ -200,6 +217,19 @@ class ExportIn(BaseModel):
     items: list[ExportItemIn] = Field(min_length=1, max_length=500)
     # PNG layers drawn by the interface, base64 encoded, keyed by file name.
     files: dict[str, str] = {}
+    # Or a batch sent one by one to /export-layers.
+    layers: str = ""
+
+
+class AppFiles(StaticFiles):
+    """The page must never come from a cache, or an update stays invisible: the Mac window
+    keeps old copies without asking. Assets have the content hash in their name."""
+
+    async def get_response(self, path: str, scope: Any) -> Any:
+        response = await super().get_response(path, scope)
+        if not path.startswith("assets/"):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
 
 
 def default_export_folder(settings: Settings, project_name: str) -> Path:
@@ -344,7 +374,81 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def delete_sequence(project_id: str, sequence_id: str) -> None:
         store.delete_sequence(project_id, sequence_id)
 
+    # -- point tracking (editor) -------------------------------------------
+    @app.post("/api/projects/{project_id}/videos/{video_id}/track-points")
+    def track_video_points(project_id: str, video_id: str, body: TrackIn) -> dict[str, Any]:
+        from ..vision import pointtrack
+
+        video = store.get_video(project_id, video_id)
+        if body.end - body.start < 0.05:
+            raise HTTPException(422, "L'intervallo da tracciare è troppo corto")
+        path = Path(video["path"]) if not video["missing"] else Path(video["proxy_path"] or "")
+        if not path.is_file():
+            raise HTTPException(404, "Il file video non si trova più nel percorso salvato")
+        analysis = store.analysis_path(project_id, video_id)
+        try:
+            return pointtrack.track_points(
+                path, [p.model_dump() for p in body.points], body.start, body.end,
+                video["width"], video["height"], analysis if analysis.is_file() else None,
+            )
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.get("/api/projects/{project_id}/videos/{video_id}/player-boxes")
+    def player_boxes(project_id: str, video_id: str, start: float = Query(ge=0), end: float = Query(ge=0)) -> dict[str, Any]:
+        """Where people are in a stretch of video, for keeping them in front of the graphics."""
+        from ..vision import playermask, pointtrack
+
+        store.get_video(project_id, video_id)
+        analysis = store.analysis_path(project_id, video_id)
+        if not analysis.is_file():
+            return {"available": False, "samples": []}
+        samples = pointtrack.load_samples(analysis)
+        lo = bisect.bisect_left([s["t"] for s in samples], start - 1)
+        out = []
+        for sample in samples[lo:]:
+            if sample["t"] > end + 1:
+                break
+            boxes = playermask.sample_boxes(sample)
+            out.append({"t": sample["t"], "cut": bool(sample.get("cut")), "boxes": [[track, *box] for track, box in boxes.items()]})
+        return {"available": True, "samples": out}
+
+    @app.get("/api/projects/{project_id}/videos/{video_id}/ground")
+    def ground_plane(project_id: str, video_id: str, start: float = Query(ge=0), end: float = Query(ge=0)) -> dict[str, Any]:
+        """The pitch as the camera sees it in a stretch of video, for graphics lying on it."""
+        from ..vision import ground
+
+        video = store.get_video(project_id, video_id)
+        analysis = store.analysis_path(project_id, video_id)
+        path = Path(video["path"]) if not video["missing"] else Path(video["proxy_path"] or "")
+        if not analysis.is_file() or not path.is_file():
+            return {"available": False, "samples": []}
+        return {"available": True, "samples": ground.stretch(path, analysis, start, end, video["width"], video["height"])}
+
     # -- exports -----------------------------------------------------------
+    @app.post("/api/projects/{project_id}/export-layers", status_code=201)
+    def create_layer_batch(project_id: str) -> dict[str, str]:
+        """Graphics arrive one PNG at a time: a tracked clip is hundreds of them."""
+        store.get_project(project_id, with_videos=False)
+        root = store.cache_dir(project_id) / "export-layers"
+        if root.is_dir():
+            # What an export abandoned halfway left behind.
+            for old in root.iterdir():
+                if time.time() - old.stat().st_mtime > 86400:
+                    shutil.rmtree(old, ignore_errors=True)
+        batch = secrets.token_hex(8)
+        (root / batch).mkdir(parents=True)
+        return {"batch": batch}
+
+    @app.put("/api/projects/{project_id}/export-layers/{batch}/{name}", status_code=204)
+    async def put_layer(project_id: str, batch: str, name: str, request: Request) -> None:
+        if not re.fullmatch(r"[0-9a-f]{16}", batch) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}\.png", name):
+            raise HTTPException(422, "Nome di file non valido")
+        folder = store.cache_dir(project_id) / "export-layers" / batch
+        if not folder.is_dir():
+            raise HTTPException(404, "Grafiche non trovate")
+        (folder / name).write_bytes(await request.body())
+
     @app.get("/api/projects/{project_id}/export-folder")
     def export_folder(project_id: str) -> dict[str, str]:
         project = store.get_project(project_id, with_videos=False)
@@ -357,23 +461,32 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/projects/{project_id}/exports", status_code=202)
     def create_export(project_id: str, body: ExportIn) -> dict[str, Any]:
         project = store.get_project(project_id)
-        video_ids = {v["id"] for v in project["videos"]}
+        video_ids = {v["id"] for v in [*project["videos"], *project["clips"]]}
+        layers = store.cache_dir(project_id) / "export-layers" / body.layers if body.layers else None
+        if body.layers and not (re.fullmatch(r"[0-9a-f]{16}", body.layers) and layers and layers.is_dir()):
+            raise HTTPException(422, "Grafiche non trovate: riprova l'export")
         for item in body.items:
-            if item.video_id not in video_ids:
+            if item.kind == "card":
+                if item.duration <= 0:
+                    raise HTTPException(422, "Un cartello ha durata zero")
+            elif item.video_id not in video_ids:
                 raise HTTPException(422, "Un video della sequenza non fa più parte della gara")
             if item.kind == "clip" and item.src_out <= item.src_in:
                 raise HTTPException(422, "Una clip ha la fine prima dell'inizio")
             if item.kind == "freeze" and item.duration <= 0:
                 raise HTTPException(422, "Un fermo immagine ha durata zero")
-            for overlay in item.overlays:
-                if overlay.file not in body.files:
+            for overlay in [*item.overlays, *item.under]:
+                if overlay.file not in body.files and not (layers and (layers / overlay.file).is_file()):
                     raise HTTPException(422, f"Grafica mancante: {overlay.file}")
         folder = Path(body.folder).expanduser() if body.folder else default_export_folder(settings, project["name"])
         if not folder.is_absolute():
             raise HTTPException(422, "La cartella di destinazione deve essere un percorso completo")
-        plan = body.model_dump(exclude={"files", "folder"})
+        plan = body.model_dump(exclude={"files", "folder", "layers"})
         job = store.create_export(project_id, body.name, body.mode, str(folder), plan)
         workdir = store.cache_dir(project_id) / "export" / job["id"]
+        workdir.parent.mkdir(parents=True, exist_ok=True)
+        if layers:
+            layers.rename(workdir)
         workdir.mkdir(parents=True, exist_ok=True)
         try:
             for name, data in body.files.items():
@@ -756,6 +869,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(403, str(exc)) from exc
 
     if settings.static_dir:
-        app.mount("/", StaticFiles(directory=settings.static_dir, html=True), name="app")
+        app.mount("/", AppFiles(directory=settings.static_dir, html=True), name="app")
 
     return app

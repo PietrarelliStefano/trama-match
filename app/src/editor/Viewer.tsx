@@ -1,6 +1,12 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
-import { bounds, defaults, drawGraphic, hitTest, translate } from "./graphics";
-import { activeAt, itemAt, sourceTime, type Graphic, type GraphicType, type Placed, type Point } from "./model";
+import {
+  alphaAt, bounds, canGoUnder, canLabel, defaultFade, defaults, drawCard, drawGraphic, hitTest, markerNear, MARKER_RX, MARKER_RY, pointsAt, rebase,
+  sceneOf, settledAt, trackHandles, translate, type Scene,
+  drawBanner,
+} from "./graphics";
+import type { GroundView } from "./ground";
+import { activeAt, bendArrow, itemAt, setKeyframe, sourceTime, trackClock, videoTime, type BannerInfo, type Graphic, type GraphicType, type Placed, type Point } from "./model";
+import { PlayerMasker, type BoxSample } from "./playerMask";
 import { newId } from "../analysis/tagging";
 import "./Viewer.css";
 
@@ -13,29 +19,63 @@ export interface ViewerHandle {
   isPlaying: () => boolean;
 }
 
+/** A drawing tool: a kind of graphic, or linked markers (several graphics from one gesture). */
+export type Tool = GraphicType | "link";
+
 interface Props {
   placed: Placed[];
   total: number;
   sources: Map<string, string>;
-  tool: GraphicType | null;
+  /** Where people are in an item's stretch of video, if known. */
+  boxesOf: (itemId: string) => BoxSample[] | null;
+  /** The pitch as seen in an item's stretch of video, if known. */
+  viewOf: (itemId: string) => GroundView | null;
+  bannerOf: (itemId: string) => BannerInfo | null;
+  tool: Tool | null;
   selectedGraphicId: string | null;
+  /** The graphic whose points are being moved over time. */
+  trackingId: string | null;
+  presenting: boolean;
   onToolDone: () => void;
   onSelectGraphic: (id: string | null) => void;
-  onCreateGraphic: (itemId: string, g: Graphic) => void;
+  onCreateGraphics: (itemId: string, list: Graphic[]) => void;
   onUpdateGraphic: (id: string, patch: Partial<Graphic>) => void;
+  /** Moves a graphic and whatever belongs with it. */
+  onMoveGraphic: (id: string, dx: number, dy: number, rebase: (g: Graphic) => Graphic) => void;
+  onDeleteGraphic: (id: string) => void;
+  onLinked?: (itemId: string, markers: string[]) => void;
   onPlayingChange?: (playing: boolean) => void;
 }
 
 interface Drag {
   graphic: Graphic;
   itemId: string;
-  mode: "create" | "move" | "point";
+  mode: "create" | "move" | "point" | "bend" | "track";
   pointIndex: number;
   origin: Point;
   original: Graphic;
+  scene: Scene;
 }
 
+/** A gesture made of several clicks: polygon or linked markers. */
+type Draft =
+  | { kind: "zone"; points: Point[]; down: boolean; free: boolean }
+  | { kind: "link"; centers: Point[]; edges: Point[]; press: Point | null; pressEnd: Point | null };
+
 const HANDLE = 0.012;
+const CLOSE_TOLERANCE = 0.02;
+const WHEEL_SENSITIVITY = 0.0035;
+const MARKER_FADE = 0.5;
+const LINK_LINE_FADE = 0.4;
+const LINK_LINE_WIDTH = 8;
+const MAX_FREE_POINTS = 40;
+
+const dist = (a: Point, b: Point) => Math.hypot(a.x - b.x, (a.y - b.y) * (9 / 16));
+
+function simplify(points: Point[], max: number): Point[] {
+  if (points.length <= max) return points;
+  return Array.from({ length: max }, (_, i) => points[Math.round((i * (points.length - 1)) / (max - 1))]);
+}
 
 /**
  * Plays a sequence made of pieces of different videos. Two <video> elements
@@ -43,7 +83,7 @@ const HANDLE = 0.012;
  * both; graphics are drawn on a canvas over the 16:9 frame.
  */
 export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref) {
-  const { placed, total, tool, selectedGraphicId } = props;
+  const { placed, total, tool, selectedGraphicId, trackingId } = props;
   const stage = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -54,9 +94,18 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
   const sizeRef = useRef(size);
   sizeRef.current = size;
   const drag = useRef<Drag | null>(null);
-  const [zoneDraft, setZoneDraft] = useState<Point[] | null>(null);
+  const [draft, setDraftState] = useState<Draft | null>(null);
+  const draftRef = useRef<Draft | null>(null);
+  const hover = useRef<Point | null>(null);
+  const setDraft = (d: Draft | null) => {
+    draftRef.current = d;
+    setDraftState(d);
+  };
+  const [labelEdit, setLabelEdit] = useState<{ id: string; field: "label" | "text"; at: Point; value: string } | null>(null);
   const latest = useRef(props);
   latest.current = props;
+  const masker = useRef<PlayerMasker | null>(null);
+  const underCanvas = useRef<HTMLCanvasElement | null>(null);
 
   const setPlayingState = useCallback((value: boolean) => {
     clock.current.playing = value;
@@ -94,6 +143,21 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+
+  // Two-finger swipe or wheel over the picture moves through time.
+  useEffect(() => {
+    const el = frame.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      if (drag.current) return;
+      const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      setPlayingState(false);
+      clock.current.t = Math.max(0, Math.min(latest.current.total, clock.current.t + delta * WHEEL_SENSITIVITY));
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [setPlayingState]);
 
   // Main loop: advance the clock, keep the videos on the right frames, draw graphics.
   useEffect(() => {
@@ -142,35 +206,65 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
     if (!ctx) return;
     ctx.clearRect(0, 0, W, H);
     const t = clock.current.t;
-    const { placed: pl, selectedGraphicId: selected } = latest.current;
+    const { placed: pl, selectedGraphicId: selected, trackingId: tracking, presenting } = latest.current;
     const d = drag.current;
     const tot = latest.current.total;
     for (const p of activeAt(pl, t >= tot ? tot - 0.01 : t)) {
       const local = t - p.start;
-      for (const g of p.item.graphics) {
-        const shown = d && d.graphic.id === g.id ? d.graphic : g;
-        drawGraphic(ctx, shown, local, W, H);
-        if (shown.id === selected) drawSelection(ctx, shown, W, H);
+      if (p.item.kind === "card") {
+        ctx.save();
+        ctx.globalAlpha = p.overlapIn > 0 && local < p.overlapIn ? local / p.overlapIn : 1;
+        drawCard(ctx, p.item, W, H);
+        ctx.restore();
       }
+      const list = p.item.graphics.map((g) => (d && d.graphic.id === g.id ? d.graphic : g));
+      const scene = sceneOf(list, trackClock(p.item, local), latest.current.viewOf(p.item.id), videoTime(p.item, local));
+      // What lies on the pitch is drawn apart, with the players cut out of it.
+      if (p.item.kind !== "card" && list.some((g) => g.under && alphaAt(g, local) > 0)) {
+        const layer = (underCanvas.current ??= document.createElement("canvas"));
+        if (layer.width !== W || layer.height !== H) {
+          layer.width = W;
+          layer.height = H;
+        }
+        const under = layer.getContext("2d")!;
+        under.clearRect(0, 0, W, H);
+        for (const g of list) drawGraphic(under, g, local, W, H, scene, "under");
+        const samples = latest.current.boxesOf(p.item.id);
+        const video = (p.index % 2 === 0 ? videoA : videoB).current;
+        const mask = samples && video ? (masker.current ??= new PlayerMasker()).of(video, samples) : null;
+        if (mask) {
+          under.save();
+          under.globalCompositeOperation = "destination-out";
+          under.drawImage(mask, 0, 0, W, H);
+          under.restore();
+        }
+        ctx.drawImage(layer, 0, 0);
+      }
+      for (const g of list) drawGraphic(ctx, g, local, W, H, scene, "over");
+      const banner = latest.current.bannerOf(p.item.id);
+      if (banner) {
+        ctx.save();
+        ctx.globalAlpha = p.overlapIn > 0 && local < p.overlapIn ? local / p.overlapIn : 1;
+        drawBanner(ctx, banner, W, H);
+        ctx.restore();
+      }
+      if (presenting) continue;
+      const shown = list.find((g) => g.id === selected);
+      if (shown) drawSelection(ctx, shown, W, H, scene, dpr);
+      const followed = list.find((g) => g.id === tracking);
+      if (followed) drawTrackHandles(ctx, followed, W, H, scene, dpr);
     }
     if (d && d.mode === "create") {
-      drawGraphic(ctx, { ...d.graphic, start: -1, duration: 1e9 }, 0, W, H);
+      drawGraphic(ctx, { ...d.graphic, start: -1, duration: 1e9, fadeIn: 0, fadeOut: 0 }, 0, W, H, d.scene);
     }
-    if (zoneDraftRef.current) {
-      const pts = zoneDraftRef.current;
-      ctx.save();
-      ctx.strokeStyle = "#ffd400";
-      ctx.setLineDash([6, 6]);
-      ctx.lineWidth = 2 * dpr;
-      ctx.beginPath();
-      pts.forEach((p, i) => (i ? ctx.lineTo(p.x * W, p.y * H) : ctx.moveTo(p.x * W, p.y * H)));
-      ctx.stroke();
-      ctx.restore();
-    }
+    const dr = draftRef.current;
+    if (dr) drawDraft(ctx, dr, hover.current, W, H, dpr);
   }
 
-  const zoneDraftRef = useRef<Point[] | null>(null);
-  zoneDraftRef.current = zoneDraft;
+  const sceneAt = (p: Placed, list: Graphic[]) => {
+    const local = Math.max(0, clock.current.t - p.start);
+    return sceneOf(list, trackClock(p.item, local), props.viewOf(p.item.id), videoTime(p.item, local));
+  };
 
   const toPoint = (e: { clientX: number; clientY: number }): Point => {
     const r = canvas.current!.getBoundingClientRect();
@@ -178,75 +272,194 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
   };
 
   /** New graphic on the item under the playhead. */
-  const newGraphic = (type: GraphicType, points: Point[]): { itemId: string; g: Graphic } | null => {
+  const newGraphic = (type: GraphicType, points: Point[]): { itemId: string; place: Placed; g: Graphic } | null => {
     const p = itemAt(placed, Math.min(clock.current.t, total - 0.01));
     if (!p) return null;
     const length = p.end - p.start;
     const local = Math.max(0, clock.current.t - p.start);
-    const start = p.item.kind === "freeze" ? 0 : Math.max(0, Math.min(local, length - 0.5));
-    const duration = p.item.kind === "freeze" ? length : Math.min(4, length - start);
-    return {
-      itemId: p.item.id,
-      g: { id: newId(), type, start, duration, fadeIn: 0, fadeOut: 0, points, ...defaults(type), width: defaults(type).width ?? 6, color: defaults(type).color },
-    };
+    const start = p.item.kind === "clip" ? Math.max(0, Math.min(local, length - 0.5)) : Math.min(local, Math.max(0, length - 0.5));
+    const duration = p.item.kind === "clip" ? Math.min(4, length - start) : length - start;
+    const fade = defaultFade(type);
+    const base = defaults(type);
+    return { itemId: p.item.id, place: p, g: {
+        id: newId(), type, start, duration, fadeIn: fade, fadeOut: fade, points, ...base, under: canGoUnder(type),
+        ground: canGoUnder(type) && p.item.kind !== "card" ? videoTime(p.item, local) : undefined,
+      } };
+  };
+
+  /** Show a graphic just made fully visible, instead of cheating on what is drawn. */
+  const seekToSettled = (place: Placed, g: Graphic) => {
+    clock.current.t = Math.min(place.end - 0.01, place.start + settledAt(g));
+  };
+
+  /** Ends of lines and arrows stick to a marker they are drawn onto. */
+  const withAnchors = (g: Graphic, place: Placed): Graphic => {
+    if (g.type !== "line" && g.type !== "arrow") return g;
+    const scene = sceneAt(place, place.item.graphics);
+    const anchors = g.points.map((pt) => markerNear(place.item.graphics, pt, scene)?.id ?? null);
+    return anchors.some(Boolean) ? { ...g, anchors } : { ...g, anchors: undefined };
+  };
+
+  const finishZone = (points: Point[]) => {
+    setDraft(null);
+    if (points.length < 3) return;
+    const created = newGraphic("zone", simplify(points, MAX_FREE_POINTS));
+    if (!created) return;
+    finish(created.itemId, created.place, [created.g], created.g);
+  };
+
+  /** Markers and the lines between them, as one gesture; every piece stays editable. */
+  const finishLink = (centers: Point[], edges: Point[]) => {
+    setDraft(null);
+    // A double click also produces two clicks on the last marker.
+    if (centers.length >= 3 && dist(centers[centers.length - 1], centers[centers.length - 2]) < 0.006) {
+      centers = centers.slice(0, -1);
+      edges = edges.slice(0, -1);
+    }
+    if (centers.length < 2) return;
+    const first = newGraphic("circle", [centers[0], edges[0]]);
+    if (!first) return;
+    const group = newId();
+    const { start, duration } = first.g;
+    const markers: Graphic[] = centers.map((c, i) => ({
+      ...first.g, id: newId(), points: [c, edges[i]], ring: true, group, fadeIn: Math.min(MARKER_FADE, duration), fadeOut: Math.min(MARKER_FADE, duration),
+    }));
+    const lineStart = Math.min(start + MARKER_FADE, start + duration - 0.1);
+    const lines: Graphic[] = markers.slice(1).map((m, i) => ({
+      id: newId(), type: "line", start: lineStart, duration: start + duration - lineStart, fadeIn: Math.min(LINK_LINE_FADE, duration), fadeOut: Math.min(LINK_LINE_FADE, duration),
+      color: m.color, width: LINK_LINE_WIDTH, points: [markers[i].points[0], m.points[0]], anchors: [markers[i].id, m.id], group, under: true, ground: first.g.ground,
+    }));
+    // Lines first, so they stay under the rings.
+    finish(first.itemId, first.place, [...lines, ...markers], lines[0]);
+    props.onSelectGraphic(markers[0].id);
+    props.onLinked?.(first.itemId, markers.map((m) => m.id));
+  };
+
+  const finish = (itemId: string, place: Placed, list: Graphic[], settle: Graphic) => {
+    props.onCreateGraphics(itemId, list);
+    props.onSelectGraphic(list[list.length - 1].id);
+    props.onToolDone();
+    seekToSettled(place, settle);
+  };
+
+  const finishDraft = () => {
+    const d = draftRef.current;
+    if (d?.kind === "zone") finishZone(d.points);
+    if (d?.kind === "link") finishLink(d.centers, d.edges);
+  };
+
+  /** A click (not a press) for text: focus given during a press is taken back by the browser. */
+  const onClick = (e: React.MouseEvent) => {
+    if (tool !== "text" && tool !== "timer") return;
+    const pt = toPoint(e);
+    const created = newGraphic(tool, [pt]);
+    if (!created) return;
+    props.onCreateGraphics(created.itemId, [created.g]);
+    props.onSelectGraphic(created.g.id);
+    props.onToolDone();
+    if (tool === "text") setLabelEdit({ id: created.g.id, field: "text", at: pt, value: "" });
   };
 
   const onPointerDown = (e: React.PointerEvent) => {
     if (e.button !== 0) return;
     setPlayingState(false);
     const pt = toPoint(e);
-    if (tool) {
-      if (tool === "zone") {
-        const pts = zoneDraft ?? [];
-        if (pts.length >= 3 && Math.hypot(pts[0].x - pt.x, (pts[0].y - pt.y) * (9 / 16)) < 0.02) {
-          finishZone(pts);
-        } else {
-          setZoneDraft([...pts, pt]);
+    const capture = () => (e.target as HTMLElement).setPointerCapture(e.pointerId);
+    const t = clock.current.t;
+    const here = activeAt(placed, t >= total ? total - 0.01 : t);
+    if (trackingId) {
+      for (const p of here) {
+        const g = p.item.graphics.find((x) => x.id === trackingId);
+        if (!g) continue;
+        const scene = sceneAt(p, p.item.graphics);
+        const handle = trackHandles(g, scene).find((h) => dist(h.point, pt) < HANDLE * 1.6);
+        if (handle) {
+          drag.current = { graphic: g, itemId: p.item.id, mode: "track", pointIndex: handle.index, origin: pt, original: g, scene };
+          capture();
         }
-        return;
       }
-      const created = newGraphic(tool, tool === "text" || tool === "timer" ? [pt] : tool === "curve" ? [pt, pt, pt] : [pt, pt]);
+      return;
+    }
+    if (tool === "text" || tool === "timer") return;
+    if (tool === "zone") {
+      const d = draftRef.current;
+      if (d?.kind === "zone") {
+        if (d.points.length >= 3 && dist(d.points[0], pt) < CLOSE_TOLERANCE) finishZone(d.points);
+        else setDraft({ ...d, points: [...d.points, pt], down: true });
+      } else {
+        setDraft({ kind: "zone", points: [pt], down: true, free: false });
+      }
+      capture();
+      return;
+    }
+    if (tool === "link") {
+      const d = draftRef.current;
+      const base = d?.kind === "link" ? d : { kind: "link" as const, centers: [], edges: [], press: null, pressEnd: null };
+      setDraft({ ...base, press: pt, pressEnd: pt });
+      capture();
+      return;
+    }
+    if (tool) {
+      const created = newGraphic(tool, tool === "curve" ? [pt, pt, pt] : [pt, pt]);
       if (!created) return;
-      if (tool === "text" || tool === "timer") {
-        props.onCreateGraphic(created.itemId, created.g);
-        props.onToolDone();
-        props.onSelectGraphic(created.g.id);
-        return;
-      }
-      drag.current = { graphic: created.g, itemId: created.itemId, mode: "create", pointIndex: 1, origin: pt, original: created.g };
-      (e.target as HTMLElement).setPointerCapture(e.pointerId);
+      drag.current = { graphic: created.g, itemId: created.itemId, mode: "create", pointIndex: 1, origin: pt, original: created.g, scene: sceneAt(created.place, []) };
+      capture();
       return;
     }
     // Select / move / reshape.
-    const t = clock.current.t;
-    const candidates = activeAt(placed, t >= total ? total - 0.01 : t).flatMap((p) =>
-      p.item.graphics.filter((g) => t - p.start >= g.start && t - p.start <= g.start + g.duration).map((g) => ({ g, itemId: p.item.id })),
-    );
+    const candidates = here.flatMap((p) => {
+      const local = t - p.start;
+      const scene = sceneAt(p, p.item.graphics);
+      return p.item.graphics.filter((g) => local >= g.start && local <= g.start + g.duration).map((g) => ({ g, itemId: p.item.id, scene }));
+    });
     const selected = candidates.find((c) => c.g.id === selectedGraphicId);
     if (selected) {
-      const index = selected.g.points.findIndex((q) => Math.hypot(q.x - pt.x, (q.y - pt.y) * (9 / 16)) < HANDLE);
-      if (index >= 0 && selected.g.type !== "text" && selected.g.type !== "timer") {
-        drag.current = { graphic: selected.g, itemId: selected.itemId, mode: "point", pointIndex: index, origin: pt, original: selected.g };
-        (e.target as HTMLElement).setPointerCapture(e.pointerId);
-        return;
+      const { scene, itemId } = selected;
+      const g = rebase(selected.g, scene);
+      const begin = (mode: Drag["mode"], pointIndex = -1) => {
+        drag.current = { graphic: g, itemId, mode, pointIndex, origin: pt, original: g, scene };
+        capture();
+      };
+      if (!g.tracks && g.type !== "text" && g.type !== "timer" && g.type !== "freehand") {
+        if (g.type === "arrow") {
+          const pts = pointsAt(g, scene);
+          if (dist({ x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 }, pt) < HANDLE) return begin("bend");
+        }
+        const index = pointsAt(g, scene).findIndex((q) => dist(q, pt) < HANDLE);
+        if (index >= 0 && !g.fillOnly) return begin("point", index);
       }
     }
-    const hit = [...candidates].reverse().find((c) => hitTest(c.g, pt));
+    const hit = [...candidates].reverse().find((c) => hitTest(c.g, pt, 0.015, c.scene));
     props.onSelectGraphic(hit?.g.id ?? null);
     if (hit) {
-      drag.current = { graphic: hit.g, itemId: hit.itemId, mode: "move", pointIndex: -1, origin: pt, original: hit.g };
-      (e.target as HTMLElement).setPointerCapture(e.pointerId);
+      const start = rebase(hit.g, hit.scene);
+      drag.current = { graphic: start, itemId: hit.itemId, mode: "move", pointIndex: -1, origin: pt, original: start, scene: hit.scene };
+      capture();
     }
   };
 
   const onPointerMove = (e: React.PointerEvent) => {
+    const pt = toPoint(e);
+    hover.current = pt;
+    const dr = draftRef.current;
+    if (dr?.kind === "zone" && dr.down) {
+      const last = dr.points[dr.points.length - 1];
+      if (dr.free || (dr.points.length === 1 && dist(pt, dr.points[0]) > CLOSE_TOLERANCE * 1.2)) {
+        if (dist(pt, last) > 0.003) setDraft({ ...dr, free: true, points: [...dr.points, pt] });
+      }
+    } else if (dr?.kind === "link" && dr.press) {
+      dr.pressEnd = pt;
+    }
     const d = drag.current;
     if (!d) return;
-    const pt = toPoint(e);
     if (d.mode === "move") {
       d.graphic = translate(d.original, pt.x - d.origin.x, pt.y - d.origin.y);
     } else if (d.mode === "point") {
       d.graphic = { ...d.graphic, points: d.graphic.points.map((q, i) => (i === d.pointIndex ? pt : q)) };
+    } else if (d.mode === "bend") {
+      d.graphic = bendArrow(d.original, pt);
+    } else if (d.mode === "track") {
+      d.graphic = setKeyframe(d.original, d.pointIndex, d.scene.clock, pt);
     } else if (d.graphic.type === "freehand") {
       const last = d.graphic.points[d.graphic.points.length - 1];
       if (Math.hypot(last.x - pt.x, last.y - pt.y) > 0.004) d.graphic = { ...d.graphic, points: [...d.graphic.points, pt] };
@@ -262,6 +475,17 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
   };
 
   const onPointerUp = () => {
+    const dr = draftRef.current;
+    if (dr?.kind === "zone") {
+      if (dr.free) finishZone(dr.points);
+      else setDraft({ ...dr, down: false });
+    } else if (dr?.kind === "link" && dr.press) {
+      const press = dr.press;
+      const end = dr.pressEnd ?? press;
+      // A quick click gives the standard size; a drag gives the size drawn.
+      const edge = dist(press, end) >= 0.004 ? end : { x: press.x + MARKER_RX, y: press.y + MARKER_RY };
+      setDraft({ ...dr, centers: [...dr.centers, press], edges: [...dr.edges, edge], press: null, pressEnd: null });
+    }
     const d = drag.current;
     drag.current = null;
     if (!d) return;
@@ -274,33 +498,47 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
         g = { ...g, points: g.type === "curve" ? [a, { x: a.x + 0.06, y: a.y - 0.04 }, far] : [a, far] };
       }
       if (g.type === "freehand" && g.points.length < 3) return;
-      props.onCreateGraphic(d.itemId, g);
-      props.onSelectGraphic(g.id);
-      props.onToolDone();
+      const place = placed.find((p) => p.item.id === d.itemId);
+      if (!place) return;
+      g = withAnchors(g, place);
+      finish(d.itemId, place, [g], g);
+      if (canLabel(g)) {
+        const c = g.type === "circle" ? g.points[0] : { x: (g.points[0].x + g.points[1].x) / 2, y: (g.points[0].y + g.points[1].y) / 2 };
+        setLabelEdit({ id: g.id, field: "label", at: c, value: "" });
+      }
     } else if (d.graphic !== d.original) {
-      props.onUpdateGraphic(d.graphic.id, { points: d.graphic.points });
+      if (d.mode === "move") {
+        props.onMoveGraphic(d.graphic.id, d.graphic.points[0].x - d.original.points[0].x, d.graphic.points[0].y - d.original.points[0].y, (o) => rebase(o, d.scene));
+      } else if (d.mode === "track") {
+        props.onUpdateGraphic(d.graphic.id, { tracks: d.graphic.tracks });
+      } else if (d.mode === "bend") {
+        props.onUpdateGraphic(d.graphic.id, { type: "curve", points: d.graphic.points, tracks: d.graphic.tracks, anchors: d.graphic.anchors, ground: d.graphic.ground });
+      } else {
+        const place = placed.find((p) => p.item.id === d.itemId);
+        const g = place ? withAnchors(d.graphic, place) : d.graphic;
+        props.onUpdateGraphic(g.id, { points: g.points, anchors: g.anchors, ground: g.ground });
+      }
     }
   };
 
-  const finishZone = (pts: Point[]) => {
-    setZoneDraft(null);
-    if (pts.length < 3) return;
-    const created = newGraphic("zone", pts);
-    if (!created) return;
-    props.onCreateGraphic(created.itemId, created.g);
-    props.onSelectGraphic(created.g.id);
-    props.onToolDone();
+  const confirmLabel = () => {
+    const edit = labelEdit;
+    setLabelEdit(null);
+    if (!edit) return;
+    const value = edit.value.trim();
+    if (edit.field === "text" && !value) props.onDeleteGraphic(edit.id);
+    else if (value) props.onUpdateGraphic(edit.id, { [edit.field]: value });
   };
 
   useEffect(() => {
-    if (tool !== "zone") setZoneDraft(null);
+    if (tool !== "zone" && tool !== "link") setDraft(null);
   }, [tool]);
 
   useEffect(() => {
-    if (!zoneDraft) return;
+    if (!draft) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Enter") finishZone(zoneDraft);
-      if (e.key === "Escape") setZoneDraft(null);
+      if (e.key === "Enter") finishDraft();
+      if (e.key === "Escape") setDraft(null);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -313,26 +551,51 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
         <video ref={videoB} className="viewer-video" playsInline preload="auto" muted />
         <canvas
           ref={canvas}
-          className={`viewer-canvas${tool ? " drawing" : ""}`}
+          className={`viewer-canvas${tool || trackingId ? " drawing" : ""}`}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
-          onDoubleClick={() => zoneDraft && finishZone(zoneDraft)}
+          onClick={onClick}
+          onDoubleClick={() => finishDraft()}
         />
+        {labelEdit && (
+          <input
+            id="viewer-label"
+            className="viewer-label input"
+            style={{ left: `${labelEdit.at.x * 100}%`, top: `${labelEdit.at.y * 100}%` }}
+            placeholder={labelEdit.field === "text" ? "Scrivi il testo, poi Invio" : "Etichetta (facoltativa), poi Invio"}
+            value={labelEdit.value}
+            autoFocus
+            onChange={(e) => setLabelEdit({ ...labelEdit, value: e.target.value })}
+            onBlur={confirmLabel}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") confirmLabel();
+              if (e.key === "Escape") {
+                if (labelEdit.field === "text") props.onDeleteGraphic(labelEdit.id);
+                setLabelEdit(null);
+              }
+              e.stopPropagation();
+            }}
+          />
+        )}
         {placed.length === 0 && <div className="viewer-empty muted">Aggiungi clip dal pannello a sinistra per iniziare il montaggio.</div>}
-        {tool && <div className="viewer-hint">{toolHint(tool)}</div>}
+        {tool && !props.presenting && <div className="viewer-hint">{toolHint(tool)}</div>}
       </div>
     </div>
   );
 });
 
-function toolHint(tool: GraphicType): string {
+function toolHint(tool: Tool): string {
   switch (tool) {
     case "text":
     case "timer":
       return "Clicca dove posizionarlo";
     case "zone":
-      return "Clicca i vertici; Invio o doppio clic per chiudere, Esc per annullare";
+      return "Clicca un punto per giocatore (Invio o doppio clic per chiudere) oppure trascina a mano libera";
+    case "link":
+      return "Clicca un giocatore alla volta, o trascina per scegliere la taglia; Invio o doppio clic per chiudere";
+    case "disc":
+      return "Trascina un riquadro attorno al giocatore";
     case "freehand":
       return "Disegna trascinando";
     default:
@@ -340,17 +603,82 @@ function toolHint(tool: GraphicType): string {
   }
 }
 
-function drawSelection(ctx: CanvasRenderingContext2D, g: Graphic, W: number, H: number) {
-  const b = bounds(g);
+function square(ctx: CanvasRenderingContext2D, p: Point, W: number, H: number, half: number) {
+  ctx.fillRect(p.x * W - half, p.y * H - half, half * 2, half * 2);
+}
+
+function dot(ctx: CanvasRenderingContext2D, p: Point, W: number, H: number, r: number) {
+  ctx.beginPath();
+  ctx.arc(p.x * W, p.y * H, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+}
+
+function drawSelection(ctx: CanvasRenderingContext2D, g: Graphic, W: number, H: number, scene: Scene, dpr: number) {
+  const b = bounds(g, scene);
+  const pts = pointsAt(g, scene);
   ctx.save();
   ctx.strokeStyle = "#e6ad46";
-  ctx.lineWidth = 1.5;
-  ctx.setLineDash([5, 4]);
-  ctx.strokeRect(b.x0 * W - 6, b.y0 * H - 6, (b.x1 - b.x0) * W + 12, (b.y1 - b.y0) * H + 12);
-  ctx.setLineDash([]);
-  if (g.type !== "text" && g.type !== "timer" && g.type !== "freehand") {
+  ctx.lineWidth = 1.5 * dpr;
+  if (g.type === "text" || g.type === "timer") {
+    ctx.setLineDash([5 * dpr, 4 * dpr]);
+    ctx.strokeRect(b.x0 * W - 6, b.y0 * H - 6, (b.x1 - b.x0) * W + 12, (b.y1 - b.y0) * H + 12);
+    ctx.setLineDash([]);
+  }
+  ctx.fillStyle = "#e6ad46";
+  if (!g.tracks && g.type !== "text" && g.type !== "timer" && g.type !== "freehand" && !g.fillOnly) {
+    for (const p of pts) square(ctx, p, W, H, 4 * dpr);
+  }
+  ctx.fillStyle = "#ffffff";
+  if (g.type === "arrow" && !g.tracks) dot(ctx, { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 }, W, H, 6 * dpr);
+  if (g.type === "curve") {
+    ctx.setLineDash([3 * dpr, 3 * dpr]);
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x * W, pts[0].y * H);
+    ctx.lineTo(pts[1].x * W, pts[1].y * H);
+    ctx.lineTo(pts[2].x * W, pts[2].y * H);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  ctx.restore();
+}
+
+/** Numbered points to drag along with the player. */
+function drawTrackHandles(ctx: CanvasRenderingContext2D, g: Graphic, W: number, H: number, scene: Scene, dpr: number) {
+  ctx.save();
+  ctx.font = `700 ${11 * dpr}px -apple-system, sans-serif`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  trackHandles(g, scene).forEach((h, i) => {
     ctx.fillStyle = "#e6ad46";
-    for (const p of g.points) ctx.fillRect(p.x * W - 5, p.y * H - 5, 10, 10);
+    ctx.strokeStyle = "#111";
+    ctx.lineWidth = 1.5 * dpr;
+    dot(ctx, h.point, W, H, 9 * dpr);
+    ctx.fillStyle = "#111";
+    ctx.fillText(String(i + 1), h.point.x * W, h.point.y * H);
+  });
+  ctx.restore();
+}
+
+function drawDraft(ctx: CanvasRenderingContext2D, d: Draft, hover: Point | null, W: number, H: number, dpr: number) {
+  ctx.save();
+  ctx.strokeStyle = "#ffd400";
+  ctx.setLineDash([6 * dpr, 6 * dpr]);
+  ctx.lineWidth = 2 * dpr;
+  const chain = d.kind === "zone" ? d.points : d.centers;
+  ctx.beginPath();
+  chain.forEach((p, i) => (i ? ctx.lineTo(p.x * W, p.y * H) : ctx.moveTo(p.x * W, p.y * H)));
+  if (hover && chain.length) ctx.lineTo(hover.x * W, hover.y * H);
+  ctx.stroke();
+  if (d.kind === "link") {
+    ctx.setLineDash([]);
+    const ellipse = (c: Point, e: Point) => {
+      ctx.beginPath();
+      ctx.ellipse(c.x * W, c.y * H, Math.abs(e.x - c.x) * W || 1, Math.abs(e.y - c.y) * H || 1, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    };
+    d.centers.forEach((c, i) => ellipse(c, d.edges[i]));
+    if (d.press && d.pressEnd && dist(d.press, d.pressEnd) >= 0.004) ellipse(d.press, d.pressEnd);
   }
   ctx.restore();
 }
@@ -371,7 +699,8 @@ function sync(
     const el = slots[slot].current;
     if (!el) continue;
     const shown = active.find((p) => p.index % 2 === slot) ?? null;
-    const target = shown ?? (upcoming && upcoming.index % 2 === slot ? upcoming : null);
+    const wanted = shown ?? (upcoming && upcoming.index % 2 === slot ? upcoming : null);
+    const target = wanted?.item.kind === "card" ? null : wanted;
     if (!target) {
       el.style.opacity = "0";
       if (!el.paused) el.pause();

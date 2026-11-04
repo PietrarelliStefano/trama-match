@@ -92,8 +92,10 @@ class JobRunner:
         try:
             job = self.store.get_export(project_id, export_id, with_plan=True)
             plan = job["plan"]
-            videos = {v["id"]: v for v in self.store.get_project(project_id)["videos"]}
-            items = [self._item(project_id, raw, videos, workdir) for raw in plan["items"]]
+            project = self.store.get_project(project_id)
+            videos = {v["id"]: v for v in [*project["videos"], *project["clips"]]}
+            items = [self._item(project_id, raw, videos, workdir, self.store.analysis_path(project_id, raw["video_id"]) if raw.get("under") else None)
+                     for raw in plan["items"]]
             out = render.Output(**plan["output"])
             self.store.set_export_state(project_id, export_id, status="running", progress=0)
             last = 0.0
@@ -118,7 +120,13 @@ class JobRunner:
                 pass
 
     @staticmethod
-    def _item(project_id: str, raw: dict, videos: dict, workdir: Path) -> render.Item:
+    def _item(project_id: str, raw: dict, videos: dict, workdir: Path, analysis: Path | None = None) -> render.Item:
+        if raw["kind"] == "card":
+            return render.Item(
+                kind="card", source=None, has_audio=False, name=raw.get("name", ""), duration=raw["duration"],
+                transition=raw.get("transition", "cut"), transition_duration=raw.get("transition_duration", 0),
+                overlays=[render.Overlay(o["start"], o["end"], workdir / o["file"]) for o in raw.get("overlays", [])],
+            )
         video = videos.get(raw["video_id"])
         if video is None:
             raise media.MediaError("Un video della sequenza non fa più parte della gara.")
@@ -141,6 +149,8 @@ class JobRunner:
             transition=raw.get("transition", "cut"),
             transition_duration=raw.get("transition_duration", 0.0),
             overlays=[render.Overlay(o["start"], o["end"], workdir / o["file"]) for o in raw.get("overlays", [])],
+            under=[render.Overlay(o["start"], o["end"], workdir / o["file"]) for o in raw.get("under", [])],
+            analysis=analysis,
         )
 
     def _run_analysis(self, project_id: str, video_id: str) -> None:

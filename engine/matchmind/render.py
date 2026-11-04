@@ -17,10 +17,12 @@ import functools
 import re
 import shutil
 import subprocess
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Literal
+from typing import Callable, Iterator, Literal
 
+from . import media
 from .media import MediaError
 
 Progress = Callable[[float], None]
@@ -32,7 +34,7 @@ class Output:
     height: int = 1080
     fps: int = 25
     codec: Literal["h264", "hevc"] = "h264"
-    quality: Literal["alta", "media"] = "alta"
+    quality: Literal["alta", "media", "leggera"] = "alta"
     audio: bool = True
 
 
@@ -45,8 +47,8 @@ class Overlay:
 
 @dataclass
 class Item:
-    kind: Literal["clip", "freeze"]
-    source: Path
+    kind: Literal["clip", "freeze", "card"]
+    source: Path | None
     has_audio: bool
     name: str = ""
     src_in: float = 0.0
@@ -57,11 +59,14 @@ class Item:
     transition: Literal["cut", "dissolve"] = "cut"
     transition_duration: float = 0.0
     overlays: list[Overlay] = field(default_factory=list)
+    # Graphics that lie on the pitch: players stay in front of them, using the analysis if there is one.
+    under: list[Overlay] = field(default_factory=list)
+    analysis: Path | None = None
 
     @property
     def length(self) -> float:
         """Duration in the exported video."""
-        if self.kind == "freeze":
+        if self.kind != "clip":
             return self.duration
         return max(0.04, (self.src_out - self.src_in) / self.speed)
 
@@ -80,8 +85,8 @@ def _encoders() -> str:
 def video_codec_args(out: Output) -> list[str]:
     """Hardware encoders on the Mac (VideoToolbox), x264/x265 elsewhere."""
     available = _encoders()
-    bitrate = {"alta": "16M", "media": "8M"}[out.quality]
-    crf = {"alta": "18", "media": "23"}[out.quality]
+    bitrate = {"alta": "16M", "media": "8M", "leggera": "3M"}[out.quality]
+    crf = {"alta": "18", "media": "23", "leggera": "28"}[out.quality]
     if out.codec == "hevc":
         if "hevc_videotoolbox" in available:
             return ["-c:v", "hevc_videotoolbox", "-b:v", bitrate, "-tag:v", "hvc1"]
@@ -107,6 +112,45 @@ def _atempo(speed: float) -> str:
         s /= 2.0
     parts.append(f"atempo={s:.6f}")
     return ",".join(parts)
+
+
+CARD_COLOR = "0x15171c"
+
+
+def _blank_png(width: int, height: int) -> bytes:
+    """A fully transparent PNG, written by hand to avoid image libraries."""
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return len(data).to_bytes(4, "big") + kind + data + zlib.crc32(kind + data).to_bytes(4, "big")
+    row = b"\x00" + b"\x00\x00\x00\x00" * width
+    ihdr = width.to_bytes(4, "big") + height.to_bytes(4, "big") + bytes([8, 6, 0, 0, 0])
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(row * height)) + chunk(b"IEND", b"")
+
+
+def _overlay_listing(item: Item, out: Output, dest: Path, workdir: Path) -> Path:
+    """
+    All layers of an item as one image sequence. A graphic that moves has a layer
+    per frame: one ffmpeg input each would need gigabytes of memory for a few seconds.
+    """
+    blank = workdir / "_blank.png"
+    if not blank.exists():
+        blank.write_bytes(_blank_png(out.width, out.height))
+
+    def entry(path: Path, seconds: float | None = None) -> str:
+        quoted = path.as_posix().replace("'", "'\\''")
+        return f"file '{quoted}'\n" + (f"duration {seconds:.4f}\n" if seconds is not None else "")
+
+    lines = ["ffconcat version 1.0\n"]
+    cursor = 0.0
+    for overlay in sorted(item.overlays, key=lambda o: o.start):
+        if overlay.start > cursor + 1e-4:
+            lines.append(entry(blank, overlay.start - cursor))
+        lines.append(entry(overlay.path, max(0.001, overlay.end - overlay.start)))
+        cursor = overlay.end
+    # The last entry of a listing has no length of its own: end on nothing.
+    lines.append(entry(blank))
+    listing = workdir / f"{dest.stem}_layers.txt"
+    listing.write_text("".join(lines), encoding="utf-8")
+    return listing
 
 
 def _frame_filter(out: Output) -> str:
@@ -136,6 +180,111 @@ def _run(cmd: list[str], duration: float, progress: Progress | None) -> None:
         progress(1.0)
 
 
+def _frames_of(item: Item, out: Output, workdir: Path, stem: str) -> Iterator[bytes]:
+    """The picture of an item before graphics, frame by frame, as raw BGR."""
+    size = out.width * out.height * 3
+    count = max(1, round(item.length * out.fps))
+    if item.kind == "clip":
+        cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-ss", f"{item.src_in:.3f}",
+               "-t", f"{item.src_out - item.src_in:.3f}", "-i", str(item.source),
+               "-vf", f"setpts=(PTS-STARTPTS)/{item.speed:.6f},{_frame_filter(out)}",
+               "-f", "rawvideo", "-pix_fmt", "bgr24", "pipe:1"]
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        assert proc.stdout is not None
+        last = None
+        try:
+            for _ in range(count):
+                buf = proc.stdout.read(size)
+                if len(buf) == size:
+                    last = buf
+                if last is None:
+                    raise MediaError("Export non riuscito: non riesco a leggere il video")
+                yield last
+        finally:
+            proc.stdout.close()
+            proc.kill()
+            proc.wait()
+        return
+    raw = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-ss", f"{item.at:.3f}", "-i", str(item.source),
+                          "-frames:v", "1", "-vf", _frame_filter(out), "-f", "rawvideo", "-pix_fmt", "bgr24", "pipe:1"],
+                         capture_output=True).stdout
+    if len(raw) < size:
+        raise MediaError("Export non riuscito: non riesco a leggere il fermo immagine")
+    for _ in range(count):
+        yield raw[:size]
+
+
+def _video_fit(item: Item, out: Output) -> tuple[float, float, float, float]:
+    """Where the video lies in the output frame (it is centred with bars when not 16:9)."""
+    info = media.probe(item.source)
+    w, h = info.width, info.height
+    k = min(out.width / w, out.height / h)
+    fw, fh = w * k, h * k
+    return (out.width - fw) / 2, (out.height - fh) / 2, fw, fh
+
+
+def _composite_under(item: Item, out: Output, dest: Path, workdir: Path, progress: Progress | None) -> Path:
+    """The item's picture with the graphics that lie under the players, as an intermediate video."""
+    import cv2
+    import numpy as np
+
+    from .vision import playermask, pointtrack
+
+    samples: list[dict] = []
+    if item.analysis is not None and item.analysis.is_file():
+        samples = pointtrack.load_samples(item.analysis)
+    times = [s["t"] for s in samples]
+    fit = _video_fit(item, out)
+    path = workdir / f"{dest.stem}_under.mkv"
+    encode = ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "12"] if "libx264" in _encoders() else ["-c:v", "ffv1"]
+    writer = subprocess.Popen(["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24",
+                               "-s", f"{out.width}x{out.height}", "-r", str(out.fps), "-i", "pipe:0", "-an", *encode, str(path)],
+                              stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    assert writer.stdin is not None
+    spans = sorted(item.under, key=lambda o: o.start)
+    current: Path | None = None
+    layer = rgb = alpha = None
+    region = (0, 0, 0, 0)
+    count = max(1, round(item.length * out.fps))
+    try:
+        for n, raw in enumerate(_frames_of(item, out, workdir, dest.stem)):
+            t = n / out.fps
+            span = next((o for o in spans if o.start <= t < o.end), None)
+            if span is None:
+                writer.stdin.write(raw)
+                continue
+            if span.path != current:
+                current = span.path
+                layer = cv2.imread(str(span.path), cv2.IMREAD_UNCHANGED)
+                if layer is None or layer.ndim != 3 or layer.shape[2] != 4:
+                    raise MediaError("Export non riuscito: grafica non leggibile")
+                ys, xs = np.nonzero(layer[:, :, 3])
+                region = (int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1) if len(xs) else (0, 0, 0, 0)
+                rgb = layer[:, :, :3].astype(np.float32)
+                alpha = layer[:, :, 3].astype(np.float32) / 255.0
+            x0, y0, x1, y1 = region
+            if x1 <= x0:
+                writer.stdin.write(raw)
+                continue
+            frame = np.frombuffer(raw, np.uint8).reshape(out.height, out.width, 3).copy()
+            source_t = item.at if item.kind == "freeze" else item.src_in + t * item.speed
+            a = alpha[y0:y1, x0:x1]
+            if samples:
+                mask = playermask.player_mask(frame, playermask.boxes_at(samples, times, source_t), fit, region)
+                a = a * (1 - mask[y0:y1, x0:x1])
+            part = frame[y0:y1, x0:x1].astype(np.float32)
+            frame[y0:y1, x0:x1] = (part * (1 - a[..., None]) + rgb[y0:y1, x0:x1] * a[..., None]).astype(np.uint8)
+            writer.stdin.write(frame.tobytes())
+            if progress and n % 10 == 0:
+                progress(n / count)
+    finally:
+        writer.stdin.close()
+        writer.wait()
+    if writer.returncode != 0:
+        raise MediaError("Export non riuscito: grafiche sotto i giocatori")
+    return path
+
+
 def render_segment(item: Item, out: Output, dest: Path, workdir: Path, progress: Progress | None = None) -> Path:
     """One item → one uniform segment, graphics included."""
     length = item.length
@@ -143,31 +292,40 @@ def render_segment(item: Item, out: Output, dest: Path, workdir: Path, progress:
     if item.kind == "clip":
         inputs += ["-ss", f"{item.src_in:.3f}", "-t", f"{item.src_out - item.src_in:.3f}", "-i", str(item.source)]
         video = f"[0:v]setpts=(PTS-STARTPTS)/{item.speed:.6f},{_frame_filter(out)}[base]"
+    elif item.kind == "card":
+        inputs += ["-f", "lavfi", "-t", f"{length:.3f}", "-i", f"color=c={CARD_COLOR}:s={out.width}x{out.height}:r={out.fps}"]
+        video = f"[0:v]{_frame_filter(out)}[base]"
     else:
         still = workdir / f"{dest.stem}_still.png"
         _run(["ffmpeg", "-ss", f"{item.at:.3f}", "-i", str(item.source), "-frames:v", "1", str(still)], 0, None)
         inputs += ["-loop", "1", "-t", f"{length:.3f}", "-i", str(still)]
         video = f"[0:v]{_frame_filter(out)}[base]"
 
+    next_input = 1
+    if item.under:
+        half = (lambda f: progress(f * 0.5)) if progress else None
+        prepared = _composite_under(item, out, dest, workdir, half)
+        if progress:
+            outer = progress
+            progress = lambda f: outer(0.5 + f * 0.5)  # noqa: E731
+        inputs += ["-i", str(prepared)]
+        video = f"[{next_input}:v]fps={out.fps},setsar=1,format=yuv420p[base]"
+        next_input += 1
     filters = [video]
     label = "base"
-    for index, overlay in enumerate(item.overlays, start=1):
-        inputs += ["-loop", "1", "-t", f"{length:.3f}", "-i", str(overlay.path)]
-        nxt = f"g{index}"
-        filters.append(
-            f"[{label}][{index}:v]overlay=0:0:enable='between(t,{overlay.start:.3f},{overlay.end:.3f})'"
-            f":eof_action=pass[{nxt}]"
-        )
-        label = nxt
+    if item.overlays:
+        inputs += ["-f", "concat", "-safe", "0", "-i", str(_overlay_listing(item, out, dest, workdir))]
+        filters.append(f"[base][{next_input}:v]overlay=0:0:eof_action=repeat[graphics]")
+        label = "graphics"
+        next_input += 1
 
-    audio_index = 1 + len(item.overlays)
     if out.audio and item.kind == "clip" and item.has_audio:
         filters.append(f"[0:a]asetpts=PTS-STARTPTS,{_atempo(item.speed)},aresample=48000,aformat=channel_layouts=stereo[aud]")
         audio_map = ["-map", "[aud]"]
     else:
         # Every segment carries an audio track, so segments can always be joined.
         inputs += ["-f", "lavfi", "-t", f"{length:.3f}", "-i", "anullsrc=r=48000:cl=stereo"]
-        audio_map = ["-map", f"{audio_index}:a"]
+        audio_map = ["-map", f"{next_input}:a"]
 
     cmd = ["ffmpeg", *inputs, "-filter_complex", ";".join(filters), "-map", f"[{label}]", *audio_map,
            "-t", f"{length:.3f}", *video_codec_args(out), "-g", str(out.fps * 2), *AUDIO_ARGS,

@@ -1,4 +1,4 @@
-.viewer-stage { position: relative; width: 100%; height: 100%; min-height: 0; display: grid; place-items: center; background: var(--video-bg); border-radius: var(--r-lg); overflow: hidden; }
+.viewer-stage { position: relative; isolation: isolate; width: 100%; height: 100%; min-height: 0; display: grid; place-items: center; background: var(--video-bg); border-radius: var(--r-lg); overflow: hidden; }
 .viewer-frame { position: relative; background: var(--video-bg); }
 .viewer-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; opacity: 0; pointer-events: none; }
 .viewer-canvas { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1000; cursor: default; touch-action: none; }
@@ -9,3 +9,5 @@
   padding: 4px 10px; border-radius: 999px; background: color-mix(in srgb, var(--bg) 85%, transparent); border: 1px solid var(--accent);
   font-size: var(--fs-sm); white-space: nowrap;
 }
+.viewer-label { position: absolute; z-index: 1002; width: 260px; height: 30px; transform: translate(-50%, -50%); }
+.viewer-exit { position: absolute; right: 12px; top: 12px; z-index: 1003; }

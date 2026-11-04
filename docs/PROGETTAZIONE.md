@@ -504,7 +504,11 @@ Le fasi 1-2 danno subito uno strumento utilizzabile. La fase 3 è la più incert
 ### Stato delle fasi (aggiornato)
 
 - **Fase 0, 1 e 2 completate.**
-- Della fase 2 restano fuori, da riprendere: la **lente d'ingrandimento** (serve comporre i pixel del video, non solo una sovrimpressione) e il **movimento delle grafiche nel tempo** (oggi le grafiche hanno dissolvenze in entrata e in uscita, ma non si spostano durante la clip). Le grafiche agganciate ai giocatori arrivano con la fase 3 (tracking).
+- Della fase 2 resta fuori, da riprendere: la **lente d'ingrandimento** (serve comporre i pixel del video, non solo una sovrimpressione).
+- **Editor allineato a Barbis Clone** (novembre 2026, richiesta dell'analista): movimento delle grafiche nel tempo e aggancio ai giocatori (a mano o automatico), zona collegata, anello, luce che ruota, faro 3D, flash, etichette, rotazione, cartelli titolo, export leggero. Resta fuori di proposito il pannellino sulla timeline (colore ed elimina stanno già nell'inspector). La rotazione si regola solo dall'inspector: la maniglia sul video è stata tolta su richiesta dell'analista.
+- **Clip esterne** (decisione cambiata, richiesta dell'analista): oltre alle clip taggate di §3.3 il montaggio accetta file video esterni, con tutte le operazioni. Non entrano nelle parti di gara né nei dati.
+- **Grafiche sotto i giocatori**: i disegni a terra stanno tra prato e giocatori, usando i box della pre-analisi.
+- **Grafiche sul campo in 3D** (richiesta dell'analista: "scollegate dal video"): zone, frecce, linee, anelli e faretti sono sdraiati sul prato in prospettiva e restano fermi sul terreno quando la telecamera si muove. Copre "zone sul prato" e "frecce sul terreno" di §3.3.
 - Le grafiche appartengono a una singola clip: si spostano con lei quando si riordina il montaggio.
 - **Fase 3, prima parte completata** (provata sulla clip TV Napoli–Frosinone, 55 s):
   - modelli: rilevamento `mobadam/football-player-detection` (Apache-2.0: giocatori, portieri, arbitri, pallone) e punti del campo `Adit-jain/Soccana_Keypoint` (29 punti); installati con `scripts/install-ai.sh`, convertiti in ONNX, Core ML sul Mac;

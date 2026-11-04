@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { TagEvent } from "../api/types";
-import { alphaAt, hitTest, stateKey, translate } from "./graphics";
+import { apply, groundView, invert, type Mat } from "./ground";
+import { alphaAt, darkens, flashColor, hitTest, inLayer, interpolate, pointsAt, rebase, resize, sceneOf, settledAt, stateKey, trackHandles, translate } from "./graphics";
 import {
-  activeAt, addGraphic, addItems, clipFromEvent, emptyDoc, insertFreeze, isStale, itemAt, layout, moveItem, removeGraphic,
+  activeAt, bannerInfos, newTitleCard, seasonOf, setBanner, titleLabel, normalizeDoc, addGraphic, addGraphics, addItems, bendArrow, clipFromEvent, clipFromVideo, connectMarkers, emptyDoc, findGraphic, itemLength, mergeTrack, moveGraphic, newCard, patchGraphic, removeWithGroup, setDuration, setGroupFill, setKeyframe, straightenArrow, trackClock, insertFreeze, isStale, itemAt, layout, moveItem, removeGraphic,
   sourceTime, splitAt, totalLength, trimItem, updateItem, type ClipItem, type Graphic, type SequenceDoc,
 } from "./model";
 import { buildRequest, overlaySpans } from "./plan";
+import { boxesAt, markPlayer, type BoxSample } from "./playerMask";
 
 const tag = (id: string, start: number, end: number): TagEvent => ({
   id, video_id: "v1", kind: "event", moment: "", owner: "home", attack_phase: "", defense_phase: "", code: "tiro",
@@ -129,7 +131,7 @@ describe("render plan", () => {
     doc = addGraphic(doc, doc.items[1].id, graphic());
     const output = { width: 1920, height: 1080, fps: 25, codec: "h264" as const, quality: "alta" as const, audio: true };
     const drawn: number[] = [];
-    const render = async (_: Graphic[], t: number) => {
+    const render = async (_: unknown, t: number) => {
       drawn.push(t);
       return "UE5H";
     };
@@ -140,5 +142,402 @@ describe("render plan", () => {
     const clips = await buildRequest(doc.items, { name: "x", mode: "clips", folder: "", output }, render);
     expect(clips.items[1].transition).toBe("cut");
     expect(drawn).toHaveLength(2);
+  });
+});
+
+describe("graphics that follow players", () => {
+  const marker = (id: string, x: number, extra: Partial<Graphic> = {}): Graphic =>
+    graphic({ id, type: "circle", points: [{ x, y: 0.5 }, { x: x + 0.03, y: 0.52 }], group: "g", ...extra });
+  const line = graphic({ id: "l", type: "line", points: [{ x: 0.1, y: 0.5 }, { x: 0.5, y: 0.5 }], anchors: ["a", "b"], group: "g" });
+
+  it("interpolates between keyframes and holds at the ends", () => {
+    const keys = [{ t: 1, x: 0, y: 0 }, { t: 2, x: 1, y: 2 }];
+    expect(interpolate(keys, 0)).toEqual({ x: 0, y: 0 });
+    expect(interpolate(keys, 1.5)).toEqual({ x: 0.5, y: 1 });
+    expect(interpolate(keys, 9)).toEqual({ x: 1, y: 2 });
+  });
+
+  it("moves a marker as a block, keeping its size", () => {
+    const m = marker("a", 0.1, { tracks: { "0": [{ t: 0, x: 0.1, y: 0.5 }, { t: 2, x: 0.3, y: 0.6 }] } });
+    const [c, e] = pointsAt(m, sceneOf([m], 1));
+    expect(c.x).toBeCloseTo(0.2);
+    expect(e.x - c.x).toBeCloseTo(0.03);
+    expect(trackHandles(m, sceneOf([m], 0))).toHaveLength(1);
+  });
+
+  it("keeps lines attached to the markers they connect", () => {
+    const a = marker("a", 0.1, { tracks: { "0": [{ t: 0, x: 0.2, y: 0.3 }] } });
+    const pts = pointsAt(line, sceneOf([a, marker("b", 0.5), line], 1));
+    expect(pts[0].x).toBeCloseTo(0.2);
+    expect(pts[0].y).toBeCloseTo(0.3);
+    expect(pts[1]).toEqual({ x: 0.5, y: 0.5 });
+    expect(trackHandles(line, sceneOf([a, line], 1))).toHaveLength(0);
+  });
+
+  it("writes tracks in video time, so trimming a clip does not move them off the player", () => {
+    const clip = { ...clipFromEvent(tag("a", 10, 14), "A"), speed: 0.5 } as ClipItem;
+    expect(trackClock(clip, 2)).toBe(11);
+    expect(trackClock({ ...clip, src_in: 10.5 }, 1)).toBe(11);
+  });
+
+  it("merges automatic tracks with what was refined by hand outside their span", () => {
+    let g = setKeyframe(graphic(), 0, 1, { x: 0, y: 0 });
+    g = setKeyframe(g, 0, 5, { x: 1, y: 1 });
+    g = setKeyframe(g, 0, 1.005, { x: 0.5, y: 0.5 });
+    expect(g.tracks!["0"]).toHaveLength(2);
+    g = mergeTrack(g, 0, [{ t: 2, x: 0, y: 0 }, { t: 6, x: 0, y: 0 }]);
+    expect(g.tracks!["0"].map((k) => k.t)).toEqual([1.005, 2, 6]);
+  });
+
+  it("draws a new layer only when the picture changes", () => {
+    const still = marker("a", 0.1, { start: 0, duration: 2 });
+    expect(overlaySpans([still], 2, 25)).toHaveLength(1);
+    const moving = { ...still, tracks: { "0": [{ t: 0, x: 0, y: 0 }, { t: 2, x: 1, y: 1 }] } };
+    expect(overlaySpans([moving], 2, 25).length).toBeGreaterThan(40);
+    expect(overlaySpans([{ ...still, ring: true, glow: "white" }], 2, 25).length).toBeGreaterThan(40);
+    expect(overlaySpans([], 2, 25, undefined, "cartello|")).toHaveLength(1);
+  });
+});
+
+describe("linked markers", () => {
+  const build = () => {
+    const a = graphic({ id: "a", type: "circle", start: 0, duration: 3, points: [{ x: 0.1, y: 0.5 }, { x: 0.13, y: 0.52 }], group: "g" });
+    const b = { ...a, id: "b", points: [{ x: 0.4, y: 0.5 }, { x: 0.43, y: 0.52 }] };
+    const c = { ...a, id: "c", points: [{ x: 0.7, y: 0.5 }, { x: 0.73, y: 0.52 }] };
+    const l = graphic({ id: "l", type: "line", start: 0.5, duration: 2.5, points: [a.points[0], b.points[0]], anchors: ["a", "b"], group: "g" });
+    const doc = seq();
+    return addGraphics(doc, doc.items[0].id, [l, a, b, c]);
+  };
+
+  it("change together: colour for all, style for the same kind, times by the same shift", () => {
+    const doc = patchGraphic(build(), "a", { color: "#ffffff", ring: true, start: 1 });
+    const get = (id: string) => findGraphic(doc, id)!.graphic;
+    expect(get("l").color).toBe("#ffffff");
+    expect(get("b").ring).toBe(true);
+    expect(get("l").ring).toBeUndefined();
+    expect(get("l").start).toBeCloseTo(1.5);
+    expect(get("b").start).toBeCloseTo(1);
+  });
+
+  it("move and go away together", () => {
+    const moved = moveGraphic(build(), "c", 0.1, 0);
+    expect(findGraphic(moved, "a")!.graphic.points[0].x).toBeCloseTo(0.2);
+    expect(removeWithGroup(build(), "l").items[0].graphics).toHaveLength(0);
+  });
+
+  it("can be connected by hand and given an area", () => {
+    let doc = connectMarkers(build(), "c", "a");
+    expect(doc.items[0].graphics[0].anchors).toEqual(["c", "a"]);
+    doc = setGroupFill(doc, "g", true);
+    const area = doc.items[0].graphics[0];
+    expect(area.fillOnly && area.anchors).toEqual(["a", "b", "c"]);
+    expect(setGroupFill(doc, "g", false).items[0].graphics.some((g) => g.fillOnly)).toBe(false);
+  });
+});
+
+describe("marks on the picture", () => {
+  it("are picked on the mark, not on their bounding box", () => {
+    const arrow = graphic({ points: [{ x: 0, y: 0 }, { x: 1, y: 1 }] });
+    expect(hitTest(arrow, { x: 0.5, y: 0.5 })).toBe(true);
+    expect(hitTest(arrow, { x: 0.8, y: 0.2 })).toBe(false);
+    const rotated = graphic({ type: "rect", fill: 0.3, rotation: Math.PI / 2, points: [{ x: 0.4, y: 0.45 }, { x: 0.6, y: 0.55 }] });
+    expect(hitTest(rotated, { x: 0.5, y: 0.5 })).toBe(true);
+    expect(hitTest(rotated, { x: 0.59, y: 0.5 })).toBe(false);
+  });
+
+  it("bend and straighten keeping what is tracked on the tip", () => {
+    const arrow = graphic({ tracks: { "1": [{ t: 0, x: 1, y: 1 }] } });
+    const curve = bendArrow(arrow, { x: 0.3, y: 0.1 });
+    expect(curve.type).toBe("curve");
+    expect(curve.points).toHaveLength(3);
+    expect(curve.tracks!["2"]).toBeDefined();
+    const back = straightenArrow(curve);
+    expect(back.points).toHaveLength(2);
+    expect(back.tracks!["1"]).toBeDefined();
+  });
+
+  it("enter from white when flashing", () => {
+    expect(flashColor("#ff0000", 0)).toBe("#ffffff");
+    expect(flashColor("#ff0000", 1)).toBe("#ff0000");
+  });
+
+  it("are shown at rest after being drawn", () => {
+    expect(settledAt(graphic({ start: 1, duration: 4, fadeIn: 1, fadeOut: 1 }))).toBe(2);
+    expect(settledAt(graphic({ start: 1, duration: 2, fadeIn: 1.6, fadeOut: 1.6 }))).toBe(2);
+  });
+
+  it("resize around their centre", () => {
+    const m = graphic({ type: "circle", points: [{ x: 0.5, y: 0.5 }, { x: 0.6, y: 0.6 }] });
+    expect(resize(m, 2).points[1].x).toBeCloseTo(0.7);
+  });
+});
+
+describe("graphics under the players", () => {
+  it("goes in its own layer of the export, with the spotlight's darkness in the other", async () => {
+    const doc = seq();
+    const item = { ...doc.items[0], graphics: [
+      graphic({ id: "u", under: true, start: 0, duration: 1 }),
+      graphic({ id: "o", start: 0, duration: 1 }),
+      graphic({ id: "s", type: "spotlight", under: true, cone: true, start: 0, duration: 1, points: [{ x: 0.5, y: 0.5 }, { x: 0.6, y: 0.55 }] }),
+    ] };
+    const asked: (string | undefined)[] = [];
+    const req = await buildRequest([item], { name: "x", mode: "sequence", folder: "/x", output: { width: 320, height: 180, fps: 25, codec: "h264", quality: "alta", audio: true } },
+      async (_, __, layer) => { asked.push(layer); return "AA"; });
+    expect(req.items[0].under.length).toBeGreaterThan(0);
+    expect(req.items[0].overlays.length).toBeGreaterThan(0);
+    expect(asked).toContain("under");
+    expect(asked).toContain("over");
+    expect(req.items[0].under[0].file).not.toEqual(req.items[0].overlays[0].file);
+  });
+
+  it("moves boxes between samples and adds those seen in only one", () => {
+    const samples = [
+      { t: 1, cut: false, boxes: [[1, 0, 0, 0.1, 0.1], [2, 0.5, 0.5, 0.6, 0.6]] },
+      { t: 2, cut: false, boxes: [[1, 0.2, 0, 0.3, 0.1], [3, 0.8, 0.8, 0.9, 0.9]] },
+    ] as BoxSample[];
+    const at = boxesAt(samples, 1.5);
+    expect(at).toHaveLength(3);
+    expect(at[0][0]).toBeCloseTo(0.1);
+    expect(boxesAt(samples, 0)).toHaveLength(2);
+    expect(boxesAt([{ ...samples[0] }, { ...samples[1], t: 5 }], 1.2)[0][0]).toBe(0);
+    expect(boxesAt([{ ...samples[0] }, { ...samples[1], cut: true }], 1.8)[0][0]).toBeCloseTo(0.2);
+  });
+
+  it("cuts out what differs from the pitch around the player, whatever its colour", () => {
+    const [w, h] = [20, 20];
+    const frame = new Uint8ClampedArray(w * h * 4);
+    for (let i = 0; i < w * h; i++) frame.set([70, 120, 50, 255], i * 4);
+    const paint = (x: number, y: number, c: number[]) => frame.set([...c, 255], (y * w + x) * 4);
+    paint(10, 8, [230, 240, 120]); // yellow shirt, greener than red
+    paint(10, 10, [30, 80, 40]); // dark green shirt
+    paint(10, 12, [75, 125, 55]); // pitch, slightly different
+    const out = new Uint8ClampedArray(w * h * 4);
+    markPlayer(frame, out, w, h, [6, 5, 14, 15]);
+    const at = (x: number, y: number) => out[(y * w + x) * 4 + 3];
+    expect(at(10, 8)).toBe(255);
+    expect(at(10, 10)).toBe(255);
+    expect(at(10, 12)).toBe(0);
+    expect(at(1, 1)).toBe(0);
+  });
+});
+
+describe("graphics on the ground", () => {
+  // A camera: metres → frame, with things further up the picture smaller.
+  const cam = (shift = 0): Mat => [0.008, 0.002, 0.1 + shift, 0, 0.012, 0.2, 0, 0.004, 1];
+  const view = groundView([{ t: 0, G: cam() }, { t: 1, G: cam(0.1) }, { t: 2, G: null }, { t: 9, G: cam() }]);
+  const onPitch = (g: Graphic, time: number) => pointsAt(g, sceneOf([g], time, view, time));
+
+  it("inverts and applies the projection", () => {
+    const p = { x: 30, y: 20 };
+    const q = apply(invert(cam()), apply(cam(), p));
+    expect(q.x).toBeCloseTo(30);
+    expect(q.y).toBeCloseTo(20);
+  });
+
+  it("interpolates the camera and refuses where the picture has no calibration", () => {
+    expect(view(0.5)![2]).toBeCloseTo(0.15);
+    expect(view(1.9)).toBeNull();
+    expect(view(5)).toBeNull();
+    expect(groundView([])(1)).toBeNull();
+  });
+
+  it("stays on the same spot of the pitch when the camera moves", () => {
+    const m = { x: 40, y: 30 };
+    const start = apply(cam(), m);
+    const g = graphic({ type: "arrow", ground: 0, points: [start, start] });
+    const [at] = onPitch(g, 1);
+    const expected = apply(cam(0.1), m);
+    expect(at.x).toBeCloseTo(expected.x);
+    expect(at.y).toBeCloseTo(expected.y);
+    expect(onPitch({ ...g, ground: undefined }, 1)[0].x).toBeCloseTo(start.x);
+  });
+
+  it("stays where it was drawn when the picture has no calibration", () => {
+    const p = { x: 0.4, y: 0.5 };
+    const g = graphic({ type: "arrow", ground: 0, points: [p, p] });
+    expect(onPitch(g, 5)[0]).toEqual(p);
+  });
+
+  it("is edited in the picture on screen without moving", () => {
+    const p = { x: 0.4, y: 0.5 };
+    const g = graphic({ type: "arrow", ground: 0, points: [p, p] });
+    const scene = sceneOf([g], 1, view, 1);
+    const moved = rebase(g, scene);
+    expect(moved.ground).toBe(1);
+    expect(moved.points[0].x).toBeCloseTo(onPitch(g, 1)[0].x);
+    expect(onPitch(moved, 1)[0].x).toBeCloseTo(moved.points[0].x);
+  });
+
+  it("a tracked marker follows its player and keeps its size in metres", () => {
+    const [c, e] = [apply(cam(), { x: 40, y: 30 }), apply(cam(), { x: 42, y: 30 })];
+    const pos = apply(cam(0.1), { x: 50, y: 30 });
+    const g = graphic({ type: "circle", ground: 0, points: [c, e], tracks: { "0": [{ t: 1, ...pos }] } });
+    const scene = sceneOf([g], 1, view, 1);
+    const [cNow, eNow] = pointsAt(g, scene);
+    expect(cNow.x).toBeCloseTo(pos.x);
+    const back = invert(cam(0.1));
+    const [a, b] = [apply(back, cNow), apply(back, eNow)];
+    expect(Math.hypot(b.x - a.x, b.y - a.y)).toBeCloseTo(2);
+  });
+
+  it("makes a new layer as the camera moves, and is picked on its true shape", () => {
+    const c = apply(cam(), { x: 40, y: 30 });
+    const e = apply(cam(), { x: 42, y: 31 });
+    const g = graphic({ type: "circle", start: 0, duration: 1, ground: 0, fill: 0.3, points: [c, e] });
+    expect(overlaySpans([g], 1, 25, (t) => t, "", [g], view).length).toBeGreaterThan(10);
+    expect(overlaySpans([g], 1, 25).length).toBe(1);
+    const scene = sceneOf([g], 0, view, 0);
+    expect(hitTest(g, c, 0.002, scene)).toBe(true);
+    expect(hitTest(g, { x: c.x + 0.2, y: c.y }, 0.002, scene)).toBe(false);
+  });
+
+  it("has a spotlight that only darkens on request; old ones without a cone keep doing it", () => {
+    expect(darkens(graphic({ type: "spotlight", cone: true, darken: false }))).toBe(false);
+    expect(darkens(graphic({ type: "spotlight", cone: true }))).toBe(false);
+    expect(darkens(graphic({ type: "spotlight" }))).toBe(true);
+    expect(darkens(graphic({ type: "spotlight", cone: true, darken: true }))).toBe(true);
+    const under = graphic({ type: "spotlight", under: true, cone: true, darken: false });
+    expect(inLayer(under, "under")).toBe(true);
+    expect(inLayer(under, "over")).toBe(false);
+    expect(inLayer({ ...under, darken: true }, "over")).toBe(true);
+  });
+});
+
+describe("external clips", () => {
+  it("are clips of the whole video, with no tag behind them", () => {
+    const clip = clipFromVideo({ id: "v9", duration: 12.5, file_name: "Allenamento.mov" });
+    expect(clip).toMatchObject({ kind: "clip", video_id: "v9", label: "Allenamento", src_in: 0, src_out: 12.5, speed: 1 });
+    expect(isStale(clip, new Map())).toBe(false);
+    const doc = addItems(emptyDoc(), [clip]);
+    const cut = splitAt(doc, 5);
+    expect(cut.doc.items).toHaveLength(2);
+    expect(insertFreeze(doc, 3).freeze).not.toBeNull();
+    expect(updateItem(doc, clip.id, { speed: 0.5 }).items[0]).toMatchObject({ speed: 0.5 });
+    expect(itemLength(trimItem(doc, clip.id, "start", 2, 12.5).items[0])).toBeCloseTo(10.5);
+  });
+});
+
+describe("freezes and cards", () => {
+  it("keep graphics that lasted to the end when the length changes", () => {
+    const doc = insertFreeze(seq(), 1, 3);
+    const id = doc.freeze!;
+    let d = addGraphic(doc.doc, id, graphic({ id: "x", start: 0, duration: 3 }));
+    d = addGraphic(d, id, graphic({ id: "y", start: 0, duration: 1 }));
+    d = setDuration(d, id, 5);
+    expect(findGraphic(d, "x")!.graphic.duration).toBe(5);
+    expect(findGraphic(d, "y")!.graphic.duration).toBe(1);
+  });
+
+  it("cards are placed like any item and cannot be frozen", () => {
+    const card = newCard("Fase difensiva");
+    const doc = addItems(seq(), [card], 0);
+    const placed = layout(doc);
+    expect(itemLength(card)).toBe(2.5);
+    expect(placed[1].start).toBe(2.5);
+    expect(sourceTime(placed[0], 1)).toBe(0);
+    expect(insertFreeze(doc, 1).freeze).toBeNull();
+    expect(splitAt(doc, 1).second).toBeNull();
+  });
+});
+
+describe("banner", () => {
+  const on = (doc: SequenceDoc): SequenceDoc => ({ ...doc, banner: { on: true, team: "Lazio" } });
+
+  it("is off by default and survives saving", () => {
+    expect(bannerInfos(seq()).size).toBe(0);
+    expect(normalizeDoc(on(seq())).banner).toEqual({ on: true, team: "Lazio" });
+    expect(normalizeDoc({ items: [] }).banner).toBeUndefined();
+  });
+
+  it("numbers the clips and takes words from label and tag note", () => {
+    const doc = on(addItems(emptyDoc(), [clipFromEvent({ ...tag("a", 10, 14), note: "Movimento di Noslin" }, "Prima pressione"), clipFromEvent(tag("b", 30, 36), "Blocco medio")]));
+    const [a, b] = doc.items;
+    expect(bannerInfos(doc).get(a.id)).toEqual({ number: 1, total: 2, title: "Prima pressione", text: "Movimento di Noslin", team: "Lazio" });
+    expect(bannerInfos(doc).get(b.id)).toEqual({ number: 2, total: 2, title: "Blocco medio", text: "", team: "Lazio" });
+  });
+
+  it("skips cards and hidden clips in the count", () => {
+    const base = seq();
+    const doc = on(addItems({ ...base, items: [{ ...base.items[0], banner_hidden: true }, base.items[1]] }, [newCard()], 0));
+    const infos = bannerInfos(doc);
+    expect(infos.size).toBe(1);
+    expect(infos.get(base.items[1].id)?.number).toBe(1);
+    expect(infos.get(base.items[1].id)?.total).toBe(1);
+  });
+
+  it("keeps the number across a cut and a freeze frame of the same action", () => {
+    const { doc: frozen } = insertFreeze(seq(), 2);
+    const infos = bannerInfos(on(frozen));
+    expect(frozen.items.map((it) => infos.get(it.id)?.number)).toEqual([1, 1, 1, 2]);
+    expect(frozen.items.map((it) => infos.get(it.id)?.title)).toEqual(["A", "A", "A", "B"]);
+    expect(infos.get(frozen.items[0].id)?.total).toBe(2);
+  });
+
+  it("gives separate tags separate numbers even when they touch", () => {
+    const doc = on(addItems(emptyDoc(), [clipFromEvent(tag("a", 10, 14), "A"), clipFromEvent(tag("b", 14, 20), "B")]));
+    expect(doc.items.map((it) => bannerInfos(doc).get(it.id)?.number)).toEqual([1, 2]);
+  });
+
+  it("fills in notes of older clips without overwriting, and keeps the team", () => {
+    const base = seq();
+    const edited = { ...base, items: [{ ...base.items[0], banner_text: "Mio testo" }, base.items[1]] };
+    const doc = setBanner(edited, true, "Lazio", () => "Dal tag");
+    expect(doc.items.map((it) => it.banner_text)).toEqual(["Mio testo", "Dal tag"]);
+    expect(setBanner(doc, false, "Parma").banner).toEqual({ on: false, team: "Lazio" });
+  });
+
+  it("adds one layer per clip, none under the players", async () => {
+    const doc = on(seq());
+    const infos = bannerInfos(doc);
+    const output = { width: 1920, height: 1080, fps: 25, codec: "h264" as const, quality: "alta" as const, audio: true };
+    const drawn: string[] = [];
+    const req = await buildRequest(doc.items, { name: "x", mode: "sequence", folder: "", output }, async (it, _t, layer) => {
+      drawn.push(`${it.label}:${layer}`);
+      return "png";
+    }, undefined, undefined, undefined, (it) => infos.get(it.id) ?? null);
+    expect(drawn).toEqual(["A:over", "B:over"]);
+    expect(req.items[0].overlays).toEqual([{ start: 0, end: 4, file: "i0_0.png" }]);
+    expect(req.items[0].under).toEqual([]);
+  });
+});
+
+describe("title card", () => {
+  const made = () => newTitleCard({ team: "Lazio", competition: "Serie A", matchDate: "2026-10-16", credits: "Rossi, Bianchi" });
+
+  it("starts from the match and the remembered names", () => {
+    const card = made();
+    expect(card.duration).toBe(2);
+    expect(card.label).toBe("Lazio");
+    expect(card.title).toMatchObject({ eyebrow: "TEAM STUDIO · SERIE A 2026/27", team: "Lazio", credit_label: "MATCH ANALYSIS", credits: "Rossi, Bianchi" });
+    expect(newTitleCard({ team: "", competition: "", matchDate: "", credits: "" }).title?.eyebrow).toBe("TEAM STUDIO");
+  });
+
+  it("finds the season: it starts in July", () => {
+    expect(seasonOf("2027-01-20")).toBe("2026/27");
+    expect(seasonOf("2026-07-01")).toBe("2026/27");
+    expect(seasonOf("2026-06-30")).toBe("2025/26");
+    expect(seasonOf("1999-09-01")).toBe("1999/00");
+    expect(seasonOf("")).toBe("");
+  });
+
+  it("names itself in the timeline", () => {
+    expect(titleLabel({ ...made().title!, phase: "FASE DI\nNON POSSESSO" })).toBe("Lazio · FASE DI NON POSSESSO");
+    expect(titleLabel({ ...made().title!, team: "", phase: "" })).toBe("Titolo");
+  });
+
+  it("survives saving and does not count in the banner", () => {
+    const card = { ...made(), title: { ...made().title!, logo: "data:image/png;base64,AAAA" } };
+    const doc = addItems(seq(), [card], 0);
+    const saved = normalizeDoc(JSON.parse(JSON.stringify(doc)));
+    expect(saved.items[0]).toMatchObject({ kind: "card", title: { logo: "data:image/png;base64,AAAA" } });
+    const infos = bannerInfos({ ...saved, banner: { on: true, team: "Lazio" } });
+    expect(infos.has(card.id)).toBe(false);
+    expect(infos.size).toBe(2);
+  });
+
+  it("makes one layer", async () => {
+    const output = { width: 1920, height: 1080, fps: 25, codec: "h264" as const, quality: "alta" as const, audio: true };
+    const req = await buildRequest([made()], { name: "x", mode: "sequence", folder: "", output }, async () => "png");
+    expect(req.items[0].overlays).toEqual([{ start: 0, end: 2, file: "i0_0.png" }]);
   });
 });

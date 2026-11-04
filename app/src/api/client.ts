@@ -1,3 +1,5 @@
+import type { GroundSample } from "../editor/ground";
+import type { BoxSample } from "../editor/playerMask";
 import type {
   EspnMatch,
   VideoGuess,
@@ -73,6 +75,8 @@ export const api = {
 
   addVideo: (projectId: string, path: string, part: Part) =>
     request<Video>("POST", `/api/projects/${enc(projectId)}/videos`, { path, part }),
+  addExternalClip: (projectId: string, path: string) =>
+    request<Video>("POST", `/api/projects/${enc(projectId)}/videos`, { path, part: "CLIP" }),
   updateVideo: (projectId: string, videoId: string, patch: Partial<Pick<Video, "part" | "position" | "kickoff_offset" | "second_half">>) =>
     request<Video>("PATCH", `/api/projects/${enc(projectId)}/videos/${enc(videoId)}`, patch),
   deleteVideo: (projectId: string, videoId: string) =>
@@ -102,6 +106,20 @@ export const api = {
   deleteSequence: (projectId: string, id: string) =>
     request<void>("DELETE", `/api/projects/${enc(projectId)}/sequences/${enc(id)}`),
 
+  trackPoints: (projectId: string, videoId: string, body: { points: { idx: number; x: number; y: number }[]; start: number; end: number }) =>
+    request<{ tracks: Record<string, { t: number; x: number; y: number }[]>; lost: number[]; clamped: boolean; source: "ai" | "image" }>(
+      "POST", `/api/projects/${enc(projectId)}/videos/${enc(videoId)}/track-points`, body),
+  playerBoxes: (projectId: string, videoId: string, start: number, end: number) =>
+    request<{ available: boolean; samples: BoxSample[] }>(
+      "GET", `/api/projects/${enc(projectId)}/videos/${enc(videoId)}/player-boxes?start=${start}&end=${end}`),
+  groundPlane: (projectId: string, videoId: string, start: number, end: number) =>
+    request<{ available: boolean; samples: GroundSample[] }>(
+      "GET", `/api/projects/${enc(projectId)}/videos/${enc(videoId)}/ground?start=${start}&end=${end}`),
+  createLayerBatch: (projectId: string) => request<{ batch: string }>("POST", `/api/projects/${enc(projectId)}/export-layers`),
+  putLayer: async (projectId: string, batch: string, file: string, png: Blob) => {
+    const res = await fetch(`/api/projects/${enc(projectId)}/export-layers/${enc(batch)}/${enc(file)}`, { method: "PUT", headers: { "Content-Type": "image/png" }, body: png });
+    if (!res.ok) throw new ApiError("Grafica non inviata al motore", res.status);
+  },
   exportFolder: (projectId: string) => request<{ folder: string }>("GET", `/api/projects/${enc(projectId)}/export-folder`),
   listExports: (projectId: string) => request<ExportJob[]>("GET", `/api/projects/${enc(projectId)}/exports`),
   createExport: (projectId: string, body: object) => request<ExportJob>("POST", `/api/projects/${enc(projectId)}/exports`, body),

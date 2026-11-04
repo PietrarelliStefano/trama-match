@@ -61,6 +61,8 @@ export interface ProjectSummary {
 
 export interface Project extends ProjectSummary {
   videos: Video[];
+  /** Videos that are not part of the match: only the montage uses them. */
+  clips?: Video[];
 }
 
 export type ProjectInput = Pick<

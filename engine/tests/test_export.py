@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import gzip
 import json
 import subprocess
 import zlib
@@ -182,3 +183,63 @@ def test_failed_export_leaves_no_file(tmp_path: Path, media_dir: Path):
     with pytest.raises(Exception):
         render.run_export("Rotto", "clips", items, SMALL, tmp_path / "out", tmp_path / "work")
     assert list((tmp_path / "out").iterdir()) == []
+
+
+def test_many_layers_and_cards(tmp_path: Path, source: Path):
+    """Layers per frame stay in a single input; gaps between them are transparent; cards need no video."""
+    work = tmp_path / "work"
+    work.mkdir()
+    layer = work / "g.png"
+    layer.write_bytes(red_png())
+    overlays = [render.Overlay(0.0 + k * 0.04, 0.04 + k * 0.04, layer) for k in range(12)]  # up to 0.48 s
+    overlays.append(render.Overlay(0.8, 1.0, layer))
+    items = [
+        render.Item(kind="card", source=None, has_audio=False, duration=0.5),
+        clip(source, 0.0, 1.2, overlays=overlays),
+    ]
+    [out] = render.run_export("Mosso", "sequence", items, SMALL, tmp_path / "out", work)
+    assert duration(out) == pytest.approx(1.7, abs=0.1)
+    assert pixel(out, 0.2, 5, 5)[0] < 60  # card background
+    assert pixel(out, 0.7, 160, 90)[0] > 200  # first stretch of layers
+    assert pixel(out, 1.15, 160, 90)[0] < 200 or pixel(out, 1.15, 160, 90)[1] > 40  # the gap
+    assert pixel(out, 1.4, 160, 90)[0] > 200  # second stretch
+    assert pixel(out, 1.65, 160, 90)[1] > 40 or pixel(out, 1.65, 160, 90)[0] < 200  # gone at the end
+
+
+def test_graphics_under_the_players_leave_them_in_front(tmp_path: Path, source: Path):
+    """With no analysis they simply lie on the picture; a person in the analysis stays visible."""
+    work = tmp_path / "work"
+    work.mkdir()
+    layer = work / "u.png"
+    layer.write_bytes(red_png())
+    analysis = tmp_path / "a.json.gz"
+    box = [7, 0, 0, 0.25, 0.25, 0.75, 0.75, None]
+    with gzip.open(analysis, "wt", encoding="utf-8") as f:
+        json.dump({"samples": [{"t": 0.0, "objs": [box]}, {"t": 2.0, "objs": [box]}]}, f)
+    plain = clip(source, 0.0, 0.5)
+    under = clip(source, 0.0, 0.5, under=[render.Overlay(0.0, 0.5, layer)])
+    [a] = render.run_export("Senza", "clips", [under], SMALL, tmp_path / "a", tmp_path / "wa")
+    assert pixel(a, 0.2, 160, 90)[0] > 200
+    work.mkdir(exist_ok=True)
+    layer.write_bytes(red_png())
+    under.analysis = analysis
+    [b] = render.run_export("Con", "clips", [under], SMALL, tmp_path / "b", work)
+    assert duration(b) == pytest.approx(0.5, abs=0.1)
+    # Outside the box the graphic is there as before.
+    assert pixel(b, 0.2, 10, 10)[0] > 200
+    assert plain.under == []
+
+
+def test_external_clip_stays_out_of_the_match_but_can_be_exported(client, media_dir: Path, tmp_path: Path):
+    project = client.post("/api/projects", json={"home_name": "A", "away_name": "B"}).json()
+    pid = project["id"]
+    clip_video = client.post(f"/api/projects/{pid}/videos", json={"path": str(media_dir / "partita.mp4"), "part": "CLIP"}).json()
+    read = client.get(f"/api/projects/{pid}").json()
+    assert read["videos"] == [] and read["video_count"] == 0
+    assert [v["id"] for v in read["clips"]] == [clip_video["id"]]
+    body = {"name": "x", "mode": "sequence", "folder": str(tmp_path / "out"), "output": {"width": 320, "height": 180, "quality": "media"},
+            "items": [{"kind": "clip", "video_id": clip_video["id"], "src_in": 0, "src_out": 1}]}
+    job = client.post(f"/api/projects/{pid}/exports", json=body).json()
+    wait_for(lambda: client.get(f"/api/projects/{pid}/exports").json()[0]["status"] in ("done", "error"), 60)
+    finished = client.get(f"/api/projects/{pid}/exports").json()[0]
+    assert finished["id"] == job["id"] and finished["status"] == "done"

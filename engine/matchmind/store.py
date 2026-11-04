@@ -29,7 +29,9 @@ EVENT_COLUMNS = {
     "ai_score": "ai_score", "ai_reason": "ai_reason", "ai_original": "ai_original",
 }
 VIDEO_FIELDS = ("part", "position", "kickoff_offset", "second_half")
-PARTS = ("1T", "2T", "1TS", "2TS", "RIG", "ALTRO")
+PARTS = ("1T", "2T", "1TS", "2TS", "RIG", "ALTRO", "CLIP")
+# A video that is not part of the match: only the editor's montage can use it.
+EXTERNAL_PART = "CLIP"
 
 
 class NotFound(Exception):
@@ -106,12 +108,14 @@ class ProjectStore:
             if row is None:
                 raise NotFound(project_id)
             project = dict(row)
-            videos = [self._video_out(dict(v)) for v in conn.execute(
+            everything = [self._video_out(dict(v)) for v in conn.execute(
                 "SELECT * FROM video ORDER BY position, created_at")]
+        videos = [v for v in everything if v["part"] != EXTERNAL_PART]
         project["video_count"] = len(videos)
         project["duration"] = round(sum(v["duration"] for v in videos), 3)
         if with_videos:
             project["videos"] = videos
+            project["clips"] = [v for v in everything if v["part"] == EXTERNAL_PART]
         return project
 
     def update_project(self, project_id: str, data: dict[str, Any]) -> dict[str, Any]:

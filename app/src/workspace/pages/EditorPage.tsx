@@ -1,24 +1,28 @@
 import { isConfirmed } from "../../analysis/tagging";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../api/client";
-import type { Project, TagEvent } from "../../api/types";
+import type { Project, TagEvent, Video } from "../../api/types";
 import { buildCodebook, type CodebookSettings } from "../../analysis/codebook";
 import { newId } from "../../analysis/tagging";
 import { Bin, binEntries, type BinEntry } from "../../editor/Bin";
-import { EditorInspector } from "../../editor/EditorInspector";
-import { GRAPHIC_LABELS } from "../../editor/graphics";
+import { EditorInspector, logoDataUrl, rememberedCredits } from "../../editor/EditorInspector";
+import { bannerFonts, titleAssets, GRAPHIC_LABELS, pointsAt, rebase, sceneOf, trackHandles } from "../../editor/graphics";
+import { useGroundViews } from "../../editor/useGroundViews";
 import {
-  addGraphic, addItems, clipFromEvent, findGraphic, insertFreeze, isStale, layout, moveItem, removeGraphic,
-  removeItem, splitAt, totalLength, trimItem, updateGraphic, updateItem, type GraphicType,
+  addGraphic, addGraphics, addItems, bannerInfos, newTitleCard, setBanner, clipFromEvent, clipFromVideo, connectMarkers, findGraphic, insertFreeze, isStale, layout, mergeTrack, moveGraphic, moveItem, newCard,
+  patchGraphic, removeGraphic, removeItem, removeWithGroup, setDuration, setGroupFill, splitAt, totalLength, trackClock, trimItem, updateGraphic, updateItem, normalizeDoc, videoTime, type Graphic, type Item,
 } from "../../editor/model";
 import { SequenceTimeline } from "../../editor/SequenceTimeline";
 import { useSequences } from "../../editor/useSequences";
-import { Viewer, type ViewerHandle } from "../../editor/Viewer";
+import { Viewer, type Tool, type ViewerHandle } from "../../editor/Viewer";
+import type { BoxSample } from "../../editor/playerMask";
 import { ConfirmDialog } from "../../components/Dialog";
+import { FileBrowser } from "../../components/FileBrowser";
 import { formatTime } from "../../lib/format";
 import "../../editor/Editor.css";
 
-const TOOLS: GraphicType[] = ["arrow", "curve", "line", "circle", "spotlight", "rect", "zone", "freehand", "text", "timer"];
+const TOOLS: Tool[] = ["arrow", "curve", "line", "disc", "rect", "circle", "zone", "link", "spotlight", "freehand", "text", "timer"];
+const toolLabel = (t: Tool) => (t === "link" ? "Zona collegata" : GRAPHIC_LABELS[t]);
 
 function isTyping(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null;
@@ -30,11 +34,25 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
   const viewer = useRef<ViewerHandle>(null);
   const [events, setEvents] = useState<TagEvent[]>([]);
   const [settings, setSettings] = useState<CodebookSettings>({});
-  const [tool, setTool] = useState<GraphicType | null>(null);
+  const [tool, setTool] = useState<Tool | null>(null);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [selectedGraphicId, setSelectedGraphicId] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [trackingId, setTrackingId] = useState<string | null>(null);
+  const [trackBusy, setTrackBusy] = useState(false);
+  const [trackStatus, setTrackStatus] = useState("");
+  const [linked, setLinked] = useState<string[] | null>(null);
+  const [presenting, setPresenting] = useState(false);
+  const docRef = useRef(seq.doc);
+  docRef.current = seq.doc;
+  const boxCache = useRef(new Map<string, { samples: BoxSample[]; available: boolean } | "loading">());
+  const [boxesLoaded, setBoxesLoaded] = useState(0);
+  const [external, setExternal] = useState<Video[]>(project.clips ?? []);
+  const [picking, setPicking] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [analysisStatus, setAnalysisStatus] = useState("");
+  const ground = useGroundViews(project.id);
   const team = project.analysis_team || "home";
 
   useEffect(() => {
@@ -43,11 +61,52 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
   }, [project.id]);
 
   const book = useMemo(() => buildCodebook(settings), [settings]);
-  const readyVideos = project.videos.filter((v) => v.ready);
+  const readyVideos = useMemo(() => project.videos.filter((v) => v.ready), [project.videos]);
+  const playableVideos = useMemo(() => [...readyVideos, ...external.filter((v) => v.ready)], [readyVideos, external]);
+
+  // External clips can arrive after this page's project was read, and some need a playable copy first.
+  const refreshExternal = useCallback(() => api.getProject(project.id).then((p) => setExternal(p.clips ?? [])).catch(() => undefined), [project.id]);
+  useEffect(() => {
+    void refreshExternal();
+  }, [refreshExternal]);
+  const preparing = external.some((v) => !v.ready && !v.missing && v.proxy_status !== "error");
+  useEffect(() => {
+    if (!preparing) return;
+    const id = window.setInterval(() => void refreshExternal(), 2000);
+    return () => window.clearInterval(id);
+  }, [preparing, refreshExternal]);
   const entries = useMemo(() => binEntries(events, readyVideos, team, book), [events, readyVideos, team, book]);
   const eventsById = useMemo(() => new Map(events.map((e) => [e.id, e])), [events]);
-  const sources = useMemo(() => new Map(readyVideos.map((v) => [v.id, api.streamUrl(project.id, v)])), [readyVideos, project.id]);
-  const durations = useMemo(() => new Map(project.videos.map((v) => [v.id, v.duration])), [project.videos]);
+  const sources = useMemo(() => new Map(playableVideos.map((v) => [v.id, api.streamUrl(project.id, v)])), [playableVideos, project.id]);
+  const durations = useMemo(() => new Map([...project.videos, ...external].map((v) => [v.id, v.duration])), [project.videos, external]);
+
+  // Where people are, for the stretches that have graphics under the players.
+  const boxKey = (it: Item) => {
+    const [a, b] = it.kind === "clip" ? [it.src_in, it.src_out] : it.kind === "freeze" ? [it.at, it.at] : [0, 0];
+    return `${it.video_id}:${a}:${b}`;
+  };
+  useEffect(() => {
+    for (const it of seq.doc.items) {
+      if (it.kind === "card" || !it.graphics.some((g) => g.under)) continue;
+      const key = boxKey(it);
+      if (boxCache.current.has(key)) continue;
+      boxCache.current.set(key, "loading");
+      const [a, b] = it.kind === "clip" ? [it.src_in, it.src_out] : [it.at, it.at];
+      api.playerBoxes(project.id, it.video_id, a, b)
+        .then((r) => boxCache.current.set(key, r))
+        .catch(() => boxCache.current.delete(key))
+        .finally(() => setBoxesLoaded((n) => n + 1));
+    }
+  }, [seq.doc.items, project.id, boxesLoaded]);
+  useEffect(() => {
+    for (const it of seq.doc.items) if (it.graphics.some((g) => g.ground !== undefined)) void ground.load(it);
+  }, [seq.doc.items, ground]);
+  const viewOfItem = (itemId: string) => ground.viewOf(docRef.current.items.find((x) => x.id === itemId));
+  const boxesOf = (itemId: string) => {
+    const it = docRef.current.items.find((x) => x.id === itemId);
+    const entry = it ? boxCache.current.get(boxKey(it)) : undefined;
+    return entry && entry !== "loading" && entry.available ? entry.samples : null;
+  };
 
   const placed = useMemo(() => layout(seq.doc), [seq.doc]);
   const total = totalLength(placed);
@@ -62,10 +121,49 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
 
   const getTime = useCallback(() => viewer.current?.time() ?? 0, []);
 
+  const banners = useMemo(() => bannerInfos(seq.doc), [seq.doc]);
+  useEffect(() => {
+    // The preview draws in the fallback font until these arrive.
+    for (const info of banners.values()) void bannerFonts(info);
+  }, [banners]);
+  useEffect(() => {
+    // The same for title cards; the crest shows up as soon as it is decoded.
+    for (const it of seq.doc.items) if (it.kind === "card" && it.title) void titleAssets(it.title);
+  }, [seq.doc.items]);
+  const bannerOf = useCallback((itemId: string) => banners.get(itemId) ?? null, [banners]);
+  const toggleBanner = () => {
+    const side = project.analysis_team;
+    const team = side === "home" ? project.home_name : side === "away" ? project.away_name : "";
+    seq.edit((doc) => setBanner(doc, !doc.banner?.on, team, (id) => eventsById.get(id)?.note ?? ""));
+  };
+
   const add = (list: BinEntry[]) => {
     const clips = list.map((e) => clipFromEvent(e.ev, e.label));
     seq.edit((doc) => addItems(doc, clips));
   };
+
+  const addTitle = useCallback(() => {
+    const side = project.analysis_team || "home";
+    const card = newTitleCard({
+      team: (side === "home" ? project.home_name : project.away_name) ?? "",
+      competition: project.competition, matchDate: project.match_date, credits: rememberedCredits(),
+    });
+    const at = placed.find((p) => getTime() >= p.start && getTime() < p.end)?.index ?? seq.doc.items.length;
+    seq.edit((doc) => addItems(doc, [card], at));
+    setSelectedGraphicId(null);
+    setSelectedItemId(card.id);
+    const logo = side === "home" ? project.home_logo : project.away_logo;
+    if (!logo) return;
+    fetch(api.logoUrl(logo))
+      .then((r) => (r.ok ? r.blob() : Promise.reject(new Error(String(r.status)))))
+      .then((b) => logoDataUrl(b))
+      .then((url) => seq.edit((doc) => {
+        // What was typed while the crest was on its way stays.
+        const now = doc.items.find((it) => it.id === card.id);
+        return now?.kind === "card" && now.title ? updateItem(doc, card.id, { title: { ...now.title, logo: url } }) : doc;
+      }))
+      .catch(() => undefined); // No crest: the card still reads, and one can be chosen by hand.
+  }, [seq, placed, getTime, project]);
 
   const split = useCallback(() => {
     const t = getTime();
@@ -86,10 +184,105 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
     }
   }, [seq, getTime]);
 
+  const addCard = useCallback(() => {
+    const card = newCard();
+    const at = placed.find((p) => getTime() >= p.start && getTime() < p.end)?.index ?? seq.doc.items.length;
+    seq.edit((doc) => addItems(doc, [card], at));
+    setSelectedGraphicId(null);
+    setSelectedItemId(card.id);
+  }, [seq, placed, getTime]);
+
+  /** Follow players automatically, in the background: editing can go on meanwhile. */
+  const autoTrack = useCallback(async (ids: string[], fromStart: boolean) => {
+    const doc = docRef.current;
+    const first = ids.map((id) => findGraphic(doc, id)).find(Boolean);
+    if (!first || first.item.kind !== "clip") return;
+    const item = first.item;
+    const place = layout(doc).find((p) => p.item.id === item.id);
+    if (!place) return;
+    const graphics = ids.map((id) => item.graphics.find((g) => g.id === id)).filter((g): g is NonNullable<typeof g> => !!g);
+    const local = Math.max(0, getTime() - place.start);
+    const begin = fromStart ? Math.min(...graphics.map((g) => g.start)) : Math.max(local, Math.min(...graphics.map((g) => g.start)));
+    const end = Math.max(...graphics.map((g) => g.start + g.duration));
+    if (end - begin < 0.1) {
+      setTrackStatus("Spostati prima nel punto della clip da cui iniziare a tracciare.");
+      return;
+    }
+    const scene = sceneOf(item.graphics, trackClock(item, begin));
+    const owners: { id: string; index: number }[] = [];
+    const points = graphics.flatMap((g) => trackHandles(g, scene).map((h) => {
+      owners.push({ id: g.id, index: h.index });
+      return { idx: owners.length - 1, x: h.point.x, y: h.point.y };
+    }));
+    setTrackBusy(true);
+    setLinked(null);
+    setTrackStatus("");
+    try {
+      const res = await api.trackPoints(project.id, item.video_id, { points, start: trackClock(item, begin), end: trackClock(item, end) });
+      seq.edit((current) => owners.reduce((d, owner, idx) => {
+        const found = findGraphic(d, owner.id);
+        const track = res.tracks[String(idx)];
+        return found && track ? updateGraphic(d, owner.id, { tracks: mergeTrack(found.graphic, owner.index, track).tracks }) : d;
+      }, current));
+      const notes = [
+        res.source === "ai" ? "Posizioni prese dalla pre-analisi AI." : "Posizioni seguite sul video.",
+        res.lost.length ? `${res.lost.length} giocatori persi a metà: rifinisci a mano dove serve.` : "",
+        res.clamped ? "Limitato ai primi 30 secondi." : "",
+      ];
+      setTrackStatus(notes.filter(Boolean).join(" "));
+    } catch (e) {
+      setTrackStatus((e as Error).message);
+    } finally {
+      setTrackBusy(false);
+    }
+  }, [seq, project.id, getTime]);
+
+  /** Pre-analysis of the video a graphic is on, so players can stay in front of it. */
+  const analyse = useCallback(async (videoId: string) => {
+    setAnalysisStatus("Avvio…");
+    try {
+      await api.startAnalysis(project.id, videoId);
+      for (;;) {
+        await new Promise((resolve) => window.setTimeout(resolve, 2000));
+        const info = await api.getAnalysis(project.id, videoId);
+        if (info?.status === "error") throw new Error(info.error || "Pre-analisi non riuscita");
+        if (info?.status === "done") break;
+        setAnalysisStatus(`Pre-analisi… ${Math.round((info?.progress ?? 0) * 100)}%`);
+      }
+      for (const key of [...boxCache.current.keys()]) if (key.startsWith(`${videoId}:`)) boxCache.current.delete(key);
+      ground.forget(videoId);
+      setBoxesLoaded((n) => n + 1);
+    } catch (e) {
+      setNotice((e as Error).message);
+    } finally {
+      setAnalysisStatus("");
+    }
+  }, [project.id, ground]);
+
+  const importExternal = async (path: string) => {
+    setPicking(false);
+    setNotice("");
+    try {
+      const video = await api.addExternalClip(project.id, path);
+      await refreshExternal();
+      if (video.ready) seq.edit((doc) => addItems(doc, [clipFromVideo(video)]));
+    } catch (e) {
+      setNotice((e as Error).message);
+    }
+  };
+
+  const usedExternal = useMemo(() => {
+    const used = new Set<string>();
+    for (const it of seq.doc.items) used.add(it.video_id);
+    for (const s of seq.list ?? []) for (const it of normalizeDoc(s.doc).items) used.add(it.video_id);
+    return used;
+  }, [seq.doc.items, seq.list]);
+
   const deleteSelected = useCallback(() => {
     if (selectedGraphicId) {
-      seq.edit((doc) => removeGraphic(doc, selectedGraphicId));
+      seq.edit((doc) => removeWithGroup(doc, selectedGraphicId));
       setSelectedGraphicId(null);
+      setTrackingId(null);
     } else if (selectedItemId) {
       seq.edit((doc) => removeItem(doc, selectedItemId));
       setSelectedItemId(null);
@@ -120,10 +313,13 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
         case "Period": step(1 / 25); break;
         case "KeyS": e.preventDefault(); split(); break;
         case "KeyF": e.preventDefault(); freeze(); break;
+        case "KeyP": e.preventDefault(); setPresenting((on) => !on); break;
         case "Delete":
         case "Backspace": e.preventDefault(); deleteSelected(); break;
         case "Escape":
-          if (tool) setTool(null);
+          if (presenting) setPresenting(false);
+          else if (trackingId) setTrackingId(null);
+          else if (tool) setTool(null);
           else {
             setSelectedGraphicId(null);
             setSelectedItemId(null);
@@ -133,7 +329,11 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [seq, split, freeze, deleteSelected, tool]);
+  }, [seq, split, freeze, deleteSelected, tool, presenting, trackingId]);
+
+  useEffect(() => {
+    if (trackingId && !findGraphic(seq.doc, trackingId)) setTrackingId(null);
+  }, [seq.doc, trackingId]);
 
   if (!seq.list) {
     return (
@@ -149,17 +349,22 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
   return (
     <div className="editor">
       <aside className="editor-bin panel">
-        {entries.length === 0 && events.length === 0 ? (
-          <div className="bin-empty-page">
-            <p className="muted">Le clip del montaggio nascono dai tag. Non ci sono ancora tag in questa gara.</p>
-            <button className="btn primary sm" onClick={() => goTo("analisi")}>Vai ad Analisi</button>
-          </div>
-        ) : (
-          <Bin entries={entries} videos={readyVideos} onAdd={add} />
-        )}
+        <Bin
+          entries={entries}
+          videos={readyVideos}
+          onAdd={add}
+          external={external}
+          usedExternal={usedExternal}
+          onAddExternal={(video) => seq.edit((doc) => addItems(doc, [clipFromVideo(video)]))}
+          onImportExternal={() => setPicking(true)}
+          onRemoveExternal={(video) => {
+            void api.deleteVideo(project.id, video.id).then(refreshExternal).catch((e: Error) => setNotice(e.message));
+          }}
+        />
       </aside>
 
       <section className="editor-center">
+        {notice && <div className="notice error editor-notice" onClick={() => setNotice("")}>{notice}</div>}
         <div className="editor-toolbar">
           <div className="editor-transport">
             <button className="btn sm" onClick={() => viewer.current?.toggle()} title="Play/pausa (spazio)" disabled={!total}>▶ ❚❚</button>
@@ -167,7 +372,13 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
           </div>
           <div className="editor-tools" role="toolbar" aria-label="Grafiche">
             {TOOLS.map((t) => (
-              <button key={t} className={`tool-btn${tool === t ? " on" : ""}`} onClick={() => setTool(tool === t ? null : t)} title={GRAPHIC_LABELS[t]} disabled={!total}>
+              <button key={t} className={`tool-btn${tool === t ? " on" : ""}`} onClick={() => {
+                setTrackingId(null);
+                setTool(tool === t ? null : t);
+                // Ready for what is about to be drawn on this clip.
+                const here = placed.find((p) => getTime() >= p.start && getTime() < p.end);
+                if (here) void ground.load(here.item);
+              }} title={toolLabel(t)} disabled={!total}>
                 <ToolIcon type={t} />
               </button>
             ))}
@@ -175,29 +386,59 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
           <div className="editor-edit">
             <button className="btn sm" onClick={split} disabled={!total} title="Taglia la clip alla testina (S)">Taglia</button>
             <button className="btn sm" onClick={freeze} disabled={!total} title="Fermo immagine di 3 s alla testina (F)">Fermo immagine</button>
+            <button className="btn sm" onClick={addCard} title="Cartello con un titolo prima della clip alla testina">Cartello</button>
+            <button id="editor-title" className="btn sm" onClick={addTitle} title="Cartello d'apertura: squadra, fase, stemma e autori, prima della clip alla testina">Titolo</button>
+            <button id="editor-banner" className={`btn sm${seq.doc.banner?.on ? " on" : ""}`} onClick={toggleBanner} title="Fascia in basso su ogni clip: numero, titolo, descrizione e squadra">Banner</button>
+            <button className="btn sm" onClick={() => setPresenting(true)} disabled={!total} title="A tutta finestra, senza maniglie (P)">Presenta</button>
           </div>
         </div>
-        <div className="editor-viewer">
+        <div className={`editor-viewer${presenting ? " presenting" : ""}`}>
+          {linked && !presenting && (
+            <div className="editor-banner">
+              <span>Far seguire i giocatori a questi pallini? Può richiedere un po' di tempo; nel frattempo puoi continuare a lavorare.</span>
+              <button id="link-track" className="btn sm primary" onClick={() => void autoTrack(linked, true)}>Traccia i giocatori</button>
+              <button className="btn sm" onClick={() => setLinked(null)}>Lascia fissi</button>
+            </div>
+          )}
+          {trackBusy && !linked && !presenting && <div className="editor-banner"><span>Tracciamento in corso…</span></div>}
+          {presenting && <button className="btn sm viewer-exit" onClick={() => setPresenting(false)}>Esci (Esc)</button>}
           <Viewer
             ref={viewer}
+            bannerOf={bannerOf}
             placed={placed}
             total={total}
             sources={sources}
+            boxesOf={boxesOf}
+            viewOf={viewOfItem}
             tool={tool}
             selectedGraphicId={selectedGraphicId}
+            trackingId={trackingId}
+            presenting={presenting}
             onToolDone={() => setTool(null)}
             onSelectGraphic={(id) => {
               setSelectedGraphicId(id);
               if (id) setSelectedItemId(null);
+              setTrackStatus("");
             }}
-            onCreateGraphic={(itemId, g) => seq.edit((doc) => addGraphic(doc, itemId, g))}
+            onCreateGraphics={(itemId, list) => seq.edit((doc) => addGraphics(doc, itemId, list))}
             onUpdateGraphic={(id, patch) => seq.edit((doc) => updateGraphic(doc, id, patch))}
+            onMoveGraphic={(id, dx, dy, base) => seq.edit((doc) => moveGraphic(doc, id, dx, dy, base))}
+            onDeleteGraphic={(id) => {
+              seq.edit((doc) => removeGraphic(doc, id));
+              setSelectedGraphicId(null);
+            }}
+            onLinked={(itemId, markers) => {
+              if (seq.doc.items.find((it) => it.id === itemId)?.kind === "clip") setLinked(markers);
+            }}
           />
         </div>
       </section>
 
       <aside className="editor-inspector panel">
         <EditorInspector
+          banner={seq.doc.banner}
+          bannerInfo={selectedItem ? banners.get(selectedItem.id) ?? null : null}
+          onBannerTeam={(team) => seq.edit((doc) => ({ ...doc, banner: { on: doc.banner?.on ?? true, team } }))}
           item={selectedItem}
           graphic={found?.graphic ?? null}
           graphicItem={found?.item ?? null}
@@ -210,11 +451,50 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
             return p ? getTime() - p.start : null;
           }}
           onItem={(patch) => selectedItem && seq.edit((doc) => updateItem(doc, selectedItem.id, patch))}
+          onDuration={(seconds) => selectedItem && seq.edit((doc) => setDuration(doc, selectedItem.id, seconds))}
+          onSelectGraphic={setSelectedGraphicId}
+          onOther={(id, patch) => seq.edit((doc) => updateGraphic(doc, id, patch))}
+          onDeleteOne={(id) => seq.edit((doc) => removeGraphic(doc, id))}
+          onConnect={(a, b) => seq.edit((doc) => connectMarkers(doc, a, b))}
+          onGroupFill={(group, on) => seq.edit((doc) => setGroupFill(doc, group, on))}
+          playersKnown={(() => {
+            const entry = found ? boxCache.current.get(boxKey(found.item)) : undefined;
+            return !entry || entry === "loading" || entry.available;
+          })()}
+          analysisStatus={analysisStatus}
+          groundKnown={(() => {
+            if (!found) return true;
+            const view = ground.viewOf(found.item);
+            const at = found.graphic.ground;
+            return !!view && at !== undefined && !!view(at);
+          })()}
+          onGround={(on) => {
+            if (!found) return;
+            const place = placed.find((p) => p.item.id === found.item.id);
+            if (!place) return;
+            void ground.load(found.item);
+            const local = Math.max(0, getTime() - place.start);
+            const scene = sceneOf(found.item.graphics, trackClock(found.item, local), ground.viewOf(found.item), videoTime(found.item, local));
+            // Keeps it where it is on screen now, in both directions.
+            const change = (g: Graphic): Partial<Graphic> =>
+              on ? { ground: scene.time, points: rebase(g, scene).points } : { ground: undefined, points: pointsAt({ ...g, tracks: undefined, anchors: undefined }, scene) };
+            seq.edit((doc) => found.item.graphics.filter((g) => (found.graphic.group ? g.group === found.graphic.group : g.id === found.graphic.id))
+              .reduce((d, g) => updateGraphic(d, g.id, change(g)), doc));
+          }}
+          onAnalyse={() => found && void analyse(found.item.video_id)}
+          trackingId={trackingId}
+          trackStatus={trackStatus}
+          trackBusy={trackBusy}
+          onTrackMode={(id) => {
+            setTool(null);
+            setTrackingId(id);
+          }}
+          onAutoTrack={(ids, fromStart) => void autoTrack(ids, fromStart)}
           onTrimTo={(edge, delta) => selectedItem && seq.edit((doc) => trimItem(doc, selectedItem.id, edge, delta, durations.get(selectedItem.video_id) ?? 0))}
-          onGraphic={(patch) => selectedGraphicId && seq.edit((doc) => updateGraphic(doc, selectedGraphicId, patch))}
+          onGraphic={(patch) => selectedGraphicId && seq.edit((doc) => patchGraphic(doc, selectedGraphicId, patch))}
           onDuplicateGraphic={() => {
             if (!found) return;
-            const copy = { ...found.graphic, id: newId(), points: found.graphic.points.map((p) => ({ x: p.x + 0.02, y: p.y + 0.02 })) };
+            const copy = { ...rebase(found.graphic), id: newId(), group: undefined, anchors: undefined, tracks: undefined, points: found.graphic.points.map((p) => ({ x: p.x + 0.02, y: p.y + 0.02 })) };
             seq.edit((doc) => addGraphic(doc, found.item.id, copy));
             setSelectedGraphicId(copy.id);
           }}
@@ -264,12 +544,15 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
             setSelectedItemId(null);
           }}
           onMove={(from, to) => seq.edit((doc) => moveItem(doc, from, to))}
+          onGraphicTime={(id, start, duration) => seq.edit((doc) => patchGraphic(doc, id, { start, duration }))}
           onTrim={(id, edge, delta) => {
             const it = seq.doc.items.find((x) => x.id === id);
             if (it) seq.edit((doc) => trimItem(doc, id, edge, delta, durations.get(it.video_id) ?? 0));
           }}
         />
       </section>
+
+      {picking && <FileBrowser title="Clip esterna" onPick={(path) => void importExternal(path)} onClose={() => setPicking(false)} />}
 
       {confirmDelete && (
         <ConfirmDialog
@@ -311,13 +594,15 @@ function LiveTime({ getTime, total }: { getTime: () => number; total: number }) 
 }
 
 /** Small pictograms for the drawing tools. */
-function ToolIcon({ type }: { type: GraphicType }) {
+function ToolIcon({ type }: { type: Tool }) {
   const p = { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round" as const, strokeLinejoin: "round" as const, "aria-hidden": true };
   switch (type) {
     case "arrow": return <svg {...p}><path d="M5 19 19 5" /><path d="M11 5h8v8" /></svg>;
     case "curve": return <svg {...p}><path d="M4 18C6 8 14 6 19 8" /><path d="m15 5 4 3-3 4" /></svg>;
     case "line": return <svg {...p}><path d="M4 20 20 4" /></svg>;
-    case "circle": return <svg {...p}><ellipse cx="12" cy="13" rx="8" ry="4.5" /></svg>;
+    case "disc": return <svg {...p}><circle cx="12" cy="12" r="7.5" /></svg>;
+    case "circle": return <svg {...p}><ellipse cx="12" cy="13" rx="8.5" ry="5" fill="currentColor" fillOpacity=".25" /></svg>;
+    case "link": return <svg {...p}><ellipse cx="6" cy="16" rx="3.5" ry="2" /><ellipse cx="18" cy="8" rx="3.5" ry="2" /><path d="M9 14.5 15 9.5" /></svg>;
     case "spotlight": return <svg {...p}><ellipse cx="12" cy="17" rx="7" ry="3" /><path d="M9 4h6l2 10H7z" opacity=".55" /></svg>;
     case "rect": return <svg {...p}><rect x="4" y="6" width="16" height="12" rx="1" /></svg>;
     case "zone": return <svg {...p}><path d="M4 17 8 6l9 2 3 10z" fill="currentColor" fillOpacity=".25" /></svg>;

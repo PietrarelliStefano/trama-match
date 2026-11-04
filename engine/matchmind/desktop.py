@@ -37,6 +37,14 @@ def _up(url: str) -> bool:
         return False
 
 
+def _page_url(url: str, static_dir: Path | None) -> str:
+    """An address that changes with each build: a copy of the page cached by an older version is never used."""
+    try:
+        return f"{url}/?v={int((static_dir / 'index.html').stat().st_mtime)}" if static_dir else url
+    except OSError:
+        return url
+
+
 def _brand(icon: Path | None) -> None:
     """Name in the menu bar and icon in the Dock: the process is Python's, the app is MatchMind."""
     if sys.platform != "darwin":
@@ -81,7 +89,7 @@ def run() -> None:
     icon = os.environ.get("MATCHMIND_ICON")
     _brand(Path(icon) if icon else None)
     if _up(url):
-        webview.create_window("MatchMind", url, width=1440, height=900, min_size=(1100, 680),
+        webview.create_window("MatchMind", _page_url(url, settings.static_dir), width=1440, height=900, min_size=(1100, 680),
                               background_color="#16191d", text_select=True)
     else:
         log.error("Il motore non risponde su %s", url)

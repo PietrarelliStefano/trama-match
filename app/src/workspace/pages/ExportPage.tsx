@@ -4,8 +4,9 @@ import { api } from "../../api/client";
 import type { ExportJob, Project, Sequence, TagEvent } from "../../api/types";
 import { buildCodebook, type CodebookSettings } from "../../analysis/codebook";
 import { binEntries } from "../../editor/Bin";
-import { clipFromEvent, itemLength, normalizeDoc, sequenceLengthOf, type Item } from "../../editor/model";
+import { bannerInfos, clipFromEvent, itemLength, normalizeDoc, sequenceLengthOf, type BannerInfo, type Item } from "../../editor/model";
 import { buildRequest, canvasRenderer, type OutputOptions } from "../../editor/plan";
+import { groundView, type GroundView } from "../../editor/ground";
 import { FileBrowser } from "../../components/FileBrowser";
 import { formatDate, formatTime } from "../../lib/format";
 import "./ExportPage.css";
@@ -78,17 +79,35 @@ export function ExportPage({ project }: { project: Project }) {
 
   const start = async () => {
     setError("");
-    const [width, height] = RESOLUTIONS[resolution];
+    // The light preset is meant for WhatsApp or email: 720p whatever else is chosen.
+    const [width, height] = quality === "leggera" ? RESOLUTIONS["720"] : RESOLUTIONS[resolution];
     const output: OutputOptions = { width, height, fps: 25, codec, quality, audio };
     const mode = source === "sequence" ? "sequence" : "clips";
     const label = source === "tags" ? `Clip ${codes.find(([k]) => k === tagCode)?.[1] ?? "dai tag"}` : name.trim() || sequence?.name || "Montaggio";
     try {
       setBusy("Preparo le grafiche…");
-      const request = await buildRequest(items, { name: label, mode, folder, output }, canvasRenderer(width, height), (done, total) =>
-        setBusy(`Preparo le grafiche… ${done}/${total}`),
+      // The same view of the pitch as in the editor, for what lies on the ground.
+      const views = new Map<string, GroundView>();
+      for (const it of items) {
+        if (it.kind === "card" || !it.graphics.some((g) => g.ground !== undefined)) continue;
+        const [a, b] = it.kind === "clip" ? [it.src_in, it.src_out] : [it.at, it.at];
+        const res = await api.groundPlane(project.id, it.video_id, a, b);
+        if (res.available) views.set(it.id, groundView(res.samples));
+      }
+      const viewOf = (it: Item) => views.get(it.id) ?? null;
+      // Clips made directly from the tags belong to no sequence, so they have no banner.
+      const banners = source === "sequence" && sequence ? bannerInfos(normalizeDoc(sequence.doc)) : new Map<string, BannerInfo>();
+      const bannerOf = (it: Item) => banners.get(it.id) ?? null;
+      const { batch } = await api.createLayerBatch(project.id);
+      const request = await buildRequest(
+        items, { name: label, mode, folder, output }, canvasRenderer(width, height, viewOf, bannerOf),
+        (done, total) => setBusy(`Preparo le grafiche… ${done}/${total}`),
+        (file, png) => api.putLayer(project.id, batch, file, png as Blob),
+        viewOf,
+        bannerOf,
       );
       setBusy("Avvio l'export…");
-      await api.createExport(project.id, request);
+      await api.createExport(project.id, { ...request, layers: batch });
       await refreshJobs();
     } catch (e) {
       setError((e as Error).message);
@@ -163,11 +182,12 @@ export function ExportPage({ project }: { project: Project }) {
               <select id="ex-q" className="select" value={quality} onChange={(e) => setQuality(e.target.value as OutputOptions["quality"])}>
                 <option value="alta">Alta (per proiettare)</option>
                 <option value="media">Media (file più leggeri)</option>
+                <option value="leggera">Leggera (WhatsApp, 720p)</option>
               </select>
             </label>
             <label className="field">
               <span>Risoluzione</span>
-              <select id="ex-res" className="select" value={resolution} onChange={(e) => setResolution(e.target.value as keyof typeof RESOLUTIONS)}>
+              <select id="ex-res" className="select" disabled={quality === "leggera"} value={quality === "leggera" ? "720" : resolution} onChange={(e) => setResolution(e.target.value as keyof typeof RESOLUTIONS)}>
                 <option value="1080">1080p</option>
                 <option value="720">720p</option>
               </select>
