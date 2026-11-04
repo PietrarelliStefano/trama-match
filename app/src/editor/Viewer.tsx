@@ -29,6 +29,8 @@ interface Props {
   sources: Map<string, string>;
   /** Where people are in an item's stretch of video, if known. */
   boxesOf: (itemId: string) => BoxSample[] | null;
+  /** The engine's precise mask of an item's video at a time; null for what has no video. */
+  frontMaskUrl: (itemId: string, t: number) => string | null;
   /** The pitch as seen in an item's stretch of video, if known. */
   viewOf: (itemId: string) => GroundView | null;
   bannerOf: (itemId: string) => BannerInfo | null;
@@ -234,7 +236,7 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
         for (const g of list) drawGraphic(under, g, local, W, H, scene, "under");
         const samples = latest.current.boxesOf(p.item.id);
         const video = (p.index % 2 === 0 ? videoA : videoB).current;
-        const mask = video ? (masker.current ??= new PlayerMasker()).of(video, samples ?? [], latest.current.viewOf(p.item.id)) : null;
+        const mask = video ? (masker.current ??= new PlayerMasker()).of(video, samples ?? [], latest.current.viewOf(p.item.id), latest.current.frontMaskUrl(p.item.id, video.currentTime)) : null;
         if (mask) {
           under.save();
           under.globalCompositeOperation = "destination-out";

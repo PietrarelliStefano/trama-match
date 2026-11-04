@@ -62,6 +62,8 @@ class Item:
     # Graphics that lie on the pitch: players stay in front of them, using the analysis if there is one.
     under: list[Overlay] = field(default_factory=list)
     analysis: Path | None = None
+    # Where the optional player-shape model may be installed ($MATCHMIND_HOME).
+    models_home: Path | None = None
     # Magnifiers: {"square": bool, "frames": [[frame, spot x, spot y, lens x, lens y, radius, zoom]]}.
     lenses: list[dict] = field(default_factory=list)
 
@@ -263,13 +265,14 @@ def _composite_under(item: Item, out: Output, dest: Path, workdir: Path, progres
     import cv2
     import numpy as np
 
-    from .vision import ground, pitchkey, playermask, pointtrack
+    from .vision import frontmask, ground, playermask, playershape, pointtrack
 
     samples: list[dict] = []
     if item.analysis is not None and item.analysis.is_file():
         samples = pointtrack.load_samples(item.analysis)
     times = [s["t"] for s in samples]
     fit = _video_fit(item, out)
+    shape_model = playershape.load(item.models_home) if item.models_home else None
     camera: list[dict] = []
     if samples:
         info = media.probe(item.source)
@@ -318,16 +321,9 @@ def _composite_under(item: Item, out: Output, dest: Path, workdir: Path, progres
                 continue
             source_t = item.at if item.kind == "freeze" else item.src_in + t * item.speed
             a = alpha[y0:y1, x0:x1]
-            # The boxes of the analysis, when there is one, and in any case the chroma key of the pitch.
-            if samples:
-                mask = playermask.player_mask(frame, playermask.boxes_at(samples, times, source_t), fit, region, ground.matrix_at(camera, source_t))
-                a = a * (1 - mask[y0:y1, x0:x1])
-            fx, fy, fw, fh = (int(v) for v in fit)
-            keyed = pitchkey.in_front(frame[fy:fy + fh, fx:fx + fw])
-            if keyed is not None:
-                full = np.zeros(frame.shape[:2], np.float32)
-                full[fy:fy + fh, fx:fx + fw] = keyed
-                a = a * (1 - full[y0:y1, x0:x1])
+            boxes = playermask.boxes_at(samples, times, source_t) if samples else []
+            mask = frontmask.front_mask(frame, boxes, fit, region, ground.matrix_at(camera, source_t) if samples else None, shape_model)
+            a = a * (1 - mask[y0:y1, x0:x1])
             part = frame[y0:y1, x0:x1].astype(np.float32)
             frame[y0:y1, x0:x1] = (part * (1 - a[..., None]) + rgb[y0:y1, x0:x1] * a[..., None]).astype(np.uint8)
             for is_square, row in glasses:

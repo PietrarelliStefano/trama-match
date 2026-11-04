@@ -354,9 +354,21 @@ export function pitchKey(rgba: Uint8ClampedArray, w = KEY_WIDTH, h = KEY_HEIGHT)
   const joined = erode(dilate(smallGrass, sw, sh, close), sw, sh, close);
   const smallField = filledLargest(dilate(erode(joined, sw, sh, open), sw, sh, open), sw, sh);
   const field = new Uint8Array(w * h);
+  // Blended up, or the edge of the field would be a staircase of the small frame's pixels.
   for (let y = 0; y < h; y++) {
-    const row = Math.min(Math.trunc(y / SMALL), sh - 1) * sw;
-    for (let x = 0; x < w; x++) field[y * w + x] = smallField[row + Math.min(Math.trunc(x / SMALL), sw - 1)];
+    const gy = Math.min(Math.max((y + 0.5) / SMALL - 0.5, 0), sh - 1);
+    const r0 = Math.trunc(gy);
+    const r1 = Math.min(r0 + 1, sh - 1);
+    const fy = gy - r0;
+    for (let x = 0; x < w; x++) {
+      const gx = Math.min(Math.max((x + 0.5) / SMALL - 0.5, 0), sw - 1);
+      const c0 = Math.trunc(gx);
+      const c1 = Math.min(c0 + 1, sw - 1);
+      const fx = gx - c0;
+      const top = smallField[r0 * sw + c0] * (1 - fx) + smallField[r0 * sw + c1] * fx;
+      const bottom = smallField[r1 * sw + c0] * (1 - fx) + smallField[r1 * sw + c1] * fx;
+      field[y * w + x] = top * (1 - fy) + bottom * fy > 0.5 ? 1 : 0;
+    }
   }
   const hsv = new Uint8Array(w * h * 3);
   const grass = new Uint8Array(w * h);

@@ -1,0 +1,126 @@
+"""Player shapes: decoding the model's output, keeping what it finds and falling back where it finds nobody."""
+
+from __future__ import annotations
+
+import numpy as np
+
+from matchmind.vision import frontmask, playershape
+from matchmind.vision.playershape import Found, ShapeModel
+
+
+def _session(boxes: list[tuple[float, float, float, float, float]], classes: int = 2, size: int = 320):
+    """A model's output: rows of cx, cy, w, h, class scores, mask coefficients; one prototype, on everywhere."""
+    rows = [[cx, cy, w, h, score, 0.0, 10.0] for cx, cy, w, h, score in boxes]
+    preds = np.array(rows, np.float32).T[None] if rows else np.zeros((1, 4 + classes + 1, 0), np.float32)
+    protos = np.ones((1, 1, size // 4, size // 4), np.float32)
+
+    class Input:
+        name = "x"
+
+    class Session:
+        def get_inputs(self):
+            return [Input()]
+
+        def run(self, _names, _feed):
+            return [preds, protos]
+
+    return Session()
+
+
+def _model(monkeypatch, boxes) -> ShapeModel:
+    monkeypatch.setattr(playershape, "session", lambda _path: _session(boxes))
+    return ShapeModel(None, {0: "person", 1: "car"}, 320)
+
+
+def test_a_person_fills_only_their_box_in_the_crop(monkeypatch):
+    found = _model(monkeypatch, [(160, 160, 80, 160, 0.9)]).crop(np.zeros((100, 100, 3), np.uint8))
+    assert found.people == 1
+    assert found.mask[50, 50] and not found.mask[50, 5] and not found.mask[5, 50]
+
+
+def test_low_scores_are_nobody(monkeypatch):
+    found = _model(monkeypatch, [(160, 160, 80, 160, 0.1)]).crop(np.zeros((100, 100, 3), np.uint8))
+    assert found.people == 0 and not found.mask.any()
+
+
+def test_a_wide_crop_maps_back_through_the_letterbox(monkeypatch):
+    # 200×100 fits in 320×160, 80 px below the top; a person in the input's centre is in the crop's centre.
+    found = _model(monkeypatch, [(160, 160, 40, 40, 0.9)]).crop(np.zeros((100, 200, 3), np.uint8))
+    assert found.mask[50, 100] and not found.mask[5, 100] and not found.mask[50, 10]
+
+
+def test_shape_is_trimmed_of_the_grass_around_the_body():
+    crop = np.full((60, 60, 3), (50, 120, 60), np.uint8)
+    crop[20:40, 25:35] = (0, 230, 240)
+    shape = np.zeros((60, 60), bool)
+    shape[15:45, 20:40] = True
+    kept = playershape.trimmed(shape, crop)
+    assert kept[30, 30] and not kept[17, 30] and not kept[30, 22]
+
+
+def test_crop_stays_in_the_frame_and_has_a_minimum_size():
+    x0, y0, x1, y1 = playershape.crop_of([0, 0, 10, 10], 1920, 1080)
+    assert (x0, y0) == (0, 0) and x1 >= 20
+    a = playershape.crop_of([500, 500, 510, 510], 1920, 1080)
+    assert a[2] - a[0] >= 64
+
+
+def test_no_model_installed_is_not_an_error(tmp_path):
+    assert playershape.load(tmp_path) is None
+
+
+def _pitch() -> np.ndarray:
+    frame = np.full((540, 960, 3), (55, 120, 62), np.uint8)
+    frame[:120] = (45, 40, 60)
+    frame[250:320, 300:330] = (0, 230, 240)   # someone the analysis does not know
+    return frame
+
+
+class _Everywhere:
+    """Finds a person who fills the whole crop."""
+
+    def crop(self, crop):
+        return Found(np.ones(crop.shape[:2], bool), 1)
+
+
+class _Nobody:
+    def crop(self, crop):
+        return Found(np.zeros(crop.shape[:2], bool), 0)
+
+
+def test_front_mask_without_analysis_or_model_is_the_key():
+    mask = frontmask.front_mask(_pitch(), [], (0, 0, 960, 540))
+    assert mask[50, 500] > 0.9 and mask[285, 315] > 0.9 and mask[400, 700] < 0.1
+
+
+def test_front_mask_runs_the_model_on_what_the_key_found():
+    mask = frontmask.front_mask(_pitch(), [], (0, 0, 960, 540), model=_Everywhere())
+    assert mask[250, 290] > 0.9                                  # the crop around the body, though wider than it
+    assert mask[400, 700] < 0.1
+
+
+def test_front_mask_falls_back_on_colour_where_the_model_finds_nobody():
+    frame = _pitch()
+    frame[400:470, 600:630] = (0, 230, 240)
+    box = [600 / 960, 400 / 540, 630 / 960, 470 / 540]
+    mask = frontmask.front_mask(frame, [box], (0, 0, 960, 540), model=_Nobody())
+    assert mask[435, 615] > 0.9
+    # A green shirt the key cannot see: the shape is what keeps it in front.
+    frame = _pitch()
+    frame[400:470, 600:630] = (55, 120, 62)
+    assert frontmask.front_mask(frame, [box], (0, 0, 960, 540), model=_Nobody())[435, 615] < 0.1
+    assert frontmask.front_mask(frame, [box], (0, 0, 960, 540), model=_Everywhere())[435, 615] > 0.9
+
+
+def test_only_what_touches_the_graphic_is_worked_on():
+    calls = []
+
+    class Counting(_Nobody):
+        def crop(self, crop):
+            calls.append(crop.shape)
+            return super().crop(crop)
+
+    frame = _pitch()
+    box = [600 / 960, 400 / 540, 630 / 960, 470 / 540]
+    frontmask.front_mask(frame, [box], (0, 0, 960, 540), region=(0, 130, 100, 200), model=Counting())
+    assert calls == []

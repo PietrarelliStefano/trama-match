@@ -142,7 +142,8 @@ def key(frame: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
     joined = cv2.morphologyEx(small_grass.astype(np.uint8), cv2.MORPH_CLOSE, kernel)
     cut = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (OPEN_SMALL * 2 + 1, OPEN_SMALL * 2 + 1))
     joined = cv2.morphologyEx(joined, cv2.MORPH_OPEN, cut).astype(bool)
-    field = cv2.resize(_filled_largest(joined).astype(np.uint8), (WORK_WIDTH, WORK_HEIGHT), interpolation=cv2.INTER_NEAREST).astype(bool)
+    # Blended up, or the edge of the field would be a staircase of the small frame's pixels.
+    field = cv2.resize(_filled_largest(joined).astype(np.float32), (WORK_WIDTH, WORK_HEIGHT), interpolation=cv2.INTER_LINEAR) > 0.5
     # What stands on it: far from the grass around it, and not a pitch line.
     on = field & (np.abs(work.astype(np.float32) - local_grass(work, grass)).sum(axis=2) > COLOR_DISTANCE)
     white = (hsv[..., 1] < LINE_SAT) & (hsv[..., 2] > LINE_VAL)
