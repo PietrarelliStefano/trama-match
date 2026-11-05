@@ -5,8 +5,9 @@ import { readEvent } from "../analysis/perspective";
 import { formatTime } from "../lib/format";
 import { isTyping } from "../lib/keys";
 import { QualityDialog } from "./QualityDialog";
+import type { CodeRanking, RankList } from "./patterns";
 import type { BenchmarkRow } from "./quality";
-import { ordered } from "./review";
+import { bulkTargets, importanceGroups, ordered, type QueueGroup } from "./review";
 
 interface Props {
   proposals: TagEvent[];
@@ -28,13 +29,27 @@ interface Props {
   onAccept: (items: TagEvent[], edit?: boolean) => void;
   onReject: (items: TagEvent[]) => void;
   onPlay: (ev: TagEvent) => void;
+  /** Ranking of the imported proposals per code (patterns.ts), null while not computed. */
+  rankings?: CodeRanking[] | null;
+  /** The ranking is being computed. */
+  ranking?: boolean;
 }
 
 const THRESHOLD = 0.7;
+type By = "time" | "score" | "importance";
 
 /** AI proposals waiting for the analyst: A accept, E accept and edit, X reject, ← → move, Enter play. */
-export function ReviewQueue({ proposals, events, benchmark, team, book, canPropose, proposing = false, selectedId, onSelect, onPropose, onRules, onAccept, onReject, onPlay }: Props) {
-  const [by, setBy] = useState<"time" | "score">("time");
+export function ReviewQueue({ proposals, events, benchmark, team, book, canPropose, proposing = false, selectedId, onSelect, onPropose, onRules, onAccept, onReject, onPlay, rankings = null, ranking = false }: Props) {
+  const hasImports = proposals.some((p) => p.origin === "import");
+  const [by, setBy] = useState<By>(hasImports ? "importance" : "time");
+  const [rankList, setRankList] = useState<RankList>("strengths");
+  const [firstN, setFirstN] = useState<Record<string, number>>({});
+  // Imported proposals arriving (Sportscode): the queue switches to their order of importance, once.
+  const sawImports = useRef(hasImports);
+  useEffect(() => {
+    if (hasImports && !sawImports.current) setBy("importance");
+    sawImports.current = hasImports;
+  }, [hasImports]);
   const [showQuality, setShowQuality] = useState(false);
   // The comparison with imported data is computed once per opening of the window, not at every render.
   const [bench, setBench] = useState<{ rows: BenchmarkRow[] | null; loading: boolean }>({ rows: null, loading: false });
@@ -52,12 +67,16 @@ export function ReviewQueue({ proposals, events, benchmark, team, book, canPropo
       .then((rows) => run === opened.current && setBench({ rows, loading: false }))
       .catch(() => run === opened.current && setBench({ rows: null, loading: false }));
   };
-  const list = useMemo(() => ordered(proposals, by), [proposals, by]);
+  const groups = useMemo<QueueGroup[] | null>(
+    () => (by === "importance" ? importanceGroups(proposals, rankings ?? [], rankList) : null),
+    [by, proposals, rankings, rankList],
+  );
+  const list = useMemo(() => (groups ? groups.flatMap((g) => g.items) : ordered(proposals, by === "score" ? "score" : "time")), [groups, proposals, by]);
   const index = list.findIndex((p) => p.id === selectedId);
   const selected = index >= 0 ? list[index] : null;
   const listRef = useRef<HTMLDivElement>(null);
-  const reliable = list.filter((p) => (p.ai_score ?? 0) >= THRESHOLD);
-  const doubtful = list.filter((p) => (p.ai_score ?? 0) < THRESHOLD);
+  // Thresholds only on what has a score: imported proposals not ranked yet (ai_score null) are never thrown away in bulk.
+  const { reliable, doubtful } = bulkTargets(list, THRESHOLD);
 
   // After accepting or rejecting, move on to the next proposal.
   const next = (from: number) => list[from + 1] ?? list[from - 1] ?? null;
@@ -116,9 +135,10 @@ export function ReviewQueue({ proposals, events, benchmark, team, book, canPropo
           Qualità AI
         </button>
         {list.length > 0 && (
-          <select className="select sm" value={by} onChange={(e) => setBy(e.target.value as "time" | "score")} aria-label="Ordina">
+          <select className="select sm" value={by} onChange={(e) => setBy(e.target.value as By)} aria-label="Ordina">
             <option value="time">Per tempo</option>
             <option value="score">Per affidabilità</option>
+            {hasImports && <option value="importance">Per importanza</option>}
           </select>
         )}
       </div>
@@ -135,23 +155,49 @@ export function ReviewQueue({ proposals, events, benchmark, team, book, canPropo
             <button className="btn ghost sm" disabled={!reliable.length} onClick={() => onAccept(reliable)}>
               Accetta le {reliable.length} ≥ {Math.round(THRESHOLD * 100)}%
             </button>
-            <button className="btn ghost sm" disabled={!doubtful.length} onClick={() => onReject(doubtful)} title="Le scartate non vengono riproposte; ⌘Z per annullare">
+            <button className="btn ghost sm" disabled={!doubtful.length} onClick={() => onReject(doubtful)} title="Solo proposte dell'AI: le importate non si scartano in blocco. Le scartate non vengono riproposte; ⌘Z per annullare">
               Scarta le {doubtful.length} &lt; {Math.round(THRESHOLD * 100)}%
             </button>
+            <button className="btn ghost sm" onClick={() => onAccept(list)} title="Tutte le proposte in elenco; ⌘Z per annullare">
+              Accetta tutte
+            </button>
           </div>
+          {by === "importance" && (
+            <div className="rq-rank">
+              <div className="rq-toggle" role="group" aria-label="Lista">
+                <button className={`btn sm${rankList === "strengths" ? " on" : ""}`} onClick={() => setRankList("strengths")} title="Situazioni che si ripetono e funzionano: ricorrenza × efficacia">
+                  Punti di forza
+                </button>
+                <button className={`btn sm${rankList === "weaknesses" ? " on" : ""}`} onClick={() => setRankList("weaknesses")} title="Situazioni che si ripetono e non funzionano: ricorrenza × (1 − efficacia)">
+                  Punti deboli
+                </button>
+              </div>
+              {ranking && <span className="muted">Calcolo l'ordine…</span>}
+              {!ranking && !rankings && <span className="muted">Ordine non disponibile: serve la pre-analisi AI.</span>}
+            </div>
+          )}
           <div className="rq-list" ref={listRef}>
-            {list.map((p) => {
+            {(groups ?? [{ key: "_all", ranking: null, items: list }]).map((g) => (
+              <div key={g.key} className={groups ? "rq-group" : "rq-flat"}>
+                {groups && <GroupHead group={g} team={team} book={book} list={rankList} n={firstN[g.key] ?? 5} onN={(n) => setFirstN({ ...firstN, [g.key]: n })} onAccept={onAccept} />}
+            {g.items.map((p) => {
               const r = readEvent(p, team, book);
               const info = r.momento ? MOMENTO_INFO[r.momento] : null;
               const score = Math.round((p.ai_score ?? 0) * 100);
               const isSel = p.id === selectedId;
+              const ranked = !!g.ranking;
               return (
                 <div key={p.id} className={`rq-item${isSel ? " selected" : ""}`} onClick={() => onSelect(p)}>
                   <div className="rq-line">
+                    {ranked && <span className="rq-rankno tabular muted">{g.items.indexOf(p) + 1}.</span>}
                     {info && <span className="rq-chip" style={{ color: info.color, borderColor: info.color }}>{info.label}</span>}
                     <b className="rq-name">{r.name}</b>
                     <span className="muted tabular">{formatTime(p.start)}–{formatTime(p.end)}</span>
-                    <span className={`rq-score tabular${score >= 70 ? " ok" : score >= 50 ? " mid" : " low"}`} title="Affidabilità">{score}%</span>
+                    {p.ai_score == null ? (
+                      <span className="rq-score tabular muted" title="Non ancora ordinata">–</span>
+                    ) : (
+                      <span className={`rq-score tabular${score >= 70 ? " ok" : score >= 50 ? " mid" : " low"}`} title={ranked ? "Importanza nella lista (100% = la prima)" : "Affidabilità"}>{score}%</span>
+                    )}
                   </div>
                   {isSel && (
                     <>
@@ -167,9 +213,69 @@ export function ReviewQueue({ proposals, events, benchmark, team, book, canPropo
                 </div>
               );
             })}
+              </div>
+            ))}
           </div>
           <p className="muted rq-keys">← → scorri · A accetta · E accetta e modifica · X scarta · Invio riproduci</p>
         </>
+      )}
+    </div>
+  );
+}
+
+interface GroupHeadProps {
+  group: QueueGroup;
+  team: TeamSide;
+  book: Codebook;
+  list: RankList;
+  n: number;
+  onN: (n: number) => void;
+  onAccept: (items: TagEvent[]) => void;
+}
+
+/** One code of the queue by importance: name, «Accetta le prime N» and the recurring situations (patterns). */
+function GroupHead({ group, team, book, list, n, onN, onAccept }: GroupHeadProps) {
+  const r = group.ranking;
+  const name = r ? readEvent(group.items[0], team, book).name : "Altre proposte (AI)";
+  const patterns = r ? [...r.patterns].sort((a, b) => (list === "strengths" ? b.strength - a.strength : b.weakness - a.weakness)) : [];
+  const take = Math.max(1, Math.min(group.items.length, n));
+  return (
+    <div className="rq-group-head">
+      <div className="rq-line">
+        <b className="rq-name">{name}</b>
+        <span className="muted tabular">{group.items.length}</span>
+        {r && (
+          <span className="rq-firstn">
+            <button className="btn ghost sm" onClick={() => onAccept(group.items.slice(0, take))} title="Le prime nell'ordine della lista scelta">
+              Accetta le prime
+            </button>
+            <input
+              className="input sm tabular"
+              type="number"
+              min={1}
+              max={group.items.length}
+              value={take}
+              onChange={(e) => onN(Math.max(1, Number(e.target.value) || 1))}
+              aria-label={`Quante accettare di ${name}`}
+            />
+          </span>
+        )}
+      </div>
+      {r && (
+        <details className="rq-patterns">
+          <summary className="muted">
+            Situazioni ricorrenti: {patterns.length ? `${patterns.length} su ${r.clips} clip` : r.setPiece ? "palle inattive, solo efficacia" : "nessuna (troppo diverse tra loro)"}
+            {r.matches > 1 ? ` · ${r.matches} partite` : ""} · efficacia media {Math.round(r.mean * 100)}%
+          </summary>
+          <ul>
+            {patterns.map((p) => (
+              <li key={p.index}>
+                <span>{p.description}</span>
+                <span className="muted tabular"> · {p.size} volte · efficacia {Math.round(p.effectiveness * 100)}% · {p.successText}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
     </div>
   );

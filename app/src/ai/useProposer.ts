@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef } from "react";
-import type { AnalysisData, AnalysisInfo, TagEvent } from "../api/types";
-import type { PreviewIn, PreviewOut } from "./phasePreview.worker";
-import { propose } from "./proposals";
+import { useCallback, useEffect, useMemo, useRef } from "react";
+import type { AnalysisData, AnalysisInfo, TagEvent, TeamSide } from "../api/types";
+import { handle, type PreviewIn, type PreviewOut } from "./analysisTasks";
+import type { CodeRanking } from "./patterns";
 import type { PhaseRules } from "./rules";
 
 export interface ProposerInput {
@@ -12,17 +12,33 @@ export interface ProposerInput {
 
 export type Proposer = (videoId: string, existing: TagEvent[], rules: PhaseRules) => Promise<TagEvent[]>;
 
+export interface RankRequest {
+  videoId: string;
+  /** The match (project): recurrence counts matches. */
+  matchId: string;
+  team: TeamSide;
+  /** The tags to rank (e.g. the Sportscode import) and the video's other tags (outcome evidence). */
+  tags: TagEvent[];
+  context: TagEvent[];
+}
+
+export type Ranker = (req: RankRequest) => Promise<CodeRanking[]>;
+
+type Request = Exclude<PreviewIn, { type: "data" }>;
+type Body<T extends Request> = T extends unknown ? Omit<T, "id"> : never;
+
 interface Job {
-  resolve: (tags: TagEvent[]) => void;
+  resolve: (out: PreviewOut) => void;
   reject: (e: Error) => void;
 }
 
 /**
- * `propose` away from the page (a whole match takes a moment and would freeze video and buttons). The worker starts
- * at the first request and keeps the analysis document until it changes; without a worker it runs on the page.
+ * The analysis work away from the page (a whole match takes a moment and would freeze video and buttons): proposals
+ * (`propose`) and the ranking of imported tags (`rank`, patterns.ts), in one worker that keeps the analysis document
+ * until it changes. Without a worker the same code runs on the page (analysisTasks.handle).
  * `input` must be memoised by the caller: a new object means a new analysis.
  */
-export function useProposer(input: ProposerInput | null): Proposer {
+export function useAnalysisWorker(input: ProposerInput | null): { propose: Proposer; rank: Ranker } {
   const worker = useRef<Worker | null>(null);
   const failed = useRef(false);
   const jobs = useRef(new Map<number, Job>());
@@ -49,8 +65,8 @@ export function useProposer(input: ProposerInput | null): Proposer {
         const job = jobs.current.get(data.id);
         if (!job) return;
         jobs.current.delete(data.id);
-        if ("tags" in data) job.resolve(data.tags);
-        else job.reject(new Error("error" in data ? data.error : "Proposte non riuscite"));
+        if ("error" in data) job.reject(new Error(data.error));
+        else job.resolve(data);
       };
       w.onerror = () => {
         failed.current = true;
@@ -63,19 +79,48 @@ export function useProposer(input: ProposerInput | null): Proposer {
     return worker.current;
   }, [stop]);
 
-  return useCallback<Proposer>((videoId, existing, rules) => {
+  const run = useCallback((body: Body<Request>): Promise<PreviewOut> => {
     const src = latest.current;
     if (!src) return Promise.reject(new Error("Pre-analisi non caricata"));
-    const onPage = () => propose({ data: src.data, map: src.map, videoId, names: src.names, existing, rules });
+    const onPage = () => {
+      const out = handle({ type: "data", ...src }, { ...body, id: 0 } as Request);
+      if ("error" in out) throw new Error(out.error);
+      return out;
+    };
     const w = start(src);
-    if (!w) return new Promise((resolve) => window.setTimeout(() => resolve(onPage()), 0));
+    if (!w) return new Promise((resolve, reject) => window.setTimeout(() => {
+      try {
+        resolve(onPage());
+      } catch (e) {
+        reject(e);
+      }
+    }, 0));
     const id = ++nextId.current;
-    return new Promise<TagEvent[]>((resolve, reject) => {
+    return new Promise<PreviewOut>((resolve, reject) => {
       jobs.current.set(id, { resolve, reject });
-      w.postMessage({ type: "propose", id, rules, videoId, existing } satisfies PreviewIn);
+      w.postMessage({ ...body, id } as Request);
     }).catch((e: Error) => {
       if (e.message === "worker") return onPage();
       throw e;
     });
   }, [start]);
+
+  const propose = useCallback<Proposer>(async (videoId, existing, rules) => {
+    const out = await run({ type: "propose", rules, videoId, existing });
+    if (!("tags" in out)) throw new Error("Proposte non riuscite");
+    return out.tags;
+  }, [run]);
+
+  const rank = useCallback<Ranker>(async (req) => {
+    const out = await run({ type: "rank", ...req });
+    if (!("ranking" in out)) throw new Error("Ordine non riuscito");
+    return out.ranking;
+  }, [run]);
+
+  return useMemo(() => ({ propose, rank }), [propose, rank]);
+}
+
+/** Only the proposals (see useAnalysisWorker). */
+export function useProposer(input: ProposerInput | null): Proposer {
+  return useAnalysisWorker(input).propose;
 }

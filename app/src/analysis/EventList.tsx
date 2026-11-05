@@ -20,10 +20,12 @@ type Filter = "" | Momento | "EV" | "FLAG";
 export function EventList({ events, video, team, book, selectedId, onSelect, onPlay }: Props) {
   const [filter, setFilter] = useState<Filter>("");
   const [query, setQuery] = useState("");
+  // «Per importanza»: the ranking of imported tags (ai/patterns.ts), kept on the tag as ai_score when accepted.
+  const [sort, setSort] = useState<"time" | "importance">("time");
 
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return events
+    const out = events
       .filter((e) => e.status !== "rejected" && !(e.kind === "moment" && e.end <= e.start))
       .map((ev) => {
         const r = readEvent(ev, team, book);
@@ -42,11 +44,17 @@ export function EventList({ events, video, team, book, selectedId, onSelect, onP
         if (q && !`${r.name} ${outcome} ${ev.note}`.toLowerCase().includes(q)) return false;
         return true;
       });
-  }, [events, team, book, filter, query]);
+    if (sort === "importance") {
+      // Ranked tags first, most important first; the others after, in time order.
+      const rank = (e: TagEvent) => (e.origin === "import" && e.ai_score != null ? e.ai_score : -1);
+      out.sort((a, b) => rank(b.ev) - rank(a.ev) || a.ev.start - b.ev.start);
+    }
+    return out;
+  }, [events, team, book, filter, query, sort]);
 
   return (
     <div className="el">
-      <div className="el-filters">
+      <div className="el-filters" style={{ gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr) auto" }}>
         <select id="el-filter" className="select" value={filter} onChange={(e) => setFilter(e.target.value as Filter)} aria-label="Filtra">
           <option value="">Tutto</option>
           {(Object.keys(MOMENTO_INFO) as Momento[]).map((m) => (
@@ -55,7 +63,11 @@ export function EventList({ events, video, team, book, selectedId, onSelect, onP
           <option value="EV">Solo eventi</option>
           <option value="FLAG">Segnalati</option>
         </select>
-        <input id="el-search" className="input" placeholder="Cerca" value={query} onChange={(e) => setQuery(e.target.value)} />
+        <select className="select" value={sort} onChange={(e) => setSort(e.target.value as "time" | "importance")} aria-label="Ordina" title="Per importanza: i tag importati ordinati da Proposte (punti di forza o deboli)">
+          <option value="time">Per tempo</option>
+          <option value="importance">Ordina per importanza</option>
+        </select>
+        <input id="el-search" className="input" style={{ gridColumn: "1 / -1", order: 9 }} placeholder="Cerca" value={query} onChange={(e) => setQuery(e.target.value)} />
         <button className="btn sm" onClick={() => onPlay(rows.map((x) => x.ev))} disabled={!rows.length} title="Riproduci in sequenza le clip filtrate">
           ▶ Riproduci {rows.length}
         </button>

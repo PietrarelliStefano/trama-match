@@ -70,3 +70,17 @@
 .q-title:not(:first-child) { margin-top: 22px; }
 
 .q-spin { display: inline-block; width: 12px; height: 12px; vertical-align: -2px; margin-right: 4px; }
+
+/* Queue by importance (patterns.ts) */
+.rq-rank { display: flex; align-items: center; gap: 8px; font-size: var(--fs-sm); flex-wrap: wrap; }
+.rq-toggle { display: flex; gap: 4px; }
+.rq-group { display: grid; gap: 4px; }
+.rq-group + .rq-group { margin-top: 8px; }
+.rq-flat { display: grid; gap: 4px; }
+.rq-group-head { display: grid; gap: 4px; padding: 4px 2px; border-bottom: 1px solid var(--line); }
+.rq-firstn { display: flex; align-items: center; gap: 4px; }
+.rq-firstn .input { width: 52px; }
+.rq-patterns { font-size: var(--fs-xs); }
+.rq-patterns summary { cursor: pointer; }
+.rq-patterns ul { margin: 4px 0 2px; padding-left: 16px; display: grid; gap: 3px; line-height: 1.35; }
+.rq-rankno { font-size: var(--fs-xs); min-width: 18px; }

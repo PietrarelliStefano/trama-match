@@ -1,0 +1,1141 @@
+/**
+ * Ranking the tags of one code (e.g. every «Costruzione bassa» imported from Sportscode) from the most to the least
+ * important. Importance = recurrence (situations that repeat: "costanti") × effectiveness.
+ *
+ * 1. Features per clip, from the AI pre-analysis (prepared with ai.prepareAnalysis), always turned so that the team
+ *    on the ball attacks left → right: route of the ball (10 points + corridors), structure of the team on the ball
+ *    (10 outfield players matched to the code's average shape with the Hungarian algorithm), opponents pressing in
+ *    the first PRESS_ZONE m, outcome (exit side, band reached, where it was lost, duration, changes of possession).
+ * 2. Effectiveness E ∈ [0, 1] = 0.5·outcome + 0.3·progression (xT gained, speed) + 0.2·opponents bypassed. Defensive
+ *    codes read it from the defending team: 1 − E of the team on the ball (ball won high = good).
+ * 3. Distance between clips = 0.4 route + 0.4 structure + 0.2 outcome, on what both clips have.
+ * 4. Agglomerative clustering (average linkage) up to a distance threshold: groups of ≥ 3 clips are patterns
+ *    ("costanti"), the rest exceptions. The medoid describes the pattern in words.
+ * 5. Two lists: «Punti di forza» (recurrence × effectiveness) and «Punti deboli» (recurrence × (1 − effectiveness)),
+ *    round robin across patterns, exceptions last.
+ *
+ * Pure and deterministic: it runs in the proposals worker (phasePreview.worker.ts), and scripts/eval/patterns.ts
+ * measures it on open data. Several analyses (videos) and matches can be ranked together: recurrence counts matches.
+ */
+import type { AnalysisData, AnalysisInfo, TagEvent, TeamSide } from "../api/types";
+import { attackDirection, PITCH_LENGTH, PITCH_WIDTH, sideOf } from "./ai";
+import { ballEvents, plausible, possessions, span, stoppages, type Possession } from "./proposals";
+
+type Dir = "left" | "right";
+type TeamMap = AnalysisInfo["team_map"];
+type Pt = [number, number];
+
+// ---------------------------------------------------------------------------
+// Settings
+
+export interface RankingSettings {
+  /** Distance between clips: weights of route, structure and outcome. */
+  routeWeight: number;
+  structureWeight: number;
+  outcomeWeight: number;
+  /** Effectiveness: shares of outcome, progression and opponents bypassed. */
+  outcomeShare: number;
+  progressionShare: number;
+  bypassShare: number;
+  /** Outcome table (team on the ball). */
+  outShot: number;
+  outBox: number;
+  outFinalThird: number;
+  outHalfway: number;
+  outFoul: number;
+  outLongBall: number;
+  outKept: number;
+  outLostMiddle: number;
+  outLostOwn: number;
+  /** Window read from the clip's start (s), and the consequences after it (s). */
+  windowS: number;
+  consequenceS: number;
+  /** Opponents in the first metres of the half of the team on the ball: the pressure. */
+  pressZoneM: number;
+  /**
+   * Clusters merge while their average distance is under the distance of this share of the closest pairs of clips of
+   * the code (0.15 = the 15% most similar pairs): relative, so it holds for clean tracking and for the noisier
+   * pre-analysis of a video alike, and moves little when the weights change.
+   */
+  clusterQuantile: number;
+  /** …but never above this distance (0..1): very different clips do not make a pattern… */
+  clusterMaxDistance: number;
+  /** …and always at least this one: clips this close are the same situation however few the other pairs are. */
+  clusterMinDistance: number;
+  /** Clips needed for a pattern. */
+  minPattern: number;
+  /** Pattern effectiveness shrunk toward the code's mean as if this many average clips were added. */
+  shrinkClips: number;
+  /** Outfield players of the team on the ball needed to read the structure. */
+  minPlayers: number;
+}
+
+export const RANKING_DEFAULTS: RankingSettings = {
+  routeWeight: 0.4,
+  structureWeight: 0.4,
+  outcomeWeight: 0.2,
+  outcomeShare: 0.5,
+  progressionShare: 0.3,
+  bypassShare: 0.2,
+  outShot: 1,
+  outBox: 0.8,
+  outFinalThird: 0.6,
+  outHalfway: 0.4,
+  outFoul: 0.3,
+  outLongBall: 0.2,
+  outKept: 0.25,
+  outLostMiddle: 0.1,
+  outLostOwn: 0,
+  windowS: 10,
+  consequenceS: 10,
+  pressZoneM: 35,
+  clusterQuantile: 0.15,
+  clusterMaxDistance: 0.5,
+  clusterMinDistance: 0.2,
+  minPattern: 3,
+  shrinkClips: 3,
+  minPlayers: 8,
+};
+
+export const RANKING_LABELS: Record<keyof RankingSettings, string> = {
+  routeWeight: "Peso del percorso della palla nella somiglianza",
+  structureWeight: "Peso della struttura della squadra nella somiglianza",
+  outcomeWeight: "Peso dell'esito nella somiglianza",
+  outcomeShare: "Efficacia: peso dell'esito",
+  progressionShare: "Efficacia: peso della progressione (xT e velocità)",
+  bypassShare: "Efficacia: peso degli avversari superati",
+  outShot: "Esito: tiro o gol",
+  outBox: "Esito: ingresso in area",
+  outFinalThird: "Esito: ultimo terzo con la palla",
+  outHalfway: "Esito: metà campo superata con la palla",
+  outFoul: "Esito: fallo subito",
+  outLongBall: "Esito: costretti alla palla lunga",
+  outKept: "Esito: palla tenuta senza superare metà campo",
+  outLostMiddle: "Esito: palla persa nel terzo centrale",
+  outLostOwn: "Esito: palla persa nel proprio terzo (perdita pericolosa)",
+  windowS: "Durata letta dall'inizio della clip (s)",
+  consequenceS: "Conseguenze lette dopo (s)",
+  pressZoneM: "Zona della pressione avversaria (m dalla propria porta)",
+  clusterQuantile: "Somiglianza per una costante: quota delle coppie di clip più simili (0-1)",
+  clusterMaxDistance: "Distanza massima dentro una costante (0-1)",
+  clusterMinDistance: "Distanza sotto cui due clip sono sempre la stessa situazione (0-1)",
+  minPattern: "Clip minime per una costante",
+  shrinkClips: "Prudenza sull'efficacia delle costanti (clip medie aggiunte)",
+  minPlayers: "Giocatori visti per leggere la struttura",
+};
+
+export function mergeRanking(partial?: unknown): RankingSettings {
+  const out = { ...RANKING_DEFAULTS };
+  if (partial && typeof partial === "object") {
+    for (const k of Object.keys(out) as (keyof RankingSettings)[]) {
+      const v = (partial as Record<string, unknown>)[k];
+      if (typeof v === "number" && Number.isFinite(v) && v >= 0) out[k] = v;
+    }
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Expected threat
+
+/**
+ * Expected threat (xT) on a 12 × 8 grid: Karun Singh, "Introducing Expected Threat (xT)" (2018,
+ * karun.in/blog/expected-threat.html), open grid `open_xt_12x8_v1.json`. Rows go across the pitch (touchline to
+ * touchline), columns from the own goal (left) to the opponent's goal (right): the chance of scoring within the
+ * next actions from a ball in that cell.
+ */
+export const XT_GRID: readonly (readonly number[])[] = [
+  [0.00638303, 0.00779616, 0.00844854, 0.00977659, 0.01126267, 0.01248344, 0.01473596, 0.0174506, 0.02122129, 0.02756312, 0.03485072, 0.0379259],
+  [0.00750072, 0.00878589, 0.00942382, 0.0105949, 0.01214719, 0.0138454, 0.01611813, 0.01870347, 0.02401521, 0.02953272, 0.04066992, 0.04647721],
+  [0.0088799, 0.00977745, 0.01001304, 0.01110462, 0.01269174, 0.01429128, 0.01685596, 0.01935132, 0.0241224, 0.02855202, 0.05491138, 0.06442595],
+  [0.00941056, 0.01082722, 0.01016549, 0.01132376, 0.01262646, 0.01484598, 0.01689528, 0.0199707, 0.02385149, 0.03511326, 0.10805102, 0.25745362],
+  [0.00941056, 0.01082722, 0.01016549, 0.01132376, 0.01262646, 0.01484598, 0.01689528, 0.0199707, 0.02385149, 0.03511326, 0.10805102, 0.25745362],
+  [0.0088799, 0.00977745, 0.01001304, 0.01110462, 0.01269174, 0.01429128, 0.01685596, 0.01935132, 0.0241224, 0.02855202, 0.05491138, 0.06442595],
+  [0.00750072, 0.00878589, 0.00942382, 0.0105949, 0.01214719, 0.0138454, 0.01611813, 0.01870347, 0.02401521, 0.02953272, 0.04066992, 0.04647721],
+  [0.00638303, 0.00779616, 0.00844854, 0.00977659, 0.01126267, 0.01248344, 0.01473596, 0.0174506, 0.02122129, 0.02756312, 0.03485072, 0.0379259],
+];
+
+const clamp = (v: number, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, v));
+
+/** xT of a ball at (x, y) m for the team attacking left → right. */
+export function xT(x: number, y: number): number {
+  const col = clamp(Math.floor((x / PITCH_LENGTH) * 12), 0, 11);
+  const row = clamp(Math.floor((y / PITCH_WIDTH) * 8), 0, 7);
+  return XT_GRID[row][col];
+}
+
+/** Progression from xT: log scale, threat ×10 (own third → edge of the box) = 1. */
+export function xtGain(from: number, to: number): number {
+  return from > 0 && to > from ? clamp(Math.log(to / from) / Math.log(10)) : 0;
+}
+
+// ---------------------------------------------------------------------------
+// Geometry: lanes, bands, resampling
+
+export const HALFWAY = PITCH_LENGTH / 2;
+export const OWN_THIRD = 35;
+export const FINAL_THIRD = 70;
+const BOX_DEPTH = 16.5;
+const BOX_HALF = 20.16;
+const MID_Y = PITCH_WIDTH / 2;
+
+/** Corridor 0..14: depth band (own, middle, final third) × 5 lanes across (left to right of the team attacking right). */
+export function corridor(x: number, y: number): number {
+  const band = x < OWN_THIRD ? 0 : x < FINAL_THIRD ? 1 : 2;
+  const lane = clamp(Math.floor((y / PITCH_WIDTH) * 5), 0, 4);
+  return band * 5 + lane;
+}
+
+/** The path resampled to `n` points evenly spaced in time (linear between samples). */
+export function resample(path: readonly { t: number; x: number; y: number }[], n = 10): Pt[] {
+  if (!path.length) return [];
+  if (path.length === 1) return Array.from({ length: n }, () => [path[0].x, path[0].y] as Pt);
+  const a = path[0].t;
+  const b = path[path.length - 1].t;
+  const out: Pt[] = [];
+  let j = 0;
+  for (let i = 0; i < n; i++) {
+    const t = a + ((b - a) * i) / (n - 1);
+    while (j < path.length - 2 && path[j + 1].t < t) j++;
+    const p = path[j];
+    const q = path[j + 1];
+    const f = q.t > p.t ? clamp((t - p.t) / (q.t - p.t)) : 0;
+    out.push([p.x + (q.x - p.x) * f, p.y + (q.y - p.y) * f]);
+  }
+  return out;
+}
+
+/** Corridors crossed, consecutive repeats dropped. */
+export function corridors(path: readonly { x: number; y: number }[]): number[] {
+  const out: number[] = [];
+  for (const p of path) {
+    const c = corridor(p.x, p.y);
+    if (out[out.length - 1] !== c) out.push(c);
+  }
+  return out;
+}
+
+/** Edit distance of two sequences, divided by the longer length (0 same, 1 nothing in common). */
+export function sequenceDistance(a: readonly number[], b: readonly number[]): number {
+  if (!a.length && !b.length) return 0;
+  const prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    let diag = prev[0];
+    prev[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const keep = prev[j];
+      prev[j] = Math.min(prev[j] + 1, prev[j - 1] + 1, diag + (a[i - 1] === b[j - 1] ? 0 : 1));
+      diag = keep;
+    }
+  }
+  return prev[b.length] / Math.max(a.length, b.length);
+}
+
+// ---------------------------------------------------------------------------
+// Assignment
+
+/**
+ * Minimum-cost assignment of a square cost matrix (Hungarian algorithm with potentials, O(n³)):
+ * result[row] = column.
+ */
+export function hungarian(cost: readonly (readonly number[])[]): number[] {
+  const n = cost.length;
+  const u = new Array<number>(n + 1).fill(0);
+  const v = new Array<number>(n + 1).fill(0);
+  const p = new Array<number>(n + 1).fill(0); // p[col] = row (1-based), 0 = free
+  const way = new Array<number>(n + 1).fill(0);
+  for (let i = 1; i <= n; i++) {
+    p[0] = i;
+    let j0 = 0;
+    const minv = new Array<number>(n + 1).fill(Infinity);
+    const used = new Array<boolean>(n + 1).fill(false);
+    do {
+      used[j0] = true;
+      const i0 = p[j0];
+      let delta = Infinity;
+      let j1 = 0;
+      for (let j = 1; j <= n; j++) {
+        if (used[j]) continue;
+        const cur = cost[i0 - 1][j - 1] - u[i0] - v[j];
+        if (cur < minv[j]) {
+          minv[j] = cur;
+          way[j] = j0;
+        }
+        if (minv[j] < delta) {
+          delta = minv[j];
+          j1 = j;
+        }
+      }
+      for (let j = 0; j <= n; j++) {
+        if (used[j]) {
+          u[p[j]] += delta;
+          v[j] -= delta;
+        } else minv[j] -= delta;
+      }
+      j0 = j1;
+    } while (p[j0] !== 0);
+    do {
+      const j1 = way[j0];
+      p[j0] = p[j1];
+      j0 = j1;
+    } while (j0);
+  }
+  const out = new Array<number>(n).fill(-1);
+  for (let j = 1; j <= n; j++) if (p[j]) out[p[j] - 1] = j - 1;
+  return out;
+}
+
+/** Players (fewer or as many as the roles) to roles: role → index of the player, or -1. */
+export function assignRoles(players: readonly Pt[], roles: readonly Pt[]): number[] {
+  const n = Math.max(players.length, roles.length);
+  const cost = Array.from({ length: n }, (_, i) =>
+    Array.from({ length: n }, (_, j) => (i < players.length && j < roles.length ? (players[i][0] - roles[j][0]) ** 2 + (players[i][1] - roles[j][1]) ** 2 : 0)),
+  );
+  const rowToCol = hungarian(cost);
+  const out = new Array<number>(roles.length).fill(-1);
+  rowToCol.forEach((col, row) => {
+    if (row < players.length && col < roles.length) out[col] = row;
+  });
+  return out;
+}
+
+const centred = (pts: readonly Pt[]): Pt[] => {
+  const cx = pts.reduce((s, p) => s + p[0], 0) / pts.length;
+  const cy = pts.reduce((s, p) => s + p[1], 0) / pts.length;
+  return pts.map((p) => [p[0] - cx, p[1] - cy]);
+};
+
+// ---------------------------------------------------------------------------
+// Codes
+
+export interface CodeOf {
+  /** Same key = same code, from the analysed team's side. */
+  key: string;
+  /** The code's id (attack or defense slot, or the event's code). */
+  code: string;
+  /** The team doing what the code says. */
+  actor: TeamSide;
+  /** The team on the ball. */
+  possessor: TeamSide;
+  /** The code describes the team without the ball (pressing, blocks…). */
+  defensive: boolean;
+  setPiece: boolean;
+}
+
+const other = (s: TeamSide): TeamSide => (s === "home" ? "away" : "home");
+
+/** Which code a tag is, read like perspective.readEvent (the analysed team's slot first). Null: nothing to rank. */
+export function codeOf(ev: TagEvent, team: TeamSide): CodeOf | null {
+  if (!ev.owner) return null;
+  const owner = ev.owner;
+  const tail = (actor: TeamSide) => (actor === team ? "o" : "x");
+  if (ev.kind === "event") return { key: `ev:${ev.code}:${tail(owner)}`, code: ev.code, actor: owner, possessor: owner, defensive: false, setPiece: false };
+  if (ev.kind !== "moment") return null;
+  if (ev.moment === "palla_inattiva") {
+    return { key: `mo:palla_inattiva:${ev.attack_phase}:${tail(owner)}`, code: ev.attack_phase, actor: owner, possessor: owner, defensive: false, setPiece: true };
+  }
+  if (ev.moment !== "possesso" && ev.moment !== "transizione") return null;
+  const attack = { code: ev.attack_phase, actor: owner, defensive: false };
+  const defense = { code: ev.defense_phase, actor: other(owner), defensive: true };
+  const [first, second] = owner === team ? [attack, defense] : [defense, attack];
+  const pick = first.code ? first : second.code ? second : null;
+  if (!pick) return null;
+  return { key: `mo:${ev.moment}:${pick.code}:${tail(pick.actor)}`, code: pick.code, actor: pick.actor, possessor: owner, defensive: pick.defensive, setPiece: false };
+}
+
+// ---------------------------------------------------------------------------
+// Features
+
+export type OutcomeKind =
+  | "gol" | "tiro" | "area" | "ultimo_terzo" | "meta_campo" | "fallo" | "palla_lunga" | "tenuta" | "persa_centrocampo" | "persa_dietro" | "sconosciuto";
+
+export const OUTCOME_TEXT: Record<OutcomeKind, string> = {
+  gol: "gol",
+  tiro: "tiro",
+  area: "ingresso in area",
+  ultimo_terzo: "ultimo terzo con la palla",
+  meta_campo: "metà campo superata",
+  fallo: "fallo subito",
+  palla_lunga: "costretti alla palla lunga",
+  tenuta: "palla tenuta dietro",
+  persa_centrocampo: "persa nel terzo centrale",
+  persa_dietro: "perdita pericolosa",
+  sconosciuto: "esito non letto",
+};
+
+export function outcomeValue(kind: OutcomeKind, S: RankingSettings): number | null {
+  switch (kind) {
+    case "gol":
+    case "tiro":
+      return S.outShot;
+    case "area":
+      return S.outBox;
+    case "ultimo_terzo":
+      return S.outFinalThird;
+    case "meta_campo":
+      return S.outHalfway;
+    case "fallo":
+      return S.outFoul;
+    case "palla_lunga":
+      return S.outLongBall;
+    case "tenuta":
+      return S.outKept;
+    case "persa_centrocampo":
+      return S.outLostMiddle;
+    case "persa_dietro":
+      return S.outLostOwn;
+    default:
+      return null;
+  }
+}
+
+/** What happened, from the team on the ball. */
+export interface OutcomeEvidence {
+  goal: boolean;
+  shot: boolean;
+  box: boolean;
+  finalThird: boolean;
+  halfway: boolean;
+  foul: boolean;
+  longBall: boolean;
+  /** Where the ball was lost (m from the own goal of the team on the ball), null if not lost. */
+  lostAt: number | null;
+  lost: boolean;
+  /** Anything known (ball seen or the analyst's tags). */
+  known: boolean;
+}
+
+/** The outcome table: the best thing reached, else how the ball was lost. */
+export function outcomeKind(e: OutcomeEvidence): OutcomeKind {
+  if (e.goal) return "gol";
+  if (e.shot) return "tiro";
+  if (e.box) return "area";
+  if (e.finalThird) return "ultimo_terzo";
+  if (e.halfway) return "meta_campo";
+  if (e.foul) return "fallo";
+  if (e.longBall) return "palla_lunga";
+  if (e.lost) return (e.lostAt ?? HALFWAY) < OWN_THIRD ? "persa_dietro" : "persa_centrocampo";
+  return e.known ? "tenuta" : "sconosciuto";
+}
+
+export interface Traits {
+  /** Players in the first line (2..5). */
+  back: number;
+  /** Three in the first line with a team that defends with four: the holding midfielder between the centre-backs. */
+  pivotDrop: boolean;
+  /** Deepest player on each flank, metres ahead of the deepest player of the team. */
+  leftBack: number | null;
+  rightBack: number | null;
+  width: number;
+  length: number;
+}
+
+export interface ClipFeatures {
+  id: string;
+  sourceId: string;
+  matchId: string;
+  start: number;
+  end: number;
+  actor: TeamSide;
+  possessor: TeamSide;
+  defensive: boolean;
+  setPiece: boolean;
+  /** Ball route (10 points) and corridors, attack left → right; null if the ball is hardly seen. */
+  route: Pt[] | null;
+  lanes: number[] | null;
+  /** Lane where the ball left the own third (or at the end): 0 left, 1 centre, 2 right. */
+  exit: 0 | 1 | 2 | null;
+  /** Outfield players of the team on the ball, centred, in the order of the code's roles (null = not seen). */
+  roles: (Pt | null)[] | null;
+  /** The same players as seen (absolute, attack left → right), for the traits. */
+  players: Pt[] | null;
+  traits: Traits | null;
+  /** Opponents in the first pressZoneM m of the half of the team on the ball, and how spread across (m). */
+  pressure: number | null;
+  pressureSpread: number | null;
+  startX: number | null;
+  evidence: OutcomeEvidence;
+  outcome: OutcomeKind;
+  /** Outcome value of the team on the ball (table), null if unknown. */
+  outcomeValue: number | null;
+  /** Analyst's tags decided the outcome (else the AI's reading of the ball). */
+  outcomeByAnalyst: boolean;
+  progression: number | null;
+  bypassed: number | null;
+  duration: number;
+  changes: number;
+  /** Effectiveness for the actor (0..1); null when nothing is known. */
+  E: number | null;
+  /** E minus the median E of the code's clips facing the same pressure (difficulty correction). */
+  residual: number | null;
+  /** What could not be compared, in words. */
+  missing: string[];
+}
+
+export interface RankingSource {
+  /** The analysis (one video). */
+  id: string;
+  /** The match it belongs to: recurrence counts matches. */
+  matchId: string;
+  data: AnalysisData;
+  map: TeamMap;
+  /** The analysed team. */
+  team: TeamSide;
+  /** Tags to rank. */
+  tags: TagEvent[];
+  /** Other tags of the same video (the analyst's, imported ones): outcome evidence (tiro, gol, ingresso_area, fallo…). */
+  context?: TagEvent[];
+}
+
+interface SourceCtx {
+  src: RankingSource;
+  dir: Record<TeamSide, Dir>;
+  ball: { t: number; x: number; y: number }[];
+  poss: Possession[];
+  stops: [number, number][];
+  /** AI ball events (shots, entries into the box), only when the analyst tagged none of them. */
+  aiEvents: TagEvent[] | null;
+  backline: Record<TeamSide, number | null>;
+  evidence: TagEvent[];
+}
+
+const PLAY = new Set(["campo_largo", "campo_medio"]);
+const turn = (x: number, y: number, dir: Dir): Pt => (dir === "right" ? [x, y] : [PITCH_LENGTH - x, PITCH_WIDTH - y]);
+const median = (v: number[]) => {
+  const s = [...v].sort((a, b) => a - b);
+  return s.length % 2 ? s[s.length >> 1] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
+};
+/** Players within this depth (m) of the deepest one make the first line. */
+const LINE_M = 6;
+/** A full-back this far (m) ahead of the deepest player is high, this close is low. */
+const HIGH_BACK_M = 15;
+const LOW_BACK_M = 7;
+/** Flanks for the full-backs: within this distance (m) of a touchline. */
+const FLANK_M = 20;
+
+function sourceCtx(src: RankingSource): SourceCtx {
+  const { data, map } = src;
+  const dir = { home: attackDirection(data, map, "home"), away: attackDirection(data, map, "away") };
+  const ball = plausible(data.samples.flatMap((s) => (s.ball?.[3] && PLAY.has(s.shot) ? [{ t: s.t, x: s.ball[3][0], y: s.ball[3][1] }] : [])));
+  const ctx = { data, map, videoId: src.id, names: { home: "", away: "" } };
+  const poss = possessions(ctx);
+  const evidence = (src.context ?? []).filter((e) => e.status !== "rejected" && e.kind === "event");
+  const analystEvents = evidence.some((e) => e.code === "tiro" || e.code === "gol" || e.code === "ingresso_area");
+  const aiEvents = analystEvents ? null : ballEvents(ctx, dir, poss).filter((e) => e.code === "tiro" || e.code === "ingresso_area");
+  const sc: SourceCtx = { src, dir, ball, poss, stops: stoppages(data), aiEvents, backline: { home: null, away: null }, evidence };
+  sc.backline = { home: baseline(sc, "home"), away: baseline(sc, "away") };
+  return sc;
+}
+
+/** Players of the first line of a team without the ball over the match (median): 4 for a back four. */
+function baseline(sc: SourceCtx, side: TeamSide): number | null {
+  const counts: number[] = [];
+  let last = -Infinity;
+  for (const p of sc.poss) {
+    if (p.side === side) continue;
+    const [a, b] = span(sc.src.data.samples, p.start, p.end);
+    for (let i = a; i < b; i++) {
+      const s = sc.src.data.samples[i];
+      if (s.t - last < 2 || !PLAY.has(s.shot)) continue;
+      const pts = s.objs.filter((o) => o[1] === 0 && o[7] && sideOf(o, sc.src.map) === side).map((o) => turn(o[7]![0], o[7]![1], sc.dir[side]));
+      if (pts.length < 9) continue;
+      last = s.t;
+      counts.push(firstLine(pts).length);
+    }
+  }
+  return counts.length >= 5 ? Math.round(median(counts)) : null;
+}
+
+function firstLine(pts: readonly Pt[]): Pt[] {
+  const x0 = Math.min(...pts.map((p) => p[0]));
+  return pts.filter((p) => p[0] <= x0 + LINE_M);
+}
+
+/** Outfield players of `side` averaged over [a, b], the 10 seen most, in the frame of `dir` (that team attacking left → right). */
+function playersAt(sc: SourceCtx, side: TeamSide, a: number, b: number, dir: Dir = sc.dir[side]): Pt[] {
+  const acc = new Map<number, [number, number, number]>();
+  const [i0, i1] = span(sc.src.data.samples, a, b);
+  for (let i = i0; i < i1; i++) {
+    const s = sc.src.data.samples[i];
+    if (!PLAY.has(s.shot)) continue;
+    for (const o of s.objs) {
+      if (o[1] !== 0 || !o[7] || sideOf(o, sc.src.map) !== side) continue;
+      const cur = acc.get(o[0]) ?? [0, 0, 0];
+      cur[0] += o[7][0];
+      cur[1] += o[7][1];
+      cur[2] += 1;
+      acc.set(o[0], cur);
+    }
+  }
+  return [...acc.entries()]
+    .sort((x, y) => y[1][2] - x[1][2] || x[0] - y[0])
+    .slice(0, 10)
+    .map(([, [x, y, n]]) => turn(x / n, y / n, dir));
+}
+
+function ballNear(sc: SourceCtx, t: number, within = 1): { t: number; x: number; y: number } | null {
+  const [i, j] = span(sc.ball, t - within, t + within);
+  let best: { t: number; x: number; y: number } | null = null;
+  for (let k = i; k < j; k++) if (!best || Math.abs(sc.ball[k].t - t) < Math.abs(best.t - t)) best = sc.ball[k];
+  return best;
+}
+
+export function traitsOf(players: readonly Pt[], baselineBack: number | null): Traits {
+  const line = firstLine(players);
+  const x0 = Math.min(...players.map((p) => p[0]));
+  const back = clamp(line.length, 2, 5);
+  const flank = (left: boolean) => {
+    const wide = players.filter((p) => (left ? p[1] < FLANK_M : p[1] > PITCH_WIDTH - FLANK_M));
+    return wide.length ? Math.min(...wide.map((p) => p[0])) - x0 : null;
+  };
+  const leftBack = flank(true);
+  const rightBack = flank(false);
+  const ys = line.map((p) => p[1]);
+  const central = ys.length === 3 && Math.max(...ys) - Math.min(...ys) <= 45 && ys.every((y) => y > 8 && y < PITCH_WIDTH - 8);
+  const xs = players.map((p) => p[0]);
+  const yAll = players.map((p) => p[1]);
+  return {
+    back,
+    pivotDrop: back === 3 && central && (baselineBack ?? 4) >= 4,
+    leftBack,
+    rightBack,
+    width: Math.max(...yAll) - Math.min(...yAll),
+    length: Math.max(...xs) - Math.min(...xs),
+  };
+}
+
+const LANE_NAMES = ["a sinistra", "centrale", "a destra"];
+
+function laneOf(y: number): 0 | 1 | 2 {
+  return y < PITCH_WIDTH / 3 ? 0 : y > (2 * PITCH_WIDTH) / 3 ? 2 : 1;
+}
+
+/** The features of one clip (see the header). */
+function clipFeatures(sc: SourceCtx, ev: TagEvent, code: CodeOf, S: RankingSettings): ClipFeatures {
+  const { possessor } = code;
+  const them = other(possessor);
+  const d = sc.dir[possessor];
+  const start = ev.start;
+  const horizon = start + S.windowS + S.consequenceS;
+  const missing: string[] = [];
+  const norm = (b: { t: number; x: number; y: number }) => {
+    const [x, y] = turn(b.x, b.y, d);
+    return { t: b.t, x, y };
+  };
+  const [bi, bj] = span(sc.ball, start - 0.5, horizon);
+  const path = sc.ball.slice(bi, bj).map(norm);
+  const first = path.find((b) => b.t <= start + 1.5) ?? null;
+  const startX = first?.x ?? null;
+
+  // The ball lost: the other team's next possession; play stopped: a stoppage starting after the clip did.
+  const loss = sc.poss.find((p) => p.side === them && p.start > start + 1 && p.start <= horizon)?.start ?? null;
+  const stop = sc.stops.find(([a]) => a > start + 1 && a < horizon)?.[0] ?? null;
+  const halfT = startX !== null && startX < HALFWAY ? path.find((b) => b.t > start && b.x >= HALFWAY)?.t ?? null : null;
+  const actionEnd = Math.max(start + 1, Math.min(start + S.windowS, loss ?? Infinity, halfT ?? Infinity, stop ?? Infinity));
+  const consEnd = Math.max(actionEnd, Math.min(actionEnd + S.consequenceS, loss ?? Infinity, stop ?? Infinity));
+  const action = path.filter((b) => b.t >= start - 0.5 && b.t <= actionEnd);
+  const outcomePath = path.filter((b) => b.t >= start - 0.5 && b.t <= consEnd);
+
+  // Route.
+  let route: Pt[] | null = null;
+  let lanes: number[] | null = null;
+  let exit: 0 | 1 | 2 | null = null;
+  if (action.length >= 3 && !code.setPiece) {
+    route = resample(action, 10);
+    lanes = corridors(action);
+    const out = outcomePath.find((b) => b.x >= OWN_THIRD) ?? action[action.length - 1];
+    exit = laneOf(out.y);
+  } else if (!code.setPiece) missing.push("percorso della palla");
+
+  // Structure and pressure at the start.
+  let players: Pt[] | null = null;
+  let traits: Traits | null = null;
+  const seen = playersAt(sc, possessor, start, start + 1);
+  if (!code.setPiece && seen.length >= S.minPlayers) {
+    players = seen;
+    traits = traitsOf(seen, sc.backline[possessor]);
+  } else if (!code.setPiece) missing.push("struttura (pochi giocatori visti)");
+  const opp = playersAt(sc, them, start, start + 2, d);
+  const pressing = opp.filter((p) => p[0] < S.pressZoneM);
+  const pressure = opp.length >= 6 ? pressing.length : null;
+  const pressureSpread = pressing.length >= 2 ? Math.max(...pressing.map((p) => p[1])) - Math.min(...pressing.map((p) => p[1])) : null;
+
+  // Outcome: the analyst's tags first, then the ball as the AI read it.
+  const kept = (t: number) => loss === null || loss - t >= 2 || t >= consEnd;
+  const evAt = (e: TagEvent) => e.at ?? e.start;
+  const inWin = (e: TagEvent) => e.id !== ev.id && evAt(e) >= start - 1 && evAt(e) <= consEnd + 1;
+  const tagged = sc.evidence.filter(inWin);
+  const by = (codeId: string, side: TeamSide) => tagged.some((e) => e.code === codeId && e.owner === side);
+  const label = String(ev.labels.esito ?? ev.labels.esito_tr ?? ev.labels.esito_pi ?? "");
+  const ai = (sc.aiEvents ?? []).filter((e) => e.owner === possessor && evAt(e) >= start - 1 && evAt(e) <= consEnd);
+  const evidence: OutcomeEvidence = {
+    goal: by("gol", possessor) || label === "gol",
+    shot: by("tiro", possessor) || label === "tiro" || ai.some((e) => e.code === "tiro"),
+    box: by("ingresso_area", possessor) || label === "ingresso_area" || ai.some((e) => e.code === "ingresso_area") ||
+      outcomePath.some((b) => kept(b.t) && b.x >= PITCH_LENGTH - BOX_DEPTH && Math.abs(b.y - MID_Y) <= BOX_HALF),
+    finalThird: by("cross", possessor) || outcomePath.some((b) => kept(b.t) && b.x >= FINAL_THIRD),
+    halfway: outcomePath.some((b) => kept(b.t) && b.x >= HALFWAY),
+    foul: by("fallo", them) || label === "pi_conquistata",
+    longBall: false,
+    lost: (loss !== null && loss <= consEnd) || label === "palla_persa" || label === "persa_subito",
+    lostAt: null,
+    known: outcomePath.length >= 2 || tagged.length > 0 || !!label,
+  };
+  const outcomeByAnalyst = tagged.length > 0 || !!label;
+  if (evidence.lost) {
+    const at = loss !== null ? ballNear(sc, loss, 1.5) : null;
+    evidence.lostAt = at ? turn(at.x, at.y, d)[0] : outcomePath.length ? outcomePath[outcomePath.length - 1].x : null;
+  }
+  // Forced long: 30 m forward in under 3 s from the own half, and the ball gone within 6 s.
+  if (loss !== null && loss <= consEnd) {
+    outer: for (let i = 0; i < action.length; i++) {
+      if (action[i].x >= HALFWAY) continue;
+      for (let j = i + 1; j < outcomePath.length && outcomePath[j].t - action[i].t <= 3; j++) {
+        if (outcomePath[j].x - action[i].x >= 30 && loss - outcomePath[j].t <= 6) {
+          evidence.longBall = true;
+          break outer;
+        }
+      }
+    }
+  }
+  const kind = outcomeKind(evidence);
+  const oValue = outcomeValue(kind, S);
+
+  // Progression (xT on a log scale, and forward speed) and opponents bypassed, over the action.
+  let progression: number | null = null;
+  let bypassed: number | null = null;
+  if (first && outcomePath.length >= 2) {
+    const reach = outcomePath.filter((b) => kept(b.t));
+    const best = Math.max(...reach.map((b) => xT(b.x, b.y)));
+    const forward = Math.max(...action.map((b) => b.x)) - first.x;
+    progression = 0.7 * xtGain(xT(first.x, first.y), best) + 0.3 * clamp(forward / (actionEnd - start) / 4);
+    const endBall = ballNear(sc, actionEnd, 1);
+    if (endBall && opp.length >= 6) {
+      const later = playersAt(sc, them, actionEnd - 0.6, actionEnd + 0.4, d);
+      const eb = turn(endBall.x, endBall.y, d);
+      const ahead = (pts: Pt[], x: number) => pts.filter((p) => p[0] > x).length;
+      if (later.length >= 6) bypassed = clamp((ahead(opp, first.x) - ahead(later, eb[0])) / 6);
+    }
+  }
+  if (bypassed === null && !code.setPiece) missing.push("avversari superati");
+
+  let E: number | null = null;
+  if (oValue !== null) {
+    const parts: [number, number][] = [[S.outcomeShare, oValue]];
+    if (progression !== null) parts.push([S.progressionShare, progression]);
+    if (bypassed !== null) parts.push([S.bypassShare, bypassed]);
+    const w = parts.reduce((s, [a]) => s + a, 0);
+    const e = w > 0 ? parts.reduce((s, [a, v]) => s + a * v, 0) / w : oValue;
+    E = Math.round((code.defensive ? 1 - e : e) * 1000) / 1000;
+  }
+  const changes = sc.poss.filter((p) => p.start > start && p.start <= consEnd).length;
+  return {
+    id: ev.id, sourceId: sc.src.id, matchId: sc.src.matchId, start, end: ev.end,
+    actor: code.actor, possessor, defensive: code.defensive, setPiece: code.setPiece,
+    route, lanes, exit, roles: null, players, traits, pressure, pressureSpread, startX,
+    evidence, outcome: kind, outcomeValue: oValue, outcomeByAnalyst, progression, bypassed,
+    duration: Math.round((actionEnd - start) * 10) / 10, changes, E, residual: null, missing,
+  };
+}
+
+/** The code's average shape (10 roles, centred) and each clip's players in that order. */
+export function fitRoles(clips: ClipFeatures[], iterations = 4): Pt[] | null {
+  const withPlayers = clips.filter((c) => c.players);
+  const seed = withPlayers.find((c) => c.players!.length === 10) ?? withPlayers[0];
+  if (!seed) return null;
+  let roles = centred(seed.players!);
+  while (roles.length < 10) roles.push([0, 0]);
+  for (let it = 0; it < iterations; it++) {
+    const sum = roles.map(() => [0, 0, 0]);
+    for (const c of withPlayers) {
+      const pts = centred(c.players!);
+      const assign = assignRoles(pts, roles);
+      c.roles = assign.map((i) => (i >= 0 ? pts[i] : null));
+      c.roles.forEach((p, r) => {
+        if (!p) return;
+        sum[r][0] += p[0];
+        sum[r][1] += p[1];
+        sum[r][2] += 1;
+      });
+    }
+    roles = roles.map((old, r) => (sum[r][2] ? [sum[r][0] / sum[r][2], sum[r][1] / sum[r][2]] : old));
+  }
+  return roles;
+}
+
+// ---------------------------------------------------------------------------
+// Distance and clustering
+
+export interface PairDistance {
+  d: number;
+  /** Components compared. */
+  parts: ("percorso" | "struttura" | "esito")[];
+}
+
+/** Route 35 m apart on average, shapes 12 m apart: as different as it gets. */
+const ROUTE_SCALE_M = 45;
+const SHAPE_SCALE_M = 15;
+/** Pressing players: 4 more is as different as it gets. */
+const PRESSURE_SCALE = 4;
+
+export function clipDistance(a: ClipFeatures, b: ClipFeatures, S: RankingSettings): PairDistance {
+  const parts: PairDistance["parts"] = [];
+  let sum = 0;
+  let w = 0;
+  if (a.route && b.route && a.lanes && b.lanes) {
+    let m = 0;
+    for (let i = 0; i < a.route.length; i++) m += Math.hypot(a.route[i][0] - b.route[i][0], a.route[i][1] - b.route[i][1]);
+    const d = 0.7 * clamp(m / a.route.length / ROUTE_SCALE_M) + 0.3 * sequenceDistance(a.lanes, b.lanes);
+    sum += S.routeWeight * d;
+    w += S.routeWeight;
+    parts.push("percorso");
+  }
+  if (a.roles && b.roles) {
+    let m = 0;
+    let n = 0;
+    for (let r = 0; r < a.roles.length; r++) {
+      const p = a.roles[r];
+      const q = b.roles[r];
+      if (!p || !q) continue;
+      m += Math.hypot(p[0] - q[0], p[1] - q[1]);
+      n++;
+    }
+    if (n >= 6) {
+      const press = a.pressure !== null && b.pressure !== null ? clamp(Math.abs(a.pressure - b.pressure) / PRESSURE_SCALE) : null;
+      const shape = clamp(m / n / SHAPE_SCALE_M);
+      const d = press === null ? shape : 0.75 * shape + 0.25 * press;
+      sum += S.structureWeight * d;
+      w += S.structureWeight;
+      parts.push("struttura");
+    }
+  }
+  if (a.outcomeValue !== null && b.outcomeValue !== null) {
+    sum += S.outcomeWeight * Math.abs(a.outcomeValue - b.outcomeValue);
+    w += S.outcomeWeight;
+    parts.push("esito");
+  }
+  return { d: w > 0 ? sum / w : 1, parts };
+}
+
+/**
+ * Agglomerative clustering with average linkage: the two closest clusters merge while their average distance is
+ * at most `threshold`. Returns the clusters as lists of indices (each sorted), in order of their first member.
+ */
+export function cluster(dist: readonly (readonly number[])[], threshold: number): number[][] {
+  const n = dist.length;
+  const groups: (number[] | null)[] = Array.from({ length: n }, (_, i) => [i]);
+  const D = dist.map((row) => [...row]);
+  for (;;) {
+    let best = Infinity;
+    let bi = -1;
+    let bj = -1;
+    for (let i = 0; i < n; i++) {
+      if (!groups[i]) continue;
+      for (let j = i + 1; j < n; j++) {
+        if (!groups[j]) continue;
+        if (D[i][j] < best - 1e-12) {
+          best = D[i][j];
+          bi = i;
+          bj = j;
+        }
+      }
+    }
+    if (bi < 0 || best > threshold) break;
+    const ni = groups[bi]!.length;
+    const nj = groups[bj]!.length;
+    for (let k = 0; k < n; k++) {
+      if (!groups[k] || k === bi || k === bj) continue;
+      const v = (ni * D[bi][k] + nj * D[bj][k]) / (ni + nj);
+      D[bi][k] = v;
+      D[k][bi] = v;
+    }
+    groups[bi] = [...groups[bi]!, ...groups[bj]!].sort((x, y) => x - y);
+    groups[bj] = null;
+  }
+  return groups.filter((g): g is number[] => !!g).sort((x, y) => x[0] - y[0]);
+}
+
+// ---------------------------------------------------------------------------
+// Patterns and ranking
+
+export interface Pattern {
+  index: number;
+  clipIds: string[];
+  medoid: string;
+  size: number;
+  /** Matches where it appears. */
+  matches: number;
+  description: string;
+  /** Mean E shrunk toward the code's mean, as if shrinkClips average clips were added. */
+  effectiveness: number;
+  rawMean: number;
+  /** Clips that got where the code is meant to go (e.g. past halfway for a build-up) / clips. */
+  successes: number;
+  /** In words: «arriva a metà campo 7 volte su 9». */
+  successText: string;
+  dangerousLosses: number;
+  shots: number;
+  recurrence: number;
+  strength: number;
+  weakness: number;
+}
+
+export interface RankedClip {
+  id: string;
+  sourceId: string;
+  matchId: string;
+  /** Position in the list (0 = first). */
+  rank: number;
+  /** Rank score 0..1 (1 = first of the list). */
+  score: number;
+  reason: string;
+  pattern: number | null;
+  exception: boolean;
+  /** An exception that ended with a shot or a goal. */
+  effective: boolean;
+}
+
+export type RankList = "strengths" | "weaknesses";
+
+export interface CodeRanking {
+  key: string;
+  code: string;
+  defensive: boolean;
+  setPiece: boolean;
+  clips: number;
+  matches: number;
+  /** Mean E of the code's clips (the team's mean, toward which patterns are shrunk). */
+  mean: number;
+  patterns: Pattern[];
+  strengths: RankedClip[];
+  weaknesses: RankedClip[];
+  /** Per clip, in words: outcome and what could not be compared. */
+  notes: Record<string, string>;
+}
+
+/** Where a clip of this code is meant to get, from the median start: past halfway, into the final third, into the box. */
+function successLevel(clips: ClipFeatures[], S: RankingSettings): { value: number; text: string; defText: string } {
+  const xs = clips.map((c) => c.startX).filter((x): x is number => x !== null);
+  const x = xs.length ? median(xs) : 0;
+  if (x < HALFWAY) return { value: S.outHalfway, text: "supera metà campo", defText: "li ferma prima di metà campo" };
+  if (x < FINAL_THIRD) return { value: S.outFinalThird, text: "arriva nell'ultimo terzo", defText: "li ferma prima dell'ultimo terzo" };
+  return { value: S.outBox, text: "entra in area", defText: "li tiene fuori dall'area" };
+}
+
+const succeeded = (c: ClipFeatures, level: number) =>
+  c.outcomeValue !== null && (c.defensive ? c.outcomeValue < level - 1e-9 : c.outcomeValue >= level - 1e-9);
+
+const PRESS_TEXT_M = RANKING_DEFAULTS.pressZoneM;
+
+function pressureText(c: ClipFeatures): string {
+  if (c.pressure === null) return "";
+  const n = c.pressure;
+  if (c.defensive) return n === 0 ? "senza pressing" : `pressing con ${n}`;
+  if (n === 0) return "senza pressing avversario";
+  if (n === 1) return "contro 1 in pressione";
+  // Many opponents in the zone are not a press: the team is still coming back (after a regain).
+  if (n >= 5) return `con ${n} avversari nei primi ${PRESS_TEXT_M} m`;
+  const shape = c.pressureSpread !== null ? (c.pressureSpread < 20 ? " stretto" : c.pressureSpread > 40 ? " largo" : "") : "";
+  return `contro pressing a ${n}${shape}`;
+}
+
+/** The medoid's traits in words: «uscita a sinistra, mediano tra i centrali, terzino destro alto; contro pressing a 2». */
+export function describe(c: ClipFeatures): string {
+  const bits: string[] = [];
+  if (c.exit !== null) bits.push(`uscita ${LANE_NAMES[c.exit]}`);
+  const t = c.traits;
+  if (t) {
+    bits.push(t.pivotDrop ? "mediano tra i centrali" : t.back === 3 ? "difesa a 3" : `prima linea a ${t.back}`);
+    if (t.leftBack !== null && t.leftBack >= HIGH_BACK_M) bits.push("terzino sinistro alto");
+    else if (t.leftBack !== null && t.leftBack <= LOW_BACK_M && t.back >= 4) bits.push("terzino sinistro basso");
+    if (t.rightBack !== null && t.rightBack >= HIGH_BACK_M) bits.push("terzino destro alto");
+    else if (t.rightBack !== null && t.rightBack <= LOW_BACK_M && t.back >= 4) bits.push("terzino destro basso");
+    if (t.width >= 52) bits.push("squadra larga");
+    else if (t.width <= 38) bits.push("squadra stretta");
+  }
+  let out = bits.join(", ");
+  if (c.defensive && out) out = `loro ${out}`;
+  const press = pressureText(c);
+  if (press) out = out ? `${out}; ${press}` : press;
+  return out || "situazione senza dati di posizione";
+}
+
+const pct = (v: number) => `${Math.round(v * 100)}%`;
+
+/** Ranks the tags of every code found in the sources (several videos and matches are ranked together). */
+export function rankTags(sources: RankingSource[], settings?: Partial<RankingSettings>): CodeRanking[] {
+  const S = mergeRanking(settings);
+  const byCode = new Map<string, { code: CodeOf; clips: ClipFeatures[] }>();
+  for (const src of sources) {
+    const coded = src.tags.map((ev) => [ev, codeOf(ev, src.team)] as const).filter((x): x is readonly [TagEvent, CodeOf] => !!x[1]);
+    if (!coded.length) continue;
+    const sc = sourceCtx(src);
+    for (const [ev, code] of [...coded].sort((a, b) => a[0].start - b[0].start || a[0].id.localeCompare(b[0].id))) {
+      const entry = byCode.get(code.key) ?? { code, clips: [] };
+      entry.clips.push(clipFeatures(sc, ev, code, S));
+      byCode.set(code.key, entry);
+    }
+  }
+  return [...byCode.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([key, { code, clips }]) => rankCode(key, code, clips, S));
+}
+
+function rankCode(key: string, code: CodeOf, clips: ClipFeatures[], S: RankingSettings): CodeRanking {
+  const matchesAll = new Set(clips.map((c) => c.matchId)).size;
+  const known = clips.filter((c) => c.E !== null);
+  const mean = known.length ? known.reduce((s, c) => s + c.E!, 0) / known.length : 0.5;
+  const E = (c: ClipFeatures) => c.E ?? mean;
+  // Difficulty: against the median of the clips facing the same pressure (0, 1, 2, 3, 4 or more).
+  const bucket = (c: ClipFeatures) => (c.pressure === null ? -1 : Math.min(4, c.pressure));
+  const byBucket = new Map<number, number[]>();
+  for (const c of known) byBucket.set(bucket(c), [...(byBucket.get(bucket(c)) ?? []), c.E!]);
+  for (const c of known) c.residual = Math.round((c.E! - median(byBucket.get(bucket(c))!)) * 1000) / 1000;
+
+  const level = successLevel(clips, S);
+  const notes: Record<string, string> = {};
+  for (const c of clips) {
+    const bits = [`questa: ${OUTCOME_TEXT[c.outcome]}${c.outcomeByAnalyst ? " (dai tuoi tag)" : ""}`];
+    if (c.E !== null) bits.push(`efficacia ${pct(c.E)}`);
+    if (c.residual !== null && Math.abs(c.residual) >= 0.05 && c.pressure !== null) {
+      bits.push(`${c.residual > 0 ? "meglio" : "peggio"} della media con la stessa pressione (${c.residual > 0 ? "+" : "−"}${Math.round(Math.abs(c.residual) * 100)})`);
+    }
+    if (c.missing.length) bits.push(`confronto senza ${c.missing.join(", ")}`);
+    notes[c.id] = bits.join(" · ");
+  }
+
+  // Set pieces: effectiveness only.
+  if (code.setPiece) {
+    const strengths = [...clips].sort((a, b) => E(b) - E(a) || a.start - b.start);
+    const weak = [...clips].sort((a, b) => E(a) - E(b) || a.start - b.start);
+    const mk = (list: ClipFeatures[], what: string) =>
+      list.map((c, i) => ranked(c, i, list.length, null, false, effectiveException(c), `Palla inattiva, ordinata per efficacia (${what}) · ${notes[c.id]}`));
+    return { key, code: code.code, defensive: false, setPiece: true, clips: clips.length, matches: matchesAll, mean, patterns: [], strengths: mk(strengths, "prima le migliori"), weaknesses: mk(weak, "prima le peggiori"), notes };
+  }
+
+  fitRoles(clips);
+  const n = clips.length;
+  const dist = Array.from({ length: n }, () => new Array<number>(n).fill(0));
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) dist[i][j] = dist[j][i] = clipDistance(clips[i], clips[j], S).d;
+  const groups = cluster(dist, clusterThreshold(dist, S));
+
+  const patterns: Pattern[] = [];
+  const typical = new Map<number, number>(); // clip index → mean distance to its pattern
+  const patternOf = new Map<number, number>();
+  for (const g of groups) {
+    if (g.length < S.minPattern) continue;
+    const meanD = g.map((i) => g.reduce((s, j) => s + dist[i][j], 0) / (g.length - 1));
+    const m = g[meanD.indexOf(Math.min(...meanD))];
+    g.forEach((i, k) => typical.set(i, meanD[k]));
+    const members = g.map((i) => clips[i]);
+    const raw = members.reduce((s, c) => s + E(c), 0) / members.length;
+    const eff = (raw * members.length + mean * S.shrinkClips) / (members.length + S.shrinkClips);
+    const ok = members.filter((c) => succeeded(c, level.value)).length;
+    const matches = new Set(members.map((c) => c.matchId)).size;
+    const recurrence = (members.length / n) * (matches / matchesAll);
+    const index = patterns.length;
+    g.forEach((i) => patternOf.set(i, index));
+    patterns.push({
+      index, clipIds: members.map((c) => c.id), medoid: clips[m].id, size: members.length, matches,
+      description: describe(clips[m]),
+      effectiveness: Math.round(eff * 1000) / 1000, rawMean: Math.round(raw * 1000) / 1000,
+      successes: ok, successText: `${code.defensive ? level.defText : level.text} ${ok} volte su ${members.length}`,
+      dangerousLosses: members.filter((c) => c.outcome === "persa_dietro").length,
+      shots: members.filter((c) => c.outcome === "tiro" || c.outcome === "gol").length,
+      recurrence, strength: recurrence * eff, weakness: recurrence * (1 - eff),
+    });
+  }
+
+  const list = (which: RankList): RankedClip[] => {
+    const strong = which === "strengths";
+    const order = [...patterns].sort((a, b) => (strong ? b.strength - a.strength : b.weakness - a.weakness) || a.index - b.index);
+    // Within a pattern: the most typical clips consistent with the list first (successful for strengths, failed for weaknesses).
+    const queues = order.map((p) => {
+      const idx = clips.map((_, i) => i).filter((i) => patternOf.get(i) === p.index);
+      const fits = (i: number) => (strong ? succeeded(clips[i], level.value) : !succeeded(clips[i], level.value));
+      return idx.sort((a, b) => Number(fits(b)) - Number(fits(a)) || typical.get(a)! - typical.get(b)! || clips[a].start - clips[b].start);
+    });
+    const out: number[] = [];
+    for (let round = 0; queues.some((q) => q.length > round); round++) for (const q of queues) if (q.length > round) out.push(q[round]);
+    const exceptions = clips.map((_, i) => i).filter((i) => !patternOf.has(i));
+    exceptions.sort((a, b) => {
+      const ea = effectiveException(clips[a]);
+      const eb = effectiveException(clips[b]);
+      if (ea !== eb) return strong ? Number(eb) - Number(ea) : Number(ea) - Number(eb);
+      return (strong ? E(clips[b]) - E(clips[a]) : E(clips[a]) - E(clips[b])) || clips[a].start - clips[b].start;
+    });
+    out.push(...exceptions);
+    const firstOf = new Set<number>();
+    return out.map((i, rank) => {
+      const c = clips[i];
+      const p = patternOf.has(i) ? patterns[patternOf.get(i)!] : null;
+      if (!p) {
+        const eff = effectiveException(c);
+        return ranked(c, rank, out.length, null, true, eff, `${eff ? "Eccezione efficace" : "Eccezione"} · situazione che non si ripete · ${notes[c.id]}`);
+      }
+      const isFirst = !firstOf.has(p.index);
+      firstOf.add(p.index);
+      const label = strong
+        ? p.effectiveness >= mean - 1e-9 ? (p.shots > 0 && !c.defensive ? "Costante pericolosa" : "Costante efficace") : "Costante poco efficace"
+        : p.effectiveness <= mean + 1e-9 ? (p.dangerousLosses > 0 ? "Costante a rischio" : "Costante che non rende") : "Costante che rende";
+      const parts = [label, p.description, `${p.size} volte${p.matches > 1 ? ` in ${p.matches} partite` : ""}`, p.successText];
+      if (p.dangerousLosses && !strong) parts.push(`${p.dangerousLosses} ${p.dangerousLosses === 1 ? "perdita pericolosa" : "perdite pericolose"}`);
+      parts.push(isFirst ? "la più tipica" : `${ordinal(queuePos(out, rank, patternOf, p.index))} della costante`);
+      parts.push(notes[c.id]);
+      return ranked(c, rank, out.length, p.index, false, false, parts.join(" · "));
+    });
+  };
+
+  return {
+    key, code: code.code, defensive: code.defensive, setPiece: false, clips: n, matches: matchesAll,
+    mean: Math.round(mean * 1000) / 1000, patterns, strengths: list("strengths"), weaknesses: list("weaknesses"), notes,
+  };
+}
+
+/** The merge threshold of a code: the distance of its clusterQuantile closest pairs, within [clusterMinDistance, clusterMaxDistance]. */
+export function clusterThreshold(dist: readonly (readonly number[])[], S: RankingSettings): number {
+  const v: number[] = [];
+  for (let i = 0; i < dist.length; i++) for (let j = i + 1; j < dist.length; j++) v.push(dist[i][j]);
+  if (!v.length) return 0;
+  v.sort((a, b) => a - b);
+  const q = v[Math.min(v.length - 1, Math.floor(S.clusterQuantile * v.length))];
+  return Math.min(S.clusterMaxDistance, Math.max(S.clusterMinDistance, q));
+}
+
+function queuePos(out: number[], rank: number, patternOf: Map<number, number>, p: number): number {
+  let k = 0;
+  for (let i = 0; i <= rank; i++) if (patternOf.get(out[i]) === p) k++;
+  return k;
+}
+
+const ordinal = (k: number) => `${k}ª`;
+
+function effectiveException(c: ClipFeatures): boolean {
+  return !c.defensive && (c.outcome === "tiro" || c.outcome === "gol");
+}
+
+function ranked(c: ClipFeatures, rank: number, total: number, pattern: number | null, exception: boolean, effective: boolean, reason: string): RankedClip {
+  return {
+    id: c.id, sourceId: c.sourceId, matchId: c.matchId, rank,
+    score: Math.round((1 - rank / Math.max(1, total)) * 100) / 100,
+    reason, pattern, exception, effective,
+  };
+}
+
+/** Exposed for the evaluation script and tests: the features of every clip, by code. */
+export function clipFeaturesOf(sources: RankingSource[], settings?: Partial<RankingSettings>): Map<string, ClipFeatures[]> {
+  const S = mergeRanking(settings);
+  const out = new Map<string, ClipFeatures[]>();
+  for (const src of sources) {
+    const coded = src.tags.map((ev) => [ev, codeOf(ev, src.team)] as const).filter((x): x is readonly [TagEvent, CodeOf] => !!x[1]);
+    if (!coded.length) continue;
+    const sc = sourceCtx(src);
+    for (const [ev, code] of coded) out.set(code.key, [...(out.get(code.key) ?? []), clipFeatures(sc, ev, code, S)]);
+  }
+  return out;
+}
+
+/** The ranking of a list as the tags' ai_score / ai_reason (written when they are accepted). */
+export function rankedTag(ev: TagEvent, r: RankedClip, list: RankList): TagEvent {
+  // What the import said (e.g. «Da Sportscode (file.xml): <codice>») stays in front.
+  const origin = ev.ai_reason && !/^Punti (di forza|deboli) n\./.test(ev.ai_reason) ? `${ev.ai_reason.split(" · ")[0]} · ` : "";
+  return { ...ev, ai_score: r.score, ai_reason: `${origin}${list === "strengths" ? "Punti di forza" : "Punti deboli"} n. ${r.rank + 1} · ${r.reason}` };
+}

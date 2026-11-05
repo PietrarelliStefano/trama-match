@@ -74,7 +74,7 @@ interface Touch {
   side: TeamSide;
 }
 
-interface Possession {
+export interface Possession {
   side: TeamSide;
   start: number;
   end: number;
@@ -111,7 +111,7 @@ function lowerBound(list: readonly { t: number }[], a: number, after = false): n
 }
 
 /** Index range [from, to) of the items with a <= t <= b, in a list sorted by `t` (samples, touches, ball path). */
-function span(list: readonly { t: number }[], a: number, b: number): [number, number] {
+export function span(list: readonly { t: number }[], a: number, b: number): [number, number] {
   return [lowerBound(list, a), lowerBound(list, b, true)];
 }
 
@@ -328,7 +328,7 @@ function window(data: AnalysisData, a: number, b: number): Window {
 }
 
 /** The ball's path without the jumps of wrong detections. */
-function plausible<T extends { t: number; x: number; y: number }>(ball: T[]): T[] {
+export function plausible<T extends { t: number; x: number; y: number }>(ball: T[]): T[] {
   const out: T[] = [];
   for (const b of ball) {
     const last = out[out.length - 1];

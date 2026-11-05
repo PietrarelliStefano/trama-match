@@ -22,7 +22,8 @@ import { HeatmapDialog } from "../../ai/HeatmapDialog";
 import { useVideoAnalysis } from "../../ai/useVideoAnalysis";
 import { attackDirection } from "../../ai/ai";
 import { TopDownView, topDownSnapshot } from "../../ai/TopDownView";
-import { useProposer, type ProposerInput } from "../../ai/useProposer";
+import { useAnalysisWorker, type ProposerInput } from "../../ai/useProposer";
+import { codeOf, type CodeRanking } from "../../ai/patterns";
 import { benchmark, benchmarkEspn } from "../../ai/quality";
 import { ReviewQueue } from "../../ai/ReviewQueue";
 import { PhaseRulesDialog } from "../../ai/PhaseRulesDialog";
@@ -381,7 +382,39 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
   const proposalInput = useMemo((): ProposerInput | null => (
     analysis.data && teamMap ? { data: analysis.data, map: teamMap, names: { home: project.home_name, away: project.away_name } } : null
   ), [analysis.data, teamMap, project.home_name, project.away_name]);
-  const proposeAway = useProposer(proposalInput);
+  const { propose: proposeAway, rank: rankAway } = useAnalysisWorker(proposalInput);
+  // Imported proposals (Sportscode) ranked per code from the most to the least important (patterns.ts, in the worker):
+  // every imported tag of a code that still has proposals counts, accepted ones too, so the order does not change
+  // while the analyst works through the queue. The ranking goes on the tags (ai_score / ai_reason) when accepted.
+  const rankInput = useMemo(() => {
+    const imported = state.events.filter((e) => e.video_id === video.id && e.origin === "import" && e.status !== "rejected");
+    const open = new Set(imported.filter((e) => e.status === "proposed").map((e) => codeOf(e, team)?.key).filter(Boolean));
+    const tags = imported.filter((e) => open.has(codeOf(e, team)?.key));
+    if (!tags.length) return null;
+    const context = state.events.filter((e) => e.video_id === video.id && e.kind === "event" && e.status !== "rejected");
+    const key = `${video.id}|${team}|${tags.map((e) => `${e.id}:${e.start}:${e.end}`).sort().join(",")}|${context.map((e) => e.id).sort().join(",")}`;
+    return { key, tags, context };
+  }, [state.events, video.id, team]);
+  const rankKey = rankInput?.key ?? null;
+  const [rankings, setRankings] = useState<{ key: string; list: CodeRanking[] } | null>(null);
+  const [rankingNow, setRankingNow] = useState(false);
+  const rankRef = useRef(rankInput);
+  rankRef.current = rankInput;
+  useEffect(() => {
+    const req = rankRef.current;
+    if (!req || !proposalInput) return;
+    let live = true;
+    setRankingNow(true);
+    rankAway({ videoId: video.id, matchId: project.id, team, tags: req.tags, context: req.context })
+      .then((list) => live && setRankings({ key: req.key, list }))
+      .catch(() => live && setRankings(null))
+      .finally(() => live && setRankingNow(false));
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rankKey, proposalInput, rankAway]);
+  const currentRankings = rankings && rankings.key === rankKey ? rankings.list : rankings?.list ?? null;
   const [proposing, setProposing] = useState(false);
   const proposeRun = useRef(0);
   const makeProposals = async (withRules: PhaseRules = rules) => {
@@ -597,6 +630,8 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
               onAccept={acceptProposals}
               onReject={rejectProposals}
               onPlay={(p) => play([p])}
+              rankings={currentRankings}
+              ranking={rankingNow}
             />
           ) : tab === "ai" ? (
             <AiPanel
