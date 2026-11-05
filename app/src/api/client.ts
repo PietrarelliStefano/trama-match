@@ -8,6 +8,8 @@ import type {
   ExternalProvider,
   ExternalSample,
   ExternalSummary,
+  SportscodeFile,
+  SportscodeSettings,
   AiStatus, AnalysisData, AnalysisInfo, ClaudeStatus, LineupMatch, OpenForm, ReportBlock, ReportDoc, ReportListItem, ReportSummary, TeamForm, EventOps, ExportJob, FsListing, Health, Part, Player, Project, ProjectInput, ProjectSummary, Sequence, TagEvent, TeamSide, Video,
 } from "./types";
 
@@ -76,6 +78,10 @@ export const api = {
   externalProviders: () => request<{ providers: ExternalProvider[]; samples: ExternalSample[] }>("GET", "/api/external/providers"),
   importExternal: (projectId: string, body: ExternalImport) =>
     request<ExternalSummary>("POST", `/api/projects/${projectId}/external/import`, body),
+  parseSportscode: (projectId: string, source: { path?: string; text?: string }) =>
+    request<SportscodeFile>("POST", `/api/projects/${enc(projectId)}/sportscode/parse`, source),
+  getSportscodeMap: () => request<SportscodeSettings>("GET", "/api/settings/sportscode"),
+  saveSportscodeMap: (body: SportscodeSettings) => request<SportscodeSettings>("PUT", "/api/settings/sportscode", body),
   createSample: (sample: string) =>
     request<{ project: Project; summary: ExternalSummary }>("POST", `/api/external/samples/${sample}`),
   createProject: (input: ProjectInput) => request<Project>("POST", "/api/projects", input),

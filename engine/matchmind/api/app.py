@@ -73,6 +73,12 @@ class ExternalImportIn(BaseModel):
     roster: bool = True
 
 
+class SportscodeParseIn(BaseModel):
+    # Either a file chosen with the file browser, or the file's text (dropped or pasted in the interface).
+    path: str | None = None
+    text: str | None = Field(default=None, max_length=50 * 1024 * 1024)
+
+
 class VideoGuessIn(BaseModel):
     path: str
 
@@ -755,6 +761,47 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return create_sample_project(store, settings.home, sample)
         except (opendata.SourceError, ExternalError, media.MediaError) as exc:
             raise HTTPException(502, str(exc)) from exc
+
+    # -- Sportscode / Hudl timelines (the analyst's own tags) --------------------
+    @app.post("/api/projects/{project_id}/sportscode/parse")
+    def sportscode_parse(project_id: str, body: SportscodeParseIn) -> dict[str, Any]:
+        from ..external import sportscode
+
+        store.get_project(project_id, with_videos=False)
+        try:
+            if body.path:
+                return sportscode.parse_file(Path(body.path))
+            if body.text:
+                return sportscode.parse(body.text) | {"file": ""}
+        except sportscode.SportscodeError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        raise HTTPException(422, "Scegli il file XML di Sportscode")
+
+    # How the club's Sportscode codes map onto the code window: one file per installation, so the next match maps by itself.
+    sportscode_path = settings.home / "sportscode.json"
+
+    @app.get("/api/settings/sportscode")
+    def get_sportscode_map() -> dict[str, Any]:
+        try:
+            data = json.loads(sportscode_path.read_text(encoding="utf-8"))
+        except (FileNotFoundError, json.JSONDecodeError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    @app.put("/api/settings/sportscode")
+    def put_sportscode_map(body: dict[str, Any]) -> dict[str, Any]:
+        codes = body.get("codes", {})
+        valid = isinstance(codes, dict) and len(codes) <= 5000 and all(
+            isinstance(k, str) and len(k) <= 200 and isinstance(v, dict) and len(v) <= 4
+            and all(isinstance(x, (str, bool)) and (not isinstance(x, str) or len(x) <= 100) for x in v.values())
+            for k, v in codes.items())
+        if not valid or set(body) - {"codes"}:
+            raise HTTPException(422, "Abbinamenti non validi")
+        sportscode_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = sportscode_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(body, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(sportscode_path)
+        return body
 
     # -- opponent report (phase 5) ------------------------------------------
     reports = ReportStore(settings.home)

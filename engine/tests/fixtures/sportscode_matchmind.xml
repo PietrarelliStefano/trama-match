@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<file>
+  <ALL_INSTANCES>
+    <instance>
+      <ID>1</ID>
+      <start>12.40</start>
+      <end>31.00</end>
+      <code>FP · Costruzione bassa</code>
+      <label><group>Esito</group><text>Palla persa</text></label>
+      <label><group>Squadra</group><text>Frosinone</text></label>
+    </instance>
+    <instance>
+      <ID>2</ID>
+      <start>40.00</start>
+      <end>51.00</end>
+      <code>Tiro subito</code>
+      <label><group>Esito</group><text>In porta</text></label>
+      <label><group>Squadra</group><text>Sassuolo</text></label>
+      <label><group>Giocatore</group><text>10 Berardi</text></label>
+      <label><group>Nota</group><text>Tiro &amp; parata</text></label>
+    </instance>
+  </ALL_INSTANCES>
+  <ROWS>
+    <row><code>FP · Costruzione bassa</code><R>19532</R><G>36237</G><B>65535</B></row>
+    <row><code>Tiro subito</code><R>62965</R><G>50629</G><B>16962</B></row>
+  </ROWS>
+</file>

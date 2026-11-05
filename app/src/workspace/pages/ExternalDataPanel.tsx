@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, ApiError } from "../../api/client";
 import type { ExternalImport, ExternalProvider, ExternalSummary, Project } from "../../api/types";
 import { FileBrowser } from "../../components/FileBrowser";
+import { SportscodeImport } from "./SportscodeImport";
 
 interface Props {
   project: Project;
@@ -113,6 +114,7 @@ export function ExternalDataPanel({ project, onImported }: Props) {
           </button>
         </div>
       )}
+        <SportscodeImport project={project} />
       </div>
       {picking && (
         <FileBrowser

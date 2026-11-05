@@ -452,3 +452,46 @@ export interface MatchEvent {
   text: string;
   players: string[];
 }
+
+/** Sportscode / Hudl XML timeline, as the engine reads it (POST /sportscode/parse). */
+export interface SportscodeLabel {
+  group: string;
+  text: string;
+}
+
+export interface SportscodeInstance {
+  id: string;
+  /** Seconds from the start of the tagged video file. */
+  start: number;
+  end: number;
+  code: string;
+  labels: SportscodeLabel[];
+  /** free_text of the instance. */
+  note: string;
+}
+
+export interface SportscodeFile {
+  instances: SportscodeInstance[];
+  rows: { code: string; color: string }[];
+  /** Instances without code, start or end. */
+  skipped: number;
+  file: string;
+}
+
+/**
+ * Who does the code: the analysed team ("us"), the opponent ("them"), home or away,
+ * or "auto" = from the code's text or the instance's team label, per instance.
+ */
+export type SportscodeTeam = "us" | "them" | "home" | "away" | "auto";
+
+/** Where a Sportscode code goes in the code window; `ignore` = not imported. */
+export interface SportscodeTarget {
+  code?: string;
+  team?: SportscodeTeam;
+  ignore?: boolean;
+}
+
+/** Dati/sportscode.json: the club's mapping, keyed by the normalised Sportscode code. */
+export interface SportscodeSettings {
+  codes?: Record<string, SportscodeTarget>;
+}
