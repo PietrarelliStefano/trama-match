@@ -8,7 +8,11 @@ import type { Aggregate, Count } from "./aggregate";
 import { phaseShare } from "./aggregate";
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
-const mins = (s: number) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
+/** m:ss of a duration, rounded to the second before splitting (59.6 s is "1:00", never "0:60"). */
+export const mins = (s: number) => {
+  const total = Math.round(s);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+};
 const num = (v: number | null | undefined, digits = 0) => (v == null ? "–" : v.toFixed(digits).replace(".", ","));
 
 export function dateIt(iso: string): string {

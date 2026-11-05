@@ -8,43 +8,44 @@
 .lineups-team.end { justify-content: flex-end; }
 .lineups-team b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lineups-other { font-weight: 500; }
-.lineups-swatch { flex: none; width: 10px; height: 10px; border-radius: 50%; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.45); }
+.lineups-swatch { flex: none; width: 10px; height: 10px; border-radius: 50%; box-shadow: 0 0 0 1px var(--ring-soft); }
 .lineups-formation { flex: none; font-family: var(--mono); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; color: var(--fg); padding: 0 5px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); }
 .lineups-conflict { flex: none; display: inline-flex; align-items: center; gap: 3px; }
 .lineups-warning { color: var(--warn); font-size: var(--fs-sm); }
 select.lineups-formation { height: 20px; width: 106px; padding: 0 2px; background: var(--raise); border-color: var(--warn); cursor: pointer; }
 .lineups-half { flex: none; font-size: var(--fs-xs); }
-.lineups-empty { padding: 14px; margin: 0; }
+.lineups-empty { padding: 7px 10px; margin: 0; font-size: var(--fs-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lineups.empty { grid-template-rows: auto; }
 
 /* A muted pitch: the shirt colours and the names must stand out, whatever the colours (a green shirt too). */
 .lineups-pitch { position: relative; min-height: 0; margin: 8px 10px; container-type: inline-size; }
-.lineups-pitch::before { content: ""; position: absolute; inset: -4px; border-radius: var(--r-sm); background: #17211c; }
+.lineups-pitch::before { content: ""; position: absolute; inset: -4px; border-radius: var(--r-sm); background: var(--pitch); }
 .lineups-marks { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
-.lineups-marks rect, .lineups-marks line, .lineups-marks ellipse { fill: none; stroke: rgba(255, 255, 255, 0.2); stroke-width: 1px; vector-effect: non-scaling-stroke; }
+.lineups-marks rect, .lineups-marks line, .lineups-marks ellipse { fill: none; stroke: color-mix(in srgb, var(--pitch-line) 36%, transparent); stroke-width: 1px; vector-effect: non-scaling-stroke; }
 
 /* Anchored on the dot, so that dots of one line stay aligned even when a long surname takes two lines. */
 .lineups-spot { position: absolute; --dot: 20px; transform: translate(-50%, calc(var(--dot) / -2 - 6px)); display: grid; justify-items: center; gap: 1px; width: 13cqw; cursor: default; }
 .lineups-dot {
   display: grid; place-items: center; width: var(--dot); height: var(--dot); border-radius: 50%;
-  font-size: 11px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums;
-  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.85);
+  font-size: var(--fs-xs); font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums;
+  box-shadow: 0 0 0 1.5px var(--fg);
   position: relative;
 }
 .lineups-sub-badge {
   position: absolute; top: -5px; right: -6px; display: grid; place-items: center; width: 13px; height: 13px; border-radius: 50%;
-  background: #10151a; color: #ffffff; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.85);
+  background: var(--bg); color: var(--fg); box-shadow: 0 0 0 1px var(--fg);
 }
 .lineups-card {
   position: fixed; z-index: 1000; display: grid; gap: 4px; padding: 8px 10px; pointer-events: none;
   background: var(--panel-2); border: 1px solid var(--line-strong); border-radius: var(--r-md);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45); font-size: var(--fs-sm);
+  box-shadow: var(--shadow-md); font-size: var(--fs-sm);
 }
 .lineups-card-title { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); }
 .lineups-card-title b { color: var(--fg); }
 .lineups-card-row { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; }
 .lineups-name {
   max-width: 100%; overflow: hidden; text-overflow: ellipsis; text-align: center;
-  font-size: 10.5px; font-weight: 600; line-height: 12px; color: #f4f6f8;
+  font-size: var(--fs-xs); font-weight: 600; line-height: 12px; color: var(--fg);
 }
 
 /* Not enough room between the lines: the names go above and below the dots in turn, and can be wider. */
@@ -55,8 +56,8 @@ select.lineups-formation { height: 20px; width: 106px; padding: 0 2px; backgroun
 }
 @container (max-width: 430px) {
   .lineups-spot { --dot: 18px; }
-  .lineups-dot { font-size: 10px; }
-  .lineups-name { font-size: 10px; line-height: 11px; }
+  .lineups-dot { font-size: calc(var(--fs-xs) - 1px); }
+  .lineups-name { font-size: calc(var(--fs-xs) - 1px); line-height: 11px; }
 }
 
 /* A formation to choose takes room: in a narrow panel the names matter more than the half, which the clock shows too. */

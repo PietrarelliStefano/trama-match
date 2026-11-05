@@ -57,7 +57,7 @@ export function EventList({ events, video, team, book, selectedId, onSelect, onP
         </select>
         <input id="el-search" className="input" placeholder="Cerca" value={query} onChange={(e) => setQuery(e.target.value)} />
         <button className="btn sm" onClick={() => onPlay(rows.map((x) => x.ev))} disabled={!rows.length} title="Riproduci in sequenza le clip filtrate">
-          ▶ {rows.length}
+          ▶ Riproduci {rows.length}
         </button>
       </div>
       <ul className="el-list">

@@ -5,12 +5,12 @@
 .analisi-left { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(220px, 1fr) minmax(190px, 40%); gap: 8px; min-height: 0; min-width: 0; }
 .analisi-left > * { min-width: 0; }
 .analisi-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
-.analisi-actions { margin-left: auto; display: flex; align-items: center; gap: 4px; }
+.analisi-actions { margin-left: auto; display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; flex: none; white-space: nowrap; }
 .analisi-player, .analisi-timeline { min-height: 0; }
 /* Video and pitch side by side: the pitch (105×68 plus margins) takes the room it needs. */
 .analisi-player.side { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 8px; }
 .analisi-player.side > * { min-width: 0; min-height: 0; }
-.analisi-pitch { position: relative; border-radius: var(--r-lg); background: #14281a; overflow: hidden; }
+.analisi-pitch { position: relative; border-radius: var(--r-lg); background: var(--pitch); overflow: hidden; }
 
 .part-tabs { display: flex; gap: 4px; }
 .part-tab {
@@ -31,6 +31,8 @@
 /* Right column: buttons (scrolling) on top, lineups beside the timeline, same height as its row. */
 .analisi-side { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(190px, 40%); gap: 8px; min-height: 0; min-width: 0; }
 .analisi-side.inspecting { grid-template-rows: minmax(0, 1fr); }
+/* No lineups: a slim bar, the buttons get the room. */
+.analisi-side:has(> .lineups.empty) { grid-template-rows: minmax(0, 1fr) auto; }
 .analisi-right {
   display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-height: 0;
   background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden;
@@ -60,6 +62,19 @@
 .team-choice-btn:hover { border-color: var(--accent); }
 .team-choice-btn .team-dot { width: 18px; height: 18px; }
 .team-choice-btn .muted { font-size: var(--fs-sm); font-weight: 400; }
+
+/* Short window (1180×720): lineups and timeline smaller, buttons tighter, so that TP/TN/PI stay in view. */
+@media (max-height: 800px) {
+  .analisi { padding-top: 8px; padding-bottom: 8px; }
+  .analisi-left { grid-template-rows: auto minmax(200px, 1fr) minmax(150px, 30%); gap: 6px; }
+  .analisi-side { grid-template-rows: minmax(0, 1fr) minmax(150px, 30%); gap: 6px; }
+  .analisi-side .side-tab { padding: 7px 8px; }
+  .analisi-side .side-body { padding: 8px; }
+  .analisi-side .cw { gap: 8px; }
+  .analisi-side .cw-btn { height: 28px; }
+  .analisi-bar { gap: 8px; }
+  .analisi-bar .team-switch { height: 28px; }
+}
 
 @media (max-width: 1000px) {
   .analisi { grid-template-columns: 1fr; overflow: auto; height: auto; }

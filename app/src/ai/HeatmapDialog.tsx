@@ -5,7 +5,7 @@ import { Dialog } from "../components/Dialog";
 import { formatTime } from "../lib/format";
 import { attackDirection, heatGrid, smooth } from "./ai";
 import { phaseOptions, phaseRanges, rangesLength } from "./phases";
-import { drawHeat, drawPitch, fitPitch } from "./pitchCanvas";
+import { cssToken, drawHeat, drawPitch, fitPitch } from "./pitchCanvas";
 
 interface Props {
   project: Project;
@@ -52,15 +52,15 @@ export function HeatmapDialog({ project, data, info, team, events, videoId, book
     if (!c || !ctx) return;
     const f = fitPitch(W, H, 24);
     ctx.clearRect(0, 0, W, H);
-    ctx.fillStyle = "#161a1f";
+    ctx.fillStyle = cssToken("--panel", "#161a1f");
     ctx.fillRect(0, 0, W, H);
-    drawPitch(ctx, f, "#1f3d24", "rgba(255,255,255,0.55)");
+    drawPitch(ctx, f);
     drawHeat(ctx, f, grid);
     // Attack direction arrow under the pitch.
     const y = H - 9;
     const x0 = W / 2 - 60;
     const x1 = W / 2 + 60;
-    ctx.strokeStyle = ctx.fillStyle = "#e5e8ec";
+    ctx.strokeStyle = ctx.fillStyle = cssToken("--fg", "#e5e8ec");
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(x0, y);

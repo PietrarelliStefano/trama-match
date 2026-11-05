@@ -31,19 +31,59 @@ export function possessionNumbers(events: TagEvent[]): Map<string, number> {
   return out;
 }
 
+/**
+ * What autoOutcome looks up, prepared once per list of events (lists are immutable snapshots of the store, so the
+ * list itself is the cache key): the closed moments by start, and the instant events of each team by time.
+ */
+interface OutcomeIndex {
+  moments: TagEvent[];
+  instants: Map<string, TagEvent[]>;
+}
+const outcomeIndexes = new WeakMap<TagEvent[], OutcomeIndex>();
+
+function outcomeIndex(events: TagEvent[]): OutcomeIndex {
+  let index = outcomeIndexes.get(events);
+  if (index) return index;
+  const instants = new Map<string, TagEvent[]>();
+  for (const e of events) {
+    if (e.kind !== "event" || e.at == null) continue;
+    const list = instants.get(e.owner);
+    if (list) list.push(e);
+    else instants.set(e.owner, [e]);
+  }
+  for (const list of instants.values()) list.sort((a, b) => a.at! - b.at!);
+  index = { moments: closedMoments(events), instants };
+  outcomeIndexes.set(events, index);
+  return index;
+}
+
+/** First index of `list` (sorted by key) whose key is >= v. */
+function lowerBound(list: TagEvent[], v: number, key: (e: TagEvent) => number): number {
+  let lo = 0;
+  let hi = list.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (key(list[mid]) < v) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
 function nextMoment(moments: TagEvent[], ev: TagEvent): TagEvent | null {
-  for (const m of moments) {
-    if (m.id === ev.id || m.start < ev.end - EPS) continue;
-    if (m.moment === "gioco_fermo") continue;
+  for (let i = lowerBound(moments, ev.end - EPS, (m) => m.start); i < moments.length; i++) {
+    const m = moments[i];
+    if (m.id === ev.id || m.moment === "gioco_fermo") continue;
     return m;
   }
   return null;
 }
 
-function hasEventInside(events: TagEvent[], ev: TagEvent, codes: string[]): boolean {
-  return events.some(
-    (e) => e.kind === "event" && e.owner === ev.owner && codes.includes(e.code) && e.at != null && e.at >= ev.start - EPS && e.at <= ev.end + EPS,
-  );
+function hasEventInside(index: OutcomeIndex, ev: TagEvent, codes: string[]): boolean {
+  const list = index.instants.get(ev.owner) ?? [];
+  for (let i = lowerBound(list, ev.start - EPS, (e) => e.at!); i < list.length && list[i].at! <= ev.end + EPS; i++) {
+    if (codes.includes(list[i].code)) return true;
+  }
+  return false;
 }
 
 /**
@@ -53,9 +93,10 @@ function hasEventInside(events: TagEvent[], ev: TagEvent, codes: string[]): bool
 export function autoOutcome(events: TagEvent[], ev: TagEvent): string | null {
   if (ev.moment !== "possesso" && ev.moment !== "transizione") return null;
   if (!ev.owner || ev.end <= ev.start) return null;
-  if (hasEventInside(events, ev, ["tiro", "gol"])) return "tiro";
-  if (hasEventInside(events, ev, ["ingresso_area"])) return "ingresso_area";
-  const next = nextMoment(closedMoments(events), ev);
+  const index = outcomeIndex(events);
+  if (hasEventInside(index, ev, ["tiro", "gol"])) return "tiro";
+  if (hasEventInside(index, ev, ["ingresso_area"])) return "ingresso_area";
+  const next = nextMoment(index.moments, ev);
   if (!next) return null;
   const lost = next.owner && next.owner !== ev.owner;
   if (ev.moment === "transizione") {

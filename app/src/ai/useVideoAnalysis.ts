@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError } from "../api/client";
 import type { AiStatus, AnalysisData, AnalysisInfo } from "../api/types";
-import { alignHalves, dropBadPositions } from "./ai";
+import { prepareAnalysis } from "./ai";
 
 export interface VideoAnalysis {
   ai: AiStatus | null;
   info: AnalysisInfo | null;
   data: AnalysisData | null;
   error: string;
+  /** The state of the analysis is known and, when it is done, its document has arrived (or failed to). */
+  loaded: boolean;
   start: () => Promise<void>;
   setTeamMap: (map: AnalysisInfo["team_map"]) => Promise<void>;
 }
@@ -16,16 +18,18 @@ const POLL_MS = 1500;
 
 /**
  * AI models, analysis state (polled while it runs) and, when done, the analysis
- * document, with the second half of a whole-match video turned round (see alignHalves).
+ * document, cleaned and with the second half of a whole-match video turned round (see prepareAnalysis).
  */
 export function useVideoAnalysis(projectId: string, videoId: string, secondHalf?: number | null): VideoAnalysis {
   const [ai, setAi] = useState<AiStatus | null>(null);
   const [info, setInfo] = useState<AnalysisInfo | null>(null);
   const [raw, setData] = useState<AnalysisData | null>(null);
-  const data = useMemo(() => (raw ? alignHalves(raw, secondHalf) : null), [raw, secondHalf]);
+  // dropBadPositions is idempotent, so running it again when only secondHalf changes is harmless.
+  const data = useMemo(() => (raw ? prepareAnalysis(raw, secondHalf) : null), [raw, secondHalf]);
   const [error, setError] = useState("");
   const loadedFor = useRef("");
   const [pollKey, setPollKey] = useState(0);
+  const [polledFor, setPolledFor] = useState("");
 
   useEffect(() => {
     api.aiStatus().then(setAi).catch(() => setAi(null));
@@ -46,11 +50,14 @@ export function useVideoAnalysis(projectId: string, videoId: string, secondHalf?
         const next = await api.getAnalysis(projectId, videoId);
         if (!alive) return;
         setInfo(next);
+        setPolledFor(`${projectId}/${videoId}`);
         if (next && (next.status === "pending" || next.status === "running")) {
           timer = window.setTimeout(poll, POLL_MS);
         }
       } catch (e) {
-        if (alive) setError(e instanceof ApiError ? e.message : String(e));
+        if (!alive) return;
+        setError(e instanceof ApiError ? e.message : String(e));
+        setPolledFor(`${projectId}/${videoId}`);
       }
     };
     void poll();
@@ -71,7 +78,6 @@ export function useVideoAnalysis(projectId: string, videoId: string, secondHalf?
       .analysisData(projectId, videoId)
       .then((d) => {
         if (loadedFor.current !== key) return;
-        dropBadPositions(d);
         setData(d);
       })
       .catch((e) => loadedFor.current === key && setError(e instanceof ApiError ? e.message : String(e)));
@@ -99,5 +105,6 @@ export function useVideoAnalysis(projectId: string, videoId: string, secondHalf?
     [projectId, videoId],
   );
 
-  return { ai, info, data, error, start, setTeamMap };
+  const loaded = polledFor === `${projectId}/${videoId}` && (!!error || !info || info.status !== "done" || !info.has_data || !!raw);
+  return { ai, info, data, error, loaded, start, setTeamMap };
 }

@@ -25,3 +25,15 @@ describe("league from the competition", async () => {
       .toEqual(["serie_a", "serie_b", "premier_league", "liga", "bundesliga", "ligue_1", "coppa_italia", "champions", ""]);
   });
 });
+
+describe("ids dopo il salvataggio della rosa", async () => {
+  const { withSavedIds } = await import("./RosterPanel");
+  const rows = [{ name: "Carnesecchi" }, { name: "" }, { name: "Djimsiti" }];
+  it("dà gli id alle righe con un nome, in ordine, lasciando quelle in scrittura", () => {
+    expect(withSavedIds(rows, "home", "home", ["p1", "p2"])).toEqual([{ name: "Carnesecchi", id: "p1" }, { name: "" }, { name: "Djimsiti", id: "p2" }]);
+  });
+  it("con l'altra squadra sullo schermo non tocca nulla", () => {
+    const away = [{ name: "Lookman", id: "a1" }];
+    expect(withSavedIds(away, "home", "away", ["p1"])).toBe(away);
+  });
+});

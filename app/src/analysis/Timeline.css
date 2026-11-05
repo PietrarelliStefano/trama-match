@@ -8,25 +8,25 @@
 .tl-scroll { position: relative; flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; overscroll-behavior: contain; user-select: none; }
 .tl-inner { position: relative; min-height: 100%; }
 .tl-ruler-row { position: sticky; top: 0; z-index: 4; display: flex; height: 22px; background: var(--panel-2); border-bottom: 1px solid var(--line); }
-.tl-corner { position: sticky; left: 0; z-index: 5; flex: none; width: 190px; background: var(--panel-2); border-right: 1px solid var(--line); }
+.tl-corner { position: sticky; left: 0; z-index: 5; flex: none; width: 210px; background: var(--panel-2); border-right: 1px solid var(--line); }
 .tl-ruler { position: relative; flex: none; cursor: col-resize; }
 .tl-tick { position: absolute; top: 15px; bottom: 0; border-left: 1px solid var(--line-strong); }
-.tl-tick.major { top: 0; border-left-color: var(--faint); }
-.tl-tick span { position: absolute; left: 4px; top: 3px; font: 10px var(--mono); color: var(--muted); white-space: nowrap; }
+.tl-tick.major { top: 0; border-left-color: var(--faint); } /* a line: --faint is fine */
+.tl-tick span { position: absolute; left: 4px; top: 3px; font: var(--fs-xs) var(--mono); color: var(--muted); white-space: nowrap; }
 
 .tl-row { display: flex; height: 24px; border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent); }
 .tl-row.overview { height: 30px; border-bottom-color: var(--line-strong); }
 .tl-label {
-  position: sticky; left: 0; z-index: 3; flex: none; width: 190px;
+  position: sticky; left: 0; z-index: 3; flex: none; width: 210px; /* LABEL_W in Timeline.tsx */
   display: flex; align-items: center; gap: 6px; padding: 0 8px;
   background: var(--panel); border: 0; border-right: 1px solid var(--line); color: var(--fg);
   font-size: var(--fs-sm); text-align: left; cursor: pointer; min-width: 0;
 }
 .tl-label:hover { background: var(--raise); }
 .tl-row.overview .tl-label { font-weight: 600; }
-.tl-sub { font-size: 10px; font-weight: 700; letter-spacing: 0.04em; flex: none; }
+.tl-sub { font-size: var(--fs-xs); font-weight: 700; letter-spacing: 0.04em; flex: none; }
 .tl-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tl-n { color: var(--faint); font-size: var(--fs-xs); }
+.tl-n { color: var(--muted); font-size: var(--fs-xs); }
 .tl-track { position: relative; flex: none; cursor: crosshair; }
 
 .tl-bar { position: absolute; top: 4px; bottom: 4px; border-radius: 3px; opacity: 0.88; cursor: pointer; min-width: 2px; }
@@ -34,7 +34,7 @@
 .tl-bar.event { opacity: 0.75; }
 .tl-bar:hover { opacity: 1; }
 .tl-bar.selected { opacity: 1; outline: 2px solid var(--accent); outline-offset: 1px; z-index: 2; }
-.tl-bar.open { background-image: repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.28) 0 4px, transparent 4px 8px); }
+.tl-bar.open { background-image: repeating-linear-gradient(135deg, var(--ring-soft) 0 4px, transparent 4px 8px); }
 .tl-handle { position: absolute; top: 0; bottom: 0; left: -3px; width: 7px; cursor: ew-resize; }
 .tl-handle.end { left: auto; right: -3px; }
 .tl-at { position: absolute; top: -2px; bottom: -2px; width: 2px; margin-left: -1px; background: var(--fg); opacity: 0.85; pointer-events: none; }
@@ -45,14 +45,14 @@
 .tl-row.proposals { background: color-mix(in srgb, var(--panel-2) 70%, transparent); }
 .tl-bar.proposal {
   opacity: 0.55; background-image: none !important;
-  border: 1px dashed rgba(255, 255, 255, 0.75);
+  border: 1px dashed var(--pitch-line);
 }
 .tl-bar.proposal.selected { opacity: 0.95; }
 
 /* Signs of the match from an outside source (goals, cards, substitutions) */
 .tl-mark {
-  position: absolute; top: 50%; transform: translate(-50%, -50%); border: 0; background: var(--panel-2, #1d2127);
-  border-radius: 4px; padding: 0 3px; font-size: 11px; line-height: 16px; cursor: pointer; white-space: nowrap;
+  position: absolute; top: 50%; transform: translate(-50%, -50%); border: 0; background: var(--panel-2);
+  border-radius: 4px; padding: 0 3px; font-size: var(--fs-xs); line-height: 16px; cursor: pointer; white-space: nowrap;
   box-shadow: 0 0 0 1px var(--line);
 }
 .tl-mark:hover { box-shadow: 0 0 0 1px var(--accent); z-index: 2; }

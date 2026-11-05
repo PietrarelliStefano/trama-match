@@ -22,13 +22,14 @@ import { HeatmapDialog } from "../../ai/HeatmapDialog";
 import { useVideoAnalysis } from "../../ai/useVideoAnalysis";
 import { attackDirection } from "../../ai/ai";
 import { TopDownView, topDownSnapshot } from "../../ai/TopDownView";
-import { propose } from "../../ai/proposals";
+import { useProposer, type ProposerInput } from "../../ai/useProposer";
 import { benchmark, benchmarkEspn } from "../../ai/quality";
 import { ReviewQueue } from "../../ai/ReviewQueue";
 import { PhaseRulesDialog } from "../../ai/PhaseRulesDialog";
 import { changedRules, DEFAULT_RULES, mergeRules, type PhaseRules } from "../../ai/rules";
 import { acceptOps, rejectOps, replaceProposalsOps } from "../../ai/review";
 import { formatTime } from "../../lib/format";
+import { isTyping } from "../../lib/keys";
 import { notify } from "../../lib/commands";
 import { useCommands } from "../../lib/useCommands";
 import { MatchLineups } from "../../analysis/Lineup";
@@ -41,11 +42,6 @@ interface Props {
   project: Project;
   onChange: (project: Project) => void;
   goToGara: () => void;
-}
-
-function isTyping(target: EventTarget | null): boolean {
-  const el = target as HTMLElement | null;
-  return !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable);
 }
 
 export function AnalisiPage({ project, onChange, goToGara }: Props) {
@@ -153,7 +149,7 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
   }, [project.id, project.espn_event, project.fotmob_event, project.videos]);
   const marks = useMemo((): TimelineMark[] => {
     const sign: Record<string, [string, string, string]> = {
-      gol: ["⚽", "#ffffff", "Gol"], giallo: ["▮", "#f5d300", "Ammonizione"], rosso: ["▮", "#e5484d", "Espulsione"], cambio: ["⇄", "#9aa7ff", "Cambio"],
+      gol: ["⚽", "var(--fg)", "Gol"], giallo: ["▮", "var(--card-yellow)", "Ammonizione"], rosso: ["▮", "var(--card-red)", "Espulsione"], cambio: ["⇄", "var(--muted)", "Cambio"],
     };
     return teamMatchEvents(matchEvents, team)
       .filter((e) => e.videoId === video.id)
@@ -379,19 +375,40 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
 
   const clip = playlist ? playlist.items[playlist.index] : null;
 
-  // AI proposals: made from the pre-analysis, reviewed in the queue (each action = one undo step).
-  const makeProposals = (withRules: PhaseRules = rules) => {
-    if (!analysis.data || !analysis.info) return;
-    const fresh = propose({ data: analysis.data, map: analysis.info.team_map, videoId: video.id, names: teamNames, existing: state.events, rules: withRules });
-    store.apply(replaceProposalsOps(state.events, video.id, fresh));
-    setProposalId(fresh[0]?.id ?? null);
+  // AI proposals: made from the pre-analysis (away from the page), reviewed in the queue (each action = one undo step).
+  // One object per analysis and names: the rules preview and the proposer keep their worker while it stays the same.
+  const teamMap = analysis.info?.team_map;
+  const proposalInput = useMemo((): ProposerInput | null => (
+    analysis.data && teamMap ? { data: analysis.data, map: teamMap, names: { home: project.home_name, away: project.away_name } } : null
+  ), [analysis.data, teamMap, project.home_name, project.away_name]);
+  const proposeAway = useProposer(proposalInput);
+  const [proposing, setProposing] = useState(false);
+  const proposeRun = useRef(0);
+  const makeProposals = async (withRules: PhaseRules = rules) => {
+    if (!proposalInput) return;
+    const run = ++proposeRun.current;
+    const forVideo = video.id;
+    setProposing(true);
+    try {
+      const fresh = await proposeAway(forVideo, store.events, withRules);
+      // A newer request, or another video meanwhile: this result is stale.
+      if (run !== proposeRun.current || forVideo !== videoRef.current) return;
+      store.apply(replaceProposalsOps(store.events, forVideo, fresh));
+      setProposalId(fresh[0]?.id ?? null);
+    } catch {
+      if (run === proposeRun.current) notify("Non sono riuscito a fare le proposte.");
+    } finally {
+      if (run === proposeRun.current) setProposing(false);
+    }
   };
+  const videoRef = useRef(video.id);
+  videoRef.current = video.id;
   // With outside data on this video: the AI's events, made without looking at the imported ones, against them.
-  const benchmarkImported = () => {
+  const benchmarkImported = async () => {
     const imported = state.events.filter((e) => e.video_id === video.id && e.origin === "import" && e.status === "confirmed");
     const espnHere = matchEvents.filter((e) => e.videoId === video.id);
-    if ((!imported.length && !espnHere.length) || !analysis.data || !analysis.info) return null;
-    const mine = propose({ data: analysis.data, map: analysis.info.team_map, videoId: video.id, names: teamNames, existing: [], rules }).filter((e) => e.kind === "event");
+    if ((!imported.length && !espnHere.length) || !proposalInput) return null;
+    const mine = (await proposeAway(video.id, [], rules)).filter((e) => e.kind === "event");
     const rows = benchmark(mine, imported, ["tiro", "cross", "ingresso_area"], book);
     const espnRow = benchmarkEspn(mine, espnHere, video.id);
     return espnRow ? [...rows, espnRow] : rows;
@@ -432,14 +449,14 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
     "analisi:propose": () => {
       if (analysis.data && analysis.info) {
         setTab("queue");
-        makeProposals();
+        void makeProposals();
       } else notify("Serve prima la pre-analisi AI: avviala nella scheda AI.");
     },
     "analisi:rules": () => setDialog("rules"),
     "analisi:team": () => void switchTeam(),
     "analisi:codebook": () => setDialog("editor"),
     "analisi:export": () => (confirmed.length ? setDialog("export") : notify("Non ci sono ancora tag da esportare.")),
-  });
+  }, state.loaded && analysis.loaded); // a command from another page waits for the tags and the pre-analysis
 
   return (
     <div className="analisi">
@@ -572,9 +589,10 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
               team={team}
               book={book}
               canPropose={!!analysis.data}
+              proposing={proposing}
               selectedId={proposalId}
               onSelect={showProposal}
-              onPropose={() => makeProposals()}
+              onPropose={() => void makeProposals()}
               onRules={() => setDialog("rules")}
               onAccept={acceptProposals}
               onReject={rejectProposals}
@@ -643,7 +661,11 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
               }
               onPickPlayers={() => setDialog("players")}
               onRemovePlayer={(id) => update((ev) => ({ ...ev, players: ev.players.filter((p) => p !== id) }))}
-              onNote={(note) => update((ev) => ({ ...ev, note }))}
+              onNote={(id, note) => {
+                // The tag the note was typed in, which may no longer be the selected one.
+                const ev = store.events.find((e) => e.id === id);
+                if (ev && ev.note !== note) store.apply({ upsert: [{ ...ev, note }], delete: [] });
+              }}
               onPlay={() => play([selected])}
               onDelete={remove}
               onClose={() => select(null)}
@@ -706,12 +728,12 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
       {dialog === "rules" && (
         <PhaseRulesDialog
           rules={rules}
-          analysis={analysis.data && analysis.info ? { data: analysis.data, map: analysis.info.team_map, names: teamNames } : null}
+          analysis={proposalInput}
           onSave={async (next, remake) => {
             // Only what differs from the defaults: no changes is the empty file.
             await api.savePhaseRules(changedRules(next));
             setRules(next);
-            if (remake) makeProposals(next);
+            if (remake) void makeProposals(next);
           }}
           onClose={() => setDialog("")}
         />

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AnalysisData, AnalysisInfo } from "../api/types";
 import { Dialog } from "../components/Dialog";
-import type { PreviewIn } from "./phasePreview.worker";
+import type { PreviewIn, PreviewOut } from "./phasePreview.worker";
 import { DEFAULT_RULES, isDefault, mergeRules, phaseSummary, RULE_GROUPS, ruleProblems, type PhaseRules, type PhaseSummary } from "./rules";
 import { propose } from "./proposals";
 import "./PhaseRulesDialog.css";
@@ -157,7 +157,10 @@ function PitchScheme({ rules }: { rules: PhaseRules }) {
 
 type PreviewState = { status: "none" } | { status: "wait" } | { status: "ready"; summary: PhaseSummary; seconds: number } | { status: "error"; message: string };
 
-/** The proposals under the draft rules, computed away from the page; the page's own copy of the code is the fallback. */
+/**
+ * The proposals under the draft rules, computed away from the page; the page's own copy of the code is the fallback.
+ * `analysis` must keep its identity between renders (the page memoises it): a new object restarts the worker.
+ */
 function usePreview(analysis: Props["analysis"], draft: PhaseRules): PreviewState {
   const [state, setState] = useState<PreviewState>(analysis ? { status: "wait" } : { status: "none" });
   const worker = useRef<Worker | null | undefined>(undefined);
@@ -170,9 +173,9 @@ function usePreview(analysis: Props["analysis"], draft: PhaseRules): PreviewStat
     try {
       w = new Worker(new URL("./phasePreview.worker.ts", import.meta.url), { type: "module" });
       w.postMessage({ type: "data", data: analysis.data, map: analysis.map, names: analysis.names } satisfies PreviewIn);
-      w.onmessage = ({ data }: MessageEvent<{ id: number; summary?: PhaseSummary; ms?: number; error?: string }>) => {
+      w.onmessage = ({ data }: MessageEvent<PreviewOut>) => {
         if (data.id !== latest.current) return;
-        setState(data.summary ? { status: "ready", summary: data.summary, seconds: (data.ms ?? 0) / 1000 } : { status: "error", message: data.error ?? "Anteprima non riuscita" });
+        setState("summary" in data ? { status: "ready", summary: data.summary, seconds: data.ms / 1000 } : { status: "error", message: "error" in data ? data.error : "Anteprima non riuscita" });
       };
       w.onerror = () => {
         w?.terminate();

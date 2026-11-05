@@ -10,13 +10,15 @@ interface Props {
   book: Codebook;
   /** The AI's events against the imported ones of this video, when the match has outside data. */
   bench?: BenchmarkRow[] | null;
+  /** The comparison with the imported data is still being computed. */
+  benchLoading?: boolean;
   onClose: () => void;
 }
 
 const pct = (v: number | null) => (v == null ? "—" : `${Math.round(v * 100)}%`);
 
 /** How the AI proposals of this match turned out, by type, from the analyst's own decisions. */
-export function QualityDialog({ events, team, book, bench, onClose }: Props) {
+export function QualityDialog({ events, team, book, bench, benchLoading = false, onClose }: Props) {
   const q = useMemo(() => quality(events, team, book), [events, team, book]);
   const line = (r: QualityRow, strong = false) => (
     <tr key={r.name} className={strong ? "q-total" : ""}>
@@ -35,6 +37,7 @@ export function QualityDialog({ events, team, book, bench, onClose }: Props) {
   );
   return (
     <Dialog title="Qualità delle proposte AI" onClose={onClose} wide>
+      {benchLoading && <p className="muted hint"><span className="spinner q-spin" /> Confronto con i dati importati in calcolo…</p>}
       {bench && bench.length > 0 && (
         <>
           <h3 className="q-title">Confronto con i dati importati (questo video)</h3>

@@ -22,7 +22,11 @@ function describe(events: TagEvent[], team: Team, book: Codebook, project: Proje
   const playerName = new Map(players.map((p) => [p.id, `${p.number ?? ""} ${p.name}`.trim()]));
   const teamName = (t: string) => (t === "home" ? project.home_name : t === "away" ? project.away_name : "");
   const byVideo = new Map<string, TagEvent[]>();
-  for (const e of events) byVideo.set(e.video_id, [...(byVideo.get(e.video_id) ?? []), e]);
+  for (const e of events) {
+    const list = byVideo.get(e.video_id);
+    if (list) list.push(e);
+    else byVideo.set(e.video_id, [e]);
+  }
   const possession = new Map<string, number>();
   for (const list of byVideo.values()) for (const [id, n] of possessionNumbers(list)) possession.set(id, n);
 

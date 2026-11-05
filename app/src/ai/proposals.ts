@@ -98,6 +98,29 @@ const other = (s: TeamSide): TeamSide => (s === "home" ? "away" : "home");
 /** Distance from the own goal line of the team attacking in direction `dir`. */
 const depth = (x: number, dir: "left" | "right") => (dir === "right" ? x : PITCH_LENGTH - x);
 
+/** First index of a list sorted by `t` whose t is >= a (or > a with `after`). */
+function lowerBound(list: readonly { t: number }[], a: number, after = false): number {
+  let lo = 0;
+  let hi = list.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (after ? list[mid].t <= a : list[mid].t < a) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/** Index range [from, to) of the items with a <= t <= b, in a list sorted by `t` (samples, touches, ball path). */
+function span(list: readonly { t: number }[], a: number, b: number): [number, number] {
+  return [lowerBound(list, a), lowerBound(list, b, true)];
+}
+
+/** The items with a <= t <= b of a list sorted by `t`, in order (as `filter` would give them). */
+function within<T extends { t: number }>(list: readonly T[], a: number, b: number): T[] {
+  const [i, j] = span(list, a, b);
+  return list.slice(i, j);
+}
+
 function touches(ctx: ProposalContext): Touch[] {
   const out: Touch[] = [];
   let prev: { t: number; x: number; y: number } | null = null;
@@ -227,15 +250,15 @@ function playStretches(data: AnalysisData): [number, number][] {
  */
 export function possessions(ctx: ProposalContext): Possession[] {
   const all = touches(ctx);
-  const seen = ctx.data.samples.filter((s) => s.ball?.[3] && PLAY.has(s.shot)).map((s) => s.t);
+  const seen = ctx.data.samples.filter((s) => s.ball?.[3] && PLAY.has(s.shot)).map((s) => ({ t: s.t }));
+  // Samples are in time order: the last sighting at or before t is found by binary search.
   const lastSeen = (t: number) => {
-    let best = -Infinity;
-    for (const x of seen) if (x <= t) best = x;
-    return best;
+    const i = lowerBound(seen, t, true) - 1;
+    return i >= 0 ? seen[i].t : -Infinity;
   };
   const out: Possession[] = [];
   for (const [from, to] of playStretches(ctx.data)) {
-    const list = all.filter((x) => x.t >= from && x.t <= to);
+    const list = within(all, from, to);
     const raw: Possession[] = [];
     let current: Possession | null = null;
     for (let i = 0; i < list.length; i++) {
@@ -293,8 +316,9 @@ function window(data: AnalysisData, a: number, b: number): Window {
   const ball: Window["ball"] = [];
   let q = 0;
   let n = 0;
-  for (const s of data.samples) {
-    if (s.t < a || s.t > b) continue;
+  const [from, to] = span(data.samples, a, b);
+  for (let i = from; i < to; i++) {
+    const s = data.samples[i];
     n++;
     q += s.q;
     const p = s.ball?.[3];
@@ -322,9 +346,11 @@ function score(w: Window, clarity: number): number {
 function playersNearBall(ctx: ProposalContext, side: TeamSide, a: number, b: number, radius: number): number {
   let total = 0;
   let n = 0;
-  for (const s of ctx.data.samples) {
+  const [from, to] = span(ctx.data.samples, a, b);
+  for (let i = from; i < to; i++) {
+    const s = ctx.data.samples[i];
     const ball = s.ball?.[3];
-    if (s.t < a || s.t > b || !ball) continue;
+    if (!ball) continue;
     n++;
     for (const obj of s.objs) {
       const pos = obj[7];
@@ -338,8 +364,10 @@ function playersNearBall(ctx: ProposalContext, side: TeamSide, a: number, b: num
 function playersHigh(ctx: ProposalContext, side: TeamSide, a: number, b: number, opponentDir: "left" | "right", limit: number): number {
   let total = 0;
   let n = 0;
-  for (const s of ctx.data.samples) {
-    if (s.t < a || s.t > b || !s.H) continue;
+  const [from, to] = span(ctx.data.samples, a, b);
+  for (let i = from; i < to; i++) {
+    const s = ctx.data.samples[i];
+    if (!s.H) continue;
     n++;
     for (const obj of s.objs) {
       const pos = obj[7];
@@ -355,8 +383,10 @@ function playersHigh(ctx: ProposalContext, side: TeamSide, a: number, b: number,
  */
 export function blockLine(ctx: ProposalContext, side: TeamSide, a: number, b: number, ownDir: "left" | "right"): number | null {
   const means: number[] = [];
-  for (const s of ctx.data.samples) {
-    if (s.t < a || s.t > b || !PLAY.has(s.shot)) continue;
+  const [from, to] = span(ctx.data.samples, a, b);
+  for (let i = from; i < to; i++) {
+    const s = ctx.data.samples[i];
+    if (!PLAY.has(s.shot)) continue;
     const depths: number[] = [];
     for (const obj of s.objs) {
       const pos = obj[7];
@@ -386,8 +416,10 @@ function stretchEnd(stretches: [number, number][], t: number): number {
 function frontGain(ctx: ProposalContext, side: TeamSide, a: number, b: number, dir: "left" | "right"): number {
   let first: number | null = null;
   let best = -Infinity;
-  for (const s of ctx.data.samples) {
-    if (s.t < a || s.t > b || !PLAY.has(s.shot)) continue;
+  const [from, to] = span(ctx.data.samples, a, b);
+  for (let i = from; i < to; i++) {
+    const s = ctx.data.samples[i];
+    if (!PLAY.has(s.shot)) continue;
     const depths = s.objs
       .filter((o) => o[7] && sideOf(o, ctx.map) === side)
       .map((o) => depth(o[7]![0], dir))
@@ -423,10 +455,13 @@ function zones(w: Window, dir: "left" | "right", R: PhaseRules): { t: number; zo
     const d = depth(b.x, dir);
     return { t: b.t, zone: d < R.buildUpEndM ? 0 : d < R.finalThirdStartM ? 1 : 2 };
   });
+  // The ball's samples are in time order: the ±1 s neighbourhood is a window sliding along them.
+  const counts = [0, 0, 0];
+  let lo = 0;
+  let hi = 0;
   return raw.map((r) => {
-    const near = raw.filter((o) => Math.abs(o.t - r.t) <= 1);
-    const counts = [0, 0, 0];
-    for (const o of near) counts[o.zone]++;
+    while (hi < raw.length && raw[hi].t - r.t <= 1) counts[raw[hi++].zone]++;
+    while (lo < hi && r.t - raw[lo].t > 1) counts[raw[lo++].zone]--;
     return { t: r.t, zone: counts.indexOf(Math.max(...counts)) };
   });
 }
@@ -488,7 +523,7 @@ export function propose(ctx: ProposalContext): TagEvent[] {
     if (p.end - p.start < MIN_POSSESSION_S && !p.won) continue;
     const owner = p.side;
     const them = other(owner);
-    const mine = all.filter((x) => x.t >= p.start && x.t <= p.end);
+    const mine = within(all, p.start, p.end);
     const clarity = mine.length ? mine.filter((x) => x.side === owner).length / mine.length : 0;
     let from = p.start;
 
@@ -677,10 +712,32 @@ function ballEvent(ctx: ProposalContext, code: string, owner: TeamSide, t: numbe
   });
 }
 
+/** After path[i], before a.t + SHOT_FLIGHT_S, the ball gets within GOAL_LINE_M of the goal line. */
+function flightReaches(path: BallPoint[], i: number, kickT: number, d: "left" | "right"): boolean {
+  const bt = path[i].t;
+  for (let j = i + 1; j < path.length && path[j].t - kickT <= SHOT_FLIGHT_S; j++) {
+    if (path[j].t > bt && toGoal(path[j].x, d) <= GOAL_LINE_M) return true;
+  }
+  return false;
+}
+
+/** The ball is seen again within `s` seconds after path[i]. */
+function seenWithin(path: BallPoint[], i: number, s: number): boolean {
+  const bt = path[i].t;
+  for (let j = i + 1; j < path.length && path[j].t - bt <= s; j++) if (path[j].t > bt) return true;
+  return false;
+}
+
 /** Share of the samples around t (±1 s, in play) where the ball was seen. */
 function seenAround(ctx: ProposalContext, path: BallPoint[], t: number): number {
-  const n = ctx.data.samples.filter((s) => Math.abs(s.t - t) <= 1 && PLAY.has(s.shot)).length;
-  return n ? Math.min(1, path.filter((p) => Math.abs(p.t - t) <= 1).length / n) : 0;
+  const [a, b] = span(ctx.data.samples, t - 1, t + 1);
+  let n = 0;
+  for (let i = a; i < b; i++) if (Math.abs(ctx.data.samples[i].t - t) <= 1 && PLAY.has(ctx.data.samples[i].shot)) n++;
+  if (!n) return 0;
+  const [c, d] = span(path, t - 1, t + 1);
+  let seen = 0;
+  for (let i = c; i < d; i++) if (Math.abs(path[i].t - t) <= 1) seen++;
+  return Math.min(1, seen / n);
 }
 
 export function ballEvents(ctx: ProposalContext, dir: Record<TeamSide, "left" | "right">, list: Possession[]): TagEvent[] {
@@ -709,8 +766,8 @@ export function ballEvents(ctx: ProposalContext, dir: Record<TeamSide, "left" | 
       const after = path[i + 1];
       const lands = after && after.t - b.t <= 0.6 ? Math.hypot(after.x - b.x, after.y - b.y) <= 8 : gb <= 6;
       // A shot gets to the goal line (or out of sight on its way there); a pass stops at a player first.
-      const reaches = path.some((p) => p.t > b.t && p.t - a.t <= SHOT_FLIGHT_S && toGoal(p.x, d) <= GOAL_LINE_M) ||
-        (!path.some((p) => p.t > b.t && p.t - b.t <= 0.6) && gb <= 2 * GOAL_LINE_M) || gb <= GOAL_LINE_M;
+      // The path is in time order: only the next SHOT_FLIGHT_S after the kick are looked at.
+      const reaches = flightReaches(path, i, a.t, d) || (!seenWithin(path, i, 0.6) && gb <= 2 * GOAL_LINE_M) || gb <= GOAL_LINE_M;
       if (ga <= SHOT_RANGE_M && gb < ga && speed >= SHOT_MS && !b.edge && lands && reaches && kickedBefore(path, i - 1)) {
         const k = gb / (ga - gb); // steps left to the goal line at this pace
         const yAtLine = b.y + (b.y - a.y) * k;
@@ -750,7 +807,9 @@ export function ballEvents(ctx: ProposalContext, dir: Record<TeamSide, "left" | 
     const prev = path[i - 1];
     if (prev && a.t - prev.t <= 0.5 && !inBox(prev, d) && inBox(a, d)) {
       // Stays in the box for a moment: not a ball flying through it.
-      const stays = path.filter((p) => p.t > a.t && p.t <= a.t + 0.8 && inBox(p, d)).length >= 2;
+      let inside = 0;
+      for (let j = lowerBound(path, a.t, true); j < path.length && path[j].t <= a.t + 0.8; j++) if (inBox(path[j], d)) inside++;
+      const stays = inside >= 2;
       if (stays) add(ballEvent(ctx, "ingresso_area", side, a.t, 0.45 + 0.55 * seenAround(ctx, path, a.t), `Palla di ${ctx.names[side]} entrata nell'area avversaria`));
     }
   }

@@ -154,3 +154,13 @@ describe("team report from ESPN", async () => {
     expect(figures.rows[1]).toEqual(["Avversari", "300 (80%)"]);
   });
 });
+
+describe("durate m:ss", async () => {
+  const { mins } = await import("./compose");
+  it("arrotonda prima di separare i minuti: mai «1:60»", () => {
+    expect(mins(119.6)).toBe("2:00");
+    expect(mins(59.5)).toBe("1:00");
+    expect(mins(61.2)).toBe("1:01");
+    expect(mins(0)).toBe("0:00");
+  });
+});

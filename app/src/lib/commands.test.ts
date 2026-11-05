@@ -97,3 +97,41 @@ describe("comandi del menu", () => {
     expect(done).toEqual(["2"]);
   });
 });
+
+describe("comandi e dati della pagina", () => {
+  it("un comando arrivato mentre la pagina carica aspetta i dati, anche oltre l'attesa normale", () => {
+    const { bus, state } = setup(inProject("gara"));
+    const done: string[] = [];
+    bus.run("analisi:propose");                    // from Gara: goes to Analisi
+    const release = bus.hold("analisi:propose");   // Analisi is on screen, still loading
+    state.timers.splice(0).forEach((t) => t());   // WAIT_MS passes
+    expect(state.notices).toEqual([]);
+    state.timers.splice(0).forEach((t) => t());   // and again
+    expect(state.notices).toEqual([]);
+    release();
+    bus.register("analisi:propose", () => done.push("proposte"));
+    expect(done).toEqual(["proposte"]);
+    state.timers.splice(0).forEach((t) => t());
+    expect(state.notices).toEqual([]);
+  });
+
+  it("con la pagina in caricamento il comando dal menu parte appena è pronta", () => {
+    const { bus } = setup(inProject("analisi"));
+    const done: string[] = [];
+    const release = bus.hold("analisi:export");
+    bus.run("analisi:export");
+    expect(done).toEqual([]);
+    release();
+    bus.register("analisi:export", () => done.push("export"));
+    expect(done).toEqual(["export"]);
+  });
+
+  it("se la pagina se ne va durante il caricamento il comando si arrende", () => {
+    const { bus, state } = setup(inProject("analisi"));
+    const release = bus.hold("analisi:rules");
+    bus.run("analisi:rules");
+    release();
+    state.timers.splice(0).forEach((t) => t());
+    expect(state.notices).toEqual(["La pagina non ha finito di caricare: riprova."]);
+  });
+});

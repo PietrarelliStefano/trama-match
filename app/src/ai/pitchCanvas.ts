@@ -14,7 +14,20 @@ export function fitPitch(width: number, height: number, margin = 10): PitchFrame
   return { k, ox: (width - PITCH_LENGTH * k) / 2, oy: (height - PITCH_WIDTH * k) / 2 };
 }
 
-export function drawPitch(ctx: CanvasRenderingContext2D, f: PitchFrame, grass = "#2f6b33", line = "rgba(255,255,255,0.85)") {
+/** A colour token of global.css (canvas cannot use var()), with its value as the fallback outside a page. */
+export function cssToken(name: string, fallback: string): string {
+  try {
+    return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+/** The lawn of printed pictures (PDF, PNG stills): on white paper the screen's dark --pitch would be a black block. */
+export const PRINT_GRASS = "#3b7d40";
+export const PRINT_LINE = "rgba(255,255,255,0.9)";
+
+export function drawPitch(ctx: CanvasRenderingContext2D, f: PitchFrame, grass = cssToken("--pitch", "#14281a"), line = cssToken("--pitch-line", "rgba(255,255,255,0.55)")) {
   const { k, ox, oy } = f;
   const X = (x: number) => ox + x * k;
   const Y = (y: number) => oy + y * k;

@@ -3,6 +3,7 @@ import type { TagEvent, TeamSide } from "../api/types";
 import { MOMENTO_INFO, type Codebook } from "../analysis/codebook";
 import { readEvent } from "../analysis/perspective";
 import { formatTime } from "../lib/format";
+import { isTyping } from "../lib/keys";
 import { QualityDialog } from "./QualityDialog";
 import type { BenchmarkRow } from "./quality";
 import { ordered } from "./review";
@@ -11,12 +12,14 @@ interface Props {
   proposals: TagEvent[];
   /** Every item of the project, for the quality figures. */
   events: TagEvent[];
-  /** The AI's events against imported ones, computed when the quality window opens. */
-  benchmark?: () => BenchmarkRow[] | null;
+  /** The AI's events against imported ones, computed once when the quality window opens. */
+  benchmark?: () => Promise<BenchmarkRow[] | null> | BenchmarkRow[] | null;
   team: TeamSide;
   book: Codebook;
   /** The analysis is ready: proposals can be made. */
   canPropose: boolean;
+  /** Proposals being computed. */
+  proposing?: boolean;
   selectedId: string | null;
   onSelect: (ev: TagEvent | null) => void;
   onPropose: () => void;
@@ -30,9 +33,25 @@ interface Props {
 const THRESHOLD = 0.7;
 
 /** AI proposals waiting for the analyst: A accept, E accept and edit, X reject, ← → move, Enter play. */
-export function ReviewQueue({ proposals, events, benchmark, team, book, canPropose, selectedId, onSelect, onPropose, onRules, onAccept, onReject, onPlay }: Props) {
+export function ReviewQueue({ proposals, events, benchmark, team, book, canPropose, proposing = false, selectedId, onSelect, onPropose, onRules, onAccept, onReject, onPlay }: Props) {
   const [by, setBy] = useState<"time" | "score">("time");
   const [showQuality, setShowQuality] = useState(false);
+  // The comparison with imported data is computed once per opening of the window, not at every render.
+  const [bench, setBench] = useState<{ rows: BenchmarkRow[] | null; loading: boolean }>({ rows: null, loading: false });
+  const opened = useRef(0);
+  const openQuality = () => {
+    const run = ++opened.current;
+    setShowQuality(true);
+    const result = benchmark?.() ?? null;
+    if (!(result instanceof Promise)) {
+      setBench({ rows: result, loading: false });
+      return;
+    }
+    setBench({ rows: null, loading: true });
+    result
+      .then((rows) => run === opened.current && setBench({ rows, loading: false }))
+      .catch(() => run === opened.current && setBench({ rows: null, loading: false }));
+  };
   const list = useMemo(() => ordered(proposals, by), [proposals, by]);
   const index = list.findIndex((p) => p.id === selectedId);
   const selected = index >= 0 ? list[index] : null;
@@ -50,8 +69,7 @@ export function ReviewQueue({ proposals, events, benchmark, team, book, canPropo
   // Captured before the code window: in the queue these letters review, they do not tag.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const el = e.target as HTMLElement | null;
-      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT")) return;
+      if (isTyping(e.target)) return;
       if (e.metaKey || e.ctrlKey || e.altKey || document.querySelector(".scrim")) return;
       const take = () => {
         e.preventDefault();
@@ -84,15 +102,17 @@ export function ReviewQueue({ proposals, events, benchmark, team, book, canPropo
 
   return (
     <div className="rq">
-      {showQuality && <QualityDialog events={events} team={team} book={book} bench={benchmark?.()} onClose={() => setShowQuality(false)} />}
+      {showQuality && (
+        <QualityDialog events={events} team={team} book={book} bench={bench.rows} benchLoading={bench.loading} onClose={() => { opened.current++; setShowQuality(false); }} />
+      )}
       <div className="rq-head">
-        <button className={`btn sm${proposals.length ? "" : " primary"}`} onClick={onPropose} disabled={!canPropose} title={canPropose ? "" : "Serve prima la pre-analisi AI (scheda AI)"}>
-          {proposals.length ? "Rifai le proposte" : "Proponi i tag"}
+        <button className={`btn sm${proposals.length ? "" : " primary"}`} onClick={onPropose} disabled={!canPropose || proposing} title={canPropose ? "" : "Serve prima la pre-analisi AI (scheda AI)"}>
+          {proposing ? "Calcolo le proposte…" : proposals.length ? "Rifai le proposte" : "Proponi i tag"}
         </button>
-        <button className="btn ghost sm" onClick={onRules} title="Altezze, zone e durate con cui l'AI decide le fasi: le regole di questo programma">
+        <button className="btn ghost bordered sm" onClick={onRules} title="Altezze, zone e durate con cui l'AI decide le fasi: le regole di questo programma">
           Regole
         </button>
-        <button className="btn ghost sm" onClick={() => setShowQuality(true)} title="Quante proposte erano giuste, per tipo">
+        <button className="btn ghost bordered sm" onClick={openQuality} title="Quante proposte erano giuste, per tipo">
           Qualità AI
         </button>
         {list.length > 0 && (

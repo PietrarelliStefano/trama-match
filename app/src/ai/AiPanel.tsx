@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { AnalysisData, AnalysisInfo, AnalysisObject, AnalysisSample, Project, TeamSide } from "../api/types";
 import { attackDirection, clusterColor, PITCH_LENGTH, PITCH_WIDTH, reliability, sampleAt } from "./ai";
-import { drawPitch, drawPlayers, fitPitch } from "./pitchCanvas";
+import { cssToken, drawPitch, drawPlayers, fitPitch } from "./pitchCanvas";
 import type { VideoAnalysis } from "./useVideoAnalysis";
 import "./Ai.css";
 
@@ -53,6 +53,9 @@ export function AiPanel({ project, analysis, overlay, onOverlay, teamRight, onTe
           </button>
         )}
       </div>
+      {!running && !ai?.installed && (
+        <p className="hint muted">{ai ? "Per rifarla servono i modelli AI: installali con ./scripts/install-ai.sh." : "Stato dell'AI non disponibile: controlla che il motore sia avviato."}</p>
+      )}
 
       {!info && !running && (
         <p className="muted">
@@ -188,7 +191,7 @@ function MiniPitch({ project, data, info, getTime, secondHalf, onChange }: { pro
       else {
         ctx.fillStyle = "rgba(0,0,0,0.45)";
         ctx.fillRect(0, 0, w, h);
-        ctx.fillStyle = "#e5e8ec";
+        ctx.fillStyle = cssToken("--fg", "#e5e8ec");
         ctx.font = `${Math.round(12 * dpr)}px -apple-system, sans-serif`;
         ctx.textAlign = "center";
         ctx.fillText(sample ? "Posizioni non disponibili in questa inquadratura" : "Nessun dato", w / 2, h / 2);

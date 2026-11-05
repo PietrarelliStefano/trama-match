@@ -6,6 +6,16 @@ type Draft = Pick<Player, "number" | "name" | "role" | "starter" | "minutes" | "
 
 const ROLES = ["", "P", "D", "C", "A"];
 
+/**
+ * After a save: the rows with a name get the ids of the saved players of that team, in order; rows still being
+ * typed (no name) stay as they are. Only for the team that was saved: with the other team on screen nothing changes.
+ */
+export function withSavedIds<T extends { name: string; id?: string }>(rows: T[], savedTeam: string, shownTeam: string, ids: string[]): T[] {
+  if (savedTeam !== shownTeam) return rows;
+  let k = 0;
+  return rows.map((r) => (r.name.trim() && k < ids.length ? { ...r, id: ids[k++] } : r));
+}
+
 /** "10 Mario Rossi C" → number, name, role. Starters are the first eleven. */
 export function parseRoster(text: string): Draft[] {
   return text
@@ -62,6 +72,11 @@ export function RosterPanel({ project, onChange }: Props) {
   const [paste, setPaste] = useState("");
   const [state, setState] = useState<"" | "saving" | "saved" | "error">("");
   const timer = useRef(0);
+  // The rows waiting for the delayed save, with their team: switching team or leaving saves them at once.
+  const pending = useRef<{ team: TeamSide; rows: Draft[] } | null>(null);
+  const shownTeam = useRef(team);
+  shownTeam.current = team;
+  const alive = useRef(true);
   const [finder, setFinder] = useState(false);
   const [league, setLeague] = useState(guessLeague(project.competition));
   const [found, setFound] = useState<EspnMatch[] | null>(null);
@@ -113,46 +128,100 @@ export function RosterPanel({ project, onChange }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project.id]);
 
+  const flush = async () => {
+    window.clearTimeout(timer.current);
+    const job = pending.current;
+    pending.current = null;
+    if (!job) return;
+    if (alive.current) setState("saving");
+    try {
+      const saved = await api.savePlayers(project.id, job.team, job.rows.filter((p) => p.name.trim()));
+      if (!alive.current) return;
+      setAll(saved);
+      // Keep rows still being typed; give saved rows their ids (only if that team is still the one on screen).
+      const ids = saved.filter((p) => p.team === job.team).map((p) => p.id);
+      setDraft((rows) => withSavedIds(rows, job.team, shownTeam.current, ids));
+      setState("saved");
+    } catch {
+      if (alive.current) setState("error");
+    }
+  };
+  const flushRef = useRef(flush);
+  flushRef.current = flush;
+  // Leaving the page: what is still waiting is saved now, and no timer outlives the panel.
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      void flushRef.current();
+    };
+  }, []);
+
   const switchTeam = (t: TeamSide) => {
+    if (t === team) return;
+    // The edits waiting belong to the team left behind: saved now, under that team.
+    void flush();
     setTeam(t);
     setDraft(all.filter((p) => p.team === t));
   };
 
   const save = (next: Draft[]) => {
     setDraft(next);
+    pending.current = { team, rows: next };
     window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(async () => {
-      setState("saving");
-      try {
-        const valid = next.filter((p) => p.name.trim());
-        const saved = await api.savePlayers(project.id, team, valid);
-        setAll(saved);
-        // Keep rows still being typed; give saved rows their ids.
-        const ids = saved.filter((p) => p.team === team).map((p) => p.id);
-        let k = 0;
-        setDraft((rows) => rows.map((r) => (r.name.trim() && k < ids.length ? { ...r, id: ids[k++] } : r)));
-        setState("saved");
-      } catch {
-        setState("error");
-      }
-    }, 600);
+    timer.current = window.setTimeout(() => void flush(), 600);
   };
 
   const set = (i: number, patch: Partial<Draft>) => save(draft.map((p, j) => (j === i ? { ...p, ...patch } : p)));
   const names: Record<TeamSide, string> = { home: project.home_name, away: project.away_name };
   const starters = draft.filter((p) => p.starter).length;
+  // With minutes for someone, an empty cell reads "–"; with none at all the cells stay empty and Gara hides the column.
+  const anyMinutes = draft.some((p) => p.minutes != null || p.sub_in != null || p.sub_out != null);
 
   return (
     <section className="panel">
       <div className="panel-head">
         <h2>Rose</h2>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
         <span className="muted save-state">
           {state === "saving" && "Salvataggio…"}
           {state === "saved" && "Salvato"}
           {state === "error" && "Non salvato"}
         </span>
+        <button className={`btn sm${finder ? " on" : ""}`} aria-pressed={finder} aria-expanded={finder} onClick={() => setFinder((f) => !f)}
+          title="Rose, cambi, minuti e loghi da ESPN">
+          Cerca formazioni
+        </button>
+        </div>
       </div>
       <div className="panel-body">
+        {finder && (
+          <div className="lineup-finder">
+            <p className="muted">
+              Rose da ESPN: numeri di maglia, ruoli, titolari, panchina, cambi e minuti giocati, più i loghi delle squadre. Cerca la
+              partita tra {project.home_name} e {project.away_name}{project.match_date ? " vicino alla data della gara" : " in questa stagione"}.
+            </p>
+            <div className="roster-actions">
+              <select className="select" value={league} onChange={(e) => setLeague(e.target.value)} aria-label="Competizione">
+                <option value="">Competizione…</option>
+                {LEAGUES.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+              </select>
+              <button className="btn sm primary" disabled={!league || busy} onClick={() => void search()}>{busy && !found ? "Cerco…" : "Cerca"}</button>
+            </div>
+            {found && !found.length && <p className="muted">Nessuna partita giocata tra queste squadre. Controlla i nomi, la data o la competizione.</p>}
+            {found?.map((m) => (
+              <div key={m.id} className="lineup-match">
+                <span className="tabular">{m.date.split("-").reverse().join("/")}</span>
+                <span>{m.home} – {m.away} <b className="tabular">{m.home_goals}-{m.away_goals}</b></span>
+                <button className="btn sm" disabled={busy} onClick={() => void importMatch(m)}>
+                  {all.length ? "Importa (sostituisce le rose)" : "Importa"}
+                </button>
+              </div>
+            ))}
+            {finderError && <p className="report-error">{finderError}</p>}
+            <p className="muted hint">Fonte: ESPN (servizio non ufficiale: se un giorno non risponde, le rose si possono sempre scrivere o incollare a mano).</p>
+          </div>
+        )}
         <div className="roster-tabs" role="tablist">
           {(["home", "away"] as const).map((t) => (
             <button key={t} role="tab" aria-selected={team === t} className={`part-tab${team === t ? " active" : ""}`} onClick={() => switchTeam(t)}>
@@ -180,7 +249,7 @@ export function RosterPanel({ project, onChange }: Props) {
                   </td>
                   <td><input id={`rs-${i}`} type="checkbox" checked={p.starter} onChange={(e) => set(i, { starter: e.target.checked })} aria-label="Titolare" /></td>
                   <td className="roster-min tabular muted" title={subText(p) || undefined}>
-                    {p.minutes ? `${p.minutes}'` : p.minutes === 0 ? "–" : ""}
+                    {p.minutes ? `${p.minutes}'` : p.minutes === 0 || anyMinutes ? "–" : ""}
                     {p.sub_in != null && <span className="roster-sub in">↑</span>}
                     {p.sub_out != null && <span className="roster-sub out">↓</span>}
                   </td>
@@ -225,34 +294,6 @@ export function RosterPanel({ project, onChange }: Props) {
           <div className="roster-actions">
             <button className="btn sm" onClick={() => save([...draft, { number: null, name: "", role: "", starter: draft.length < 11 }])}>Aggiungi giocatore</button>
             <button className="btn sm" onClick={() => setPasting(true)}>Incolla elenco</button>
-            <button className="btn sm" onClick={() => setFinder((f) => !f)}>Cerca formazioni</button>
-          </div>
-        )}
-        {finder && (
-          <div className="lineup-finder">
-            <p className="muted">
-              Rose da ESPN: numeri di maglia, ruoli, titolari, panchina, cambi e minuti giocati, più i loghi delle squadre. Cerca la
-              partita tra {project.home_name} e {project.away_name}{project.match_date ? " vicino alla data della gara" : " in questa stagione"}.
-            </p>
-            <div className="roster-actions">
-              <select className="select" value={league} onChange={(e) => setLeague(e.target.value)} aria-label="Competizione">
-                <option value="">Competizione…</option>
-                {LEAGUES.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-              </select>
-              <button className="btn sm primary" disabled={!league || busy} onClick={() => void search()}>{busy && !found ? "Cerco…" : "Cerca"}</button>
-            </div>
-            {found && !found.length && <p className="muted">Nessuna partita giocata tra queste squadre. Controlla i nomi, la data o la competizione.</p>}
-            {found?.map((m) => (
-              <div key={m.id} className="lineup-match">
-                <span className="tabular">{m.date.split("-").reverse().join("/")}</span>
-                <span>{m.home} – {m.away} <b className="tabular">{m.home_goals}-{m.away_goals}</b></span>
-                <button className="btn sm" disabled={busy} onClick={() => void importMatch(m)}>
-                  {all.length ? "Importa (sostituisce le rose)" : "Importa"}
-                </button>
-              </div>
-            ))}
-            {finderError && <p className="report-error">{finderError}</p>}
-            <p className="muted hint">Fonte: ESPN (servizio non ufficiale: se un giorno non risponde, le rose si possono sempre scrivere o incollare a mano).</p>
           </div>
         )}
       </div>

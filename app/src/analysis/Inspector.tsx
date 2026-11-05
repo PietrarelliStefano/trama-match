@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Player, TagEvent, Video } from "../api/types";
 import { formatTime } from "../lib/format";
 import { FLAGS, MOMENTO_INFO, type Codebook, type LabelGroup, type Team } from "./codebook";
@@ -23,10 +23,52 @@ interface Props {
   onZone: (zone: string | null) => void;
   onPickPlayers: () => void;
   onRemovePlayer: (id: string) => void;
-  onNote: (note: string) => void;
+  /** The note of the tag `id`: the tag it was typed in, even if the selection has moved on since. */
+  onNote: (id: string, note: string) => void;
   onPlay: () => void;
   onDelete: () => void;
   onClose: () => void;
+}
+
+/**
+ * The note being typed, bound to the tag it was typed in. Selecting another tag (the timeline changes the selection
+ * before the textarea loses focus) or closing the inspector commits it to that tag, never to the new one.
+ */
+export class NoteDraft {
+  private id: string;
+  private text: string;
+  private dirty = false;
+
+  constructor(id: string, note: string, private commitTo: (id: string, note: string) => void) {
+    this.id = id;
+    this.text = note;
+  }
+
+  get value(): string {
+    return this.text;
+  }
+
+  type(text: string): void {
+    this.text = text;
+    this.dirty = true;
+  }
+
+  /** Saves what was typed (blur, other tag, closing). */
+  commit(): void {
+    if (!this.dirty) return;
+    this.dirty = false;
+    this.commitTo(this.id, this.text);
+  }
+
+  /** The tag shown now, with its stored note: a different tag commits the draft first, then starts from its note. */
+  show(id: string, note: string): string {
+    if (id !== this.id) {
+      this.commit();
+      this.id = id;
+      this.text = note;
+    } else if (!this.dirty) this.text = note; // e.g. undo: follow the stored note unless typing
+    return this.text;
+  }
 }
 
 /** Descriptor groups shown for an item, outcome first (its ⌥ numbers stay fixed). */
@@ -45,8 +87,13 @@ export function Inspector(props: Props) {
   const zone = typeof ev.labels.zona === "string" ? ev.labels.zona : "";
   const canZone = ev.kind !== "marker" && ev.moment !== "gioco_fermo";
   const byId = new Map(players.map((p) => [p.id, p]));
+  const onNote = useRef(props.onNote);
+  onNote.current = props.onNote;
+  const [draft] = useState(() => new NoteDraft(ev.id, ev.note, (id, text) => onNote.current(id, text)));
   const [note, setNote] = useState(ev.note);
-  useEffect(() => setNote(ev.note), [ev.id, ev.note]);
+  useEffect(() => setNote(draft.show(ev.id, ev.note)), [draft, ev.id, ev.note]);
+  // Closing the inspector keeps what was typed.
+  useEffect(() => () => draft.commit(), [draft]);
 
   const info = reading.momento ? MOMENTO_INFO[reading.momento] : null;
   const facts = [
@@ -141,8 +188,11 @@ export function Inspector(props: Props) {
         className="input insp-note"
         placeholder="Nota (es. errore di posizionamento del terzino)"
         value={note}
-        onChange={(e) => setNote(e.target.value)}
-        onBlur={() => note !== ev.note && props.onNote(note)}
+        onChange={(e) => {
+          draft.type(e.target.value);
+          setNote(e.target.value);
+        }}
+        onBlur={() => draft.commit()}
         rows={2}
       />
 

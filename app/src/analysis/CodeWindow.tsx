@@ -43,10 +43,10 @@ export function CodeWindow({ book, open, team, teamName, opponentName, onMoment,
       key={`${c.id}${shift ? "-opp" : ""}`}
       className={`cw-btn${isActive(open, c, shift, opponentOwns) ? " active" : ""}`}
       onClick={() => onMoment(c, shift)}
-      title={`${label ?? c.name} (${shift ? "⇧" : ""}${c.key})${c.oneTouch ? ` · un tocco: clip da ${c.lead ?? 0}" prima a ${c.lag ?? 0}" dopo` : " · continuo: dura fino al prossimo momento"}`}
+      title={`${label ?? c.name} (${shift ? "⇧" : ""}${c.key})${c.oneTouch ? ` · un tocco: clip da ${c.lead ?? 0} s prima a ${c.lag ?? 0} s dopo` : " · continuo: dura fino al prossimo momento"}`}
     >
       <span className="cw-name">{label ?? c.name}</span>
-      {c.oneTouch && <span className="cw-touch" aria-hidden>●</span>}
+      {c.oneTouch && <span className="cw-touch" title="Un tocco: clip fissa" aria-label="Un tocco: clip fissa">●</span>}
       <kbd>
         {shift ? "⇧" : ""}
         {c.key}

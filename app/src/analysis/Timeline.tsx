@@ -6,7 +6,7 @@ import { readEvent, type Reading } from "./perspective";
 import { buildRows, type Row } from "./rows";
 import "./Timeline.css";
 
-const LABEL_W = 190;
+const LABEL_W = 210; // keep in step with .tl-label / .tl-corner in Timeline.css
 const MAX_PPS = 60;
 const TICK_STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900];
 
@@ -38,6 +38,36 @@ export interface TimelineMark {
   title: string;
 }
 
+/**
+ * Dragging an edge of a bar. A press on the handle without moving is a click, not a resize (no empty undo step);
+ * a cancelled drag (pointercancel, the panel going away) resizes nothing.
+ */
+export class EdgeDrag {
+  private moved = false;
+  private last: number;
+
+  constructor(private ev: Pick<TagEvent, "start" | "end">, readonly edge: "start" | "end") {
+    this.last = edge === "start" ? ev.start : ev.end;
+  }
+
+  /** The pointer is at time t: where the bar is drawn meanwhile. */
+  move(t: number): { start: number; end: number; t: number } {
+    if (t !== this.last) this.moved = true;
+    this.last = t;
+    return {
+      start: this.edge === "start" ? Math.min(t, this.ev.end - 0.2) : this.ev.start,
+      end: this.edge === "end" ? Math.max(t, this.ev.start + 0.2) : this.ev.end,
+      t,
+    };
+  }
+
+  /** The pointer is released: the time to resize to, or null when the edge never moved. */
+  release(): number | null {
+    const original = this.edge === "start" ? this.ev.start : this.ev.end;
+    return this.moved && this.last !== original ? this.last : null;
+  }
+}
+
 /** A sign is placed with ±15 s or so: jumping lands a little before it. */
 const MARK_LEAD_S = 12;
 
@@ -50,6 +80,25 @@ export function Timeline(props: Props) {
   const [zoom, setZoom] = useState(0); // 0 = fit, 1 = max
   const [follow, setFollow] = useState(true);
   const [view, setView] = useState({ left: 0, width: 800 });
+  // Listeners of a drag in progress, removed if the timeline goes away mid-drag.
+  const endDrag = useRef<(() => void) | null>(null);
+  useEffect(() => () => endDrag.current?.(), []);
+  const listen = (move: (m: PointerEvent) => void, done: (cancelled: boolean) => void) => {
+    endDrag.current?.();
+    const up = () => finish(false);
+    const cancel = () => finish(true);
+    const finish = (cancelled: boolean) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
+      endDrag.current = null;
+      done(cancelled);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", cancel);
+    endDrag.current = () => finish(true);
+  };
 
   // At "fit" the content stays narrower than the box, so no scrollbar can appear and resize it again.
   const fitPps = Math.max(0.01, (view.width - LABEL_W - 32) / Math.max(duration, 1));
@@ -142,26 +191,26 @@ export function Timeline(props: Props) {
       const ev = events.find((x) => x.id === bar.dataset.id);
       if (!ev) return;
       e.preventDefault();
-      const edge = handle.dataset.edge as "start" | "end";
-      const bars = inner.current?.querySelectorAll<HTMLElement>(`[data-id="${ev.id}"]`) ?? [];
-      let last = edge === "start" ? ev.start : ev.end;
-      const move = (m: PointerEvent) => {
-        last = timeAt(m.clientX);
-        const start = edge === "start" ? Math.min(last, ev.end - 0.2) : ev.start;
-        const end = edge === "end" ? Math.max(last, ev.start + 0.2) : ev.end;
+      const drag = new EdgeDrag(ev, handle.dataset.edge as "start" | "end");
+      const bars = [...(inner.current?.querySelectorAll<HTMLElement>(`[data-id="${ev.id}"]`) ?? [])];
+      const draw = (start: number, end: number) => {
         for (const b of bars) {
           b.style.left = `${start * pps}px`;
           b.style.width = `${Math.max(2, (end - start) * pps)}px`;
         }
-        onSeek(last);
       };
-      const up = () => {
-        window.removeEventListener("pointermove", move);
-        window.removeEventListener("pointerup", up);
-        onResize(ev, edge, last);
-      };
-      window.addEventListener("pointermove", move);
-      window.addEventListener("pointerup", up);
+      listen(
+        (m) => {
+          const at = drag.move(timeAt(m.clientX));
+          draw(at.start, at.end);
+          onSeek(at.t);
+        },
+        (cancelled) => {
+          const t = cancelled ? null : drag.release();
+          if (t !== null) onResize(ev, drag.edge, t);
+          else draw(ev.start, ev.end); // back where it was
+        },
+      );
       return;
     }
     if (bar) {
@@ -181,13 +230,7 @@ export function Timeline(props: Props) {
     if (target.closest(".tl-track, .tl-ruler")) {
       e.preventDefault();
       onSeek(timeAt(e.clientX));
-      const move = (m: PointerEvent) => onSeek(timeAt(m.clientX));
-      const up = () => {
-        window.removeEventListener("pointermove", move);
-        window.removeEventListener("pointerup", up);
-      };
-      window.addEventListener("pointermove", move);
-      window.addEventListener("pointerup", up);
+      listen((m) => onSeek(timeAt(m.clientX)), () => undefined);
     }
   };
 
@@ -209,7 +252,7 @@ export function Timeline(props: Props) {
             <input id="tl-follow" type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} />
             Segui
           </label>
-          <button className="btn ghost sm" onClick={() => changeZoom(0)} disabled={zoom === 0}>
+          <button className="btn ghost bordered sm" onClick={() => changeZoom(0)} disabled={zoom === 0} title="Tutta la partita nella timeline">
             Adatta
           </button>
           <input
@@ -234,7 +277,7 @@ export function Timeline(props: Props) {
           <TrackRow row={overview} overview width={width} pps={pps} readings={readings} selectedId={selectedId} openId={openId} getTime={getTime} onPlay={onPlay} />
           {marks.length > 0 && (
             <div className="tl-row marks">
-              <div className="tl-label" title="Gol, cartellini e cambi della squadra analizzata da ESPN: clic per andare al momento (precisione di qualche secondo)">
+              <div className="tl-label" title="Partita (ESPN) · gol, cartellini e cambi della squadra analizzata da ESPN: clic per andare al momento (precisione di qualche secondo)">
                 <span className="tl-sub">ESPN</span>
                 <span className="tl-name">Partita</span>
                 <span className="tl-n tabular">{marks.length}</span>
@@ -306,7 +349,7 @@ const TrackRow = memo(function TrackRow({ row, overview, proposal, width, pps, r
       <button
         className="tl-label"
         onClick={() => onPlay(row.items.filter((e) => e.end > e.start))}
-        title={`Riproduci tutte le clip: ${row.label}`}
+        title={`${row.sub ? `${row.sub} · ` : ""}${row.label} (${row.items.length}): clic per riprodurre tutte le clip`}
       >
         {row.sub && <span className="tl-sub" style={{ color: row.color }}>{row.sub}</span>}
         <span className="tl-name">{row.label}</span>

@@ -234,6 +234,15 @@ export function alignHalves(data: AnalysisData, secondHalf: number | null | unde
   };
 }
 
+/**
+ * An analysis document as every view of it wants it: impossible positions dropped (`dropBadPositions`, in place)
+ * and the second half of a whole-match video turned round (`alignHalves`). Used by Analisi and the report alike.
+ */
+export function prepareAnalysis(data: AnalysisData, secondHalf: number | null | undefined): AnalysisData {
+  dropBadPositions(data);
+  return alignHalves(data, secondHalf);
+}
+
 // ---------------------------------------------------------------------------
 // Top-down replay: smooth positions between samples (5 per second).
 

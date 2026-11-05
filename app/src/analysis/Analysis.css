@@ -11,7 +11,7 @@
 .el-row:hover { background: var(--raise); }
 .el-row.selected { background: color-mix(in srgb, var(--accent) 16%, transparent); }
 .el-time { color: var(--muted); font-size: var(--fs-xs); }
-.el-chip { text-align: center; padding: 1px 0; border-radius: 3px; font-size: 10px; font-weight: 700; color: var(--accent-ink); }
+.el-chip { text-align: center; padding: 1px 0; border-radius: 3px; font-size: var(--fs-xs); font-weight: 700; color: var(--accent-ink); }
 .el-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .el-flag { color: var(--accent); }
 .el-empty { padding: 16px 6px; }

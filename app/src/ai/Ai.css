@@ -18,7 +18,7 @@
 .ai-toggle { display: flex; align-items: center; gap: 8px; font-size: var(--fs-sm); cursor: pointer; }
 
 .ai-minipitch { display: grid; gap: 4px; }
-.ai-minipitch canvas { width: 100%; aspect-ratio: 105 / 72; display: block; border-radius: var(--r-md); background: #2f6b33; }
+.ai-minipitch canvas { width: 100%; aspect-ratio: 105 / 72; display: block; border-radius: var(--r-md); background: var(--pitch); }
 .ai-minipitch-legend { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: var(--fs-xs); }
 .ai-minipitch-dir { display: flex; gap: 4px; flex-wrap: wrap; justify-content: center; }
 .ai-minipitch-half { color: var(--accent); }
@@ -68,3 +68,5 @@
 .q-note { margin-top: 12px; font-size: var(--fs-sm); }
 .q-title { margin: 4px 0 10px; font-size: var(--fs-md, 14px); font-weight: 700; }
 .q-title:not(:first-child) { margin-top: 22px; }
+
+.q-spin { display: inline-block; width: 12px; height: 12px; vertical-align: -2px; margin-right: 4px; }

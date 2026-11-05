@@ -19,7 +19,7 @@
 .cw-btn.flash { background: var(--c); color: var(--accent-ink); }
 .cw-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cw-btn kbd {
-  flex: none; font: 10px var(--mono); padding: 1px 4px; border-radius: 3px;
+  flex: none; font: var(--fs-xs) var(--mono); padding: 0 4px; border-radius: 3px;
   border: 1px solid var(--line-strong); color: var(--muted); background: var(--bg);
 }
-.cw-touch { font-size: 8px; color: var(--muted); margin-left: 2px; }
+.cw-touch { font-size: var(--fs-xs); line-height: 1; color: var(--muted); margin-left: 2px; cursor: help; }

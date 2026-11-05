@@ -2,6 +2,7 @@
 import { api } from "../api/client";
 import type { Project, ProjectSummary, ReportDoc, ReportMatch, TeamSide } from "../api/types";
 import { guessLeague } from "../workspace/pages/RosterPanel";
+import { prepareAnalysis } from "../ai/ai";
 import type { ReportMatchInput } from "./aggregate";
 import { sameTeam } from "./names";
 
@@ -55,7 +56,8 @@ export async function loadInputs(matches: ReportMatch[]): Promise<ReportMatchInp
         const info = await api.getAnalysis(project.id, v.id).catch(() => null);
         if (!info?.has_data) continue;
         const data = await api.analysisData(project.id, v.id).catch(() => null);
-        if (data) analyses.push({ videoId: v.id, data, map: info.team_map });
+        // Same preparation as in Analisi: on a whole-match video the heat maps must not swap ends at half time.
+        if (data) analyses.push({ videoId: v.id, data: prepareAnalysis(data, v.second_half), map: info.team_map });
       }
       return { events, side: m.side!, analyses };
     }),

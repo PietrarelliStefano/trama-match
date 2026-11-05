@@ -1,10 +1,10 @@
 .pr-scheme { width: 100%; max-width: 460px; height: auto; display: block; margin: 4px auto 14px; }
-.pr-pitch { fill: #1d3a2a; }
-.pr-line { fill: none; stroke: rgba(255, 255, 255, 0.28); stroke-width: 0.35; }
+.pr-pitch { fill: var(--pitch); }
+.pr-line { fill: none; stroke: color-mix(in srgb, var(--pitch-line) 50%, transparent); stroke-width: 0.35; }
 .pr-threshold { stroke: var(--accent); stroke-width: 0.6; stroke-dasharray: 2 1.2; }
-.pr-note { fill: rgba(255, 255, 255, 0.55); font-size: 3px; }
+.pr-note { fill: var(--pitch-line); font-size: 3px; }
 .pr-caption { fill: var(--muted); font-size: 3.1px; }
-.pr-band-text { fill: #fff; font-size: 2.7px; font-weight: 600; }
+.pr-band-text { fill: var(--fg); font-size: 2.7px; font-weight: 600; }
 .pr-tick { fill: var(--fg); font-size: 2.6px; }
 .pr-body { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 16px; align-items: start; }
 .pr-fields { display: grid; gap: 14px; min-width: 0; }

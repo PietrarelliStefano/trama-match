@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import type { AnalysisData, AnalysisInfo, Project, TeamSide } from "../api/types";
 import { buildTopDown, topDownAt, type TopDownIndex } from "./ai";
-import { drawPitch, drawTopDown, fitPitch } from "./pitchCanvas";
+import { cssToken, drawPitch, drawTopDown, fitPitch, PRINT_GRASS, PRINT_LINE } from "./pitchCanvas";
 
 interface Props {
   data: AnalysisData;
@@ -40,7 +40,7 @@ export function TopDownView({ data, teamMap, colors, mirror, getTime, flipFrom }
       c.height = h;
       const ctx = c.getContext("2d");
       if (!ctx) return;
-      ctx.fillStyle = "#14281a";
+      ctx.fillStyle = cssToken("--pitch", "#14281a");
       ctx.fillRect(0, 0, w, h);
       const f = fitPitch(w, h, 16 * dpr);
       drawPitch(ctx, f);
@@ -101,7 +101,7 @@ export function topDownSnapshot({ data, teamMap, project, mirror, t, label, flip
   ctx.save();
   ctx.translate(0, head);
   const f = fitPitch(W, H - head, 40);
-  drawPitch(ctx, f, "#3b7d40", "rgba(255,255,255,0.9)");
+  drawPitch(ctx, f, PRINT_GRASS, PRINT_LINE);
   // A report shows the two teams only: dots whose team is unknown are left out.
   const frame = topDownAt(buildTopDown(data), t, 0);
   frame.items = frame.items.filter((i) => i.team === 0 || i.team === 1);

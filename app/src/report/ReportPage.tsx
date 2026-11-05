@@ -3,11 +3,13 @@ import { api, ApiError } from "../api/client";
 import type { ClaudeStatus, Project, ProjectSummary, ReportDoc, ReportListItem, ReportMatch, ReportSummary } from "../api/types";
 import { buildCodebook, type CodebookSettings } from "../analysis/codebook";
 import { smooth } from "../ai/ai";
-import { drawHeat, drawPitch, fitPitch } from "../ai/pitchCanvas";
+import { drawHeat, drawPitch, fitPitch, PRINT_GRASS, PRINT_LINE } from "../ai/pitchCanvas";
 import { aggregate, type Aggregate } from "./aggregate";
 import { blocks as buildBlocks, dateIt, facts, score, type ReportImages } from "./compose";
 import { dayAfter, findProject, loadInputs, matchesFromProjects, newDoc, sideOf } from "./inputs";
 import { bestMatch, sameTeam as sameName } from "./names";
+import { ConfirmDialog } from "../components/Dialog";
+import { Autosave } from "../lib/autosave";
 import { ReportPreview } from "./ReportPreview";
 import "./Report.css";
 
@@ -25,7 +27,7 @@ function heatImage(grid: Float32Array): string | undefined {
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, c.width, c.height);
   const f = fitPitch(c.width, c.height, 24);
-  drawPitch(ctx, f, "#3b7d40", "rgba(255,255,255,0.9)");
+  drawPitch(ctx, f, PRINT_GRASS, PRINT_LINE);
   drawHeat(ctx, f, smooth(grid, 2));
   // Attack direction.
   ctx.strokeStyle = ctx.fillStyle = "#16191d";
@@ -47,6 +49,9 @@ export function ReportPage({ project }: { project: Project }) {
   const [list, setList] = useState<ReportListItem[]>([]);
   const [current, setCurrent] = useState<ReportDoc | null>(null);
   const [error, setError] = useState("");
+  const [removing, setRemoving] = useState<ReportListItem | null>(null);
+  // A report being deleted must not be saved again by its editor going away.
+  const deleted = useRef(new Set<string>());
 
   const refresh = useCallback(() => api.listReports().then(setList).catch((e) => setError(errorText(e))), []);
   useEffect(() => {
@@ -70,8 +75,9 @@ export function ReportPage({ project }: { project: Project }) {
     }
   };
   const remove = async (id: string) => {
-    await api.deleteReport(id).catch((e) => setError(errorText(e)));
+    deleted.current.add(id);
     if (current?.id === id) setCurrent(null);
+    await api.deleteReport(id).catch((e) => setError(errorText(e)));
     void refresh();
   };
 
@@ -83,22 +89,52 @@ export function ReportPage({ project }: { project: Project }) {
           <div key={r.id} className={`report-item${current?.id === r.id ? " active" : ""}`} onClick={() => void open(r.id)}>
             <b>{r.name}</b>
             <span className="muted">{dateIt(r.updated_at.slice(0, 10))}</span>
-            <button className="btn ghost sm icon" title="Elimina" onClick={(e) => { e.stopPropagation(); void remove(r.id); }}>✕</button>
+            <button className="btn ghost sm icon" title="Elimina il report" aria-label={`Elimina ${r.name}`} onClick={(e) => { e.stopPropagation(); setRemoving(r); }}>✕</button>
           </div>
         ))}
-        {!list.length && <p className="muted">Nessun report. Il report raccoglie le ultime 5 partite di una squadra: dati aperti, le tue analisi in MatchMind e una sintesi scritta da Claude.</p>}
+        {!list.length && <p className="muted">Nessun report.</p>}
         {error && <p className="report-error">{error}</p>}
       </aside>
       {current ? (
-        <ReportEditor key={current.id} initial={current} project={project} onSaved={() => void refresh()} />
+        <ReportEditor key={current.id} initial={current} project={project} onSaved={() => void refresh()} isDeleted={(id) => deleted.current.has(id)} />
       ) : (
-        <div className="report-empty muted">Crea o apri un report.</div>
+        <div className="report-empty muted">
+          {list.length
+            ? "Apri un report dall'elenco o creane uno nuovo."
+            : "Il report raccoglie le ultime 5 partite di una squadra: dati aperti, le tue analisi in MatchMind e una sintesi scritta da Claude. Crea il primo con «Nuovo report»."}
+        </div>
+      )}
+      {removing && (
+        <ConfirmDialog
+          title="Elimina report"
+          message={
+            <>
+              Eliminare il report <b>{removing.name}</b>? Si perdono anche la sintesi di Claude e le note. Le gare e i tag non
+              vengono toccati.
+            </>
+          }
+          confirmLabel="Elimina"
+          onCancel={() => setRemoving(null)}
+          onConfirm={() => {
+            const target = removing;
+            setRemoving(null);
+            void remove(target.id);
+          }}
+        />
       )}
     </div>
   );
 }
 
-function ReportEditor({ initial, project, onSaved }: { initial: ReportDoc; project: Project; onSaved: () => void }) {
+interface EditorProps {
+  initial: ReportDoc;
+  project: Project;
+  onSaved: () => void;
+  /** The report was deleted: nothing left to save when the editor closes. */
+  isDeleted: (id: string) => boolean;
+}
+
+function ReportEditor({ initial, project, onSaved, isDeleted }: EditorProps) {
   const [doc, setDoc] = useState<ReportDoc>(initial);
   const [saved, setSaved] = useState(true);
   const [leagues, setLeagues] = useState<{ id: string; name: string }[]>([]);
@@ -113,6 +149,7 @@ function ReportEditor({ initial, project, onSaved }: { initial: ReportDoc; proje
   const [settings, setSettings] = useState<CodebookSettings>({});
   const [espnLeagues, setEspnLeagues] = useState<{ id: string; name: string }[]>([]);
   const [logo, setLogo] = useState<string | undefined>();
+  const [pdfWarning, setPdfWarning] = useState("");
   const book = useMemo(() => buildCodebook(settings), [settings]);
   const first = useRef(true);
   const savedCallback = useRef(onSaved);
@@ -129,21 +166,39 @@ function ReportEditor({ initial, project, onSaved }: { initial: ReportDoc; proje
     api.getCodebook().then((s) => setSettings(s as CodebookSettings)).catch(() => undefined);
   }, [initial.season]);
 
-  // Autosave.
+  // Autosave: shortly after the last change, and at once when the editor goes away (another report, another page),
+  // so that what was just typed is never lost. Saves go one after the other, in order.
+  const alive = useRef(true);
+  const deletedRef = useRef(isDeleted);
+  deletedRef.current = isDeleted;
+  const [autosave] = useState(() => new Autosave<ReportDoc>(
+    (d) => api.saveReport(d),
+    700,
+    () => {
+      if (alive.current && !autosave.dirty) setSaved(true);
+      savedCallback.current();
+    },
+    (e) => alive.current && setError(errorText(e)),
+  ));
   useEffect(() => {
     if (first.current) {
       first.current = false;
       return;
     }
     setSaved(false);
-    const t = window.setTimeout(() => {
-      api.saveReport(doc).then(() => {
-        setSaved(true);
-        savedCallback.current();
-      }).catch((e) => setError(errorText(e)));
-    }, 700);
-    return () => window.clearTimeout(t);
-  }, [doc]);
+    autosave.change(doc);
+  }, [doc, autosave]);
+  useEffect(() => {
+    alive.current = true;
+    const onHide = () => void autosave.flush();
+    window.addEventListener("pagehide", onHide);
+    return () => {
+      window.removeEventListener("pagehide", onHide);
+      alive.current = false;
+      if (deletedRef.current(initial.id)) autosave.discard();
+      else void autosave.flush();
+    };
+  }, [autosave, initial.id]);
 
   const leagueId = leagues.find((l) => l.name === doc.league)?.id ?? "";
   useEffect(() => {
@@ -218,6 +273,8 @@ function ReportEditor({ initial, project, onSaved }: { initial: ReportDoc; proje
     try {
       const form = await api.teamForm(doc.espn_league, doc.team.trim(), doc.until ? dayAfter(doc.until) : undefined);
       if (!form.matches.length) {
+        // Matches skipped by ESPN (no lineups…) are said even when none is left.
+        set({ warnings: form.warnings ?? [] });
         setError(`Nessuna partita giocata di ${form.team} in ${form.league_name}${doc.until ? ` fino al ${dateIt(doc.until)}` : ""}.`);
         return;
       }
@@ -250,9 +307,12 @@ function ReportEditor({ initial, project, onSaved }: { initial: ReportDoc; proje
   const exportPdf = async () => {
     setBusy("pdf");
     setError("");
+    setPdfWarning("");
     try {
       const file = `Report ${doc.team} ${today()}.pdf`;
+      // The engine says (X-MatchMind-Warning, read by client.reportPdf) when the PDF still runs past MAX_PAGES.
       const blob = await api.reportPdf(doc.id, { blocks, title: `Report ${doc.team}`, footer: `MatchMind · Report ${doc.team}`, file_name: file, max_pages: MAX_PAGES });
+      setPdfWarning(blob.warning ?? "");
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -267,6 +327,10 @@ function ReportEditor({ initial, project, onSaved }: { initial: ReportDoc; proje
   };
 
   const teamProjects = projects.filter((p) => sideOf(p, doc.team));
+  const gameTeams = [project.home_name, project.away_name].filter(Boolean);
+  // Why a button cannot be used yet: said next to it (a title on a disabled button often does not show).
+  const espnReason = !doc.espn_league ? "Scegli la competizione ESPN." : !doc.team.trim() ? "Scrivi il nome della squadra." : "";
+  const summaryReason = !claude?.configured ? "Serve la chiave API di Claude (qui sopra)." : !doc.matches.length ? "Carica prima le partite." : "";
 
   return (
     <div className="report-main">
@@ -285,6 +349,16 @@ function ReportEditor({ initial, project, onSaved }: { initial: ReportDoc; proje
                 {[project.home_name, project.away_name].filter(Boolean).map((t) => <option key={t} value={t} />)}
               </datalist>
             </label>
+            {gameTeams.length > 0 && (
+              <div className="field">
+                <span>Squadre di questa gara</span>
+                <div className="report-teams" role="group" aria-label="Squadre di questa gara">
+                  {gameTeams.map((t) => (
+                    <button key={t} className={`btn sm${sameName(t, doc.team) ? " active" : ""}`} aria-pressed={sameName(t, doc.team)} onClick={() => set({ team: t, name: `${t} · ultime 5` })}>{t}</button>
+                  ))}
+                </div>
+              </div>
+            )}
             <label className="field"><span>Competizione (ESPN)</span>
               <select className="select" value={doc.espn_league ?? ""} onChange={(e) => set({ espn_league: e.target.value })}>
                 <option value="">Nessuna</option>
@@ -296,15 +370,13 @@ function ReportEditor({ initial, project, onSaved }: { initial: ReportDoc; proje
             </label>
           </div>
           <div className="report-actions">
-            {[project.home_name, project.away_name].filter(Boolean).map((t) => (
-              <button key={t} className={`btn sm${sameName(t, doc.team) ? " active" : ""}`} onClick={() => set({ team: t, name: `${t} · ultime 5` })}>{t}</button>
-            ))}
-            <button className="btn primary sm" onClick={() => void loadEspn()} disabled={!doc.espn_league || !doc.team.trim() || busy === "espn"}>
+            <button className="btn primary sm" onClick={() => void loadEspn()} disabled={!!espnReason || busy === "espn"}>
               {busy === "espn" ? "Scarico da ESPN…" : "Carica le ultime 5 (ESPN)"}
             </button>
             <button className="btn sm" onClick={loadProjects} disabled={!teamProjects.length} title="Le gare in MatchMind in cui compare la squadra">
               Usa le gare in MatchMind ({teamProjects.length})
             </button>
+            {espnReason && <span className="hint report-reason">{espnReason}</span>}
           </div>
           <p className="muted">Da ESPN: risultati, moduli, rosa con minuti e gol, statistiche di squadra e logo; xG e PPDA da Understat quando c'è. Le gare già analizzate in MatchMind si collegano da sole.</p>
           <details className="report-more">
@@ -337,6 +409,7 @@ function ReportEditor({ initial, project, onSaved }: { initial: ReportDoc; proje
                 <button className="btn sm" onClick={() => void loadOpen()} disabled={!doc.source_team || busy === "open"}>
                   {busy === "open" ? "Scarico…" : "Carica le ultime 5 partite"}
                 </button>
+                {!doc.source_team && <span className="hint report-reason">Scegli prima il nome della squadra nei dati aperti.</span>}
               </div>
             )}
           </details>
@@ -345,7 +418,7 @@ function ReportEditor({ initial, project, onSaved }: { initial: ReportDoc; proje
         <section className="report-sec">
           <h3>2 · Partite</h3>
           {!doc.matches.length ? (
-            <p className="muted">Carica le partite da ESPN o dalle gare in MatchMind.</p>
+            <p className="muted">Nessuna partita: caricale dal punto 1.</p>
           ) : (
             <table className="report-table">
               <thead><tr><th>Data</th><th>Avversario</th><th>Ris.</th><th>Gara in MatchMind (tag e AI)</th><th /></tr></thead>
@@ -384,10 +457,10 @@ function ReportEditor({ initial, project, onSaved }: { initial: ReportDoc; proje
           <h3>3 · Sintesi scritta da Claude</h3>
           <ClaudeKey status={claude} onChange={setClaude} />
           <div className="report-actions">
-            <button className="btn primary sm" onClick={() => void writeSummary()} disabled={!claude?.configured || !doc.matches.length || busy === "claude"}>
+            <button className="btn primary sm" onClick={() => void writeSummary()} disabled={!!summaryReason || busy === "claude"}>
               {busy === "claude" ? "Claude sta scrivendo… (fino a un minuto)" : doc.summary ? "Riscrivi la sintesi" : "Scrivi la sintesi"}
             </button>
-            <span className="muted">A Claude vanno solo numeri e conteggi, mai i video.</span>
+            {summaryReason ? <span className="hint report-reason">{summaryReason}</span> : <span className="muted">A Claude vanno solo numeri e conteggi, mai i video.</span>}
           </div>
           {doc.summary && <SummaryEditor summary={doc.summary} onChange={(summary) => set({ summary })} />}
         </section>
@@ -403,11 +476,22 @@ function ReportEditor({ initial, project, onSaved }: { initial: ReportDoc; proje
       <div className="report-preview-col">
         <div className="report-preview-bar">
           <span className="muted">Anteprima</span>
-          <button className="btn primary sm" onClick={() => void exportPdf()} disabled={!doc.matches.length || busy === "pdf"}>
-            {busy === "pdf" ? "Creo il PDF…" : "Esporta PDF"}
-          </button>
+          <div className="report-actions">
+            {!doc.matches.length && <span className="hint report-reason">Carica prima le partite.</span>}
+            <button className="btn primary sm" onClick={() => void exportPdf()} disabled={!doc.matches.length || busy === "pdf"}>
+              {busy === "pdf" ? "Creo il PDF…" : "Esporta PDF"}
+            </button>
+          </div>
         </div>
-        <ReportPreview blocks={blocks} />
+        {pdfWarning && <p className="report-warn report-pdf-warn" role="status">{pdfWarning}</p>}
+        {doc.matches.length ? (
+          <ReportPreview blocks={blocks} />
+        ) : (
+          <div className="report-preview-empty">
+            <b>Carica le partite per vedere l'anteprima</b>
+            <span>Qui compare il report come sarà nel PDF (al massimo {MAX_PAGES} pagine).</span>
+          </div>
+        )}
       </div>
     </div>
   );

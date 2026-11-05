@@ -58,6 +58,15 @@ export function MatchLineups({ players, project, team, video, events, onFormatio
   const [left, right] = homeRight ? sides : [sides[1], sides[0]];
   const empty = !home.spots.length && !away.spots.length;
 
+  // Without lineups a slim bar, not an empty pitch-sized box: the room goes to the buttons above.
+  if (empty) {
+    return (
+      <section className="lineups empty" aria-label="Formazioni">
+        <p className="lineups-empty"><b>Formazioni</b> <span className="muted">Nessuna formazione: importa le rose da ESPN nella pagina Gara.</span></p>
+      </section>
+    );
+  }
+
   return (
     <section className="lineups" aria-label="Formazioni">
       <header className="lineups-head">
@@ -75,10 +84,7 @@ export function MatchLineups({ players, project, team, video, events, onFormatio
           <i className="lineups-swatch" style={{ background: right.color }} />
         </div>
       </header>
-      {empty ? (
-        <p className="muted lineups-empty">Nessuna formazione: importa le rose da ESPN nella pagina Gara.</p>
-      ) : (
-        <div className="lineups-pitch">
+      <div className="lineups-pitch">
           <svg className="lineups-marks" viewBox="0 0 105 68" preserveAspectRatio="none" aria-hidden="true">
             <rect x={0} y={0} width={105} height={68} />
             <line x1={52.5} y1={0} x2={52.5} y2={68} />
@@ -108,8 +114,7 @@ export function MatchLineups({ players, project, team, video, events, onFormatio
               </div>
             )),
           )}
-        </div>
-      )}
+      </div>
       {hover && <SubDetails spot={[...home.spots, ...away.spots].find((s) => s.player.id === hover.id)} rect={hover.rect} />}
     </section>
   );
