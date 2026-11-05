@@ -1,5 +1,6 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { formatTime } from "../lib/format";
+import { isTyping } from "../lib/keys";
 import "./VideoPlayer.css";
 
 const SPEEDS = [0.25, 0.5, 0.75, 1, 1.5, 2, 4];
@@ -26,11 +27,6 @@ interface VideoPlayerProps {
   onPlayingChange?: (playing: boolean) => void;
 }
 
-function isTyping(target: EventTarget | null): boolean {
-  const el = target as HTMLElement | null;
-  return !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable);
-}
-
 export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function VideoPlayer(
   { src, fps, shortcuts = true, emptyMessage = "Nessun video", onTimeChange, overlay, onDurationChange, onPlayingChange },
   ref,
@@ -43,6 +39,23 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
   const [muted, setMuted] = useState(false);
   const [error, setError] = useState("");
   const frame = 1 / (fps || 25);
+  const timeText = useRef<HTMLSpanElement>(null);
+  const scrub = useRef<HTMLInputElement>(null);
+  const durationRef = useRef(0);
+  durationRef.current = duration;
+
+  /** Time text and scrub bar, written straight to the page: while playing this happens at every frame. */
+  const showTime = useCallback((t: number) => {
+    const text = formatTime(t, fps || 25);
+    if (timeText.current && timeText.current.textContent !== text) timeText.current.textContent = text;
+    const bar = scrub.current;
+    if (bar) {
+      const d = durationRef.current;
+      bar.value = String(Math.min(t, d || 0));
+      bar.style.setProperty("--pct", `${d ? (t / d) * 100 : 0}%`);
+    }
+  }, [fps]);
+  useLayoutEffect(() => showTime(time), [time, duration, showTime]);
 
   const seek = useCallback((seconds: number) => {
     const v = video.current;
@@ -93,24 +106,31 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
     setPlaying(false);
   }, [src]);
 
-  // Smooth time display while playing (timeupdate fires only ~4 times a second).
+  // Smooth time display while playing (timeupdate fires only ~4 times a second), without a render per frame.
   useEffect(() => {
     if (!playing) return;
     let raf = 0;
     const tick = () => {
       const t = video.current?.currentTime ?? 0;
-      setTime(t);
+      showTime(t);
       onTimeChange?.(t);
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [playing, onTimeChange]);
+    return () => {
+      cancelAnimationFrame(raf);
+      // Where it stopped, for the next render.
+      setTime(video.current?.currentTime ?? 0);
+    };
+  }, [playing, onTimeChange, showTime]);
 
   useEffect(() => {
     if (!shortcuts) return;
     const onKey = (e: KeyboardEvent) => {
       if (isTyping(e.target) || e.metaKey || e.ctrlKey || e.altKey || document.querySelector(".scrim")) return;
+      // Arrows on a slider or a list move that control.
+      const el = e.target as HTMLElement | null;
+      if (e.code.startsWith("Arrow") && el && (el.tagName === "SELECT" || (el as HTMLInputElement).type === "range")) return;
       const handled = () => e.preventDefault();
       switch (e.code) {
         case "Space": handled(); toggle(); break;
@@ -172,16 +192,16 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
       </div>
 
       <input
+        ref={scrub}
         className="player-scrub"
         type="range"
         min={0}
         max={duration || 0}
         step={frame}
-        value={Math.min(time, duration || 0)}
+        defaultValue={0}
         onChange={(e) => seek(Number(e.target.value))}
         disabled={!src || !duration}
         aria-label="Posizione nel video"
-        style={{ "--pct": `${duration ? (time / duration) * 100 : 0}%` } as CSSProperties}
       />
 
       <div className="player-bar">
@@ -189,7 +209,7 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
           <button className="btn ghost sm" onClick={() => nudge(-10)} disabled={!src} title="−10 s (⇧←)">−10</button>
           <button className="btn ghost sm" onClick={() => nudge(-2)} disabled={!src} title="−2 s (←)">−2</button>
           <button className="btn ghost sm icon" onClick={() => step(-1)} disabled={!src} title="Fotogramma precedente (,)" aria-label="Fotogramma precedente">◀︎|</button>
-          <button className="btn sm player-play" onClick={toggle} disabled={!src} title="Play/pausa (spazio)" aria-label={playing ? "Pausa" : "Play"}>
+          <button className="btn sm player-play" onClick={toggle} disabled={!src} title="Riproduci/pausa (spazio)" aria-label={playing ? "Pausa" : "Riproduci"}>
             {playing ? "❚❚" : "▶"}
           </button>
           <button className="btn ghost sm icon" onClick={() => step(1)} disabled={!src} title="Fotogramma successivo (.)" aria-label="Fotogramma successivo">|▶︎</button>
@@ -197,7 +217,7 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
           <button className="btn ghost sm" onClick={() => nudge(10)} disabled={!src} title="+10 s (⇧→)">+10</button>
         </div>
         <div className="player-time mono">
-          <span>{formatTime(time, fps || 25)}</span>
+          <span ref={timeText} />
           <span className="muted"> / {formatTime(duration)}</span>
         </div>
         <div className="player-buttons">
@@ -213,8 +233,8 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
               <option key={s} value={s}>{String(s).replace(".", ",")}×</option>
             ))}
           </select>
-          <button className="btn ghost sm" onClick={() => setMuted((m) => !m)} disabled={!src}>
-            {muted ? "Audio off" : "Audio on"}
+          <button className="btn ghost sm" onClick={() => setMuted((m) => !m)} disabled={!src} aria-pressed={!muted} title={muted ? "Riattiva l'audio" : "Togli l'audio"}>
+            {muted ? "Muto" : "Audio"}
           </button>
         </div>
       </div>

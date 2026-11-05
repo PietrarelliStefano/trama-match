@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import type { TagEvent } from "../api/types";
 import { formatTime } from "../lib/format";
 import { canFlash, canGoUnder, canLabel, darkens, canRing, canRotate, GRAPHIC_LABELS, PALETTE, resize, RING_BAND, SPOT_BAND, sizeOf, withSize, LENS_RADIUS, LENS_ZOOM } from "./graphics";
@@ -46,6 +47,8 @@ interface Props {
   theme: StudioTheme | undefined;
   teams: Record<Side, string>;
   onTheme: (patch: StudioTheme) => void;
+  /** Nothing in the sequence yet: the inspector explains how to start. */
+  empty?: boolean;
 }
 
 const num = (v: number) => Math.round(v * 100) / 100;
@@ -54,17 +57,32 @@ export function EditorInspector(props: Props) {
   const { item, graphic, graphicItem } = props;
   if (graphic && graphicItem) return <GraphicPanel {...props} graphic={graphic} item={graphicItem} />;
   if (item) return <ItemPanel {...props} item={item} />;
-  return (
-    <div className="ei">
-      <h3>Montaggio</h3>
+  const help = (
       <ul className="ei-help muted">
         <li>Aggiungi clip dal pannello a sinistra (+ o doppio clic), anche esterne al tagging.</li>
         <li>Trascina le clip nella timeline per riordinarle, tira i bordi per accorciarle.</li>
         <li><kbd>S</kbd> taglia alla testina · <kbd>F</kbd> fermo immagine di 3 s · <kbd>P</kbd> presenta.</li>
         <li>Scegli uno strumento sopra il video e disegna sul fotogramma; scorri con due dita sul video per cercare il fotogramma.</li>
         <li>Clicca un disegno per spostarlo; il pallino bianco curva la freccia, la rotazione è qui a destra.</li>
-        <li><kbd>Spazio</kbd> play · <kbd>←</kbd> <kbd>→</kbd> ±1 s · <kbd>,</kbd> <kbd>.</kbd> fotogramma · <kbd>Canc</kbd> elimina · <kbd>⌘Z</kbd> annulla.</li>
+        <li><kbd>Spazio</kbd> riproduci · <kbd>←</kbd> <kbd>→</kbd> ±1 s · <kbd>,</kbd> <kbd>.</kbd> fotogramma · <kbd>Canc</kbd> elimina · <kbd>⌘Z</kbd> annulla.</li>
       </ul>
+  );
+  return (
+    <div className="ei">
+      {props.empty ? (
+        <>
+          <h3>Montaggio</h3>
+          {help}
+        </>
+      ) : (
+        <>
+          <p className="muted ei-note">Seleziona una clip o una grafica, nella timeline o sul video, per modificarla.</p>
+          <details className="ei-more">
+            <summary>Come si usa il montaggio</summary>
+            {help}
+          </details>
+        </>
+      )}
       {props.banner?.on && <StudioLookFields {...props} />}
     </div>
   );
@@ -304,8 +322,7 @@ function ItemPanel(props: Props & { item: Item }) {
       {item.kind !== "clip" && (
         <div className="field">
           <span>Durata (s)</span>
-          <input id="ei-freeze" className="input" type="number" min={0.5} max={60} step={0.5} value={item.duration}
-            onChange={(e) => onDuration(Math.max(0.5, Number(e.target.value) || 0.5))} />
+          <DurationField value={item.duration} onCommit={onDuration} />
           <div className="ei-chips">
             {FREEZE_PRESETS.map((v) => (
               <button key={v} className={`btn sm${item.duration === v ? " on" : ""}`} onClick={() => onDuration(v)}>{String(v).replace(".", ",")}</button>
@@ -332,6 +349,36 @@ function ItemPanel(props: Props & { item: Item }) {
         <button className="btn sm danger" onClick={onDeleteItem}>Elimina dal montaggio</button>
       </div>
     </div>
+  );
+}
+
+/**
+ * What a duration field holds once confirmed: a number of seconds within the limits, or null
+ * (empty, or not a number) to keep the duration as it is.
+ */
+export function parseDuration(text: string, min = 0.5, max = 60): number | null {
+  const value = Number(text.trim().replace(",", "."));
+  if (!text.trim() || !Number.isFinite(value) || value <= 0) return null;
+  return Math.round(Math.max(min, Math.min(max, value)) * 100) / 100;
+}
+
+/** Typed freely, applied on Enter or on leaving the field: while it is being typed in, a half-written value changes nothing. */
+function DurationField({ value, onCommit }: { value: number; onCommit: (seconds: number) => void }) {
+  const [text, setText] = useState(String(value));
+  useEffect(() => setText(String(value)), [value]);
+  const commit = () => {
+    const next = parseDuration(text);
+    if (next === null || next === value) setText(String(value));
+    else onCommit(next);
+  };
+  return (
+    <input id="ei-freeze" className="input" type="number" min={0.5} max={60} step={0.5} value={text}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") commit();
+        if (e.key === "Escape") setText(String(value));
+      }} />
   );
 }
 

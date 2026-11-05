@@ -456,6 +456,13 @@ export class PlayerMasker {
     this.keyFull.getContext("2d")!.putImageData(new ImageData(full, KEY_WIDTH, KEY_HEIGHT), 0, 0);
   }
 
+  /** Stops the key's worker; the masker can still be used afterwards (a new worker starts when needed). */
+  dispose(): void {
+    this.keyWorker?.terminate();
+    this.keyWorker = undefined;
+    this.keyBusy = false;
+  }
+
   /** The worker of the key; null where it cannot start, and the key is then done on the page. */
   private worker(): Worker | null {
     if (this.keyWorker !== undefined) return this.keyWorker;

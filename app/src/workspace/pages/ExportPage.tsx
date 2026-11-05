@@ -8,6 +8,7 @@ import { bannerInfos, clipFromEvent, itemLength, normalizeDoc, sequenceLengthOf,
 import { buildRequest, canvasRenderer, type OutputOptions } from "../../editor/plan";
 import { groundView, type GroundView } from "../../editor/ground";
 import { studioLook } from "../../editor/theme";
+import { openSequenceId, whenSaved } from "../../editor/useSequences";
 import { FileBrowser } from "../../components/FileBrowser";
 import { formatDate, formatTime } from "../../lib/format";
 import "./ExportPage.css";
@@ -39,17 +40,24 @@ export function ExportPage({ project }: { project: Project }) {
   const refreshJobs = useCallback(() => api.listExports(project.id).then(setJobs).catch(() => undefined), [project.id]);
 
   useEffect(() => {
-    api.listSequences(project.id).then((list) => {
+    let cancelled = false;
+    // The Editor may still be saving the last change: read the sequences after it, and start from the one open there.
+    whenSaved(project.id).then(() => api.listSequences(project.id)).then((list) => {
+      if (cancelled) return;
       setSequences(list);
-      if (list[0]) {
-        setSequenceId(list[0].id);
-        setName(list[0].name);
+      const open = list.find((s) => s.id === openSequenceId(project.id)) ?? list[0];
+      if (open) {
+        setSequenceId(open.id);
+        setName(open.name);
       }
-    }).catch((e: Error) => setError(e.message));
+    }).catch((e: Error) => !cancelled && setError(e.message));
     api.listEvents(project.id).then((list) => setEvents(list.filter(isConfirmed))).catch(() => undefined);
     api.getCodebook().then((s) => setSettings(s as CodebookSettings)).catch(() => undefined);
     api.exportFolder(project.id).then((r) => setFolder(r.folder)).catch(() => undefined);
     void refreshJobs();
+    return () => {
+      cancelled = true;
+    };
   }, [project.id, refreshJobs]);
 
   const running = jobs.some((j) => j.status === "pending" || j.status === "running");
@@ -89,16 +97,16 @@ export function ExportPage({ project }: { project: Project }) {
       setBusy("Preparo le grafiche…");
       // The same view of the pitch as in the editor, for what lies on the ground.
       const views = new Map<string, GroundView>();
-      for (const it of items) {
-        if (it.kind === "card" || !it.graphics.some((g) => g.ground !== undefined)) continue;
+      await Promise.all(items.map(async (it) => {
+        if (it.kind === "card" || !it.graphics.some((g) => g.ground !== undefined)) return;
         const [a, b] = it.kind === "clip" ? [it.src_in, it.src_out] : [it.at, it.at];
         const res = await api.groundPlane(project.id, it.video_id, a, b);
         if (res.available) views.set(it.id, groundView(res.samples));
-      }
+      }));
       const viewOf = (it: Item) => views.get(it.id) ?? null;
       // Clips made directly from the tags belong to no sequence, so they have no banner.
       const look = studioLook(sequence ? normalizeDoc(sequence.doc).theme : undefined, project);
-      const banners = source === "sequence" && sequence ? bannerInfos(normalizeDoc(sequence.doc), look) : new Map<string, BannerInfo>();
+      const banners = source !== "tags" && sequence ? bannerInfos(normalizeDoc(sequence.doc), look) : new Map<string, BannerInfo>();
       const bannerOf = (it: Item) => banners.get(it.id) ?? null;
       const { batch } = await api.createLayerBatch(project.id);
       const request = await buildRequest(
@@ -223,7 +231,7 @@ export function ExportPage({ project }: { project: Project }) {
       </section>
 
       <section className="panel export-queue">
-        <div className="panel-head"><h2>Export</h2></div>
+        <div className="panel-head"><h2>Esporta</h2></div>
         <div className="panel-body">
           {jobs.length === 0 && <p className="muted">Gli export avviati compaiono qui, con l'avanzamento.</p>}
           <ul className="jobs">

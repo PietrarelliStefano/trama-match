@@ -1206,8 +1206,8 @@ export function drawBanner(ctx: CanvasRenderingContext2D, info: BannerInfo, w: n
     ctx.shadowOffsetY = 2 * s;
     ctx.drawImage(logo, x(81) - lw / 2, h - 63 * s - lh / 2, lw, lh);
     ctx.restore();
-  } else if (!look.logo) {
-    // No crest: the name, shrunk to fit and never cut.
+  } else if (!look.logo || imageFailed(look.logo)) {
+    // No crest (or one that cannot be read): the name, shrunk to fit and never cut.
     const team = info.team.toUpperCase();
     ctx.textAlign = "center";
     ctx.fillStyle = look.onAccent;
@@ -1235,23 +1235,51 @@ export function drawBanner(ctx: CanvasRenderingContext2D, info: BannerInfo, w: n
 
 const TITLE_TEXT_BOLD = '600 {size}px Inter, -apple-system, Helvetica, Arial, sans-serif';
 
-const images = new Map<string, HTMLImageElement>();
+/** Crests by source, the most recently used last: bounded, since each one can be a long data URL. */
+const images = new Map<string, { img: HTMLImageElement; failed: boolean }>();
+export const IMAGE_CACHE_SIZE = 20;
 
-/** A crest ready to draw, or null while it loads: the preview redraws by itself. */
-function imageOf(src: string): HTMLImageElement | null {
-  let img = images.get(src);
-  if (!img) {
-    img = new Image();
+function imageEntry(src: string): { img: HTMLImageElement; failed: boolean } {
+  let entry = images.get(src);
+  if (entry) {
+    images.delete(src);
+  } else {
+    const img = new Image();
+    const created = { img, failed: false };
+    img.onerror = () => {
+      created.failed = true;
+    };
     img.src = src;
-    images.set(src, img);
+    entry = created;
   }
+  images.set(src, entry);
+  while (images.size > IMAGE_CACHE_SIZE) images.delete(images.keys().next().value as string);
+  return entry;
+}
+
+/** A crest ready to draw, or null while it loads or if it cannot be read: the preview redraws by itself. */
+function imageOf(src: string): HTMLImageElement | null {
+  const { img } = imageEntry(src);
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-/** A crest decoded, so that it can be drawn right away. */
+/** True when a crest cannot be read: what it stands for is written instead. */
+function imageFailed(src: string): boolean {
+  const { img, failed } = imageEntry(src);
+  return failed || (img.complete && img.naturalWidth === 0 && !!img.src);
+}
+
+/** How many crests are kept (for tests). */
+export const cachedImages = () => images.size;
+
+/** A crest decoded, so that it can be drawn right away; resolves also when it cannot be read. */
 async function logoReady(src: string): Promise<void> {
-  imageOf(src);
-  await images.get(src)!.decode().catch(() => undefined);
+  const { img } = imageEntry(src);
+  try {
+    await img.decode();
+  } catch {
+    // Broken or unreachable: drawn with the name instead.
+  }
 }
 
 /** Fonts and crest of a title card: wait for these before drawing it for export. */
@@ -1336,6 +1364,12 @@ export function drawTitleCard(ctx: CanvasRenderingContext2D, t: TitleCard, w: nu
     const lw = logo.naturalWidth * fit;
     const lh = logo.naturalHeight * fit;
     ctx.drawImage(logo, x(1428.5) - lw / 2, 495 * s - lh / 2, lw, lh);
+  } else if (crest && imageFailed(crest) && team) {
+    // A crest that cannot be read: the team's name in its place.
+    ctx.textAlign = "center";
+    ctx.fillStyle = look.accent;
+    ctx.font = BANNER_NUMBER.replace("{size}", String(sizeToFit(ctx, BANNER_NUMBER, [team], 160 * s, x(780))));
+    ctx.fillText(team, x(1428.5), 550 * s);
   }
   ctx.restore();
 }

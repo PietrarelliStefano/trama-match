@@ -2,15 +2,22 @@
 .st-tools { display: flex; align-items: center; gap: 10px; padding: 4px 10px; font-size: var(--fs-sm); }
 .st-zoom { margin-left: auto; display: flex; align-items: center; gap: 6px; }
 .st-zoom input { width: 140px; accent-color: var(--accent); }
-.st-scroll { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; user-select: none; padding: 0 8px; }
+.st-scroll { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; user-select: none; padding: 0 8px 0 0; }
 .st-inner { position: relative; min-height: 100%; }
-.st-ruler { position: relative; height: 22px; border-bottom: 1px solid var(--line); cursor: col-resize; }
+/* Each row: the track's name in a column that stays put when scrolling sideways, then the track itself. */
+.st-row { display: flex; }
+.st-track { position: relative; flex: 1; min-width: 0; }
+.st-ruler { height: 22px; border-bottom: 1px solid var(--line); cursor: col-resize; }
 .st-tick { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--faint); }
 .st-tick span { position: absolute; left: 4px; top: 4px; font: 10px var(--mono); color: var(--muted); white-space: nowrap; }
 
-.st-lane { position: relative; border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent); cursor: crosshair; }
+.st-lane { position: relative; border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent); }
+.st-lane .st-track { cursor: crosshair; }
 .st-video { height: 62px; }
-.st-lane-label { position: sticky; left: 0; display: inline-block; margin: 4px 0 0; font: 600 10px var(--mono); color: var(--faint); pointer-events: none; }
+.st-lane-label {
+  position: sticky; left: 0; z-index: 6; flex: 0 0 var(--label-w); width: var(--label-w); padding: 6px 10px 0;
+  background: var(--panel); border-right: 1px solid var(--line); font-size: var(--fs-xs); font-weight: 600; color: var(--muted);
+}
 
 .st-item {
   position: absolute; top: 6px; bottom: 6px; display: flex; flex-direction: column; justify-content: center; gap: 2px;
@@ -40,4 +47,4 @@
 .st-gedge { position: absolute; top: 0; bottom: 0; left: 0; width: 6px; background: #fff; cursor: ew-resize; }
 .st-gedge.end { left: auto; right: 0; }
 .st-item.card { background: color-mix(in srgb, #fff 8%, var(--raise)); border-style: dashed; }
-.st-playhead { position: absolute; top: 0; bottom: 0; left: 0; width: 2px; margin-left: -1px; background: var(--accent); pointer-events: none; z-index: 5; }
+.st-playhead { position: absolute; top: 0; bottom: 0; left: var(--label-w); width: 2px; margin-left: -1px; background: var(--accent); pointer-events: none; z-index: 5; }

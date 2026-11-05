@@ -177,6 +177,11 @@ export function itemLength(item: Item): number {
   return item.kind === "clip" ? Math.max(0.04, (item.src_out - item.src_in) / item.speed) : item.duration;
 }
 
+/** The graphics as drawn: a card has no players, so nothing on it goes under them. */
+export function drawnGraphics(item: Item): Graphic[] {
+  return item.kind === "card" && item.graphics.some((g) => g.under) ? item.graphics.map((g) => (g.under ? { ...g, under: undefined } : g)) : item.graphics;
+}
+
 export interface Placed {
   item: Item;
   index: number;
@@ -195,7 +200,9 @@ export function layout(doc: SequenceDoc): Placed[] {
     let overlapIn = 0;
     if (index > 0 && item.transition === "dissolve" && item.transition_duration > 0) {
       const prev = out[index - 1];
-      overlapIn = Math.max(0, Math.min(item.transition_duration, prev.end - prev.start - 0.04, length - 0.04));
+      // Only the part of the previous item not already in its own dissolve: never three items at once
+      // (the preview has two <video>s). render.py applies the same clamp.
+      overlapIn = Math.max(0, Math.min(item.transition_duration, prev.end - prev.start - prev.overlapIn - 0.04, length - 0.04));
     }
     const start = cursor - overlapIn;
     out.push({ item, index, start, end: start + length, overlapIn });

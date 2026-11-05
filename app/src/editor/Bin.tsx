@@ -132,7 +132,7 @@ export function Bin({ entries, videos, onAdd, external, usedExternal, onAddExter
       <ul className="bin-list bin-list-external">
         {external.map((v) => (
           <li key={v.id} className="bin-row" onDoubleClick={() => v.ready && onAddExternal(v)}>
-            <i className="bin-dot" style={{ background: "#8b95a1" }} />
+            <i className="bin-dot" style={{ background: "var(--muted)" }} />
             <span className="bin-text">
               <span className="bin-name" title={v.path}>{v.file_name}</span>
               <span className="muted bin-meta tabular">

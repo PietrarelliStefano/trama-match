@@ -8,27 +8,32 @@ import { Bin, binEntries, type BinEntry } from "../../editor/Bin";
 import { EditorInspector, rememberedCredits } from "../../editor/EditorInspector";
 import { bannerFonts, titleAssets, GRAPHIC_LABELS, pointsAt, rebase, sceneOf, settledAt, trackHandles } from "../../editor/graphics";
 import { studioLook } from "../../editor/theme";
-import { useGroundViews } from "../../editor/useGroundViews";
+import { shouldLoad, useGroundViews } from "../../editor/useGroundViews";
 import {
   addGraphic, addGraphics, addItems, applyTheme, bannerInfos, newTitleCard, setBanner, clipFromEvent, clipFromVideo, connectMarkers, findGraphic, insertFreeze, isStale, layout, mergeTrack, moveGraphic, moveItem, newCard,
   patchGraphic, removeGraphic, removeItem, removeWithGroup, setDuration, setGroupFill, splitAt, totalLength, trackClock, trimItem, updateGraphic, updateGraphics, updateItem, normalizeDoc, videoTime, type Graphic, type Item,
 } from "../../editor/model";
 import { SequenceTimeline } from "../../editor/SequenceTimeline";
-import { useSequences } from "../../editor/useSequences";
+import { useSequences, type EditOptions } from "../../editor/useSequences";
 import { Viewer, type Tool, type ViewerHandle } from "../../editor/Viewer";
 import type { BoxSample } from "../../editor/playerMask";
 import { ConfirmDialog } from "../../components/Dialog";
 import { FileBrowser } from "../../components/FileBrowser";
 import { formatTime } from "../../lib/format";
+import { isTyping } from "../../lib/keys";
 import "../../editor/Editor.css";
 
 const TOOLS: Tool[] = ["arrow", "curve", "line", "disc", "rect", "circle", "zone", "link", "spotlight", "lens", "freehand", "text", "timer"];
 const toolLabel = (t: Tool) => (t === "link" ? "Zona collegata" : GRAPHIC_LABELS[t]);
 
-function isTyping(target: EventTarget | null): boolean {
+/** Arrow keys on a slider or a list move that control, not the playhead. */
+function ownsArrows(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null;
-  return !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable);
+  return !!el && (el.tagName === "SELECT" || (el.tagName === "INPUT" && (el as HTMLInputElement).type === "range"));
 }
+
+/** One undo step for repeated changes of the same properties of the same thing. */
+const coalesce = (what: string, patch: object): EditOptions => ({ coalesce: `${what}:${Object.keys(patch).sort().join(",")}` });
 
 export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "analisi" | "export") => void }) {
   const seq = useSequences(project.id);
@@ -45,9 +50,10 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
   const [trackStatus, setTrackStatus] = useState("");
   const [linked, setLinked] = useState<string[] | null>(null);
   const [presenting, setPresenting] = useState(false);
+  const [playing, setPlaying] = useState(false);
   const docRef = useRef(seq.doc);
   docRef.current = seq.doc;
-  const boxCache = useRef(new Map<string, { samples: BoxSample[]; available: boolean } | "loading">());
+  const boxCache = useRef(new Map<string, { samples: BoxSample[]; available: boolean } | "loading" | { failedAt: number }>());
   const [boxesLoaded, setBoxesLoaded] = useState(0);
   const [external, setExternal] = useState<Video[]>(project.clips ?? []);
   const [picking, setPicking] = useState(false);
@@ -90,12 +96,13 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
     for (const it of seq.doc.items) {
       if (it.kind === "card" || !it.graphics.some((g) => g.under)) continue;
       const key = boxKey(it);
-      if (boxCache.current.has(key)) continue;
+      if (!shouldLoad(boxCache.current.get(key), Date.now())) continue;
       boxCache.current.set(key, "loading");
       const [a, b] = it.kind === "clip" ? [it.src_in, it.src_out] : [it.at, it.at];
       api.playerBoxes(project.id, it.video_id, a, b)
         .then((r) => boxCache.current.set(key, r))
-        .catch(() => boxCache.current.delete(key))
+        // Kept as failed for a while: asking again at once would go on for ever (video removed, analysis broken).
+        .catch(() => boxCache.current.set(key, { failedAt: Date.now() }))
         .finally(() => setBoxesLoaded((n) => n + 1));
     }
   }, [seq.doc.items, project.id, boxesLoaded]);
@@ -106,7 +113,7 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
   const boxesOf = (itemId: string) => {
     const it = docRef.current.items.find((x) => x.id === itemId);
     const entry = it ? boxCache.current.get(boxKey(it)) : undefined;
-    return entry && entry !== "loading" && entry.available ? entry.samples : null;
+    return entry && entry !== "loading" && "available" in entry && entry.available ? entry.samples : null;
   };
 
   const frontMaskUrl = (itemId: string, t: number) => {
@@ -118,7 +125,7 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
   const total = totalLength(placed);
   const colors = useMemo(() => {
     const byEvent = new Map(entries.map((e) => [e.ev.id, e.color]));
-    return new Map(seq.doc.items.map((it) => [it.id, it.kind === "clip" && it.event_id ? (byEvent.get(it.event_id) ?? "#6b7480") : "#8b95a1"]));
+    return new Map(seq.doc.items.map((it) => [it.id, it.kind === "clip" && it.event_id ? (byEvent.get(it.event_id) ?? "var(--muted)") : "var(--muted)"]));
   }, [entries, seq.doc.items]);
   const stale = useMemo(() => new Set(seq.doc.items.filter((it) => isStale(it, eventsById)).map((it) => it.id)), [seq.doc.items, eventsById]);
 
@@ -288,6 +295,7 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (isTyping(e.target) || document.querySelector(".scrim")) return;
+      if (e.code.startsWith("Arrow") && ownsArrows(e.target)) return;
       const v = viewer.current;
       if ((e.metaKey || e.ctrlKey) && e.code === "KeyZ") {
         e.preventDefault();
@@ -363,12 +371,14 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
         {notice && <div className="notice error editor-notice" onClick={() => setNotice("")}>{notice}</div>}
         <div className="editor-toolbar">
           <div className="editor-transport">
-            <button className="btn sm" onClick={() => viewer.current?.toggle()} title="Play/pausa (spazio)" disabled={!total}>▶ ❚❚</button>
+            <button className="btn sm editor-play" onClick={() => viewer.current?.toggle()} title="Riproduci/pausa (spazio)" aria-label={playing ? "Pausa (spazio)" : "Riproduci (spazio)"} disabled={!total}>
+              {playing ? "❚❚" : "▶"}
+            </button>
             <LiveTime getTime={getTime} total={total} />
           </div>
           <div className="editor-tools" role="toolbar" aria-label="Grafiche">
             {TOOLS.map((t) => (
-              <button key={t} className={`tool-btn${tool === t ? " on" : ""}`} onClick={() => {
+              <button key={t} className={`tool-btn${tool === t ? " on" : ""}`} aria-pressed={tool === t} aria-label={toolLabel(t)} onClick={() => {
                 setTrackingId(null);
                 setTool(tool === t ? null : t);
                 // Ready for what is about to be drawn on this clip.
@@ -379,12 +389,13 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
               </button>
             ))}
           </div>
+          {!total && <span className="muted editor-hint">Aggiungi una clip per disegnare</span>}
           <div className="editor-edit">
             <button className="btn sm" onClick={split} disabled={!total} title="Taglia la clip alla testina (S)">Taglia</button>
             <button className="btn sm" onClick={freeze} disabled={!total} title="Fermo immagine di 3 s alla testina (F)">Fermo immagine</button>
             <button className="btn sm" onClick={addCard} title="Cartello con un titolo prima della clip alla testina">Cartello</button>
             <button id="editor-title" className="btn sm" onClick={addTitle} title="Cartello d'apertura: squadra, fase, stemma e autori, prima della clip alla testina">Titolo</button>
-            <button id="editor-banner" className={`btn sm${seq.doc.banner?.on ? " on" : ""}`} onClick={toggleBanner} title="Fascia in basso su ogni clip: numero, titolo, descrizione e squadra">Banner</button>
+            <button id="editor-banner" className={`btn sm${seq.doc.banner?.on ? " on" : ""}`} aria-pressed={!!seq.doc.banner?.on} onClick={toggleBanner} title="Fascia in basso su ogni clip: numero, titolo, descrizione e squadra">Banner</button>
             <button className="btn sm" onClick={() => setPresenting(true)} disabled={!total} title="A tutta finestra, senza maniglie (P)">Presenta</button>
           </div>
         </div>
@@ -425,6 +436,7 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
               seq.edit((doc) => removeGraphic(doc, id));
               setSelectedGraphicId(null);
             }}
+            onPlayingChange={setPlaying}
             onLinked={(itemId, markers) => {
               if (seq.doc.items.find((it) => it.id === itemId)?.kind === "clip") setLinked(markers);
             }}
@@ -434,12 +446,13 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
 
       <aside className="editor-inspector panel">
         <EditorInspector
+          empty={!seq.doc.items.length}
           banner={seq.doc.banner}
           bannerInfo={selectedItem ? banners.get(selectedItem.id) ?? null : null}
           look={look}
           theme={seq.doc.theme}
           teams={{ home: project.home_name, away: project.away_name }}
-          onTheme={(patch) => seq.edit((doc) => applyTheme(doc, patch, (side) => (side === "home" ? project.home_name : project.away_name), look.side))}
+          onTheme={(patch) => seq.edit((doc) => applyTheme(doc, patch, (side) => (side === "home" ? project.home_name : project.away_name), look.side), coalesce("theme", patch))}
           item={selectedItem}
           graphic={found?.graphic ?? null}
           graphicItem={found?.item ?? null}
@@ -451,17 +464,17 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
             const p = placed.find((x) => x.item.id === found.item.id);
             return p ? getTime() - p.start : null;
           }}
-          onItem={(patch) => selectedItem && seq.edit((doc) => updateItem(doc, selectedItem.id, patch))}
+          onItem={(patch) => selectedItem && seq.edit((doc) => updateItem(doc, selectedItem.id, patch), coalesce(`item:${selectedItem.id}`, patch))}
           onDuration={(seconds) => selectedItem && seq.edit((doc) => setDuration(doc, selectedItem.id, seconds))}
           onSelectGraphic={setSelectedGraphicId}
-          onOther={(id, patch) => seq.edit((doc) => updateGraphic(doc, id, patch))}
-          onOthers={(changes) => seq.edit((doc) => updateGraphics(doc, changes))}
+          onOther={(id, patch) => seq.edit((doc) => updateGraphic(doc, id, patch), coalesce(`g:${id}`, patch))}
+          onOthers={(changes) => seq.edit((doc) => updateGraphics(doc, changes), coalesce(`gs:${changes.map(([id]) => id).join(",")}`, changes[0]?.[1] ?? {}))}
           onDeleteOne={(id) => seq.edit((doc) => removeGraphic(doc, id))}
           onConnect={(a, b) => seq.edit((doc) => connectMarkers(doc, a, b))}
           onGroupFill={(group, on) => seq.edit((doc) => setGroupFill(doc, group, on))}
           playersKnown={(() => {
             const entry = found ? boxCache.current.get(boxKey(found.item)) : undefined;
-            return !entry || entry === "loading" || entry.available;
+            return !entry || entry === "loading" || !("available" in entry) || entry.available;
           })()}
           analysisStatus={analysisStatus}
           groundKnown={(() => {
@@ -493,10 +506,19 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
           }}
           onAutoTrack={(ids, fromStart) => void autoTrack(ids, fromStart)}
           onTrimTo={(edge, delta) => selectedItem && seq.edit((doc) => trimItem(doc, selectedItem.id, edge, delta, durations.get(selectedItem.video_id) ?? 0))}
-          onGraphic={(patch) => selectedGraphicId && seq.edit((doc) => patchGraphic(doc, selectedGraphicId, patch))}
+          onGraphic={(patch) => selectedGraphicId && seq.edit((doc) => patchGraphic(doc, selectedGraphicId, patch), coalesce(`g:${selectedGraphicId}`, patch))}
           onDuplicateGraphic={() => {
             if (!found) return;
-            const copy = { ...rebase(found.graphic), id: newId(), group: undefined, anchors: undefined, tracks: undefined, points: found.graphic.points.map((p) => ({ x: p.x + 0.02, y: p.y + 0.02 })) };
+            // Next to where it is on screen now: it follows no player and no marker, so its points are those of this frame.
+            const place = placed.find((p) => p.item.id === found.item.id);
+            const local = place ? Math.max(0, Math.min(place.end - place.start, getTime() - place.start)) : 0;
+            const scene = sceneOf(found.item.graphics, trackClock(found.item, local), ground.viewOf(found.item), videoTime(found.item, local));
+            const shown = pointsAt(found.graphic, scene);
+            const copy: Graphic = {
+              ...found.graphic, id: newId(), group: undefined, anchors: undefined, tracks: undefined,
+              ground: found.graphic.ground !== undefined ? scene.time : undefined,
+              points: (found.graphic.type === "lens" ? shown : shown.slice(0, found.graphic.points.length)).map((p) => ({ x: p.x + 0.02, y: p.y + 0.02 })),
+            };
             seq.edit((doc) => addGraphic(doc, found.item.id, copy));
             setSelectedGraphicId(copy.id);
           }}
@@ -515,15 +537,20 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
               <input id="seq-name" className="input" value={renaming} onChange={(e) => setRenaming(e.target.value)} autoFocus onBlur={() => setRenaming(null)} />
             </form>
           ) : (
-            <button className="btn ghost sm" onClick={() => setRenaming(current?.name ?? "")}>Rinomina</button>
+            <button className="btn ghost bordered sm" onClick={() => setRenaming(current?.name ?? "")}>Rinomina</button>
           )}
-          <button className="btn ghost sm" onClick={() => void seq.create(`Montaggio ${seq.list!.length + 1}`)}>Nuova sequenza</button>
-          <button className="btn ghost sm danger" onClick={() => setConfirmDelete(true)}>Elimina</button>
+          <button className="btn ghost bordered sm" onClick={() => void seq.create(`Montaggio ${seq.list!.length + 1}`)}>Nuova sequenza</button>
           <span className="seq-spacer" />
           <span className="muted seq-save">{seq.error ? <button className="btn ghost sm danger" onClick={() => void seq.retry()}>Non salvato · Riprova</button> : seq.saving ? "Salvataggio…" : "Salvato"}</span>
-          <button className="btn ghost sm" onClick={seq.undo} disabled={!seq.canUndo} title="Annulla (⌘Z)">↶</button>
-          <button className="btn ghost sm" onClick={seq.redo} disabled={!seq.canRedo} title="Ripeti (⇧⌘Z)">↷</button>
-          <button className="btn sm primary" onClick={() => goTo("export")} disabled={!total}>Esporta…</button>
+          <button className="btn ghost bordered sm" onClick={seq.undo} disabled={!seq.canUndo} title="Annulla (⌘Z)" aria-label="Annulla (⌘Z)">↶</button>
+          <button className="btn ghost bordered sm" onClick={seq.redo} disabled={!seq.canRedo} title="Ripeti (⇧⌘Z)" aria-label="Ripeti (⇧⌘Z)">↷</button>
+          <button className="btn sm primary" onClick={async () => {
+            // Export reads the sequence from the engine: the last change must be there first.
+            await seq.flush();
+            goTo("export");
+          }} disabled={!total}>Esporta…</button>
+          <span className="seq-divider" aria-hidden />
+          <button className="btn ghost bordered sm danger" onClick={() => setConfirmDelete(true)}>Elimina sequenza</button>
         </div>
         <SequenceTimeline
           placed={placed}

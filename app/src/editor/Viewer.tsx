@@ -5,7 +5,7 @@ import {
   drawBanner,
 } from "./graphics";
 import type { GroundView } from "./ground";
-import { activeAt, bendArrow, itemAt, setKeyframe, sourceTime, trackClock, videoTime, type BannerInfo, type Graphic, type GraphicType, type Placed, type Point } from "./model";
+import { activeAt, bendArrow, drawnGraphics, itemAt, setKeyframe, sourceTime, trackClock, videoTime, type BannerInfo, type Graphic, type GraphicType, type Placed, type Point } from "./model";
 import { PlayerMasker, type BoxSample } from "./playerMask";
 import { clockFromVideo, holdClock, presentedTimeOf } from "./videoFrames";
 import type { StudioLook } from "./theme";
@@ -197,7 +197,12 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      cancelAnimationFrame(raf);
+      // A new key worker would otherwise be left behind at every visit to the Editor.
+      masker.current?.dispose();
+      masker.current = null;
+    };
     // The loop reads current props through `latest`.
   }, [setPlayingState]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -218,15 +223,27 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
     const { placed: pl, selectedGraphicId: selected, trackingId: tracking, presenting } = latest.current;
     const d = drag.current;
     const tot = latest.current.total;
+    // Whether the canvas already holds an opaque picture (a card, or a frame drawn here for graphics under the players).
+    let opaque = false;
     for (const p of activeAt(pl, t >= tot ? tot - 0.01 : t)) {
       const local = t - p.start;
+      const crossing = p.overlapIn > 0 && local < p.overlapIn;
+      const video = p.item.kind === "card" ? null : (p.index % 2 === 0 ? videoA : videoB).current;
       if (p.item.kind === "card") {
         ctx.save();
-        ctx.globalAlpha = p.overlapIn > 0 && local < p.overlapIn ? local / p.overlapIn : 1;
+        ctx.globalAlpha = crossing ? local / p.overlapIn : 1;
         drawCard(ctx, p.item, W, H, true, latest.current.look);
         ctx.restore();
+        opaque = true;
+      } else if (crossing && opaque && video) {
+        // Its <video> is under the canvas, behind what the outgoing item painted: the picture dissolves in here
+        // instead, over the outgoing one and its graphics, as the export's xfade does.
+        ctx.save();
+        ctx.globalAlpha = local / p.overlapIn;
+        drawPicture(ctx, video, W, H);
+        ctx.restore();
       }
-      const list = p.item.graphics.map((g) => (d && d.graphic.id === g.id ? d.graphic : g));
+      const list = drawnGraphics(p.item).map((g) => (d && d.graphic.id === g.id ? d.graphic : g));
       const scene = sceneOf(list, trackClock(p.item, local), latest.current.viewOf(p.item.id), videoTime(p.item, local));
       let pitchLayer: HTMLCanvasElement | null = null;
       // What lies on the pitch is drawn apart, with the players cut out of it.
@@ -240,7 +257,6 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
         under.clearRect(0, 0, W, H);
         for (const g of list) drawGraphic(under, g, local, W, H, scene, "under");
         const samples = latest.current.boxesOf(p.item.id);
-        const video = (p.index % 2 === 0 ? videoA : videoB).current;
         const mask = video ? (masker.current ??= new PlayerMasker()).of(video, samples ?? [], latest.current.viewOf(p.item.id), latest.current.frontMaskUrl(p.item.id, video.currentTime)) : null;
         if (mask) {
           under.save();
@@ -250,24 +266,18 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
         }
         // The picture too, on the same canvas: the page shows <video> and canvas each at its own pace, and a mask
         // made for one frame over the next one leaves a sliver of the graphic on a running player, at every frame.
-        const crossing = p.overlapIn > 0 && local < p.overlapIn;
-        if (video && !crossing && video.readyState >= 2 && video.videoWidth) {
-          const k = Math.min(W / video.videoWidth, H / video.videoHeight);
-          const [fw, fh] = [video.videoWidth * k, video.videoHeight * k];
-          ctx.drawImage(video, (W - fw) / 2, (H - fh) / 2, fw, fh);
-        }
+        if (video && !crossing && drawPicture(ctx, video, W, H)) opaque = true;
         ctx.drawImage(layer, 0, 0);
         pitchLayer = layer;
       }
       if (p.item.kind !== "card") {
-        const video = (p.index % 2 === 0 ? videoA : videoB).current;
         for (const g of list) if (g.type === "lens") drawLensPicture(ctx, g, local, W, H, scene, video, pitchLayer);
       }
       for (const g of list) drawGraphic(ctx, g, local, W, H, scene, "over");
       const banner = latest.current.bannerOf(p.item.id);
       if (banner) {
         ctx.save();
-        ctx.globalAlpha = p.overlapIn > 0 && local < p.overlapIn ? local / p.overlapIn : 1;
+        ctx.globalAlpha = crossing ? local / p.overlapIn : 1;
         drawBanner(ctx, banner, W, H);
         ctx.restore();
       }
@@ -303,7 +313,7 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
     const timing = timingAt(local, length, fade, p.item.kind === "clip" ? 4 : Infinity);
     const base = defaults(type);
     return { itemId: p.item.id, place: p, g: {
-        id: newId(), type, ...timing, points, ...base, under: canGoUnder(type),
+        id: newId(), type, ...timing, points, ...base, under: canGoUnder(type) && p.item.kind !== "card",
         ground: (canGoUnder(type) || type === "lens") && p.item.kind !== "card" ? videoTime(p.item, local) : undefined,
       } };
   };
@@ -750,6 +760,15 @@ function drawDraft(ctx: CanvasRenderingContext2D, d: Draft, hover: Point | null,
 }
 
 /** Keep each <video> on the item it shows, at the right frame. */
+/** The video's current frame, letterboxed in the 16:9 canvas; false when there is none yet. */
+function drawPicture(ctx: CanvasRenderingContext2D, video: HTMLVideoElement, W: number, H: number): boolean {
+  if (video.readyState < 2 || !video.videoWidth) return false;
+  const k = Math.min(W / video.videoWidth, H / video.videoHeight);
+  const [fw, fh] = [video.videoWidth * k, video.videoHeight * k];
+  ctx.drawImage(video, (W - fw) / 2, (H - fh) / 2, fw, fh);
+  return true;
+}
+
 function sync(
   slots: React.RefObject<HTMLVideoElement>[],
   placed: Placed[],

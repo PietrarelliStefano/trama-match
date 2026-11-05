@@ -2,7 +2,7 @@
 import { bannerFonts, drawAll, drawBanner, drawCard, inLayer, lensAt, sceneOf, stateKey, titleAssets, type Layer, type Scene } from "./graphics";
 import type { GroundView } from "./ground";
 import type { StudioLook } from "./theme";
-import { itemLength, trackClock, videoTime, type BannerInfo, type Graphic, type Item } from "./model";
+import { drawnGraphics, itemLength, trackClock, videoTime, type BannerInfo, type Graphic, type Item } from "./model";
 
 export interface OutputOptions {
   width: number;
@@ -112,10 +112,11 @@ export async function buildRequest(
   const files: Record<string, string> = {};
   const planItems: PlanItem[] = [];
   const spansOf = (it: Item, layer: Layer) => {
-    const list = it.graphics.filter((g) => inLayer(g, layer));
+    const graphics = drawnGraphics(it);
+    const list = graphics.filter((g) => inLayer(g, layer));
     const banner = layer === "over" ? bannerOf?.(it) : null;
     const always = it.kind === "card" && layer === "over" ? `${it.label}|` : banner ? `${JSON.stringify({ ...banner, look: lookKey(banner.look) })}|` : "";
-    return overlaySpans(list, itemLength(it), options.output.fps, (t) => trackClock(it, t), always, it.graphics, viewOf?.(it), (t) => videoTime(it, t));
+    return overlaySpans(list, itemLength(it), options.output.fps, (t) => trackClock(it, t), always, graphics, viewOf?.(it), (t) => videoTime(it, t));
   };
   const overs = items.map((it) => spansOf(it, "over"));
   const unders = items.map((it) => spansOf(it, "under"));
@@ -176,7 +177,7 @@ export function canvasRenderer(
     ctx.clearRect(0, 0, width, height);
     // The background of a card is made by the engine.
     if (item.kind === "card" && layer !== "under") drawCard(ctx, item, width, height, false, look);
-    drawAll(ctx, item.graphics, local, width, height, trackClock(item, local), layer, viewOf?.(item), videoTime(item, local));
+    drawAll(ctx, drawnGraphics(item), local, width, height, trackClock(item, local), layer, viewOf?.(item), videoTime(item, local));
     const banner = layer !== "under" ? bannerOf?.(item) : null;
     if (banner) {
       await bannerFonts(banner);

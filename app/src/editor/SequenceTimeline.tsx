@@ -5,6 +5,8 @@ import { itemLength, type Graphic, type Placed } from "./model";
 import "./SequenceTimeline.css";
 
 const MAX_PPS = 120;
+/** Width of the fixed column with the names of the tracks. */
+const LABEL_W = 72;
 const TICK_STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600];
 
 interface Props {
@@ -39,7 +41,11 @@ function graphicLanes(placed: Placed[]): { bars: Lane[]; lanes: number } {
   const bars: Lane[] = [];
   const ends: number[] = [];
   const all = placed
-    .flatMap((p) => p.item.graphics.map((g) => ({ graphic: g, start: p.start + g.start, end: Math.min(p.end, p.start + g.start + g.duration), itemStart: p.start, itemEnd: p.end })))
+    .flatMap((p) => p.item.graphics.map((g) => {
+      // Within its item: a graphic left past the end of a shortened item gives no bar of negative width.
+      const start = Math.max(p.start, Math.min(p.end, p.start + g.start));
+      return { graphic: g, start, end: Math.max(start, Math.min(p.end, p.start + g.start + g.duration)), itemStart: p.start, itemEnd: p.end };
+    }))
     .sort((a, b) => a.start - b.start);
   for (const bar of all) {
     let lane = ends.findIndex((e) => e <= bar.start + 0.01);
@@ -72,10 +78,35 @@ export function SequenceTimeline(props: Props) {
 
   const span = Math.max(total, 10);
   // Content stays narrower than the box at "fit", so no scrollbar can resize it again.
-  const fit = Math.max(1, (width - 40) / span);
+  const fit = Math.max(1, (width - 40 - LABEL_W) / span);
   const pps = fit * Math.pow(Math.max(MAX_PPS / fit, 1), zoom);
   const content = span * pps;
   const { bars, lanes } = useMemo(() => graphicLanes(placed), [placed]);
+
+  // The gesture under way: its window listeners, removed at its end, on pointercancel and when the timeline goes away.
+  const gesture = useRef<(() => void) | null>(null);
+  const follow = (move: (m: PointerEvent) => void, up: (m: PointerEvent) => void, cancel: () => void) => {
+    gesture.current?.();
+    const stop = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      if (gesture.current === stop) gesture.current = null;
+    };
+    const onUp = (m: PointerEvent) => {
+      stop();
+      up(m);
+    };
+    const onCancel = () => {
+      stop();
+      cancel();
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+    gesture.current = stop;
+  };
+  useEffect(() => () => gesture.current?.(), []);
 
   useLayoutEffect(() => {
     const el = scroll.current;
@@ -97,19 +128,13 @@ export function SequenceTimeline(props: Props) {
 
   const timeAt = (clientX: number) => {
     const r = inner.current!.getBoundingClientRect();
-    return Math.max(0, Math.min(total, (clientX - r.left) / pps));
+    return Math.max(0, Math.min(total, (clientX - r.left - LABEL_W) / pps));
   };
 
   const scrub = (e: React.PointerEvent) => {
     if (e.button !== 0) return;
     props.onSeek(timeAt(e.clientX));
-    const move = (m: PointerEvent) => props.onSeek(timeAt(m.clientX));
-    const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+    follow((m) => props.onSeek(timeAt(m.clientX)), () => undefined, () => undefined);
   };
 
   const startItemDrag = (e: React.PointerEvent, p: Placed) => {
@@ -120,14 +145,11 @@ export function SequenceTimeline(props: Props) {
     if (handle) {
       const move = (m: PointerEvent) => setTrim({ id: p.item.id, edge: handle, delta: (m.clientX - x0) / pps });
       const up = (m: PointerEvent) => {
-        window.removeEventListener("pointermove", move);
-        window.removeEventListener("pointerup", up);
         setTrim(null);
         const delta = (m.clientX - x0) / pps;
         if (Math.abs(delta) > 0.01) props.onTrim(p.item.id, handle, delta);
       };
-      window.addEventListener("pointermove", move);
-      window.addEventListener("pointerup", up);
+      follow(move, up, () => setTrim(null));
       return;
     }
     let moved = false;
@@ -141,8 +163,6 @@ export function SequenceTimeline(props: Props) {
       setDrag({ index: p.index, dx, target });
     };
     const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
       const d = dragRef.current;
       setDrag(null);
       if (d) {
@@ -154,8 +174,7 @@ export function SequenceTimeline(props: Props) {
         props.onSeek(p.start + 0.001);
       }
     };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+    follow(move, up, () => setDrag(null));
   };
 
   /** Drag a graphic's bar to move it, or its ends to change when it appears and disappears. */
@@ -181,8 +200,6 @@ export function SequenceTimeline(props: Props) {
       setBarDrag(current);
     };
     const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
       setBarDrag(null);
       if (moved) {
         props.onGraphicTime(b.graphic.id, current.start - b.itemStart, current.end - current.start);
@@ -191,8 +208,7 @@ export function SequenceTimeline(props: Props) {
         props.onSeek(b.start + b.graphic.fadeIn + 0.001);
       }
     };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+    follow(move, up, () => setBarDrag(null));
   };
 
   const ticks = useMemo(() => {
@@ -209,21 +225,25 @@ export function SequenceTimeline(props: Props) {
           {placed.length} elementi · {formatTime(total)}
         </span>
         <div className="st-zoom">
-          <button className="btn ghost sm" onClick={() => setZoom(0)} disabled={zoom === 0}>Adatta</button>
+          <button className="btn ghost bordered sm" onClick={() => setZoom(0)} disabled={zoom === 0}>Adatta</button>
           <input id="st-zoom" type="range" min={0} max={1} step={0.01} value={zoom} onChange={(e) => setZoom(Number(e.target.value))} aria-label="Zoom" />
         </div>
       </div>
       <div className="st-scroll" ref={scroll}>
-        <div className="st-inner" ref={inner} style={{ width: content + 16 }}>
-          <div className="st-ruler" onPointerDown={scrub}>
-            {ticks.map((t) => (
-              <div key={t} className="st-tick" style={{ left: t * pps }}>
-                <span>{formatTime(t)}</span>
-              </div>
-            ))}
+        <div className="st-inner" ref={inner} style={{ width: LABEL_W + content + 16, "--label-w": `${LABEL_W}px` } as CSSProperties}>
+          <div className="st-row">
+            <span className="st-lane-label" aria-hidden />
+            <div className="st-ruler st-track" onPointerDown={scrub}>
+              {ticks.map((t) => (
+                <div key={t} className="st-tick" style={{ left: t * pps }}>
+                  <span>{formatTime(t)}</span>
+                </div>
+              ))}
+            </div>
           </div>
-          <div className="st-lane st-video" onPointerDown={scrub}>
-            <span className="st-lane-label">V1</span>
+          <div className="st-row st-lane st-video">
+            <span className="st-lane-label">Video</span>
+            <div className="st-track" onPointerDown={scrub}>
             {placed.map((p) => {
               const length = itemLength(p.item);
               let left = p.start * pps;
@@ -239,7 +259,7 @@ export function SequenceTimeline(props: Props) {
                 <div
                   key={p.item.id}
                   className={`st-item${p.item.kind === "freeze" ? " freeze" : ""}${p.item.kind === "card" ? " card" : ""}${p.item.id === selectedItemId ? " selected" : ""}${dragging ? " dragging" : ""}`}
-                  style={{ left, width: Math.max(4, w), transform: dragging ? `translateX(${drag.dx}px)` : undefined, "--c": colors.get(p.item.id) ?? "#6b7480" } as CSSProperties}
+                  style={{ left, width: Math.max(4, w), transform: dragging ? `translateX(${drag.dx}px)` : undefined, "--c": colors.get(p.item.id) ?? "var(--muted)" } as CSSProperties}
                   onPointerDown={(e) => startItemDrag(e, p)}
                   title={`${p.item.label} · ${formatTime(length)}`}
                 >
@@ -250,15 +270,18 @@ export function SequenceTimeline(props: Props) {
                     {p.item.label}
                   </span>
                   <span className="st-item-len tabular">{length.toFixed(1).replace(".", ",")} s</span>
-                  <span className="st-trim" data-edge="start" />
+                  {/* Freezes and cards only change length from their end. */}
+                  {p.item.kind === "clip" && <span className="st-trim" data-edge="start" />}
                   <span className="st-trim end" data-edge="end" />
                 </div>
               );
             })}
             {drag && <div className="st-drop" style={{ left: (placed[drag.target]?.start ?? total) * pps }} />}
+            </div>
           </div>
-          <div className="st-lane st-graphics" style={{ height: 8 + lanes * 22 }} onPointerDown={scrub}>
-            <span className="st-lane-label">G</span>
+          <div className="st-row st-lane st-graphics" style={{ height: 8 + lanes * 22 }}>
+            <span className="st-lane-label">Grafiche</span>
+            <div className="st-track" onPointerDown={scrub}>
             {bars.map((b) => {
               const shown = barDrag?.id === b.graphic.id ? barDrag : b;
               return (
@@ -280,6 +303,7 @@ export function SequenceTimeline(props: Props) {
                 </div>
               );
             })}
+            </div>
           </div>
           <div className="st-playhead" ref={playhead} />
         </div>
