@@ -2,7 +2,12 @@
 
 Revisione del 5 novembre 2026 sul commit `953e231`. Prima della revisione: 243 test dell'interfaccia e 118 del motore
 superati, `tsc` senza errori. «Riprodotto» = provato con uno script o un test; gli altri sono letti nel codice e
-deterministici. Nessun file del programma è stato modificato.
+deterministici.
+
+**Esito (5 novembre 2026, commit a06cf21…4d792f1): corrette tutte le voci delle sezioni A, B, C ed E e quasi tutta la D**,
+con un test per ogni difetto (interfaccia 284 test, motore 176). Restano: stato del lavoro sulle card delle Gare
+(serve un campo nuovo nel motore), campo data e selettore file nativi nella lingua del sistema. Le regole nuove sono
+in `CLAUDE.md` («Regole aggiunte col consolidamento»).
 
 ## A. Da correggere subito (blocchi, dati persi, export sbagliati)
 

@@ -3,7 +3,7 @@
 Il punto della situazione per chi riprende il progetto (una nuova sessione di Claude o l'analista).
 `CLAUDE.md` dice com'è fatto il programma, `PROGETTAZIONE.md` perché; qui: a che punto siamo,
 come si lavora con l'analista, cosa è stato tarato e con quali numeri, cosa resta aperto.
-Aggiornato al **4 novembre 2026**: tienilo aggiornato alla fine di ogni blocco di lavoro.
+Aggiornato al **5 novembre 2026**: tienilo aggiornato alla fine di ogni blocco di lavoro.
 
 ## Come si lavora
 
@@ -166,6 +166,13 @@ Misurato anche nella finestra vera dell'app (WKWebView, video 1080p, 10–22 s):
 
 **Anelli, dischi e base del faretto** (5 novembre 2026): la maschera ora viene fusa col fotogramma prima, spostata di quanto si è mosso il giocatore (`playermask.steadied`, `playerMask.steadyMask`, anteprima ed export): ciò che diventa giocatore entra all'80%, ciò che smette scende del 25% a fotogramma. Tremolio su un anello bianco che segue il giocatore (4 clip da 2 s, 38 giocatori): regola del colore 17,4 → 12,2, sagome 20,5 → 12,9. Provato e scartato perché non conta: sfocare l'immagine (−4/−9%), colore del prato mediato nel tempo (0), maschera a bordo graduato (0), togliere le ombre (−5%, e rischia di bucare le gambe in maglia verde). La fusione uguale in salita e discesa toglieva di più (−43%) ma lasciava 500–1.700 pixel di giocatore coperti dal disegno a fotogramma; così sono 50–140. Quello che resta è in buona parte il movimento vero degli arti, non stimato a parte. Non visto in movimento: nel browser di prova la riproduzione è rallentata.
 
+## Consolidamento (5 novembre 2026)
+
+Revisione completa del codice (motore, interfaccia, grafica con l'app avviata), rapporto in `docs/CONSOLIDAMENTO.md`, poi correzioni con un test per ogni difetto. Test: interfaccia da 243 a 284, motore da 118 a 176.
+Corretti fra gli altri: lavori bloccati per sempre da ffmpeg su video con errori; processo che restava vivo dopo la chiusura; export schiacciati con pixel non quadrati; audio che scivolava con le dissolvenze; file a metà e cartelle di lavoro lasciate dagli export falliti; migrazioni non atomiche; heat map del report sul 2° tempo; note di report e tag perse; ultima modifica del montaggio persa o sequenza sbagliata in Export; nomi con ć, ğ, ł nel PDF; 1,6 GB sprecati per i replay; proposte AI da 8 s a 0,4 s (stessi risultati). Grafica: report e pulsantiera usabili a 1180×720, contrasto (blu `#2f6fe0`, bordi, testi), focus visibile, finestre con focus trattenuto, Gare con ricerca e ordinamento, editor con colonne adattabili e testi in italiano.
+**Non visto sul Mac**: tutto è provato con test e nel browser di prova (Chromium), non nella finestra WKWebView. Da controllare: chiusura dell'app durante un'analisi (deve riprendere alla riapertura), export con dissolvenze, PDF con nomi slavi o turchi.
+Le gare importate prima tengono nel DB le dimensioni dei video senza SAR: solo per i video anamorfici (HDV, TV SD) conviene reinserire il video.
+
 ## Lavori aperti
 
 1. **Fasi di gioco** (transizioni, pressing alto / blocco medio / blocco basso, costruzione): non verificabili con ESPN.
@@ -186,6 +193,7 @@ Misurato anche nella finestra vera dell'app (WKWebView, video 1080p, 10–22 s):
 10. **Blocchi dell'editor**: corrette tre cause possibili (vedi Sfarfallio), da confermare sul Mac. Il blocco di circa 1 s visto nel browser di prova era probabilmente il rallentamento della finestra in secondo piano. Provare la riproduzione con la finestra in primo piano per misurarla.
 11. **Regole delle fasi**: profili e regole per gara; gioco diretto e difesa su palla lunga; tarare i predefiniti sulle revisioni dell'analista. Misurare la pre-analisi contro una verità (set d'oro, tiri FotMob): per le fasi conta soprattutto la calibrazione in metri.
 12. **Cono, anelli e bordo del faretto**: da vedere in movimento sul Mac (tremolio rimasto, velo sul giocatore nel cono, piccoli vuoti dietro un piede che si muove) e da provare in un export vero. Finora solo misure, immagini fisse e anteprima a video fermo. Le misure si ripetono con `scripts/eval/masks/` (`flicker.py`, `variants.py`, `cone.py`, `webkit/run.py`).
+14. **Rimasti dal consolidamento**: stato del lavoro sulle card delle Gare (tag, pre-analisi, report: serve un campo nuovo in `store.list_projects`); campo data e selettore di file nativi che seguono la lingua del sistema (mm/gg/aaaa, «Choose File») invece che l'italiano.
 13. **Ricollegare le tracce della pre-analisi**: le tracce durano 2,6 s di mediana; 1.941 coppie si potrebbero riunire. Non fatto.
 
 ## Errori da non ripetere

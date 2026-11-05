@@ -81,6 +81,18 @@ Video → riconoscimento partita (nome file + ESPN: `espn.guess_from_name`, `New
 - Report della squadra analizzata (default: `analysis_team` della gara) sulle ultime 5 partite da ESPN (`espn.team_form` → `GET /api/espn/team-form`, con xG/PPDA Understat), **massimo 3 pagine**: `report_pdf.build(..., max_pages)` rimpicciolisce e accorcia le tabelle finché ci sta; il titolo accetta `logo` (data URL).
 - Interfaccia `app/src/report/`: `aggregate.ts` (somma dal punto di vista della squadra del report, solo tag confermati), `compose.ts` (dati per Claude e blocchi per anteprima/PDF, impaginati in 3 pagine), `inputs.ts` (`newDoc`, collegamento partite ↔ gare) + `names.ts`, `ReportPage.tsx`, `ReportPreview.tsx`.
 
+## Regole aggiunte col consolidamento (novembre 2026)
+- ffmpeg si lancia solo con `media.run_streaming` (stderr svuotato da un thread, processo sempre chiuso) o con stderr in `DEVNULL`: mai `stderr=PIPE` letto alla fine, blocca il lavoro per sempre. I processi di un lavoro si registrano nel `CancelToken`: alla chiusura `JobRunner.shutdown` li termina e il lavoro riparte al prossimo avvio.
+- `media.probe` dà le dimensioni di visualizzazione (SAR e rotazione applicati); i filtri iniziano con `scale=…iw*sar…,setsar=1`.
+- Export: ogni elemento dura un numero intero di fotogrammi (`Item.frames`), audio con `apad`/`atrim` alla stessa durata; si scrive su `.part.mp4` e la cartella di lavoro si cancella sempre. Sovrapposizione delle dissolvenze uguale in `model.layout` e `render.py`: `max(0, min(durata, prev − prev.overlapIn − 0,04, lunghezza − 0,04))`.
+- Maschera dell'export: stabilizzazione e `previous` solo sulla regola del colore (come `playerMask.ts`), azzerati se i fotogrammi non sono consecutivi (`frontmask.KEEP_GAP_S`).
+- Migrazioni: ognuna gira in `BEGIN … COMMIT` con l'aggiornamento di `meta`; lo schema si controlla una volta per database e processo.
+- L'API accetta solo Host locali (`127.0.0.1`, `localhost`, `::1`, più `MATCHMIND_ALLOWED_HOSTS`).
+- PDF: font DejaVu in `engine/matchmind/fonts/` (nomi con ć, ğ, ł); `report_pdf.build_pdf` restituisce pagine e avviso, che arriva all'interfaccia nell'header `X-MatchMind-Warning` (`api.reportPdf(...).warning`); errori → 422.
+- Interfaccia: scorciatoie bloccate solo mentre si scrive (`lib/keys.ts` `isTyping`); salvataggi ritardati con `lib/autosave.ts` (report) e `editor/saving.ts` (montaggio, un PUT alla volta, `whenSaved` prima di Export); annulla dell'editor raggruppato per proprietà (`edit(fn, { coalesce })`); comandi del menu eseguiti a pagina pronta (`useCommands(map, ready)`).
+- Pre-analisi: preparala sempre con `ai.prepareAnalysis` (pulizia + `alignHalves`), anche fuori da Analisi. `propose` gira nel worker (`ai/useProposer.ts`); il test `proposals.perf.test.ts` controlla che i risultati non cambino.
+- Colori solo dai token di `global.css` (`--pitch`, `--card-yellow`, `--card-red`, `--focus`…), anche nei canvas (`cssToken`); `.btn.on` e `.btn.ghost.bordered` sono globali.
+
 ## Comandi
 - Test motore: `engine/.venv/bin/pytest -q engine`
 - Test e build interfaccia: `cd app && npm test && npm run build` (`tsc -b` per i tipi)
