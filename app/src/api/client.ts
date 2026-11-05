@@ -20,6 +20,18 @@ export class ApiError extends Error {
   }
 }
 
+/** Readable text for an engine error: its own message, or the fields FastAPI's validation rejected. */
+export function errorMessage(detail: unknown, fallback: string): string {
+  if (typeof detail === "string" && detail) return detail;
+  if (Array.isArray(detail) && detail.length) {
+    const fields = detail
+      .map((d) => (Array.isArray(d?.loc) ? d.loc.filter((p: unknown) => p !== "body").join(".") : ""))
+      .filter(Boolean);
+    return fields.length ? `Dati non validi: ${[...new Set(fields)].join(", ")}` : "Dati non validi";
+  }
+  return fallback;
+}
+
 async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
   let res: Response;
   try {
@@ -39,8 +51,7 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
     if (detail === "Not Found" || detail === "Method Not Allowed") {
       throw new ApiError("Il motore in esecuzione è di una versione precedente: chiudi MatchMind e riaprilo per usare questa funzione.", res.status);
     }
-    const message = typeof detail === "string" ? detail : "Operazione non riuscita";
-    throw new ApiError(message, res.status);
+    throw new ApiError(errorMessage(detail, "Operazione non riuscita"), res.status);
   }
   return data as T;
 }
@@ -170,7 +181,7 @@ export const api = {
   saveReport: (doc: ReportDoc) => request<ReportDoc>("PUT", `/api/reports/${enc(doc.id)}`, doc),
   deleteReport: (id: string) => request<void>("DELETE", `/api/reports/${enc(id)}`),
   /** The report as a PDF file (built by the engine from the preview blocks). */
-  reportPdf: async (id: string, body: { blocks: ReportBlock[]; title: string; footer: string; file_name: string; max_pages?: number }): Promise<Blob> => {
+  reportPdf: async (id: string, body: { blocks: ReportBlock[]; title: string; footer: string; file_name: string; max_pages?: number }): Promise<Blob & { warning?: string }> => {
     let res: Response;
     try {
       res = await fetch(`/api/reports/${enc(id)}/pdf`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -179,9 +190,15 @@ export const api = {
     }
     if (!res.ok) {
       const data = await res.json().catch(() => null);
-      throw new ApiError(typeof data?.detail === "string" ? data.detail : "PDF non creato", res.status);
+      throw new ApiError(errorMessage(data?.detail, "PDF non creato"), res.status);
     }
-    return res.blob();
+    // The engine says here when the PDF still runs past the page limit.
+    const header = res.headers.get("X-MatchMind-Warning");
+    const blob: Blob & { warning?: string } = await res.blob();
+    if (header) {
+      try { blob.warning = decodeURIComponent(header); } catch { blob.warning = header; }
+    }
+    return blob;
   },
   reportSummary: (id: string, facts: unknown) => request<ReportSummary>("POST", `/api/reports/${enc(id)}/summary`, { facts }),
 
