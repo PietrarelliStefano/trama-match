@@ -1,6 +1,6 @@
 import type { TagEvent } from "../api/types";
 import { formatTime } from "../lib/format";
-import { canFlash, canGoUnder, canLabel, darkens, canRing, canRotate, GRAPHIC_LABELS, PALETTE, resize, RING_BAND, sizeOf, withSize, LENS_RADIUS, LENS_ZOOM } from "./graphics";
+import { canFlash, canGoUnder, canLabel, darkens, canRing, canRotate, GRAPHIC_LABELS, PALETTE, resize, RING_BAND, SPOT_BAND, sizeOf, withSize, LENS_RADIUS, LENS_ZOOM } from "./graphics";
 import { dominantColor, isHex, type Side, type StudioLook, type StudioTheme } from "./theme";
 import { ANIM_PRESETS, FREEZE_PRESETS, itemLength, keyframeCount, SPEEDS, straightenArrow, titleLabel, type BannerInfo, type BannerSettings, type CardItem, type ClipItem, type TitleCard, type Graphic, type Item } from "./model";
 
@@ -389,6 +389,11 @@ function GraphicPanel(props: Props & { graphic: Graphic; item: Item }) {
         <label className="field">
           <span>Dimensione</span>
           <input id="eg-size" type="range" min={24} max={110} value={g.size ?? 44} onChange={(e) => onGraphic({ size: Number(e.target.value) })} />
+        </label>
+      ) : g.type === "spotlight" ? (
+        <label className="field">
+          <span>Spessore del bordo</span>
+          <input id="eg-band" type="range" min={0} max={0.6} step={0.02} value={g.band ?? SPOT_BAND} onChange={(e) => onGraphic({ band: Number(e.target.value) })} />
         </label>
       ) : g.ring && !g.beam ? (
         <label className="field">

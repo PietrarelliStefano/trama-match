@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { TagEvent } from "../api/types";
 import { apply, groundView, invert, type Mat } from "./ground";
-import { canGoUnder, lensAt, basePoint, reshapePoints, sizeOf, withSize, timingAt, alphaAt, darkens, flashColor, hitTest, inLayer, interpolate, pointsAt, rebase, resize, sceneOf, settledAt, stateKey, trackHandles, translate } from "./graphics";
+import { defaults, drawGraphic, canGoUnder, lensAt, basePoint, reshapePoints, sizeOf, withSize, timingAt, alphaAt, darkens, flashColor, hitTest, inLayer, interpolate, pointsAt, rebase, resize, sceneOf, settledAt, stateKey, trackHandles, translate } from "./graphics";
 import {
   activeAt, applyTheme, bannerInfos, newTitleCard, seasonOf, setBanner, titleLabel, normalizeDoc, addGraphic, addGraphics, addItems, bendArrow, clipFromEvent, clipFromVideo, connectMarkers, emptyDoc, findGraphic, itemLength, mergeTrack, moveGraphic, newCard, patchGraphic, removeWithGroup, setDuration, setGroupFill, setKeyframe, straightenArrow, trackClock, insertFreeze, isStale, itemAt, layout, moveItem, removeGraphic,
   sourceTime, splitAt, totalLength, trimItem, updateItem, type CardItem, type ClipItem, type Graphic, type SequenceDoc,
@@ -465,6 +465,30 @@ describe("graphics on the ground", () => {
     expect(seen(20, 20, 0.9, 4).alpha).toBe(1);
     expect(seen(19.8, 20, 0.5, 4).alpha).toBe(1);
     expect(seen(0, 8, 0, Infinity).duration).toBe(8);
+  });
+
+  it("has a spotlight whose edge is a band of the base, from none to thick", () => {
+    const fills: string[] = [];
+    const strokes: number[] = [];
+    const ctx = new Proxy({} as Record<string | symbol, unknown>, {
+      get: (t, k) => {
+        if (k === "fill") return (rule?: string) => fills.push(rule ?? "");
+        if (k === "stroke") return () => strokes.push(1);
+        if (k === "createRadialGradient" || k === "createLinearGradient") return () => ({ addColorStop: () => undefined });
+        return k in t ? t[k] : () => undefined;
+      },
+      set: (t, k, v) => { t[k] = v; return true; },
+    }) as unknown as CanvasRenderingContext2D;
+    const base = graphic({ type: "spotlight", start: 0, duration: 1, cone: false, darken: false, points: [{ x: 0.5, y: 0.5 }, { x: 0.6, y: 0.55 }] });
+    const count = (g: Graphic) => {
+      fills.length = strokes.length = 0;
+      drawGraphic(ctx, g, 0.5, 320, 180);
+      return { bands: fills.filter((f) => f === "evenodd").length, lines: strokes.length };
+    };
+    expect(defaults("spotlight").band).toBeGreaterThan(0);
+    expect(count({ ...base, band: 0.3 })).toEqual({ bands: 1, lines: 0 });
+    expect(count({ ...base, band: 0 })).toEqual({ bands: 0, lines: 0 });
+    expect(count({ ...base, band: undefined })).toEqual({ bands: 0, lines: 1 });
   });
 
   it("has a spotlight that only darkens on request; old ones without a cone keep doing it", () => {

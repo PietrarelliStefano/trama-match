@@ -52,7 +52,7 @@ export const canGoUnder = (type: GraphicType) => type !== "text" && type !== "ti
 /** What a canvas layer holds: under the players, or over everything. */
 export type Layer = "under" | "over";
 
-export function defaults(type: GraphicType): Pick<Graphic, "color" | "width" | "size" | "fill" | "dashed" | "text" | "cone" | "darken"> {
+export function defaults(type: GraphicType): Pick<Graphic, "color" | "width" | "size" | "fill" | "dashed" | "text" | "cone" | "darken" | "band"> {
   switch (type) {
     case "text":
       return { color: "#ffffff", width: 0, size: 44, text: "" };
@@ -66,7 +66,7 @@ export function defaults(type: GraphicType): Pick<Graphic, "color" | "width" | "
     case "disc":
       return { color: "#ffd400", width: 6, fill: 0 };
     case "spotlight":
-      return { color: "#ffffff", width: 3, fill: 0.35, cone: true, darken: false };
+      return { color: "#ffffff", width: 3, fill: 0.35, cone: true, darken: false, band: SPOT_BAND };
     case "lens":
       return { color: "#ffffff", width: 4 };
     default:
@@ -429,6 +429,8 @@ function glowPhase(id: string): number {
 
 /** Thickness of a ring, as a share of the marker's size. */
 export const RING_BAND = 0.32;
+/** The edge of a spotlight's base, as a share of its size: lying on the ground, in perspective. */
+export const SPOT_BAND = 0.06;
 
 const GLOW_PERIOD = 2.6;
 const GLOW_TAIL = (70 * Math.PI) / 180;
@@ -869,8 +871,15 @@ function drawOnGround(
       if (layer !== "over" || !g.under) {
         ctx.beginPath();
         traceEllipse(ctx, e, frame, w, h);
-        ctx.lineWidth = Math.max(1, g.width * k);
-        ctx.stroke();
+        if (g.band === undefined) {
+          // Spotlights made before the edge could be set: a line of fixed width.
+          ctx.lineWidth = Math.max(1, g.width * k);
+          ctx.stroke();
+        } else if (g.band > 0) {
+          traceEllipse(ctx, e, frame, w, h, 1 - g.band);
+          ctx.fillStyle = color;
+          ctx.fill("evenodd");
+        }
       }
       return true;
     }
@@ -1042,7 +1051,13 @@ export function drawGraphic(ctx: CanvasRenderingContext2D, g: Graphic, local: nu
       if (layer !== "over" || !g.under) {
         ctx.beginPath();
         ctx.ellipse(c[0], c[1], rx, ry, 0, 0, Math.PI * 2);
-        ctx.stroke();
+        if (g.band === undefined) {
+          ctx.stroke();
+        } else if (g.band > 0) {
+          ctx.ellipse(c[0], c[1], rx * (1 - g.band), ry * (1 - g.band), 0, 0, Math.PI * 2);
+          ctx.fillStyle = color;
+          ctx.fill("evenodd");
+        }
       }
       break;
     }
