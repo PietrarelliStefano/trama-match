@@ -22,6 +22,9 @@ from .config import load_settings
 
 log = logging.getLogger("matchmind.desktop")
 
+# How long the window's closing waits for the engine (and the job in progress) to stop.
+ENGINE_STOP_S = 10.0
+
 ERROR_PAGE = """<!doctype html><meta charset="utf-8"><body style="background:#16191d;color:#e5e8ec;
 font:15px -apple-system,sans-serif;padding:40px"><h2>MatchMind non è partito</h2>
 <p>Il motore non risponde. I dettagli sono in <code>{log}</code>.</p>
@@ -105,9 +108,26 @@ def run() -> None:
     webview.start(private_mode=False, storage_path=str(settings.home / "finestra"), menu=menu, localization=LOCALIZATION)
 
     if server is not None and thread is not None:
+        # The engine's shutdown stops the job in progress (JobRunner.shutdown); give it a bounded time.
         server.should_exit = True
-        thread.join(timeout=10)
+        thread.join(timeout=ENGINE_STOP_S)
+        if thread.is_alive():
+            log.warning("Il motore non si è fermato entro %s s: chiusura forzata", ENGINE_STOP_S)
+
+
+def main() -> None:
+    """Runs the app, then ends the process for good: a job thread still busy (ffmpeg, the AI) must not keep an
+    invisible MatchMind alive, which the next launch would find and run a second engine beside."""
+    code = 0
+    try:
+        run()
+    except BaseException:  # noqa: BLE001 - logged, then the process ends anyway
+        log.exception("MatchMind si è chiuso con un errore")
+        code = 1
+    finally:
+        logging.shutdown()
+        os._exit(code)
 
 
 if __name__ == "__main__":
-    run()
+    main()

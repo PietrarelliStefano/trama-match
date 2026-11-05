@@ -6,7 +6,9 @@ match can be copied or archived by moving one directory.
 
 from __future__ import annotations
 
+import os
 import sqlite3
+import threading
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
@@ -171,13 +173,42 @@ MIGRATIONS: list[str] = [
 
 SCHEMA_VERSION = len(MIGRATIONS)
 
+# Databases already brought up to date by this process (path, inode): opening a connection then costs
+# nothing more than the connection itself.
+_migrated: set[tuple[str, int]] = set()
+_migrated_lock = threading.Lock()
+
+
+def _identity(path: Path) -> tuple[str, int] | None:
+    try:
+        return str(Path(path).resolve()), os.stat(path).st_ino
+    except OSError:
+        return None
+
+
+def forget_migrated() -> None:
+    """Checks every schema again at the next connection (tests, or a database replaced by hand)."""
+    with _migrated_lock:
+        _migrated.clear()
+
 
 def connect(path: Path) -> sqlite3.Connection:
     conn = sqlite3.connect(path, timeout=10, check_same_thread=False)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
-    migrate(conn)
+    identity = _identity(path)
+    if identity is not None and identity in _migrated:
+        return conn
+    try:
+        conn.execute("PRAGMA journal_mode=WAL")
+        migrate(conn)
+    except BaseException:
+        conn.close()
+        raise
+    identity = identity or _identity(path)
+    if identity is not None:
+        with _migrated_lock:
+            _migrated.add(identity)
     return conn
 
 
@@ -192,19 +223,27 @@ def current_version(conn: sqlite3.Connection) -> int:
 
 
 def migrate(conn: sqlite3.Connection) -> None:
+    target = len(MIGRATIONS)
     version = current_version(conn)
-    if version > SCHEMA_VERSION:
+    if version > target:
         raise RuntimeError(
-            f"Il progetto usa lo schema v{version}, più recente di questa versione di MatchMind (v{SCHEMA_VERSION})."
+            f"Il progetto usa lo schema v{version}, più recente di questa versione di MatchMind (v{target})."
         )
-    for index in range(version, SCHEMA_VERSION):
-        with conn:
-            conn.executescript(MIGRATIONS[index])
-            conn.execute(
-                "INSERT INTO meta(key, value) VALUES('schema_version', ?) "
-                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                (str(index + 1),),
-            )
+    for index in range(version, target):
+        # One transaction for the migration and its version number: `executescript` commits by itself
+        # statement by statement, so a migration stopped halfway left a column added with the old version.
+        script = (
+            "BEGIN;\n" + MIGRATIONS[index] + "\n;\n"
+            "INSERT INTO meta(key, value) VALUES('schema_version', '" + str(index + 1) + "') "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value;\n"
+            "COMMIT;"
+        )
+        try:
+            conn.executescript(script)
+        except BaseException:
+            if conn.in_transaction:
+                conn.rollback()
+            raise
 
 
 @contextmanager

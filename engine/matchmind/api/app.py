@@ -16,6 +16,7 @@ import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -34,6 +35,11 @@ from ..opendata import lineups as opendata_lineups
 from ..reports import ReportStore
 
 
+# Shirt colours as #rrggbb: the analysis pairs them with the shirt clusters.
+COLOR = r"^#[0-9a-fA-F]{6}$"
+COLOR_OR_EMPTY = r"^(#[0-9a-fA-F]{6})?$"
+
+
 class ProjectIn(BaseModel):
     home_name: str = Field(min_length=1, max_length=80)
     away_name: str = Field(min_length=1, max_length=80)
@@ -41,8 +47,8 @@ class ProjectIn(BaseModel):
     competition: str = ""
     match_date: str = ""
     venue: str = ""
-    home_color: str = ""
-    away_color: str = ""
+    home_color: str = Field(default="", pattern=COLOR_OR_EMPTY)
+    away_color: str = Field(default="", pattern=COLOR_OR_EMPTY)
 
 
 class ProjectPatch(BaseModel):
@@ -53,8 +59,8 @@ class ProjectPatch(BaseModel):
     venue: str | None = None
     home_name: str | None = None
     away_name: str | None = None
-    home_color: str | None = None
-    away_color: str | None = None
+    home_color: str | None = Field(default=None, pattern=COLOR)
+    away_color: str | None = Field(default=None, pattern=COLOR)
     home_formation: str | None = Field(default=None, max_length=20)
     away_formation: str | None = Field(default=None, max_length=20)
 
@@ -251,6 +257,29 @@ def default_export_folder(settings: Settings, project_name: str) -> Path:
     return base / (re.sub(r'[\\/:*?"<>|]+', " ", project_name).strip() or "Gara")
 
 
+# Names the engine answers to. A web page open in the browser could otherwise reach it through DNS rebinding
+# (a name of its own that resolves to 127.0.0.1) and read files and videos or delete matches.
+# "testserver" is the name the test client uses.
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1", "testserver"}
+
+
+def allowed_hosts(settings: Settings) -> set[str]:
+    hosts = set(LOCAL_HOSTS)
+    if settings.host and settings.host not in ("0.0.0.0", "::"):
+        hosts.add(settings.host.lower())
+    extra = os.environ.get("MATCHMIND_ALLOWED_HOSTS", "")
+    hosts.update(h.strip().lower() for h in extra.split(",") if h.strip())
+    return hosts
+
+
+def _host_name(header: str) -> str:
+    """The name in a Host header, without the port ("[::1]:8765" → "::1")."""
+    header = header.strip().lower()
+    if header.startswith("["):
+        return header[1:].split("]", 1)[0]
+    return header.rsplit(":", 1)[0] if header.count(":") == 1 else header
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or load_settings()
     store = ProjectStore(settings.projects_dir)
@@ -265,6 +294,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="MatchMind engine", version=__version__, lifespan=lifespan)
     app.state.store = store
     app.state.jobs = jobs
+    hosts = allowed_hosts(settings)
+
+    @app.middleware("http")
+    async def only_local_names(request: Request, call_next):
+        if _host_name(request.headers.get("host", "")) not in hosts:
+            return JSONResponse({"detail": "Indirizzo non consentito: apri MatchMind da http://127.0.0.1"}, status_code=400)
+        return await call_next(request)
 
     @app.exception_handler(NotFound)
     async def not_found(_: Request, exc: NotFound) -> JSONResponse:
@@ -320,6 +356,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.patch("/api/projects/{project_id}/videos/{video_id}")
     def update_video(project_id: str, video_id: str, body: VideoPatch) -> dict[str, Any]:
         changes = body.model_dump(exclude_unset=True)
+        for key in ("part", "position"):
+            if key in changes and changes[key] is None:
+                raise HTTPException(422, f"Valore mancante: {key}")
         if "part" in changes and changes["part"] not in PARTS:
             raise HTTPException(422, f"Parte di gara non valida: {changes['part']}")
         return store.update_video(project_id, video_id, changes)
@@ -437,7 +476,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         from ..vision.frames import read_frames
 
         video = store.get_video(project_id, video_id)
+        if video["width"] <= 0 or video["height"] <= 0:
+            raise HTTPException(422, "Dimensioni del video sconosciute: rimuovilo e aggiungilo di nuovo")
         path = Path(video["path"])
+        if not path.is_file() and video["proxy_status"] == "done":
+            path = Path(video["proxy_path"] or "")
         if not path.is_file():
             raise HTTPException(404, "Video non trovato")
         scale = min(1280 / video["width"], 720 / video["height"])
@@ -477,16 +520,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         }
 
     # -- exports -----------------------------------------------------------
+    def _prune(root: Path, age: float = 86400) -> None:
+        """Removes the work folders older than a day (a crash or ⌘Q during an export leaves them behind)."""
+        if not root.is_dir():
+            return
+        now = time.time()
+        for old in root.iterdir():
+            try:
+                stale = now - old.stat().st_mtime > age
+            except OSError:
+                continue
+            if stale:
+                if old.is_dir():
+                    shutil.rmtree(old, ignore_errors=True)
+                else:
+                    old.unlink(missing_ok=True)
+
     @app.post("/api/projects/{project_id}/export-layers", status_code=201)
     def create_layer_batch(project_id: str) -> dict[str, str]:
         """Graphics arrive one PNG at a time: a tracked clip is hundreds of them."""
         store.get_project(project_id, with_videos=False)
         root = store.cache_dir(project_id) / "export-layers"
-        if root.is_dir():
-            # What an export abandoned halfway left behind.
-            for old in root.iterdir():
-                if time.time() - old.stat().st_mtime > 86400:
-                    shutil.rmtree(old, ignore_errors=True)
+        _prune(root)  # what an export abandoned halfway left behind
         batch = secrets.token_hex(8)
         (root / batch).mkdir(parents=True)
         return {"batch": batch}
@@ -532,21 +587,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         folder = Path(body.folder).expanduser() if body.folder else default_export_folder(settings, project["name"])
         if not folder.is_absolute():
             raise HTTPException(422, "La cartella di destinazione deve essere un percorso completo")
+        # Everything checked before the job exists: a refused export must not stay in the list as "pending".
+        decoded: dict[str, bytes] = {}
+        for name, data in body.files.items():
+            if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}\.png", name):
+                raise HTTPException(422, f"Nome di file non valido: {name}")
+            try:
+                decoded[name] = base64.b64decode(data, validate=True)
+            except (binascii.Error, ValueError) as exc:
+                raise HTTPException(422, "Grafica non leggibile") from exc
+        exports_root = store.cache_dir(project_id) / "export"
+        _prune(exports_root)
         plan = body.model_dump(exclude={"files", "folder", "layers"})
         job = store.create_export(project_id, body.name, body.mode, str(folder), plan)
-        workdir = store.cache_dir(project_id) / "export" / job["id"]
-        workdir.parent.mkdir(parents=True, exist_ok=True)
-        if layers:
-            layers.rename(workdir)
-        workdir.mkdir(parents=True, exist_ok=True)
+        workdir = exports_root / job["id"]
         try:
-            for name, data in body.files.items():
-                if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}\.png", name):
-                    raise HTTPException(422, f"Nome di file non valido: {name}")
-                (workdir / name).write_bytes(base64.b64decode(data, validate=True))
-        except binascii.Error as exc:
+            workdir.parent.mkdir(parents=True, exist_ok=True)
+            if layers:
+                layers.rename(workdir)
+            workdir.mkdir(parents=True, exist_ok=True)
+            for name, data in decoded.items():
+                (workdir / name).write_bytes(data)
+        except OSError as exc:
+            shutil.rmtree(workdir, ignore_errors=True)
             store.delete_export(project_id, job["id"])
-            raise HTTPException(422, "Grafica non leggibile") from exc
+            raise HTTPException(500, f"Grafiche non salvate: {exc}") from exc
         jobs.enqueue_export(project_id, job["id"])
         return job
 
@@ -682,12 +747,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/external/samples/{sample}", status_code=201)
     def external_sample(sample: str) -> dict[str, Any]:
         from ..external.load import ExternalError
-        from ..external.samples import create_sample_project
+        from ..external.samples import SAMPLES, create_sample_project
 
+        if sample not in SAMPLES:
+            raise HTTPException(404, "Partita di esempio non disponibile")
         try:
             return create_sample_project(store, settings.home, sample)
-        except KeyError as exc:
-            raise HTTPException(404, "Partita di esempio non disponibile") from exc
         except (opendata.SourceError, ExternalError, media.MediaError) as exc:
             raise HTTPException(502, str(exc)) from exc
 
@@ -778,9 +843,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except (opendata.SourceError, ValueError, KeyError) as exc:
             raise HTTPException(502, f"ESPN non raggiungibile o squadra non trovata: {exc}") from exc
         form["sources"] = ["ESPN"]
-        form["warnings"] = []
+        form.setdefault("warnings", [])
         # xG, xG against and PPDA from Understat, for the leagues it covers.
-        if league in opendata.LEAGUES and form["matches"]:
+        if league in opendata.LEAGUES and form.get("matches"):
             from ..opendata import understat
             from ..opendata.names import best_match
 
@@ -948,10 +1013,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             doc = espn.summary(project["espn_league"], project["espn_event"], opendata_cache)
             home = espn.home_team(doc)
-        except (opendata.SourceError, ValueError, KeyError) as exc:
-            raise HTTPException(502, f"ESPN non raggiungibile (serve Internet): {exc}") from exc
+            events = espn.match_events(doc, home)
+        except (opendata.SourceError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise HTTPException(502, f"Cronaca ESPN non disponibile: {exc}") from exc
         swapped = similarity(project["home_name"], home["name"]) < similarity(project["away_name"], home["name"])
-        events = espn.match_events(doc, home)
         if swapped:
             for e in events:
                 e["side"] = {"home": "away", "away": "home"}.get(e["side"], "")
@@ -1018,9 +1083,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/reports/{report_id}/pdf")
     def report_pdf_export(report_id: str, body: PdfIn) -> FileResponse:
         _report(report_id)
-        path = report_pdf.build(body.blocks, reports.pdf_path(report_id), body.title, body.footer, max_pages=body.max_pages)
+        try:
+            result = report_pdf.build_pdf(body.blocks, reports.pdf_path(report_id), body.title, body.footer, max_pages=body.max_pages)
+        except report_pdf.PdfError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001 - anything else from ReportLab: still a clear answer, not a 500
+            detail = str(exc).strip() or type(exc).__name__
+            raise HTTPException(422, f"PDF non creato: {detail}") from exc
         name = re.sub(r"[^\w.\- ]+", "_", body.file_name) or "report.pdf"
-        return FileResponse(path, media_type="application/pdf", filename=name)
+        headers = {}
+        if result.warning:
+            # Headers are ASCII: the Italian text goes URL-encoded (decodeURIComponent in the interface).
+            headers["X-MatchMind-Warning"] = quote(result.warning, safe="")
+            headers["Access-Control-Expose-Headers"] = "X-MatchMind-Warning"
+        return FileResponse(result.path, media_type="application/pdf", filename=name, headers=headers)
 
     # -- local files -------------------------------------------------------
     @app.get("/api/fs")

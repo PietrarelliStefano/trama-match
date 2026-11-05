@@ -51,26 +51,31 @@ def _secrets(home: Path) -> Path:
     return home / "segreti.json"
 
 
-def get_key(home: Path) -> str | None:
+def _read(home: Path) -> dict[str, Any]:
     try:
-        return json.loads(_secrets(home).read_text(encoding="utf-8")).get("anthropic_api_key") or None
-    except (FileNotFoundError, json.JSONDecodeError):
-        return None
+        data = json.loads(_secrets(home).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def get_key(home: Path) -> str | None:
+    key = _read(home).get("anthropic_api_key")
+    return key if isinstance(key, str) and key else None
 
 
 def set_key(home: Path, key: str | None) -> None:
     path = _secrets(home)
     path.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (FileNotFoundError, json.JSONDecodeError):
-        data = {}
+    data = _read(home)
     if key:
         data["anthropic_api_key"] = key.strip()
     else:
         data.pop("anthropic_api_key", None)
     tmp = path.with_suffix(".tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    # O_CREAT's mode only applies to a new file: a .tmp left by an earlier run keeps its own permissions.
+    os.fchmod(fd, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
         json.dump(data, fh)
     tmp.replace(path)

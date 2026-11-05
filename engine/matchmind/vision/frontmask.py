@@ -8,6 +8,8 @@ it would bring back the lines and shadows the other two leave out.
 
 from __future__ import annotations
 
+from typing import Callable
+
 import cv2
 import numpy as np
 
@@ -18,6 +20,8 @@ from .playershape import ShapeModel, shapes
 MIN_BODY = 10    # height in px of the key's working frame
 MIN_TALL = 0.8   # height over width
 MAX_BODIES = 30  # the tallest ones: the model costs about 13 ms for each
+# The colour rule's mask of the frame before is held only if that frame is this close (playerMask.ts KEEP_GAP_S).
+KEEP_GAP_S = 0.2
 
 
 def _overlaps(a: list[float], b: list[float]) -> bool:
@@ -33,10 +37,15 @@ def _bodies(foreground: np.ndarray, sx: float, sy: float) -> list[list[float]]:
 
 def front_mask(frame: np.ndarray, boxes: list[list[float]], fit: tuple[float, float, float, float],
                region: tuple[int, int, int, int] | None = None, pitch: np.ndarray | None = None,
-               model: ShapeModel | None = None, previous: np.ndarray | None = None) -> np.ndarray:
+               model: ShapeModel | None = None, previous: np.ndarray | None = None,
+               steady: Callable[[np.ndarray], np.ndarray] | None = None,
+               with_colour: bool = False) -> np.ndarray | tuple[np.ndarray, np.ndarray]:
     """Float mask of the frame, 1 where the graphic must not show. `boxes` normalised on the video,
-    `fit` = where the video is in the frame, `region` limits the work, `pitch` = pitch metres → frame 0..1,
-    `previous` = this mask for the frame before, so that what was on a player does not blink."""
+    `fit` = where the video is in the frame, `region` limits the work, `pitch` = pitch metres → frame 0..1.
+    As in the preview (`playerMask.ts`), only the colour rule looks at the frame before: `previous` is the
+    colour rule's mask of that frame (the one `with_colour` returns), so that what was on a player does not
+    blink, and `steady` (e.g. `playermask.steadied`) is applied to the colour rule's mask alone, before the
+    shapes and the key are added. `with_colour` returns (mask, colour rule's mask)."""
     h, w = frame.shape[:2]
     fx, fy, fw, fh = (int(round(v)) for v in fit)
     video = frame[fy:fy + fh, fx:fx + fw]
@@ -68,10 +77,13 @@ def front_mask(frame: np.ndarray, boxes: list[list[float]], fit: tuple[float, fl
                 if ok:
                     foreground[max(0, int(box[1])):int(box[3]) + 1, max(0, int(box[0])):int(box[2]) + 1] = False
     mask = playermask.player_mask(frame, missed, fit, region, pitch, previous) if missed else np.zeros((h, w), np.float32)
+    if steady is not None:
+        mask = steady(mask)
+    colour = mask.copy() if with_colour else None
     inside = shape.copy()
     if keyed is not None:
         field = cv2.resize(keyed[0].astype(np.uint8), (vw, vh), interpolation=cv2.INTER_NEAREST).astype(bool)
         inside |= ~field | foreground
     soft = cv2.GaussianBlur(inside.astype(np.uint8) * 255, (0, 0), 0.8).astype(np.float32) / 255.0
     mask[fy:fy + vh, fx:fx + vw] = np.maximum(mask[fy:fy + vh, fx:fx + vw], soft)
-    return mask
+    return (mask, colour) if with_colour else mask

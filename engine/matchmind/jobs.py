@@ -8,15 +8,19 @@ project rather than a separate job API.
 from __future__ import annotations
 
 import logging
+import shutil
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from pathlib import Path
 
 from . import media, render
 from .store import NotFound, ProjectStore
 
 log = logging.getLogger(__name__)
+
+# How long closing MatchMind waits for the job in progress to stop.
+SHUTDOWN_WAIT_S = 5.0
 
 
 class JobRunner:
@@ -26,7 +30,36 @@ class JobRunner:
         self._models = None
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="matchmind-job")
         self._queued: set[tuple[str, str]] = set()
+        self._analyses: set[tuple[str, str]] = set()
         self._lock = threading.Lock()
+        # Cancelled on shutdown: progress callbacks raise, running ffmpeg processes are terminated.
+        self._token = media.CancelToken()
+        self._futures: set[Future] = set()
+
+    def _submit(self, fn, *args) -> None:
+        if self._token.cancelled:
+            return
+
+        def run() -> None:
+            with media.cancel_scope(self._token):
+                fn(*args)
+
+        future = self._pool.submit(run)
+        with self._lock:
+            self._futures.add(future)
+        future.add_done_callback(self._forget)
+
+    def _forget(self, future: Future) -> None:
+        with self._lock:
+            self._futures.discard(future)
+
+    def _check(self) -> None:
+        """Called from the progress callbacks: stops the job when MatchMind is closing."""
+        self._token.check()
+
+    @property
+    def stopping(self) -> bool:
+        return self._token.cancelled
 
     def enqueue_proxy(self, project_id: str, video_id: str) -> None:
         key = (project_id, video_id)
@@ -35,7 +68,7 @@ class JobRunner:
                 return
             self._queued.add(key)
         self.store.set_proxy_state(project_id, video_id, status="pending", progress=0)
-        self._pool.submit(self._run_proxy, project_id, video_id)
+        self._submit(self._run_proxy, project_id, video_id)
 
     def resume(self) -> None:
         for project_id, video_id in self.store.pending_proxies():
@@ -47,15 +80,34 @@ class JobRunner:
             self.store.set_export_state(project_id, export_id, status="error",
                                         error="Interrotto alla chiusura di MatchMind: avvialo di nuovo.")
 
-    def enqueue_analysis(self, project_id: str, video_id: str) -> None:
-        self.store.start_analysis(project_id, video_id)
-        self._pool.submit(self._run_analysis, project_id, video_id)
+    def enqueue_analysis(self, project_id: str, video_id: str) -> bool:
+        """Queues the analysis unless it is already queued or running (two quick clicks start it once)."""
+        key = (project_id, video_id)
+        with self._lock:
+            if key in self._analyses:
+                return False
+            self._analyses.add(key)
+        try:
+            self.store.start_analysis(project_id, video_id)
+        except BaseException:
+            with self._lock:
+                self._analyses.discard(key)
+            raise
+        self._submit(self._run_analysis, project_id, video_id)
+        return True
 
     def enqueue_export(self, project_id: str, export_id: str) -> None:
-        self._pool.submit(self._run_export, project_id, export_id)
+        self._submit(self._run_export, project_id, export_id)
 
-    def shutdown(self) -> None:
+    def shutdown(self, timeout: float = SHUTDOWN_WAIT_S) -> None:
+        """Stops the job in progress (its ffmpeg is terminated) and drops the queued ones; their state stays in
+        the database, so proxies and analyses start again at the next launch."""
+        self._token.cancel()
         self._pool.shutdown(wait=False, cancel_futures=True)
+        with self._lock:
+            running = list(self._futures)
+        if running:
+            wait(running, timeout=timeout)
 
     def _run_proxy(self, project_id: str, video_id: str) -> None:
         try:
@@ -68,6 +120,7 @@ class JobRunner:
 
             def progress(value: float) -> None:
                 nonlocal last
+                self._check()
                 now = time.monotonic()
                 if now - last > 0.5 or value >= 1:
                     last = now
@@ -78,6 +131,8 @@ class JobRunner:
         except NotFound:
             pass  # project or video deleted while queued
         except Exception as exc:  # noqa: BLE001 - report any failure to the UI
+            if self.stopping:
+                return  # closing: left "running", resumed at the next launch
             log.exception("proxy failed for %s/%s", project_id, video_id)
             try:
                 self.store.set_proxy_state(project_id, video_id, status="error", error=str(exc))
@@ -102,6 +157,7 @@ class JobRunner:
 
             def progress(value: float) -> None:
                 nonlocal last
+                self._check()
                 now = time.monotonic()
                 if now - last > 0.5:
                     last = now
@@ -115,11 +171,16 @@ class JobRunner:
         except NotFound:
             pass
         except Exception as exc:  # noqa: BLE001 - report any failure to the UI
+            if self.stopping:
+                return  # closing: marked as interrupted at the next launch
             log.exception("export failed for %s/%s", project_id, export_id)
             try:
                 self.store.set_export_state(project_id, export_id, status="error", error=str(exc))
             except NotFound:
                 pass
+        finally:
+            # The graphics and segments of a failed export are hundreds of MB: never kept.
+            shutil.rmtree(workdir, ignore_errors=True)
 
     @staticmethod
     def _item(project_id: str, raw: dict, videos: dict, workdir: Path, analysis: Path | None = None) -> render.Item:
@@ -178,6 +239,7 @@ class JobRunner:
 
             def progress(value: float) -> None:
                 nonlocal last
+                self._check()
                 now = time.monotonic()
                 if now - last > 1.0:
                     last = now
@@ -186,37 +248,60 @@ class JobRunner:
             result = pipeline.analyze(source, self._models, fps=5.0, duration=video["duration"] or None, progress=progress)
             pipeline.save(result, self.store.analysis_path(project_id, video_id))
             project = self.store.get_project(project_id, with_videos=False)
-            team_map = guess_team_map(result["teams"]["colors_bgr"], project["home_color"], project["away_color"])
+            team_map = guess_team_map((result.get("teams") or {}).get("colors_bgr"), project["home_color"], project["away_color"])
             self.store.set_analysis_state(project_id, video_id, status="done", progress=1,
                                           stats=pipeline.summary(result), team_map=team_map)
         except NotFound:
             pass
         except Exception as exc:  # noqa: BLE001 - report any failure to the UI
+            if self.stopping:
+                return  # closing: left "running", resumed at the next launch
             log.exception("analysis failed for %s/%s", project_id, video_id)
             try:
                 self.store.set_analysis_state(project_id, video_id, status="error", error=str(exc))
             except NotFound:
                 pass
+        finally:
+            with self._lock:
+                self._analyses.discard((project_id, video_id))
 
 
-def _hex_to_bgr(value: str) -> tuple[int, int, int]:
-    value = value.lstrip("#")
-    r, g, b = (int(value[i:i + 2], 16) for i in (0, 2, 4))
+def _hex_to_bgr(value: str) -> tuple[int, int, int] | None:
+    value = (value or "").strip().lstrip("#")
+    if len(value) == 3:
+        value = "".join(c * 2 for c in value)
+    try:
+        r, g, b = (int(value[i:i + 2], 16) for i in (0, 2, 4))
+    except ValueError:
+        return None
+    if len(value) != 6:
+        return None
     return b, g, r
 
 
+DEFAULT_TEAM_MAP = {"0": "home", "1": "away"}
+
+
 def guess_team_map(colors_bgr: list[list[int]] | None, home_hex: str, away_hex: str) -> dict[str, str]:
-    """Which shirt colour cluster is the home team: the pairing closest to the colours set for the match."""
-    if not colors_bgr:
-        return {"0": "home", "1": "away"}
+    """Which shirt colour cluster is the home team: the pairing closest to the colours set for the match.
+    Without two clusters or two valid colours, the default pairing (the analyst can swap it)."""
+    home, away = _hex_to_bgr(home_hex), _hex_to_bgr(away_hex)
+    if not colors_bgr or len(colors_bgr) < 2 or home is None or away is None:
+        return dict(DEFAULT_TEAM_MAP)
     import cv2
     import numpy as np
 
     def lab(bgr):
-        return cv2.cvtColor(np.uint8([[bgr]]), cv2.COLOR_BGR2LAB)[0, 0].astype(float)
+        values = [int(min(255, max(0, round(float(v))))) for v in list(bgr)[:3]]
+        if len(values) != 3:
+            raise ValueError("colour")
+        return cv2.cvtColor(np.uint8([[values]]), cv2.COLOR_BGR2LAB)[0, 0].astype(float)
 
-    c0, c1 = lab(colors_bgr[0]), lab(colors_bgr[1])
-    h, a = lab(_hex_to_bgr(home_hex)), lab(_hex_to_bgr(away_hex))
+    try:
+        c0, c1 = lab(colors_bgr[0]), lab(colors_bgr[1])
+        h, a = lab(home), lab(away)
+    except (TypeError, ValueError):
+        return dict(DEFAULT_TEAM_MAP)
     straight = np.linalg.norm(c0 - h) + np.linalg.norm(c1 - a)
     swapped = np.linalg.norm(c0 - a) + np.linalg.norm(c1 - h)
-    return {"0": "home", "1": "away"} if straight <= swapped else {"0": "away", "1": "home"}
+    return dict(DEFAULT_TEAM_MAP) if straight <= swapped else {"0": "away", "1": "home"}

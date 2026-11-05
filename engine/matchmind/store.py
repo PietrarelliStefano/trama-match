@@ -186,6 +186,8 @@ class ProjectStore:
             self.touch(conn)
         if video["proxy_path"]:
             Path(video["proxy_path"]).unlink(missing_ok=True)
+        # MatchMind's own files about the video (never the video itself).
+        self.analysis_path(project_id, video_id).unlink(missing_ok=True)
 
     def pending_proxies(self) -> list[tuple[str, str]]:
         """Proxies interrupted by a shutdown, to resume at startup."""

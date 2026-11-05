@@ -74,6 +74,37 @@ class Item:
             return self.duration
         return max(0.04, (self.src_out - self.src_in) / self.speed)
 
+    def frames(self, fps: int) -> int:
+        """Frames of the item in the exported video: every length is a whole number of frames,
+        or the dissolves' offsets drift from the segments and the sound runs ahead of the picture."""
+        return max(1, _whole_frames(self.length, fps))
+
+
+def _whole_frames(seconds: float, fps: int) -> int:
+    """Seconds to frames, halves rounded up (Python's round() would make 12.5 → 12 but 13.5 → 14)."""
+    return int(seconds * fps + 0.5 + 1e-9)
+
+
+# What the preview leaves between two dissolves (app/src/editor/model.ts `layout`): never three items at once.
+OVERLAP_MARGIN = 0.04
+
+
+def overlap_frames(items: list[Item], fps: int) -> list[int]:
+    """Frames each item overlaps the previous one (its dissolve), clamped as `layout` clamps `overlapIn`:
+    at most the previous item's length minus its own dissolve minus 0.04 s, and the item's length minus 0.04 s."""
+    out: list[int] = []
+    for k, item in enumerate(items):
+        if k == 0 or item.transition != "dissolve" or item.transition_duration <= 0:
+            out.append(0)
+            continue
+        prev_len = items[k - 1].frames(fps) / fps
+        free = prev_len - out[k - 1] / fps - OVERLAP_MARGIN
+        own = item.frames(fps) / fps - OVERLAP_MARGIN
+        limit = min(free, own)
+        d = min(_whole_frames(item.transition_duration, fps), int(limit * fps + 1e-6))
+        out.append(max(0, d))
+    return out
+
 
 # -- encoders ------------------------------------------------------------------
 
@@ -140,8 +171,7 @@ def _overlay_listing(item: Item, out: Output, dest: Path, workdir: Path) -> Path
         blank.write_bytes(_blank_png(out.width, out.height))
 
     def entry(path: Path, seconds: float | None = None) -> str:
-        quoted = path.as_posix().replace("'", "'\\''")
-        return f"file '{quoted}'\n" + (f"duration {seconds:.4f}\n" if seconds is not None else "")
+        return f"file {_quote(path)}\n" + (f"duration {seconds:.4f}\n" if seconds is not None else "")
 
     lines = ["ffconcat version 1.0\n"]
     cursor = 0.0
@@ -157,9 +187,14 @@ def _overlay_listing(item: Item, out: Output, dest: Path, workdir: Path) -> Path
     return listing
 
 
+# Square pixels first: HDV (1440×1080) and SD TV (720×576) videos have wide pixels. ffmpeg has already
+# turned a rotated video while decoding; `media.probe` gives the same display size.
+SQUARE_PIXELS = "scale='round(iw*sar/2)*2':ih,setsar=1"
+
+
 def _frame_filter(out: Output) -> str:
     w, h = out.width, out.height
-    return (f"scale={w}:{h}:force_original_aspect_ratio=decrease,"
+    return (f"{SQUARE_PIXELS},scale={w}:{h}:force_original_aspect_ratio=decrease,"
             f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps={out.fps},format=yuv420p")
 
 
@@ -169,47 +204,59 @@ _OUT_TIME = re.compile(r"^out_time_us=(\d+)")
 
 
 def _run(cmd: list[str], duration: float, progress: Progress | None) -> None:
-    proc = subprocess.Popen([*cmd[:1], "-hide_banner", "-nostdin", "-y", "-progress", "pipe:1", "-nostats", *cmd[1:]],
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    assert proc.stdout is not None
-    for line in proc.stdout:
-        match = _OUT_TIME.match(line.strip())
+    def line(text: str) -> None:
+        match = _OUT_TIME.match(text.strip())
         if match and progress and duration > 0:
             progress(min(1.0, int(match.group(1)) / 1e6 / duration))
-    stderr = proc.stderr.read() if proc.stderr else ""
-    if proc.wait() != 0:
-        lines = [l for l in stderr.strip().splitlines() if l.strip()]
-        raise MediaError(f"Export non riuscito: {lines[-1] if lines else 'errore di ffmpeg'}")
+
+    code, tail = media.run_streaming(
+        [*cmd[:1], "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-progress", "pipe:1", "-nostats", *cmd[1:]], line)
+    if code != 0:
+        raise MediaError(f"Export non riuscito: {tail[-1] if tail else 'errore di ffmpeg'}")
     if progress:
         progress(1.0)
+
+
+def _probe(path: Path) -> media.ProbeResult:
+    return media.probe_cached(path)
+
+
+def _freeze_at(item: Item) -> float:
+    """A freeze frame on the very last instant of the video has no frame to show: the last one instead."""
+    info = _probe(item.source)
+    if info.duration <= 0:
+        return item.at
+    step = 1 / (info.fps or 25)
+    return max(0.0, min(item.at, info.duration - step))
 
 
 def _frames_of(item: Item, out: Output, workdir: Path, stem: str) -> Iterator[bytes]:
     """The picture of an item before graphics, frame by frame, as raw BGR."""
     size = out.width * out.height * 3
-    count = max(1, round(item.length * out.fps))
+    count = item.frames(out.fps)
     if item.kind == "clip":
         cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-ss", f"{item.src_in:.3f}",
                "-t", f"{item.src_out - item.src_in:.3f}", "-i", str(item.source),
                "-vf", f"setpts=(PTS-STARTPTS)/{item.speed:.6f},{_frame_filter(out)}",
                "-f", "rawvideo", "-pix_fmt", "bgr24", "pipe:1"]
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
         assert proc.stdout is not None
         last = None
-        try:
-            for _ in range(count):
-                buf = proc.stdout.read(size)
-                if len(buf) == size:
-                    last = buf
-                if last is None:
-                    raise MediaError("Export non riuscito: non riesco a leggere il video")
-                yield last
-        finally:
-            proc.stdout.close()
-            proc.kill()
-            proc.wait()
+        with media.tracked(proc):
+            try:
+                for _ in range(count):
+                    buf = proc.stdout.read(size)
+                    if len(buf) == size:
+                        last = buf
+                    if last is None:
+                        media.check_cancelled()
+                        raise MediaError("Export non riuscito: non riesco a leggere il video")
+                    yield last
+            finally:
+                proc.stdout.close()
+        media.check_cancelled()
         return
-    raw = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-ss", f"{item.at:.3f}", "-i", str(item.source),
+    raw = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-ss", f"{_freeze_at(item):.3f}", "-i", str(item.source),
                           "-frames:v", "1", "-vf", _frame_filter(out), "-f", "rawvideo", "-pix_fmt", "bgr24", "pipe:1"],
                          capture_output=True).stdout
     if len(raw) < size:
@@ -220,7 +267,7 @@ def _frames_of(item: Item, out: Output, workdir: Path, stem: str) -> Iterator[by
 
 def _video_fit(item: Item, out: Output) -> tuple[float, float, float, float]:
     """Where the video lies in the output frame (it is centred with bars when not 16:9)."""
-    info = media.probe(item.source)
+    info = _probe(item.source)
     w, h = info.width, info.height
     k = min(out.width / w, out.height / h)
     fw, fh = w * k, h * k
@@ -274,25 +321,32 @@ def _composite_under(item: Item, out: Output, dest: Path, workdir: Path, progres
     fit = _video_fit(item, out)
     shape_model = playershape.load(item.models_home) if item.models_home else None
     camera: list[dict] = []
+    freeze_at = _freeze_at(item) if item.kind == "freeze" else 0.0
     if samples:
-        info = media.probe(item.source)
-        first, last = (item.at, item.at) if item.kind == "freeze" else (item.src_in, item.src_out)
+        info = _probe(item.source)
+        first, last = (freeze_at, freeze_at) if item.kind == "freeze" else (item.src_in, item.src_out)
         camera = ground.stretch(item.source, item.analysis, first, last, info.width, info.height)
     path = workdir / f"{dest.stem}_under.mkv"
     encode = ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "12"] if "libx264" in _encoders() else ["-c:v", "ffv1"]
     writer = subprocess.Popen(["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24",
                                "-s", f"{out.width}x{out.height}", "-r", str(out.fps), "-i", "pipe:0", "-an", *encode, str(path)],
-                              stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                              stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     assert writer.stdin is not None
+    guard = media.tracked(writer)
+    guard.__enter__()
     spans = sorted(item.under, key=lambda o: o.start)
     lens_rows = [(lens, {int(row[0]): row for row in lens["frames"]}) for lens in item.lenses]
     current: Path | None = None
     layer = rgb = alpha = None
     region = (0, 0, 0, 0)
+    # The colour rule's mask of the frame before, its boxes, frame number and video time: held only
+    # from one frame to the next one, as the preview does (`playerMask.ts`, KEEP_GAP_S).
     previous = None
     before: dict = {}
     previous_n = -2
-    count = max(1, round(item.length * out.fps))
+    previous_t = 0.0
+    count = item.frames(out.fps)
+    failed = True
     try:
         for n, raw in enumerate(_frames_of(item, out, workdir, dest.stem)):
             t = n / out.fps
@@ -322,13 +376,20 @@ def _composite_under(item: Item, out: Output, dest: Path, workdir: Path, progres
                     apply_lens(frame, row, is_square)
                 writer.stdin.write(frame.tobytes())
                 continue
-            source_t = item.at if item.kind == "freeze" else item.src_in + t * item.speed
+            # The graphics are drawn for the middle of the frame (plan.ts): boxes and pitch the same.
+            source_t = freeze_at if item.kind == "freeze" else item.src_in + (n + 0.5) / out.fps * item.speed
             a = alpha[y0:y1, x0:x1]
             tracks = playermask.tracks_at(samples, times, source_t) if samples else {}
-            mask = frontmask.front_mask(frame, list(tracks.values()), fit, region, ground.matrix_at(camera, source_t) if samples else None, shape_model, previous)
-            if previous is not None and n == previous_n + 1:
-                mask = playermask.steadied(mask, previous, tracks, before, fit)
-            previous, before, previous_n = mask, tracks, n
+            follows = previous is not None and n == previous_n + 1 and 0 <= source_t - previous_t < frontmask.KEEP_GAP_S
+            held = previous if follows else None
+
+            def steady(colour, tracks=tracks, held=held, before=before):
+                return playermask.steadied(colour, held, tracks, before, fit) if held is not None else colour
+
+            mask, colour = frontmask.front_mask(frame, list(tracks.values()), fit, region,
+                                                ground.matrix_at(camera, source_t) if samples else None, shape_model, held,
+                                                steady=steady, with_colour=True)
+            previous, before, previous_n, previous_t = colour, tracks, n, source_t
             a = a * (1 - mask[y0:y1, x0:x1])
             part = frame[y0:y1, x0:x1].astype(np.float32)
             frame[y0:y1, x0:x1] = (part * (1 - a[..., None]) + rgb[y0:y1, x0:x1] * a[..., None]).astype(np.uint8)
@@ -337,39 +398,54 @@ def _composite_under(item: Item, out: Output, dest: Path, workdir: Path, progres
             writer.stdin.write(frame.tobytes())
             if progress and n % 10 == 0:
                 progress(n / count)
+        failed = False
     finally:
-        writer.stdin.close()
+        with contextlib.suppress(OSError):
+            writer.stdin.close()
+        if failed:
+            writer.kill()
         writer.wait()
+        guard.__exit__(None, None, None)
+    media.check_cancelled()
     if writer.returncode != 0:
         raise MediaError("Export non riuscito: grafiche sotto i giocatori")
     return path
 
 
+def _quote(path: Path) -> str:
+    """A path for ffmpeg's concat listings: single quotes, with an apostrophe written as '\\''."""
+    return "'" + path.as_posix().replace("'", "'\\''") + "'"
+
+
 def render_segment(item: Item, out: Output, dest: Path, workdir: Path, progress: Progress | None = None) -> Path:
-    """One item → one uniform segment, graphics included."""
-    length = item.length
+    """One item → one uniform segment, graphics included, exactly `item.frames(fps)` frames long."""
+    length = item.frames(out.fps) / out.fps
     inputs: list[str] = []
     if item.kind == "clip":
         inputs += ["-ss", f"{item.src_in:.3f}", "-t", f"{item.src_out - item.src_in:.3f}", "-i", str(item.source)]
-        video = f"[0:v]setpts=(PTS-STARTPTS)/{item.speed:.6f},{_frame_filter(out)}[base]"
+        # The last frame is held if the source ends a little before the length rounded to frames.
+        video = f"[0:v]setpts=(PTS-STARTPTS)/{item.speed:.6f},{_frame_filter(out)},tpad=stop_mode=clone:stop_duration=0.5[base]"
     elif item.kind == "card":
-        inputs += ["-f", "lavfi", "-t", f"{length:.3f}", "-i", f"color=c={CARD_COLOR}:s={out.width}x{out.height}:r={out.fps}"]
+        inputs += ["-f", "lavfi", "-t", f"{length:.6f}", "-i", f"color=c={CARD_COLOR}:s={out.width}x{out.height}:r={out.fps}"]
         video = f"[0:v]{_frame_filter(out)}[base]"
     else:
         still = workdir / f"{dest.stem}_still.png"
-        _run(["ffmpeg", "-ss", f"{item.at:.3f}", "-i", str(item.source), "-frames:v", "1", str(still)], 0, None)
-        inputs += ["-loop", "1", "-t", f"{length:.3f}", "-i", str(still)]
+        _run(["ffmpeg", "-ss", f"{_freeze_at(item):.3f}", "-i", str(item.source), "-frames:v", "1", str(still)], 0, None)
+        if not still.is_file():
+            raise MediaError("Export non riuscito: il fermo immagine è oltre la fine del video")
+        inputs += ["-loop", "1", "-t", f"{length:.6f}", "-i", str(still)]
         video = f"[0:v]{_frame_filter(out)}[base]"
 
     next_input = 1
-    if item.under or item.lenses:
+    # A card has no players and no picture to magnify: what lies under them is not drawn (as in the preview).
+    if item.kind != "card" and (item.under or item.lenses):
         half = (lambda f: progress(f * 0.5)) if progress else None
         prepared = _composite_under(item, out, dest, workdir, half)
         if progress:
             outer = progress
             progress = lambda f: outer(0.5 + f * 0.5)  # noqa: E731
         inputs += ["-i", str(prepared)]
-        video = f"[{next_input}:v]fps={out.fps},setsar=1,format=yuv420p[base]"
+        video = f"[{next_input}:v]fps={out.fps},setsar=1,format=yuv420p,tpad=stop_mode=clone:stop_duration=0.5[base]"
         next_input += 1
     filters = [video]
     label = "base"
@@ -380,15 +456,17 @@ def render_segment(item: Item, out: Output, dest: Path, workdir: Path, progress:
         next_input += 1
 
     if out.audio and item.kind == "clip" and item.has_audio:
-        filters.append(f"[0:a]asetpts=PTS-STARTPTS,{_atempo(item.speed)},aresample=48000,aformat=channel_layouts=stereo[aud]")
+        # Padded with silence and cut by -t: the sound is as long as the picture.
+        filters.append(f"[0:a]asetpts=PTS-STARTPTS,{_atempo(item.speed)},aresample=48000,aformat=channel_layouts=stereo,"
+                       f"apad=whole_dur={length:.6f}[aud]")
         audio_map = ["-map", "[aud]"]
     else:
         # Every segment carries an audio track, so segments can always be joined.
-        inputs += ["-f", "lavfi", "-t", f"{length:.3f}", "-i", "anullsrc=r=48000:cl=stereo"]
+        inputs += ["-f", "lavfi", "-t", f"{length:.6f}", "-i", "anullsrc=r=48000:cl=stereo"]
         audio_map = ["-map", f"{next_input}:a"]
 
     cmd = ["ffmpeg", *inputs, "-filter_complex", ";".join(filters), "-map", f"[{label}]", *audio_map,
-           "-t", f"{length:.3f}", *video_codec_args(out), "-g", str(out.fps * 2), *AUDIO_ARGS,
+           "-t", f"{length:.6f}", *video_codec_args(out), "-g", str(out.fps * 2), *AUDIO_ARGS,
            "-movflags", "+faststart", str(dest)]
     _run(cmd, length, progress)
     return dest
@@ -399,48 +477,49 @@ def join_segments(segments: list[Path], items: list[Item], out: Output, dest: Pa
     if len(segments) == 1:
         shutil.copyfile(segments[0], dest)
         return dest
-    dissolves = any(it.transition == "dissolve" and it.transition_duration > 0 for it in items[1:])
-    if not dissolves:
+    overlaps = overlap_frames(items, out.fps)
+    if not any(overlaps):
         listing = workdir / "concat.txt"
-        listing.write_text("".join(f"file '{p.as_posix()}'\n" for p in segments), encoding="utf-8")
+        listing.write_text("".join(f"file {_quote(p)}\n" for p in segments), encoding="utf-8")
         _run(["ffmpeg", "-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy",
               "-movflags", "+faststart", str(dest)], 0, progress)
         return dest
 
+    fps = out.fps
     inputs: list[str] = []
     for p in segments:
         inputs += ["-i", str(p)]
-    # Same time base on every input: xfade refuses mixed ones (e.g. after a concat).
-    filters: list[str] = [
-        f"[{k}:v]settb=AVTB,setpts=PTS-STARTPTS[iv{k}];[{k}:a]asetpts=PTS-STARTPTS[ia{k}]" for k in range(len(segments))
-    ]
+    # Same time base on every input: xfade refuses mixed ones (e.g. after a concat). Every input is cut to its
+    # length in frames, the sound too (padded if short), so that the offsets below are exact.
+    filters: list[str] = []
+    for k, item in enumerate(items):
+        n = item.frames(fps)
+        seconds = n / fps
+        filters.append(f"[{k}:v]settb=AVTB,setpts=PTS-STARTPTS,trim=end_frame={n}[iv{k}];"
+                       f"[{k}:a]asetpts=PTS-STARTPTS,atrim=duration={seconds:.6f},apad=whole_dur={seconds:.6f}[ia{k}]")
     v, a = "iv0", "ia0"
-    total = items[0].length
+    total = items[0].frames(fps)
     for k in range(1, len(segments)):
         item = items[k]
-        d = min(item.transition_duration, items[k - 1].length - 0.04, item.length - 0.04)
+        d = overlaps[k]
         nv, na = f"v{k}", f"a{k}"
-        if item.transition == "dissolve" and d > 0:
-            filters.append(f"[{v}][iv{k}]xfade=transition=fade:duration={d:.3f}:offset={total - d:.3f}[{nv}]")
-            filters.append(f"[{a}][ia{k}]acrossfade=d={d:.3f}[{na}]")
-            total += item.length - d
+        if d > 0:
+            filters.append(f"[{v}][iv{k}]xfade=transition=fade:duration={d / fps:.6f}:offset={(total - d) / fps:.6f}[{nv}]")
+            filters.append(f"[{a}][ia{k}]acrossfade=d={d / fps:.6f}[{na}]")
         else:
             filters.append(f"[{v}][{a}][iv{k}][ia{k}]concat=n=2:v=1:a=1[{nv}][{na}]")
-            total += item.length
+        total += item.frames(fps) - d
         v, a = nv, na
     cmd = ["ffmpeg", *inputs, "-filter_complex", ";".join(filters), "-map", f"[{v}]", "-map", f"[{a}]",
            *video_codec_args(out), *AUDIO_ARGS, "-movflags", "+faststart", str(dest)]
-    _run(cmd, total, progress)
+    _run(cmd, total / fps, progress)
     return dest
 
 
-def sequence_length(items: list[Item]) -> float:
-    total = 0.0
-    for k, item in enumerate(items):
-        total += item.length
-        if k > 0 and item.transition == "dissolve" and item.transition_duration > 0:
-            total -= min(item.transition_duration, items[k - 1].length - 0.04, item.length - 0.04)
-    return total
+def sequence_length(items: list[Item], fps: int = 25) -> float:
+    """Length of the joined sequence, in whole frames."""
+    overlaps = overlap_frames(items, fps)
+    return sum(item.frames(fps) - d for item, d in zip(items, overlaps)) / fps
 
 
 def unique_path(folder: Path, stem: str, suffix: str = ".mp4") -> Path:
@@ -457,25 +536,40 @@ def safe_name(name: str, fallback: str = "clip") -> str:
     return re.sub(r"\s+", " ", cleaned)[:90] or fallback
 
 
+def _part(dest: Path) -> Path:
+    """Where a video is written before taking its name: a crash or ⌘Q never leaves a truncated file with the right name."""
+    return dest.with_name(f"{dest.stem}.part{dest.suffix}")
+
+
 @contextlib.contextmanager
-def _discard_on_error(path: Path):
-    """Never leave a half-written video in the user's folder."""
+def _written_as(dest: Path) -> Iterator[Path]:
+    """Yields the temporary path to write; on success it becomes `dest`, on failure it is removed."""
+    part = _part(dest)
     try:
-        yield
+        yield part
+        part.replace(dest)
     except BaseException:
-        path.unlink(missing_ok=True)
+        part.unlink(missing_ok=True)
         raise
 
 
 def run_export(name: str, mode: Literal["sequence", "clips"], items: list[Item], out: Output,
                folder: Path, workdir: Path, progress: Progress | None = None) -> list[Path]:
-    """Render a sequence (one file) or each item (one file per clip)."""
+    """Render a sequence (one file) or each item (one file per clip). The work folder goes in any case."""
+    try:
+        return _export(name, mode, items, out, folder, workdir, progress)
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
+
+
+def _export(name: str, mode: Literal["sequence", "clips"], items: list[Item], out: Output,
+            folder: Path, workdir: Path, progress: Progress | None) -> list[Path]:
     if not items:
         raise MediaError("Niente da esportare: la sequenza è vuota.")
     folder.mkdir(parents=True, exist_ok=True)
     workdir.mkdir(parents=True, exist_ok=True)
-    weights = [it.length for it in items]
-    join_weight = sequence_length(items) if mode == "sequence" and len(items) > 1 else 0.0
+    weights = [it.frames(out.fps) / out.fps for it in items]
+    join_weight = sequence_length(items, out.fps) if mode == "sequence" and len(items) > 1 else 0.0
     total = sum(weights) + join_weight
     done = 0.0
 
@@ -490,19 +584,20 @@ def run_export(name: str, mode: Literal["sequence", "clips"], items: list[Item],
     for index, item in enumerate(items):
         if mode == "clips":
             dest = unique_path(folder, f"{index + 1:02d} {safe_name(item.name)}")
+            with _written_as(dest) as part:
+                render_segment(item, out, part, workdir, stage(weights[index]))
+            outputs.append(dest)
         else:
             dest = workdir / f"seg_{index:03d}.mp4"
-        with _discard_on_error(dest):
             render_segment(item, out, dest, workdir, stage(weights[index]))
+            segments.append(dest)
         done += weights[index]
-        (outputs if mode == "clips" else segments).append(dest)
 
     if mode == "sequence":
         dest = unique_path(folder, safe_name(name, "sequenza"))
-        with _discard_on_error(dest):
-            join_segments(segments, items, out, dest, workdir, stage(join_weight or 1))
+        with _written_as(dest) as part:
+            join_segments(segments, items, out, part, workdir, stage(join_weight or 1))
         outputs.append(dest)
-    shutil.rmtree(workdir, ignore_errors=True)
     if progress:
         progress(1.0)
     return outputs

@@ -25,6 +25,7 @@ def test_refuses_newer_schema(tmp_path):
     with db.opened(path) as conn:
         conn.execute("UPDATE meta SET value='999' WHERE key='schema_version'")
         conn.commit()
+    db.forget_migrated()  # the schema is checked once per database and process
     try:
         db.connect(path)
     except RuntimeError as exc:
