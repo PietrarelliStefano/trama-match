@@ -6,7 +6,7 @@ import { buildCodebook, type CodebookSettings } from "../../analysis/codebook";
 import { newId } from "../../analysis/tagging";
 import { Bin, binEntries, type BinEntry } from "../../editor/Bin";
 import { EditorInspector, rememberedCredits } from "../../editor/EditorInspector";
-import { bannerFonts, titleAssets, GRAPHIC_LABELS, pointsAt, rebase, sceneOf, trackHandles } from "../../editor/graphics";
+import { bannerFonts, titleAssets, GRAPHIC_LABELS, pointsAt, rebase, sceneOf, settledAt, trackHandles } from "../../editor/graphics";
 import { studioLook } from "../../editor/theme";
 import { useGroundViews } from "../../editor/useGroundViews";
 import {
@@ -197,7 +197,8 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
     if (!place) return;
     const graphics = ids.map((id) => item.graphics.find((g) => g.id === id)).filter((g): g is NonNullable<typeof g> => !!g);
     const local = Math.max(0, getTime() - place.start);
-    const begin = fromStart ? Math.min(...graphics.map((g) => g.start)) : Math.max(local, Math.min(...graphics.map((g) => g.start)));
+    // From the frame it was drawn on, where its points are on the players: it fades in before that.
+    const begin = fromStart ? Math.min(...graphics.map(settledAt)) : Math.max(local, Math.min(...graphics.map((g) => g.start)));
     const end = Math.max(...graphics.map((g) => g.start + g.duration));
     if (end - begin < 0.1) {
       setTrackStatus("Spostati prima nel punto della clip da cui iniziare a tracciare.");

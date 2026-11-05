@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
-from matchmind.vision import frontmask, playershape
+from matchmind.vision import frontmask, playermask, playershape
 from matchmind.vision.playershape import Found, ShapeModel
 
 
@@ -167,3 +168,23 @@ def test_colour_rule_holds_what_was_player_and_drops_specks():
     other[60, 70] = (0, 230, 240)
     mask = playermask.player_mask(other, box, fit)
     assert mask[100, 100] > 0.5 and mask[60, 70] < 0.2
+
+
+def test_mask_moves_with_its_player_and_lets_go_slowly():
+    fit = (0, 0, 100, 100)
+    box = [0.3, 0.3, 0.5, 0.7]
+    now, then = np.zeros((100, 100), np.float32), np.zeros((100, 100), np.float32)
+    now[50, 40], then[50, 45] = 1, 1
+    out = playermask.steadied(now, then, {1: box}, {1: box}, fit)
+    assert out[50, 40] == pytest.approx(playermask.RISE)
+    assert out[50, 45] == pytest.approx(1 - playermask.FALL)
+    moved = [0.2, 0.3, 0.4, 0.7]  # the player went 10 px to the left: what was at 45 is now at 35
+    then2 = np.zeros((100, 100), np.float32)
+    then2[50, 45], now2 = 1, np.zeros((100, 100), np.float32)
+    now2[50, 35] = 1
+    out = playermask.steadied(now2, then2, {1: moved}, {1: box}, fit)
+    assert out[50, 35] == 1
+    assert out[50, 45] == 0
+    # Someone not there before, or who jumped too far to be the same, is left alone.
+    assert playermask.steadied(now, then, {2: box}, {1: box}, fit)[50, 45] == 0
+    assert playermask.steadied(now, then, {1: [0.7, 0.3, 0.9, 0.7]}, {1: box}, fit)[50, 45] == 0

@@ -1,7 +1,7 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import {
   alphaAt, basePoint, bounds, canGoUnder, LENS_RADIUS, lensAt, tracePlate, canLabel, defaultFade, defaults, drawCard, drawGraphic, hitTest, markerNear, MARKER_RX, MARKER_RY, pointsAt, rebase,
-  reshapePoints, sceneOf, settledAt, trackHandles, translate, type Scene,
+  reshapePoints, sceneOf, timingAt, trackHandles, translate, type Scene,
   drawBanner,
 } from "./graphics";
 import type { GroundView } from "./ground";
@@ -295,24 +295,17 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
   };
 
   /** New graphic on the item under the playhead. */
-  const newGraphic = (type: GraphicType, points: Point[]): { itemId: string; place: Placed; g: Graphic } | null => {
+  const newGraphic = (type: GraphicType, points: Point[], fade = defaultFade(type)): { itemId: string; place: Placed; g: Graphic } | null => {
     const p = itemAt(placed, Math.min(clock.current.t, total - 0.01));
     if (!p) return null;
     const length = p.end - p.start;
     const local = Math.max(0, clock.current.t - p.start);
-    const start = p.item.kind === "clip" ? Math.max(0, Math.min(local, length - 0.5)) : Math.min(local, Math.max(0, length - 0.5));
-    const duration = p.item.kind === "clip" ? Math.min(4, length - start) : length - start;
-    const fade = defaultFade(type);
+    const timing = timingAt(local, length, fade, p.item.kind === "clip" ? 4 : Infinity);
     const base = defaults(type);
     return { itemId: p.item.id, place: p, g: {
-        id: newId(), type, start, duration, fadeIn: fade, fadeOut: fade, points, ...base, under: canGoUnder(type),
+        id: newId(), type, ...timing, points, ...base, under: canGoUnder(type),
         ground: (canGoUnder(type) || type === "lens") && p.item.kind !== "card" ? videoTime(p.item, local) : undefined,
       } };
-  };
-
-  /** Show a graphic just made fully visible, instead of cheating on what is drawn. */
-  const seekToSettled = (place: Placed, g: Graphic) => {
-    clock.current.t = Math.min(place.end - 0.01, place.start + settledAt(g));
   };
 
   /** Ends of lines and arrows stick to a marker they are drawn onto. */
@@ -328,7 +321,7 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
     if (points.length < 3) return;
     const created = newGraphic("zone", simplify(points, MAX_FREE_POINTS));
     if (!created) return;
-    finish(created.itemId, created.place, [created.g], created.g);
+    finish(created.itemId, [created.g]);
   };
 
   /** Markers and the lines between them, as one gesture; every piece stays editable. */
@@ -340,29 +333,29 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
       edges = edges.slice(0, -1);
     }
     if (centers.length < 2) return;
-    const first = newGraphic("circle", [centers[0], edges[0]]);
+    // Rings, then the lines between them: all fully there on the frame the players were chosen on.
+    const first = newGraphic("circle", [centers[0], edges[0]], MARKER_FADE + LINK_LINE_FADE);
     if (!first) return;
     const group = newId();
-    const { start, duration } = first.g;
+    const { start, duration, fadeIn, fadeOut } = first.g;
     const markers: Graphic[] = centers.map((c, i) => ({
-      ...first.g, id: newId(), points: [c, edges[i]], ring: true, group, fadeIn: Math.min(MARKER_FADE, duration), fadeOut: Math.min(MARKER_FADE, duration),
+      ...first.g, id: newId(), points: [c, edges[i]], ring: true, group, fadeOut: Math.min(MARKER_FADE, fadeOut),
     }));
-    const lineStart = Math.min(start + MARKER_FADE, start + duration - 0.1);
+    const lineLead = (fadeIn * MARKER_FADE) / (MARKER_FADE + LINK_LINE_FADE);
     const lines: Graphic[] = markers.slice(1).map((m, i) => ({
-      id: newId(), type: "line", start: lineStart, duration: start + duration - lineStart, fadeIn: Math.min(LINK_LINE_FADE, duration), fadeOut: Math.min(LINK_LINE_FADE, duration),
+      id: newId(), type: "line", start: start + lineLead, duration: duration - lineLead, fadeIn: fadeIn - lineLead, fadeOut: Math.min(LINK_LINE_FADE, fadeOut),
       color: m.color, width: LINK_LINE_WIDTH, points: [markers[i].points[0], m.points[0]], anchors: [markers[i].id, m.id], group, under: true, ground: first.g.ground,
     }));
     // Lines first, so they stay under the rings.
-    finish(first.itemId, first.place, [...lines, ...markers], lines[0]);
+    finish(first.itemId, [...lines, ...markers]);
     props.onSelectGraphic(markers[0].id);
     props.onLinked?.(first.itemId, markers.map((m) => m.id));
   };
 
-  const finish = (itemId: string, place: Placed, list: Graphic[], settle: Graphic) => {
+  const finish = (itemId: string, list: Graphic[]) => {
     props.onCreateGraphics(itemId, list);
     props.onSelectGraphic(list[list.length - 1].id);
     props.onToolDone();
-    seekToSettled(place, settle);
   };
 
   const finishDraft = () => {
@@ -543,7 +536,7 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
       const place = placed.find((p) => p.item.id === d.itemId);
       if (!place) return;
       g = withAnchors(g, place);
-      finish(d.itemId, place, [g], g);
+      finish(d.itemId, [g]);
       if (canLabel(g)) {
         const c = g.type === "circle" ? g.points[0] : { x: (g.points[0].x + g.points[1].x) / 2, y: (g.points[0].y + g.points[1].y) / 2 };
         setLabelEdit({ id: g.id, field: "label", at: c, value: "" });

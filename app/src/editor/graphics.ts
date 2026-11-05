@@ -90,6 +90,17 @@ export function alphaAt(g: Graphic, local: number): number {
   return Math.max(0, Math.min(1, a));
 }
 
+/**
+ * The times of a graphic made at `local` in an item `length` long: it fades in before that moment, so it is fully
+ * visible on the very frame it was made on, where its points match the picture. `after` is how long it stays from there.
+ */
+export function timingAt(local: number, length: number, fade: number, after: number) {
+  const start = Math.max(0, Math.min(local - fade, length - 0.5));
+  const at = Math.max(0, local - start);
+  const duration = Math.max(at, Math.min(at + after, length - start));
+  return { start, duration, fadeIn: Math.min(fade, at), fadeOut: Math.min(fade, duration - at) };
+}
+
 /** The first local time at which a graphic is as visible as it gets. */
 export function settledAt(g: Graphic): number {
   return g.fadeIn + g.fadeOut < g.duration ? g.start + g.fadeIn : g.start + (g.fadeIn * g.duration) / Math.max(0.001, g.fadeIn + g.fadeOut);
@@ -449,7 +460,7 @@ const CONE_HEIGHT = 0.6;
  * base. Soft edges come from stacked shapes: canvas filters are missing in the
  * Mac app's web view.
  */
-function drawBeam(ctx: CanvasRenderingContext2D, e: Ellipse, color: string, peak: number, alpha: number, top: number, narrow = 0.55, baseRy = Math.max(6, e.rx * 0.32)) {
+function drawBeam(ctx: CanvasRenderingContext2D, e: Ellipse, color: string, peak: number, alpha: number, top: number, narrow = 0.55, baseRy = Math.max(6, e.rx * 0.32), part: "all" | "base" | "shaft" = "all") {
   const a = peak * alpha;
   if (a <= 0.01 || e.rx < 1) return;
   const radial = (rx: number, ry: number, inner: number) => {
@@ -468,8 +479,8 @@ function drawBeam(ctx: CanvasRenderingContext2D, e: Ellipse, color: string, peak
   ctx.save();
   ctx.globalAlpha = 1;
   ctx.shadowBlur = 0;
-  radial(e.rx * 1.15, baseRy * 1.15, a);
-  const steps = 18;
+  if (part !== "shaft") radial(e.rx * 1.15, baseRy * 1.15, a);
+  const steps = part === "base" ? 0 : 18;
   for (let i = 1; i <= steps; i++) {
     const widen = i / steps;
     const grad = ctx.createLinearGradient(e.cx, e.cy, e.cx, top);
@@ -484,8 +495,22 @@ function drawBeam(ctx: CanvasRenderingContext2D, e: Ellipse, color: string, peak
     ctx.closePath();
     ctx.fill();
   }
-  radial(e.rx * 0.6, baseRy * 0.6, Math.min(1, a * 1.6));
+  if (part !== "shaft") radial(e.rx * 0.6, baseRy * 0.6, Math.min(1, a * 1.6));
   ctx.restore();
+}
+
+// Over the players the light veils them, and it must not hide them.
+const SHAFT_OVER_PLAYERS = 0.6;
+
+/**
+ * A beam, split when its graphic goes under the players: the pool of light lies on the ground under them, the shaft
+ * stays in the air in front of them. Cut around the whole body, a shaft shows every error of the mask along the
+ * silhouette, at each frame, and a white or black one shows them most.
+ */
+function drawLight(ctx: CanvasRenderingContext2D, g: Graphic, layer: Layer | undefined, e: Ellipse, color: string, peak: number, alpha: number, top: number, narrow?: number, baseRy?: number) {
+  const split = g.under ? layer : undefined;
+  if (split === "over") drawBeam(ctx, e, color, peak * SHAFT_OVER_PLAYERS, alpha, top, narrow, baseRy, "shaft");
+  else drawBeam(ctx, e, color, peak, alpha, top, narrow, baseRy, split === "under" ? "base" : "all");
 }
 
 function drawLabel(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, size: number, alpha: number) {
@@ -737,7 +762,7 @@ function drawOnGround(
       const e = groundEllipse(g, scene, frame, g.type === "disc" ? alpha : 1);
       ctx.shadowBlur = 0;
       if (g.beam) {
-        drawBeam(ctx, ellipseBox(e, frame, w, h), color, Math.max(0.25, Math.min(0.95, (g.fill ?? 0.35) * 2)), alpha, ellipseBox(e, frame, w, h).cy - h * BEAM_HEIGHT);
+        drawLight(ctx, g, layer, ellipseBox(e, frame, w, h), color, Math.max(0.25, Math.min(0.95, (g.fill ?? 0.35) * 2)), alpha, ellipseBox(e, frame, w, h).cy - h * BEAM_HEIGHT);
       } else if (g.ring) {
         const band = g.band ?? RING_BAND;
         if (g.fill && g.type === "disc") {
@@ -782,7 +807,7 @@ function drawOnGround(
         ctx.lineWidth = Math.max(1, g.width * k);
         ctx.stroke();
       }
-      if (g.label && g.type === "circle") {
+      if (g.label && g.type === "circle" && !(g.under && layer === "over")) {
         const [x, y] = toPx(frame, e.c, w, h);
         drawLabel(ctx, g.label, x, y, labelSize, alpha);
       }
@@ -839,9 +864,9 @@ function drawOnGround(
         ctx.fillStyle = `rgba(0, 0, 0, ${g.fill ?? 0.55})`;
         ctx.fill("evenodd");
       }
+      const box = ellipseBox(e, frame, w, h);
+      if (g.cone) drawLight(ctx, g, layer, box, g.color, 0.6, alpha, Math.max(0, box.cy - h * CONE_HEIGHT), 0.14, box.ry);
       if (layer !== "over" || !g.under) {
-        const box = ellipseBox(e, frame, w, h);
-        if (g.cone) drawBeam(ctx, box, g.color, 0.6, alpha, Math.max(0, box.cy - h * CONE_HEIGHT), 0.14, box.ry);
         ctx.beginPath();
         traceEllipse(ctx, e, frame, w, h);
         ctx.lineWidth = Math.max(1, g.width * k);
@@ -864,7 +889,7 @@ export function tracePlate(ctx: CanvasRenderingContext2D, x: number, y: number, 
 export function drawGraphic(ctx: CanvasRenderingContext2D, g: Graphic, local: number, w: number, h: number, scene?: Scene, layer?: Layer) {
   const alpha = alphaAt(g, local);
   if (alpha <= 0) return;
-  // A spotlight is in both: the darkness also falls on the players, the light is behind them.
+  // A spotlight is in both: the darkness and the shaft of light fall on the players, the pool of light is under them.
   if (layer && !inLayer(g, layer)) return;
   const k = h / 1080;
   const pts = pointsAt(g, scene).map((p) => px(p, w, h));
@@ -935,7 +960,7 @@ export function drawGraphic(ctx: CanvasRenderingContext2D, g: Graphic, local: nu
     case "circle": {
       const e = markerShape(g, pts, g.type === "disc" ? alpha : 1);
       if (g.beam) {
-        drawBeam(ctx, e, color, Math.max(0.25, Math.min(0.95, (g.fill ?? 0.35) * 2)), alpha, e.cy - h * BEAM_HEIGHT);
+        drawLight(ctx, g, layer, e, color, Math.max(0.25, Math.min(0.95, (g.fill ?? 0.35) * 2)), alpha, e.cy - h * BEAM_HEIGHT);
       } else if (g.ring) {
         ctx.shadowBlur = 0;
         const ringW = Math.max(4 * k, Math.min(e.rx, e.ry) * (g.band ?? RING_BAND));
@@ -960,7 +985,7 @@ export function drawGraphic(ctx: CanvasRenderingContext2D, g: Graphic, local: nu
         }
         ctx.stroke();
       }
-      if (g.label && g.type === "circle") drawLabel(ctx, g.label, e.cx, e.cy, labelSize, alpha);
+      if (g.label && g.type === "circle" && !(g.under && layer === "over")) drawLabel(ctx, g.label, e.cx, e.cy, labelSize, alpha);
       break;
     }
     case "rect": {
@@ -1013,11 +1038,8 @@ export function drawGraphic(ctx: CanvasRenderingContext2D, g: Graphic, local: nu
         ctx.fillStyle = `rgba(0, 0, 0, ${g.fill ?? 0.55})`;
         ctx.fill("evenodd");
       }
+      if (g.cone) drawLight(ctx, g, layer, { cx: c[0], cy: c[1], rx, ry, rot: 0 }, g.color, 0.6, alpha, Math.max(0, c[1] - h * CONE_HEIGHT), 0.14, ry);
       if (layer !== "over" || !g.under) {
-        if (g.cone) {
-          const top = Math.max(0, c[1] - h * CONE_HEIGHT);
-          drawBeam(ctx, { cx: c[0], cy: c[1], rx, ry, rot: 0 }, g.color, 0.6, alpha, top, 0.14, ry);
-        }
         ctx.beginPath();
         ctx.ellipse(c[0], c[1], rx, ry, 0, 0, Math.PI * 2);
         ctx.stroke();
@@ -1095,7 +1117,7 @@ export function drawAll(
 }
 
 /** The whole picture of a title card: background and centred text. */
-export const inLayer = (g: Graphic, layer: Layer) => (layer === "under" ? !!g.under : !g.under || darkens(g));
+export const inLayer = (g: Graphic, layer: Layer) => (layer === "under" ? !!g.under : !g.under || darkens(g) || !!g.cone && g.type === "spotlight" || !!g.beam);
 
 export function drawCard(ctx: CanvasRenderingContext2D, card: Pick<CardItem, "label" | "title">, w: number, h: number, withBackground = true, look?: StudioLook) {
   if (card.title) {

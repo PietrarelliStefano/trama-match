@@ -290,6 +290,8 @@ def _composite_under(item: Item, out: Output, dest: Path, workdir: Path, progres
     layer = rgb = alpha = None
     region = (0, 0, 0, 0)
     previous = None
+    before: dict = {}
+    previous_n = -2
     count = max(1, round(item.length * out.fps))
     try:
         for n, raw in enumerate(_frames_of(item, out, workdir, dest.stem)):
@@ -322,9 +324,11 @@ def _composite_under(item: Item, out: Output, dest: Path, workdir: Path, progres
                 continue
             source_t = item.at if item.kind == "freeze" else item.src_in + t * item.speed
             a = alpha[y0:y1, x0:x1]
-            boxes = playermask.boxes_at(samples, times, source_t) if samples else []
-            mask = frontmask.front_mask(frame, boxes, fit, region, ground.matrix_at(camera, source_t) if samples else None, shape_model, previous)
-            previous = mask
+            tracks = playermask.tracks_at(samples, times, source_t) if samples else {}
+            mask = frontmask.front_mask(frame, list(tracks.values()), fit, region, ground.matrix_at(camera, source_t) if samples else None, shape_model, previous)
+            if previous is not None and n == previous_n + 1:
+                mask = playermask.steadied(mask, previous, tracks, before, fit)
+            previous, before, previous_n = mask, tracks, n
             a = a * (1 - mask[y0:y1, x0:x1])
             part = frame[y0:y1, x0:x1].astype(np.float32)
             frame[y0:y1, x0:x1] = (part * (1 - a[..., None]) + rgb[y0:y1, x0:x1] * a[..., None]).astype(np.uint8)

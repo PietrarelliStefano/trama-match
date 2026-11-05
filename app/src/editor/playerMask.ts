@@ -34,6 +34,10 @@ const KEY_REUSE_S = 0.2;
 const PRECISE_AFTER_MS = 350;
 // Frames further apart than this have nothing to hand on to each other.
 const KEEP_GAP_S = 0.2;
+// From frame to frame the mask moves with its player: what becomes player shows at once, so that a graphic never lies on
+// a leg, what stops being so fades. Half of what still trembles is the limbs moving: slower than this and trails appear.
+const RISE = 0.8;
+const FALL = 0.25;
 
 export type Box = [number, number, number, number];
 
@@ -48,23 +52,57 @@ const asBox = (b: BoxSample["boxes"][number]): Box => [b[1], b[2], b[3], b[4]];
 
 /** Boxes at time t, moved between the two nearest samples. */
 export function boxesAt(samples: BoxSample[], t: number): Box[] {
-  if (!samples.length) return [];
+  return [...tracksAt(samples, t).values()];
+}
+
+/** The boxes of `boxesAt`, by track. */
+export function tracksAt(samples: BoxSample[], t: number): Map<number, Box> {
+  const byTrack = (s: BoxSample) => new Map(s.boxes.map((x): [number, Box] => [x[0], asBox(x)]));
+  if (!samples.length) return new Map();
   let hi = 0;
   while (hi < samples.length && samples[hi].t < t) hi++;
-  if (hi === 0) return samples[0].boxes.map(asBox);
-  if (hi >= samples.length) return samples[samples.length - 1].boxes.map(asBox);
+  if (hi === 0) return byTrack(samples[0]);
+  if (hi >= samples.length) return byTrack(samples[samples.length - 1]);
   const [a, b] = [samples[hi - 1], samples[hi]];
   const span = b.t - a.t;
-  if (span > MAX_GAP_S || b.cut) return (t - a.t <= b.t - t ? a : b).boxes.map(asBox);
+  if (span > MAX_GAP_S || b.cut) return byTrack(t - a.t <= b.t - t ? a : b);
   const f = span > 0 ? (t - a.t) / span : 0;
   const second = new Map(b.boxes.map((x) => [x[0], x]));
-  const first = new Set(a.boxes.map((x) => x[0]));
-  const out: Box[] = a.boxes.map((x) => {
+  const out = new Map<number, Box>();
+  for (const x of a.boxes) {
     const o = second.get(x[0]);
-    return o ? [x[1] + (o[1] - x[1]) * f, x[2] + (o[2] - x[2]) * f, x[3] + (o[3] - x[3]) * f, x[4] + (o[4] - x[4]) * f] : asBox(x);
-  });
-  for (const x of b.boxes) if (!first.has(x[0])) out.push(asBox(x));
+    out.set(x[0], o ? [x[1] + (o[1] - x[1]) * f, x[2] + (o[2] - x[2]) * f, x[3] + (o[3] - x[3]) * f, x[4] + (o[4] - x[4]) * f] : asBox(x));
+  }
+  for (const x of b.boxes) if (!out.has(x[0])) out.set(x[0], asBox(x));
   return out;
+}
+
+/**
+ * The mask with its noise from frame to frame taken down: around each player seen in both frames, `to` (a copy of
+ * `now`) is blended with the previous mask, moved as the player moved. RGBA, alpha only; boxes normalised on the video,
+ * which lies in the frame at (fx, fy) with size fw×fh. As `steadied` in the engine's `playermask.py`.
+ */
+export function steadyMask(now: Uint8ClampedArray, then: Uint8ClampedArray, to: Uint8ClampedArray, w: number, h: number, tracks: Map<number, Box>, before: Map<number, Box>, fx = 0, fy = 0, fw = w, fh = h) {
+  for (const [track, [x1, y1, x2, y2]] of tracks) {
+    const old = before.get(track);
+    if (!old) continue;
+    const [bw, bh] = [(x2 - x1) * fw, (y2 - y1) * fh];
+    const dx = Math.round((((x1 + x2) - (old[0] + old[2])) / 2) * fw);
+    const dy = Math.round((((y1 + y2) - (old[1] + old[3])) / 2) * fh);
+    if (Math.abs(dx) > bw || Math.abs(dy) > bh) continue;   // not the same player: a track that jumped
+    const X0 = Math.max(0, dx, Math.trunc(fx + x1 * fw - PAD_X * bw) - 2);
+    const Y0 = Math.max(0, dy, Math.trunc(fy + y1 * fh - PAD_TOP * bh) - 2);
+    const X1 = Math.min(w, w + dx, Math.trunc(fx + x2 * fw + PAD_X * bw) + 3);
+    const Y1 = Math.min(h, h + dy, Math.trunc(fy + y2 * fh + PAD_BOTTOM * bh) + 3);
+    for (let y = Y0; y < Y1; y++) {
+      for (let x = X0; x < X1; x++) {
+        const at = (y * w + x) * 4 + 3;
+        const [a, b] = [now[at], then[((y - dy) * w + x - dx) * 4 + 3]];
+        const share = a > b ? RISE : FALL;
+        to[at] = a * share + b * (1 - share);
+      }
+    }
+  }
 }
 
 function median(values: number[]): number {
@@ -273,7 +311,7 @@ export class PlayerMasker {
   private keyWorker: Worker | null | undefined;
   private keyId = 0;     // only the answer to the latest request counts
   private keyBusy = false;
-  private keepFrom: { src: string; t: number; alpha: Uint8ClampedArray } | null = null;
+  private keepFrom: { src: string; t: number; alpha: Uint8ClampedArray; tracks: Map<number, Box> } | null = null;
   private precise: { url: string; picture: HTMLImageElement | null } | null = null;
   private preciseTimer = 0;
   private preciseLoading = false;   // one at a time: each costs the engine a frame and a run of the model
@@ -311,9 +349,11 @@ export class PlayerMasker {
           return [p.x * WORK_WIDTH, p.y * WORK_HEIGHT];
         })
       : undefined;
-    const boxes = boxesAt(samples, t);
+    const tracks = tracksAt(samples, t);
+    const boxes = [...tracks.values()];
     const kept = this.keepFrom;
-    const previous = kept && kept.src === video.currentSrc && t > kept.t && t - kept.t < KEEP_GAP_S ? kept.alpha : null;
+    const follows = kept && kept.src === video.currentSrc && t > kept.t && t - kept.t < KEEP_GAP_S ? kept : null;
+    const previous = follows ? follows.alpha : null;
     const soft = new ImageData(WORK_WIDTH, WORK_HEIGHT);
     for (const [x1, y1, x2, y2] of boxes) {
       const box: Box = [fx + x1 * fw, fy + y1 * fh, fx + x2 * fw, fy + y2 * fh];
@@ -323,9 +363,11 @@ export class PlayerMasker {
       const [bw, bh] = [(x2 - x1) * fw, (y2 - y1) * fh];
       softenEdges(out.data, soft.data, WORK_WIDTH, WORK_HEIGHT, Math.floor(fx + x1 * fw - PAD_X * bw) - 1, Math.floor(fy + y1 * fh - PAD_TOP * bh) - 1, Math.ceil(fx + x2 * fw + PAD_X * bw) + 2, Math.ceil(fy + y2 * fh + PAD_BOTTOM * bh) + 2);
     }
-    this.keepFrom = { src: video.currentSrc, t, alpha: out.data };
+    const steady = new ImageData(new Uint8ClampedArray(soft.data), WORK_WIDTH, WORK_HEIGHT);
+    if (follows) steadyMask(soft.data, follows.alpha, steady.data, WORK_WIDTH, WORK_HEIGHT, tracks, follows.tracks, fx, fy, fw, fh);
+    this.keepFrom = { src: video.currentSrc, t, alpha: steady.data, tracks };
     const mask = this.mask.getContext("2d")!;
-    mask.putImageData(soft, 0, 0);
+    mask.putImageData(steady, 0, 0);
     // The calibration is in frame coordinates: it only serves the key when the video fills the frame.
     const keyCanvas = this.chromaKey(video, t, fx === 0 && fy === 0 ? pitch : null, boxes, samples.length > 0);
     if (keyCanvas) mask.drawImage(keyCanvas, fx, fy, fw, fh);

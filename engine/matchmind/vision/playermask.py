@@ -29,6 +29,10 @@ PAD_X = 0.25  # the box is widened by these fractions of its size, for arms and 
 PAD_TOP = 0.1
 PAD_BOTTOM = 0.06
 MAX_GAP_S = 1.0  # samples further apart than this are not interpolated
+# From frame to frame the mask moves with its player: what becomes player shows at once, so that a graphic never lies on
+# a leg, what stops being so fades. Half of what still trembles is the limbs moving: slower than this and trails appear.
+RISE = 0.8
+FALL = 0.25
 # For a 1920 px wide frame.
 LINE_REACH = 11  # how far from where a line should be, as the calibration can be a few pixels off
 BODY_GAP = 5  # white gaps up to twice this, with the player around them, belong to the player
@@ -58,24 +62,30 @@ def sample_boxes(sample: dict) -> dict:
 
 def boxes_at(samples: list[dict], times: list[float], t: float) -> list[list[float]]:
     """Boxes at time t, moved between the two nearest samples."""
+    return list(tracks_at(samples, times, t).values())
+
+
+def tracks_at(samples: list[dict], times: list[float], t: float) -> dict:
+    """The boxes of `boxes_at`, by track."""
     if not samples:
-        return []
+        return {}
     i = bisect_left(times, t)
     if i == 0:
-        return list(sample_boxes(samples[0]).values())
+        return sample_boxes(samples[0])
     if i >= len(samples):
-        return list(sample_boxes(samples[-1]).values())
+        return sample_boxes(samples[-1])
     a, b = samples[i - 1], samples[i]
     span = b["t"] - a["t"]
     if span > MAX_GAP_S or b.get("cut"):
-        return list(sample_boxes(a if t - a["t"] <= b["t"] - t else b).values())
+        return sample_boxes(a if t - a["t"] <= b["t"] - t else b)
     f = (t - a["t"]) / span if span > 0 else 0.0
     first, second = sample_boxes(a), sample_boxes(b)
-    out = []
+    out = {}
     for track, box in first.items():
         other = second.get(track)
-        out.append([v + (w - v) * f for v, w in zip(box, other)] if other else box)
-    out += [box for track, box in second.items() if track not in first]
+        out[track] = [v + (w - v) * f for v, w in zip(box, other)] if other else box
+    for track, box in second.items():
+        out.setdefault(track, box)
     return out
 
 
@@ -147,3 +157,31 @@ def player_mask(frame: np.ndarray, boxes: list[list[float]], fit: tuple[float, f
         player = _without_specks(player)
         mask[Y0:Y1, X0:X1][player] = 255
     return cv2.GaussianBlur(mask, (0, 0), 0.8).astype(np.float32) / 255.0
+
+
+def steadied(mask: np.ndarray, previous: np.ndarray, tracks: dict, before: dict, fit: tuple[float, float, float, float]) -> np.ndarray:
+    """The mask with its noise from frame to frame taken down: around each player seen in both frames it is blended
+    with the previous one, moved as the player moved. `tracks` and `before` are `tracks_at` of the two frames."""
+    h, w = mask.shape[:2]
+    fx, fy, fw, fh = fit
+    out = mask.copy()
+    for track, (x1, y1, x2, y2) in tracks.items():
+        old = before.get(track)
+        if old is None:
+            continue
+        bw, bh = (x2 - x1) * fw, (y2 - y1) * fh
+        dx = round(((x1 + x2) - (old[0] + old[2])) / 2 * fw)
+        dy = round(((y1 + y2) - (old[1] + old[3])) / 2 * fh)
+        if abs(dx) > bw or abs(dy) > bh:  # not the same player: a track that jumped
+            continue
+        X0 = max(0, dx, int(fx + x1 * fw - PAD_X * bw) - 2)
+        Y0 = max(0, dy, int(fy + y1 * fh - PAD_TOP * bh) - 2)
+        X1 = min(w, w + dx, int(fx + x2 * fw + PAD_X * bw) + 3)
+        Y1 = min(h, h + dy, int(fy + y2 * fh + PAD_BOTTOM * bh) + 3)
+        if X1 <= X0 or Y1 <= Y0:
+            continue
+        now = mask[Y0:Y1, X0:X1]
+        then = previous[Y0 - dy:Y1 - dy, X0 - dx:X1 - dx]
+        share = np.where(now > then, RISE, FALL)
+        out[Y0:Y1, X0:X1] = now * share + then * (1 - share)
+    return out

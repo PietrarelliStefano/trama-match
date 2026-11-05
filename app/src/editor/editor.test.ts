@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { TagEvent } from "../api/types";
 import { apply, groundView, invert, type Mat } from "./ground";
-import { canGoUnder, lensAt, basePoint, reshapePoints, sizeOf, withSize, alphaAt, darkens, flashColor, hitTest, inLayer, interpolate, pointsAt, rebase, resize, sceneOf, settledAt, stateKey, trackHandles, translate } from "./graphics";
+import { canGoUnder, lensAt, basePoint, reshapePoints, sizeOf, withSize, timingAt, alphaAt, darkens, flashColor, hitTest, inLayer, interpolate, pointsAt, rebase, resize, sceneOf, settledAt, stateKey, trackHandles, translate } from "./graphics";
 import {
   activeAt, applyTheme, bannerInfos, newTitleCard, seasonOf, setBanner, titleLabel, normalizeDoc, addGraphic, addGraphics, addItems, bendArrow, clipFromEvent, clipFromVideo, connectMarkers, emptyDoc, findGraphic, itemLength, mergeTrack, moveGraphic, newCard, patchGraphic, removeWithGroup, setDuration, setGroupFill, setKeyframe, straightenArrow, trackClock, insertFreeze, isStale, itemAt, layout, moveItem, removeGraphic,
   sourceTime, splitAt, totalLength, trimItem, updateItem, type CardItem, type ClipItem, type Graphic, type SequenceDoc,
@@ -9,7 +9,7 @@ import {
 import { updateGraphics } from "./model";
 import { buildRequest, overlaySpans } from "./plan";
 import { darkFrom, dominantColor, lookFrom, luminance, studioLook, visibleAccent } from "./theme";
-import { boxesAt, markPlayer, type Box, type BoxSample } from "./playerMask";
+import { boxesAt, markPlayer, steadyMask, tracksAt, type Box, type BoxSample } from "./playerMask";
 
 const tag = (id: string, start: number, end: number): TagEvent => ({
   id, video_id: "v1", kind: "event", moment: "", owner: "home", attack_phase: "", defense_phase: "", code: "tiro",
@@ -451,6 +451,22 @@ describe("graphics on the ground", () => {
     expect(hitTest(g, { x: c.x + 0.2, y: c.y }, 0.002, scene)).toBe(false);
   });
 
+  it("makes a graphic fully visible on the frame it is made on, without moving from there", () => {
+    const seen = (local: number, length: number, fade: number, after: number) => {
+      const t = timingAt(local, length, fade, after);
+      return { ...t, alpha: alphaAt(graphic(t), local), settled: settledAt(graphic(t)) };
+    };
+    expect(seen(5, 20, 0.9, 4)).toMatchObject({ start: 4.1, fadeIn: 0.9, alpha: 1 });
+    expect(seen(5, 20, 0.9, 4).settled).toBeCloseTo(5);
+    // At the start of the item there is no time to fade in.
+    expect(seen(0, 20, 0.9, 4)).toMatchObject({ start: 0, fadeIn: 0, duration: 4, alpha: 1 });
+    expect(seen(0.3, 20, 0.9, 4)).toMatchObject({ start: 0, alpha: 1 });
+    // At its end there is no time to stay or fade out, and it still shows.
+    expect(seen(20, 20, 0.9, 4).alpha).toBe(1);
+    expect(seen(19.8, 20, 0.5, 4).alpha).toBe(1);
+    expect(seen(0, 8, 0, Infinity).duration).toBe(8);
+  });
+
   it("has a spotlight that only darkens on request; old ones without a cone keep doing it", () => {
     expect(darkens(graphic({ type: "spotlight", cone: true, darken: false }))).toBe(false);
     expect(darkens(graphic({ type: "spotlight", cone: true }))).toBe(false);
@@ -458,8 +474,59 @@ describe("graphics on the ground", () => {
     expect(darkens(graphic({ type: "spotlight", cone: true, darken: true }))).toBe(true);
     const under = graphic({ type: "spotlight", under: true, cone: true, darken: false });
     expect(inLayer(under, "under")).toBe(true);
-    expect(inLayer(under, "over")).toBe(false);
-    expect(inLayer({ ...under, darken: true }, "over")).toBe(true);
+    // The shaft of light stays in front of the players: cut around them it would show every error of the mask.
+    expect(inLayer(under, "over")).toBe(true);
+    expect(inLayer({ ...under, cone: false }, "over")).toBe(false);
+    expect(inLayer({ ...under, cone: false, darken: true }, "over")).toBe(true);
+    expect(inLayer(graphic({ type: "circle", under: true, beam: true }), "over")).toBe(true);
+    expect(inLayer(graphic({ type: "circle", under: true }), "over")).toBe(false);
+  });
+});
+
+describe("the player mask from frame to frame", () => {
+  const [w, h] = [40, 40];
+  const alpha = (points: [number, number, number][]) => {
+    const a = new Uint8ClampedArray(w * h * 4);
+    for (const [x, y, v] of points) a[(y * w + x) * 4 + 3] = v;
+    return a;
+  };
+  const at = (a: Uint8ClampedArray, x: number, y: number) => a[(y * w + x) * 4 + 3];
+  const box = (x: number): Box => [x / w, 0.25, (x + 10) / w, 0.75];
+
+  it("shows at once what becomes player, and lets go slowly of what stops being so", () => {
+    const [now, then] = [alpha([[15, 20, 255]]), alpha([[18, 20, 255]])];
+    const to = now.slice();
+    steadyMask(now, then, to, w, h, new Map([[1, box(10)]]), new Map([[1, box(10)]]));
+    expect(at(to, 15, 20)).toBe(204);
+    expect(at(to, 18, 20)).toBe(191);
+  });
+
+  it("moves with the player, so that a still body does not smear", () => {
+    const [now, then] = [alpha([[17, 20, 255]]), alpha([[13, 20, 255]])];
+    const to = now.slice();
+    steadyMask(now, then, to, w, h, new Map([[1, box(14)]]), new Map([[1, box(10)]]));
+    expect(at(to, 17, 20)).toBe(255);
+    expect(at(to, 13, 20)).toBe(0);
+  });
+
+  it("leaves alone who was not there before, and who jumped too far to be the same", () => {
+    const [now, then] = [alpha([]), alpha([[15, 20, 255]])];
+    const to = now.slice();
+    steadyMask(now, then, to, w, h, new Map([[2, box(10)]]), new Map([[1, box(10)]]));
+    expect(at(to, 15, 20)).toBe(0);
+    steadyMask(now, then, to, w, h, new Map([[1, box(28)]]), new Map([[1, box(10)]]));
+    expect(to.every((v) => v === 0)).toBe(true);
+  });
+
+  it("gives the same boxes by track as without", () => {
+    const samples: BoxSample[] = [
+      { t: 0, cut: false, boxes: [[1, 0, 0, 0.2, 0.2], [2, 0.5, 0.5, 0.6, 0.6]] },
+      { t: 1, cut: false, boxes: [[1, 0.2, 0, 0.4, 0.2], [3, 0.7, 0.7, 0.8, 0.8]] },
+    ];
+    const tracks = tracksAt(samples, 0.5);
+    expect(tracks.get(1)![0]).toBeCloseTo(0.1);
+    expect([...tracks.keys()]).toEqual([1, 2, 3]);
+    expect(boxesAt(samples, 0.5)).toEqual([...tracks.values()]);
   });
 });
 
