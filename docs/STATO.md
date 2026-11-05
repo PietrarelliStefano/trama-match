@@ -185,6 +185,8 @@ Misurato anche nella finestra vera dell'app (WKWebView, video 1080p, 10–22 s):
 9. **Masking dopo gli ultimi cambi**: ricontrollare a occhio su fotogrammi veri (a video fermo e in export) i segmenti di linee bianche scoperti, visti l'ultima volta nei riquadri dove il modello non trova il giocatore; ripetere i tempi di export, misurati prima del key limitato, anche con disegni piccoli.
 10. **Blocchi dell'editor**: corrette tre cause possibili (vedi Sfarfallio), da confermare sul Mac. Il blocco di circa 1 s visto nel browser di prova era probabilmente il rallentamento della finestra in secondo piano. Provare la riproduzione con la finestra in primo piano per misurarla.
 11. **Regole delle fasi**: profili e regole per gara; gioco diretto e difesa su palla lunga; tarare i predefiniti sulle revisioni dell'analista. Misurare la pre-analisi contro una verità (set d'oro, tiri FotMob): per le fasi conta soprattutto la calibrazione in metri.
+12. **Cono, anelli e bordo del faretto**: da vedere in movimento sul Mac (tremolio rimasto, velo sul giocatore nel cono, piccoli vuoti dietro un piede che si muove) e da provare in un export vero. Finora solo misure, immagini fisse e anteprima a video fermo. Le misure si ripetono con `scripts/eval/masks/` (`flicker.py`, `variants.py`, `cone.py`, `webkit/run.py`).
+13. **Ricollegare le tracce della pre-analisi**: le tracce durano 2,6 s di mediana; 1.941 coppie si potrebbero riunire. Non fatto.
 
 ## Errori da non ripetere
 

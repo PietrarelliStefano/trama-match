@@ -1,0 +1,20 @@
+<!doctype html><meta charset=utf-8><body style="margin:0;background:#000"><video id=v muted playsinline style="width:960px;position:absolute"></video><canvas id=c width=1920 height=1080 style="width:960px;position:absolute"></canvas>
+<script>
+const q=new URLSearchParams(location.search),mode=q.get('mode');const v=document.getElementById('v');v.src=q.get('src');
+const big=document.getElementById('c').getContext('2d');
+const w=document.createElement('canvas');w.width=1280;w.height=720;const wx=w.getContext('2d',{willReadFrequently:true});
+let raf=[],cost=[],rv=0,new_=false,go=false,t0=0,last=0,bitmap=null,busy=false,bm=[];
+v.requestVideoFrameCallback(function f(){rv++;new_=true;v.requestVideoFrameCallback(f)});
+function tick(now){if(go){raf.push(now-last);last=now;
+ const s=performance.now();
+ if(mode=='draw')big.drawImage(v,0,0,1920,1080);
+ if(mode=='read'&&new_){wx.drawImage(v,0,0,1280,720);wx.getImageData(0,0,1280,720);new_=false}
+ if(mode=='both'){big.drawImage(v,0,0,1920,1080);if(new_){wx.drawImage(v,0,0,1280,720);wx.getImageData(0,0,1280,720);new_=false}}
+ if(mode=='readbig'&&new_){big.drawImage(v,0,0,1920,1080);wx.drawImage(big.canvas,0,0,1280,720);wx.getImageData(0,0,1280,720);new_=false}
+ if(mode=='bitmap'&&new_&&!busy){busy=true;new_=false;const b0=performance.now();createImageBitmap(v,{resizeWidth:1280,resizeHeight:720}).then(b=>{bm.push(performance.now()-b0);big.drawImage(b,0,0,1920,1080);wx.drawImage(b,0,0);wx.getImageData(0,0,1280,720);b.close();busy=false})}
+ cost.push(performance.now()-s)}
+ requestAnimationFrame(tick)}
+const pct=(a,p)=>{a=a.slice().sort((x,y)=>x-y);return +(a[Math.floor(a.length*p)]||0).toFixed(1)};
+window.report=()=>JSON.stringify({mode,secs:+((performance.now()-t0)/1000).toFixed(1),raf:raf.length,rv,rafMed:pct(raf,.5),rafP95:pct(raf,.95),rafMax:pct(raf,.999),costMed:pct(cost,.5),costP95:pct(cost,.95),bm:pct(bm,.5),w:v.videoWidth});
+v.addEventListener('loadedmetadata',()=>{v.currentTime=700;v.play();setTimeout(()=>{go=true;rv=0;t0=performance.now();last=performance.now()},3000)});requestAnimationFrame(tick);
+</script>
