@@ -18,6 +18,7 @@ OUTSIDE_MARGIN = 1.0   # m beyond the lines still accepted (calibration error, b
 LINE_ZONE = 2.0        # m inside the lines where a still ball is treated as a spare one
 STILL_RADIUS = 0.8     # m: a spot whose ball moves less than this is "still"
 STILL_AFTER = 1.5      # s of stillness before a spot counts as a spare ball
+STILL_GAP = 0.6        # s unseen at a spot that break its stillness (the ball in play passing by again later)
 FORGET_AFTER = 30.0    # s unseen before a spot is forgotten
 MAX_SPEED = 40.0       # m/s, a hard shot
 CORNER_ZONE = 2.5      # m from a corner flag where a still ball is a corner kick, not a spare ball
@@ -50,6 +51,10 @@ class BallPicker:
     def _spot(self, t: float, p: np.ndarray) -> _Spot:
         for s in self.spots:
             if np.linalg.norm(s.pos - p) <= STILL_RADIUS:
+                if t - s.last > STILL_GAP:
+                    # Not seen there for a while: a ball back on the same spot is not one
+                    # that never moved (the stillness must be continuous).
+                    s.first, s.hits = t, 0
                 s.last = t
                 s.hits += 1
                 return s

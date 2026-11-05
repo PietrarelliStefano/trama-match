@@ -46,7 +46,8 @@ class ReplayFinder:
                 self._find_graphics()
             return
         for k, (x, y, w, h) in enumerate(self.boxes):
-            self.patches[k].append(grey[y:y + h, x:x + w])
+            # A copy: a view would keep the whole small frame alive for every sample.
+            self.patches[k].append(grey[y:y + h, x:x + w].copy())
 
     def _find_graphics(self) -> None:
         frames = np.array(self.learning)
@@ -54,7 +55,7 @@ class ReplayFinder:
         mask = cv2.dilate((edges > EDGE_SHARE).astype(np.uint8), np.ones((5, 5), np.uint8))
         n, _, stats, _ = cv2.connectedComponentsWithStats(mask)
         self.boxes = [tuple(int(v) for v in stats[i, :4]) for i in range(1, n) if stats[i, 4] >= MIN_AREA]
-        self.patches = [[g[y:y + h, x:x + w] for g in frames] for x, y, w, h in self.boxes]
+        self.patches = [[g[y:y + h, x:x + w].copy() for g in frames] for x, y, w, h in self.boxes]
         self.learning = []
 
     def finish(self, times: list[float], cuts: list[float] | None = None) -> list[bool]:

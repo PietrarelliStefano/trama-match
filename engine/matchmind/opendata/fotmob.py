@@ -8,18 +8,20 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 
-from . import SourceError, fetch
-from .names import similarity
+from . import SourceError, fetch, saved_before_day_ended
+from .names import normalise, similarity
 
 BASE = "https://www.fotmob.com/api/data"
 SAME_TEAM = 0.72
 SAME_PLAYER = 0.6
 YEAR_S = 365 * 24 * 3600
+PENDING_RETRY_S = 6 * 3600   # a past day with matches not marked finished (postponed?) is asked again this often
+SURE = 0.95                  # a match this close on the day asked needs no look at the days around it
 # Seconds already played when a period starts, and the minute it ends on the clock.
 PERIODS = ((1, 0, 45), (2, 2700, 90), (3, 5400, 105), (4, 6300, 120))
 
@@ -34,12 +36,63 @@ def _json(data: bytes, what: str) -> dict[str, Any]:
     return doc
 
 
+def _pending(cache: Path) -> bool:
+    """The cached day holds matches neither finished nor cancelled."""
+    try:
+        doc = json.loads(cache.read_bytes())
+        for league in doc.get("leagues", []):
+            for m in league.get("matches", []):
+                status = m.get("status") or {}
+                if not status.get("finished") and not status.get("cancelled"):
+                    return True
+    except (OSError, ValueError, AttributeError, TypeError):
+        return True
+    return False
+
+
+def _day_age(cache: Path, day: date) -> float:
+    today = datetime.now(timezone.utc).date()
+    if day >= today:
+        return 3600            # today's list may still gain results
+    if saved_before_day_ended(cache, day):
+        return 0               # saved while the day was being played
+    if cache.is_file() and _pending(cache):
+        return PENDING_RETRY_S
+    return YEAR_S              # a finished past day does not change
+
+
 def _day(day: date, cache_dir: Path) -> dict[str, Any]:
     stamp = day.strftime("%Y%m%d")
-    # A past day does not change; today's list may still gain results.
-    age = YEAR_S if day < date.today() else 3600
-    data, _ = fetch(f"{BASE}/matches?date={stamp}", cache_dir / f"fotmob_day_{stamp}.json", max_age=age, timeout=20)
+    cache = cache_dir / f"fotmob_day_{stamp}.json"
+    data, _ = fetch(f"{BASE}/matches?date={stamp}", cache, max_age=_day_age(cache, day), timeout=20)
     return _json(data, "elenco delle partite")
+
+
+# Words that make a different side of the same club: youth, reserve and women's teams.
+OTHER_SIDE = {"u17", "u18", "u19", "u20", "u21", "u22", "u23", "women", "woman", "w", "femminile", "feminine", "frauen",
+              "ii", "b", "reserves", "reserve", "primavera", "youth", "next", "gen", "nextgen"}
+EXTRA_WORD = 0.2   # off the score for each word one name has and the other has not ("Inter" / "Inter Miami")
+
+
+def team_score(asked: str, name: str) -> float:
+    """How surely `name` is the team `asked`: 1 = the same name once normalised.
+
+    A youth, reserve or women's side never passes for the first team, and each
+    extra significant word ("Miami" in "Inter Miami") costs EXTRA_WORD.
+    """
+    base = similarity(asked, name)
+    if base >= 1.0:
+        return 1.0
+    a = set(re.sub(r"(?<=u)\s+(?=\d)", "", normalise(asked)).split())
+    b = set(re.sub(r"(?<=u)\s+(?=\d)", "", normalise(name)).split())
+    differ = a ^ b
+    if differ & OTHER_SIDE:
+        return base * 0.5
+    extra = [w for w in differ if len(w) > 2 and not w.isdigit()]
+    if extra and not (a <= b or b <= a):
+        # Different words on both sides ("Sporting CP" / "Sporting Braga"): the letters decide alone.
+        return max(0.0, base - EXTRA_WORD * len(extra) / 2)
+    return max(0.0, base - EXTRA_WORD * len(extra))
 
 
 def _best(doc: dict[str, Any], home: str, away: str) -> dict[str, Any] | None:
@@ -47,8 +100,8 @@ def _best(doc: dict[str, Any], home: str, away: str) -> dict[str, Any] | None:
     for league in doc.get("leagues", []):
         for m in league.get("matches", []):
             a, b = m.get("home", {}).get("name", ""), m.get("away", {}).get("name", "")
-            straight = min(similarity(home, a), similarity(away, b))
-            crossed = min(similarity(home, b), similarity(away, a))
+            straight = min(team_score(home, a), team_score(away, b))
+            crossed = min(team_score(home, b), team_score(away, a))
             score = max(straight, crossed)
             if score >= SAME_TEAM and (best is None or score > best["score"]):
                 best = {"id": str(m["id"]), "swapped": crossed > straight, "score": score,
@@ -57,16 +110,20 @@ def _best(doc: dict[str, Any], home: str, away: str) -> dict[str, Any] | None:
 
 
 def find_match(home: str, away: str, day: str, cache_dir: Path) -> dict[str, Any] | None:
-    """The match between two teams on a day; the days around it only when that day has none (a late kickoff)."""
+    """The match between two teams on a day; the days around it (a late kickoff) when that day has
+    none or only a doubtful one, keeping the best score (the day asked wins a tie)."""
     try:
         when = date.fromisoformat(day[:10])
     except ValueError:
         return None
+    best = None
     for delta in (0, 1, -1):
         found = _best(_day(when + timedelta(days=delta), cache_dir), home, away)
-        if found:
-            return found
-    return None
+        if found and (best is None or found["score"] > best["score"]):
+            best = found
+        if best and best["score"] >= SURE:
+            break
+    return best
 
 
 def details(match_id: str, cache_dir: Path) -> dict[str, Any]:

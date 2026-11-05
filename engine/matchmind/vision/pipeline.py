@@ -97,6 +97,9 @@ class Calibrator:
             # calibration with the camera motion, trusting it less over time.
             self.last = (self.last[0], moved)
             return moved
+        # Nothing this step: the camera motion of this frame is not added to any
+        # calibration, so carrying the old one on later would place it wrongly.
+        self.last = None
         return None
 
 
@@ -282,6 +285,17 @@ def _assign_teams(samples: list[dict[str, Any]], model: teams.TeamModel | None,
     final: dict[int, int] = {}
     piece_of: dict[int, int] = {}   # id(obj) -> track id after splitting
     next_piece: dict[int, int] = {}
+    used = set(tracks)
+
+    def new_id(tid: int, k: int) -> int:
+        # tid + k·SPLIT_OFFSET reads as "piece k of tid"; when a real track already has
+        # that id (very long videos) the piece takes the first id after all those in use.
+        piece = tid + SPLIT_OFFSET * k
+        if piece in used:
+            piece = max(used) + 1
+        used.add(piece)
+        return piece
+
     for tid, objs in tracks.items():
         is_ref = np.array([o[1] == REFEREE for o in objs], float)
         odd = np.array([o[2] == -1 for o in objs], float)
@@ -295,7 +309,7 @@ def _assign_teams(samples: list[dict[str, Any]], model: teams.TeamModel | None,
         for i, (o, r) in enumerate(zip(objs, referee)):
             if i and r != referee[i - 1]:
                 next_piece[tid] = next_piece.get(tid, 0) + 1
-                piece = tid + SPLIT_OFFSET * next_piece[tid]
+                piece = new_id(tid, next_piece[tid])
             piece_of[id(o)] = piece
             if not pieces or pieces[-1][0] != piece:
                 pieces.append((piece, bool(r), []))
@@ -329,6 +343,29 @@ def _assign_teams(samples: list[dict[str, Any]], model: teams.TeamModel | None,
 
 KEEPER_SHARE = 0.7      # of a track's positions inside one penalty area
 ASSISTANT_SHARE = 0.6   # of a track's positions beyond a touchline
+KEEPER_WINDOW_S = 300.0  # s around a track where the teams' sides are read (they change ends at half time)
+SIDE_MIN_POSITIONS = 20  # positions of each team needed in the window, else it is widened
+
+
+def _left_team(team_t: dict[int, np.ndarray], team_x: dict[int, np.ndarray], t0: float, t1: float) -> int | None:
+    """The team standing on average on the left half around [t0, t1]; the window grows until both teams are seen."""
+    if not len(team_x[0]) or not len(team_x[1]):
+        return None
+    span = KEEPER_WINDOW_S
+    end = max(float(team_t[0].max()), float(team_t[1].max()))
+    start = min(float(team_t[0].min()), float(team_t[1].min()))
+    while True:
+        lo, hi = t0 - span, t1 + span
+        means = []
+        for k in (0, 1):
+            inside = (team_t[k] >= lo) & (team_t[k] <= hi)
+            means.append(team_x[k][inside] if inside.sum() >= SIDE_MIN_POSITIONS else None)
+        if means[0] is not None and means[1] is not None:
+            return 0 if means[0].mean() < means[1].mean() else 1
+        if lo <= start and hi >= end:
+            # Not enough even over the whole video: whatever there is.
+            return 0 if team_x[0].mean() < team_x[1].mean() else 1
+        span *= 2
 
 
 def _keepers_and_assistants(samples: list[dict[str, Any]], label: dict[int, int]) -> set[int]:
@@ -336,21 +373,24 @@ def _keepers_and_assistants(samples: list[dict[str, Any]], label: dict[int, int]
 
     An assistant runs along a touchline, outside the pitch; a goalkeeper stays
     in a penalty area and belongs to the team that defends that goal (the team
-    standing on average nearer to it). Returns the goalkeepers' track ids.
+    standing on average nearer to it, around the time of the track: the teams
+    change ends at half time). Returns the goalkeepers' track ids.
     """
     pos: dict[int, list[tuple[float, float]]] = {}
-    team_x: dict[int, list[float]] = {0: [], 1: []}
-    for s in samples:
+    when: dict[int, list[float]] = {}
+    team_pts: dict[int, list[tuple[float, float]]] = {0: [], 1: []}
+    for i, s in enumerate(samples):
+        t = float(s.get("t", i))
         for obj in s["objs"]:
             if not obj[0] or not obj[7]:
                 continue
             pos.setdefault(obj[0], []).append(obj[7])
+            when.setdefault(obj[0], []).append(t)
             if label.get(obj[0]) in (0, 1):
-                team_x[label[obj[0]]].append(obj[7][0])
+                team_pts[label[obj[0]]].append((t, obj[7][0]))
+    team_t = {k: np.array([p[0] for p in v], float) for k, v in team_pts.items()}
+    team_x = {k: np.array([p[1] for p in v], float) for k, v in team_pts.items()}
     y0, y1 = (WIDTH - PENALTY_W) / 2, (WIDTH + PENALTY_W) / 2
-    left_team = None
-    if team_x[0] and team_x[1]:
-        left_team = 0 if np.mean(team_x[0]) < np.mean(team_x[1]) else 1
     keepers: set[int] = set()
     for tid, pts in pos.items():
         if label.get(tid) != -1 or len(pts) < 5:
@@ -362,7 +402,10 @@ def _keepers_and_assistants(samples: list[dict[str, Any]], label: dict[int, int]
         right = np.mean(in_box & (xy[:, 0] >= LENGTH - PENALTY_L))
         if outside >= ASSISTANT_SHARE:
             label[tid] = -3
-        elif left_team is not None and max(left, right) >= KEEPER_SHARE:
+        elif max(left, right) >= KEEPER_SHARE:
+            left_team = _left_team(team_t, team_x, min(when[tid]), max(when[tid]))
+            if left_team is None:
+                continue
             label[tid] = left_team if left > right else 1 - left_team
             keepers.add(tid)
     return keepers

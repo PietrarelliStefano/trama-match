@@ -33,5 +33,9 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools.packages.find]
 include = ["matchmind*"]
 
+[tool.setuptools.package-data]
+# Unicode font for the PDF report (ReportLab's own fonts lack ć, ğ, ł, ș…).
+matchmind = ["fonts/*.ttf", "fonts/LICENSE"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

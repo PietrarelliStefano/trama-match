@@ -101,7 +101,11 @@ def _read(provider: str, files: dict[str, Path]):
         raise ExternalError(f"I file non sono leggibili come dati {spec['label']}: {exc}") from exc
     if tracking is None and events is None:
         raise ExternalError("Nessun dato da importare")
-    return (_orient(tracking) if tracking is not None else None), (_orient(events) if events is not None else None)
+    try:
+        # Turning the pitch needs the periods and teams the files declare: broken ones fail here too.
+        return (_orient(tracking) if tracking is not None else None), (_orient(events) if events is not None else None)
+    except Exception as exc:  # noqa: BLE001 - same as reading: the file's fault, in words
+        raise ExternalError(f"I dati {spec['label']} non si possono orientare (tempi o squadre mancanti): {exc}") from exc
 
 
 def _seconds(ts) -> float:

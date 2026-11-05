@@ -117,4 +117,4 @@ def test_pdf_is_set_smaller_to_fit_the_page_limit(tmp_path):
     fitted = report_pdf.build(blocks, tmp_path / "tre.pdf", "Report", "MatchMind", max_pages=3)
     assert report_pdf.page_count(free) > 3
     assert report_pdf.page_count(fitted) < report_pdf.page_count(free)
-    assert report_pdf.STYLES["paragraph"].fontSize == 9.5   # back to normal for the next report
+    assert report_pdf.STYLES["paragraph"].fontSize == report_pdf._make_styles()["paragraph"].fontSize   # back to normal for the next report

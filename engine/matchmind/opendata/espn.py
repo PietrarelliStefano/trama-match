@@ -10,17 +10,22 @@ not for placing clips to the second.
 from __future__ import annotations
 
 import json
+import logging
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from . import SourceError, fetch
+from . import SourceError, fetch, saved_before_day_ended
 from .names import similarity
+
+log = logging.getLogger(__name__)
 
 BASE = "https://site.api.espn.com/apis/site/v2/sports/soccer"
 SAME_TEAM = 0.72
 FULL_TIME_MIN = 90
+EXTRA_TIME_MIN = 120   # a match that went to extra time (periods 3 and 4; 5 = penalties)
+PENDING_RETRY_S = 6 * 3600   # a past day with matches not marked finished (postponed?) is asked again this often
 
 # MatchMind league id → (ESPN league slug, name). ESPN also covers what Understat does not (Serie B, cups).
 LEAGUES: dict[str, tuple[str, str]] = {
@@ -105,12 +110,35 @@ def _match(e: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
+def _pending(cache: Path) -> bool:
+    """The cached scoreboard holds matches not marked as finished."""
+    try:
+        doc = json.loads(cache.read_text(encoding="utf-8"))
+        for e in doc.get("events", []):
+            m = _match(e)
+            if m and not m["played"]:
+                return True
+    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+        return True
+    return False
+
+
+def _scoreboard_age(cache: Path, day: date) -> float:
+    """How long a cached scoreboard of `day` stays good."""
+    today = datetime.now(timezone.utc).date()
+    max_age = 3600 if day >= today - timedelta(days=2) else 30 * 24 * 3600
+    if saved_before_day_ended(cache, day):
+        return 0   # saved while the day was still being played: results may be missing
+    if day < today and cache.is_file() and _pending(cache):
+        return min(max_age, PENDING_RETRY_S)
+    return max_age
+
+
 def scoreboard(league: str, day: date, cache_dir: Path) -> list[dict[str, Any]]:
     """Matches of a league on one day (the service takes no date ranges)."""
     slug = _slug(league)
-    recent = day >= date.today() - timedelta(days=2)
-    doc = _get(f"{BASE}/{slug}/scoreboard?dates={day:%Y%m%d}&limit=200", cache_dir / f"espn_{slug}_{day:%Y%m%d}.json",
-               max_age=3600 if recent else 30 * 24 * 3600)
+    cache = cache_dir / f"espn_{slug}_{day:%Y%m%d}.json"
+    doc = _get(f"{BASE}/{slug}/scoreboard?dates={day:%Y%m%d}&limit=200", cache, max_age=_scoreboard_age(cache, day))
     return [m for m in (_match(e) for e in doc.get("events", [])) if m]
 
 
@@ -118,9 +146,13 @@ def teams(league: str, cache_dir: Path) -> list[dict[str, str]]:
     slug = _slug(league)
     doc = _get(f"{BASE}/{slug}/teams", cache_dir / f"espn_{slug}_teams.json", max_age=7 * 24 * 3600)
     out = []
-    for t in doc.get("sports", [{}])[0].get("leagues", [{}])[0].get("teams", []):
-        team = t["team"]
-        out.append({"id": str(team["id"]), "name": team["displayName"], "logo": (team.get("logos") or [{}])[0].get("href", "")})
+    sports = doc.get("sports") or [{}]
+    leagues = (sports[0] or {}).get("leagues") or [{}]
+    for t in (leagues[0] or {}).get("teams") or []:
+        team = t.get("team") if isinstance(t, dict) else None
+        if not team or "id" not in team or not team.get("displayName"):
+            continue
+        out.append({"id": str(team["id"]), "name": team["displayName"], "logo": ((team.get("logos") or [{}])[0] or {}).get("href", "")})
     return out
 
 
@@ -142,7 +174,14 @@ def candidates(league: str, home: str, away: str, day: str | None, cache_dir: Pa
     """Played matches between the two teams, either way round: around the match date, else this season's."""
     if day:
         d = date.fromisoformat(day)
-        pool = [m for k in range(-2, 3) for m in scoreboard(league, d + timedelta(days=k), cache_dir)]
+        pool, failed = [], []
+        for k in range(-2, 3):
+            try:
+                pool += scoreboard(league, d + timedelta(days=k), cache_dir)
+            except SourceError as exc:   # one day not readable: the others may still have the match
+                failed.append(exc)
+        if len(failed) == 5:
+            raise failed[0]
     else:
         team = find_team(league, home, cache_dir)
         if team is None:
@@ -183,11 +222,23 @@ def summary(league: str, event_id: str, cache_dir: Path) -> dict[str, Any]:
     return _get(f"{BASE}/{_slug(league)}/summary?event={event_id}", cache, max_age=3600)
 
 
-def _minutes(starter: bool, sub_in: int | None, sub_out: int | None, red: int | None) -> int:
+def full_time(doc: dict[str, Any]) -> int:
+    """Minutes of the match: 120 when it went to extra time (periods 3/4, or 5 = penalties), else 90."""
+    status = (doc.get("header", {}).get("competitions") or [{}])[0].get("status") or {}
+    periods = [int(status.get("period") or 0)]
+    for k in doc.get("keyEvents") or []:
+        try:
+            periods.append(int((k.get("period") or {}).get("number") or 0))
+        except (TypeError, ValueError, AttributeError):
+            continue
+    return EXTRA_TIME_MIN if max(periods) >= 3 else FULL_TIME_MIN
+
+
+def _minutes(starter: bool, sub_in: int | None, sub_out: int | None, red: int | None, full: int = FULL_TIME_MIN) -> int:
     start = 0 if starter else sub_in
     if start is None:
         return 0
-    end = min(x for x in (sub_out, red, FULL_TIME_MIN) if x is not None)
+    end = min(x for x in (sub_out, red, full) if x is not None)
     # Whoever came on played, even if only in stoppage time.
     return max(1 if sub_in is not None else 0, end - start)
 
@@ -195,6 +246,7 @@ def _minutes(starter: bool, sub_in: int | None, sub_out: int | None, red: int | 
 def lineup(doc: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """Per side ("home"/"away"): team, formation, logo and the players with role, minutes and substitutions."""
     out: dict[str, dict[str, Any]] = {}
+    full = full_time(doc)
     for team in doc.get("rosters", []):
         side = team.get("homeAway")
         if side not in ("home", "away"):
@@ -226,7 +278,7 @@ def lineup(doc: dict[str, Any]) -> dict[str, dict[str, Any]]:
                 "starter": starter,
                 "sub_in": sub_in,
                 "sub_out": sub_out,
-                "minutes": _minutes(starter, sub_in, sub_out, red),
+                "minutes": _minutes(starter, sub_in, sub_out, red, full),
                 "order": int(p.get("formationPlace") or 99) if starter else 100 + (sub_in or 99),
             })
         players.sort(key=lambda x: (not x["starter"], x["order"], x["sub_in"] is None))
@@ -402,16 +454,27 @@ def team_form(league: str, team: str, before: str | None, cache_dir: Path, logos
     played = [m for m in schedule(league, found["id"], cache_dir) if m["played"] and (not before or m["date"] < before)]
     played.sort(key=lambda m: m["date"], reverse=True)
     matches = []
+    warnings: list[str] = []
     squad: dict[str, dict[str, Any]] = {}
     formations: list[str] = []
     for m in played[:n]:
         home = m["home_id"] == found["id"]
-        side, other = ("home", "away") if home else ("away", "home")
-        doc = summary(league, m["id"], cache_dir)
-        lineups = lineup(doc)
-        box = box_score(doc)
+        side = "home" if home else "away"
+        reason = "dati ESPN non disponibili"
+        try:
+            doc = summary(league, m["id"], cache_dir)
+            reason = "ESPN non ha le formazioni"
+            lineups = lineup(doc)
+            reason = "dati ESPN non leggibili"
+            box = box_score(doc)
+            events = match_events(doc, home_team(doc))
+        except (SourceError, KeyError, ValueError, TypeError) as exc:
+            # One match without rosters (or not readable) must not take the others away.
+            opponent = m["away"] if home else m["home"]
+            log.warning("ESPN team_form: match %s skipped: %s", m["id"], exc)
+            warnings.append(f"Partita del {m['date']} contro {opponent} esclusa: {reason}.")
+            continue
         mine = lineups[side]
-        events = match_events(doc, home_team(doc))
         gf, ga = (m["home_goals"], m["away_goals"]) if home else (m["away_goals"], m["home_goals"])
         scorers = [e["players"][0] for e in events if e["kind"] == "gol" and e["side"] == side and e["players"]]
         if mine["formation"]:
@@ -444,4 +507,5 @@ def team_form(league: str, team: str, before: str | None, cache_dir: Path, logos
     players = sorted((p for p in squad.values() if p["apps"]), key=lambda p: (-p["minutes"], -p["starts"]))
     common = max(set(formations), key=formations.count) if formations else ""
     return {"team": found["name"], "team_id": found["id"], "league": league, "league_name": LEAGUES[league][1],
-            "logo": logo_name, "matches": matches, "players": players, "formations": formations, "formation": common}
+            "logo": logo_name, "matches": matches, "players": players, "formations": formations, "formation": common,
+            "warnings": warnings}
