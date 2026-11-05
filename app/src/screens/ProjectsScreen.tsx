@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useCommands } from "../lib/useCommands";
 import { TeamMark } from "../components/TeamMark";
 import { api } from "../api/client";
@@ -9,6 +9,33 @@ import { navigate } from "../lib/router";
 import { NewMatchDialog } from "./NewMatchDialog";
 import "./ProjectsScreen.css";
 
+type SortKey = "recent" | "date" | "name";
+
+const SORTS: Record<SortKey, string> = { recent: "Modificate di recente", date: "Data della partita", name: "Nome" };
+const SORT_KEY = "matchmind.projects.sort";
+
+function readSort(): SortKey {
+  try {
+    const v = localStorage.getItem(SORT_KEY);
+    return v === "date" || v === "name" ? v : "recent";
+  } catch {
+    return "recent";
+  }
+}
+
+/** Projects matching the search text (any word, in names, teams, competition, venue), in the chosen order. */
+export function visibleProjects(projects: ProjectSummary[], query: string, sort: SortKey): ProjectSummary[] {
+  const words = query.toLocaleLowerCase("it").split(/\s+/).filter(Boolean);
+  const found = projects.filter((p) => {
+    const text = [p.name, p.home_name, p.away_name, p.competition, p.venue, p.match_date].join(" ").toLocaleLowerCase("it");
+    return words.every((w) => text.includes(w));
+  });
+  const byName = (a: ProjectSummary, b: ProjectSummary) => a.name.localeCompare(b.name, "it", { sensitivity: "base" });
+  if (sort === "name") return found.sort(byName);
+  if (sort === "date") return found.sort((a, b) => (b.match_date || "").localeCompare(a.match_date || "") || byName(a, b));
+  return found.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+}
+
 export function ProjectsScreen() {
   const [projects, setProjects] = useState<ProjectSummary[] | null>(null);
   const [error, setError] = useState("");
@@ -16,6 +43,10 @@ export function ProjectsScreen() {
   useCommands({ "projects:new": () => setCreating(true) });
   const [deleting, setDeleting] = useState<ProjectSummary | null>(null);
   const [sampling, setSampling] = useState(false);
+  const [query, setQuery] = useState("");
+  const [sort, setSort] = useState<SortKey>(readSort);
+
+  const open = (id: string) => navigate({ screen: "project", projectId: id, page: "gara" });
 
   // A match from open tracking and event data, to try the analysis without a provider.
   const createSample = async () => {
@@ -23,7 +54,7 @@ export function ProjectsScreen() {
     setError("");
     try {
       const { project } = await api.createSample("metrica3");
-      navigate({ screen: "project", projectId: project.id, page: "analisi" });
+      open(project.id);
     } catch (e) {
       setError((e as Error).message);
       setSampling(false);
@@ -43,7 +74,18 @@ export function ProjectsScreen() {
     void load();
   }, []);
 
-  const open = (id: string) => navigate({ screen: "project", projectId: id, page: "gara" });
+  const changeSort = (value: SortKey) => {
+    setSort(value);
+    try {
+      localStorage.setItem(SORT_KEY, value);
+    } catch {
+      // Private window or blocked storage: the order is just not remembered.
+    }
+  };
+
+  const shown = useMemo(() => (projects ? visibleProjects(projects, query, sort) : []), [projects, query, sort]);
+  const sampleTitle =
+    "Crea una gara con tracking ed eventi aperti (Metrica Sports, partita anonima): serve Internet la prima volta";
 
   return (
     <div className="projects">
@@ -53,10 +95,6 @@ export function ProjectsScreen() {
           <h1>MatchMind</h1>
         </div>
         <div className="projects-actions">
-          <button className="btn ghost" onClick={createSample} disabled={sampling}
-            title="Crea una gara con tracking ed eventi aperti (Metrica Sports, partita anonima): serve Internet la prima volta">
-            {sampling ? "Scarico i dati aperti…" : "Partita di esempio"}
-          </button>
           <button className="btn primary" onClick={() => setCreating(true)}>
             Nuova gara
           </button>
@@ -66,7 +104,40 @@ export function ProjectsScreen() {
       <main className="projects-body">
         <div className="projects-title">
           <h2>Gare</h2>
-          {projects && projects.length > 0 && <span className="muted">{projects.length} in archivio</span>}
+          {projects && projects.length > 0 && (
+            <span className="muted tabular">
+              {shown.length === projects.length ? `${projects.length} in archivio` : `${shown.length} di ${projects.length}`}
+            </span>
+          )}
+          {projects && projects.length > 0 && (
+            <div className="projects-tools">
+              <input
+                id="projects-search"
+                className="input projects-search"
+                type="search"
+                placeholder="Cerca squadra, competizione…"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                aria-label="Cerca tra le gare"
+              />
+              <select
+                id="projects-sort"
+                className="select projects-sort"
+                value={sort}
+                onChange={(e) => changeSort(e.target.value as SortKey)}
+                aria-label="Ordina le gare"
+              >
+                {(Object.keys(SORTS) as SortKey[]).map((k) => (
+                  <option key={k} value={k}>
+                    {SORTS[k]}
+                  </option>
+                ))}
+              </select>
+              <button className="btn ghost bordered" onClick={createSample} disabled={sampling} title={sampleTitle}>
+                {sampling ? "Scarico i dati aperti…" : "Partita di esempio"}
+              </button>
+            </div>
+          )}
         </div>
         {error && <div className="notice error">{error}</div>}
         {projects && projects.length === 0 && (
@@ -74,15 +145,30 @@ export function ProjectsScreen() {
             <PitchMark large />
             <h3>Nessuna gara ancora</h3>
             <p className="muted">
-              Crea la prima gara: indichi le squadre, colleghi il video della partita e puoi iniziare l'analisi.
+              Crea la prima gara: indichi le squadre, colleghi il video della partita e puoi iniziare l'analisi. Per
+              provare subito c'è una partita di esempio con tracking ed eventi aperti.
             </p>
-            <button className="btn primary" onClick={() => setCreating(true)}>
-              Nuova gara
-            </button>
+            <div className="projects-empty-actions">
+              <button className="btn primary" onClick={() => setCreating(true)}>
+                Nuova gara
+              </button>
+              <button className="btn ghost bordered" onClick={createSample} disabled={sampling} title={sampleTitle}>
+                {sampling ? "Scarico i dati aperti…" : "Partita di esempio"}
+              </button>
+            </div>
+            <p className="muted hint">La partita di esempio scarica i dati da Internet la prima volta.</p>
           </div>
         )}
+        {projects && projects.length > 0 && shown.length === 0 && (
+          <p className="muted projects-none">
+            Nessuna gara corrisponde a «{query.trim()}».{" "}
+            <button className="btn ghost sm bordered" onClick={() => setQuery("")}>
+              Mostra tutte
+            </button>
+          </p>
+        )}
         <ul className="match-grid">
-          {projects?.map((p) => (
+          {shown.map((p) => (
             <li key={p.id} className="match-card">
               <button className="match-open" onClick={() => open(p.id)} aria-label={`Apri ${p.name}`}>
                 <div className="match-meta eyebrow">
@@ -102,14 +188,19 @@ export function ProjectsScreen() {
                   {p.video_count === 0 ? (
                     <span className="badge warn">Nessun video</span>
                   ) : (
-                    <span>
-                      {p.video_count} {p.video_count === 1 ? "video" : "video"} · {formatDuration(p.duration)}
+                    <span className="tabular">
+                      {p.video_count} video · {formatDuration(p.duration)}
                     </span>
                   )}
                   <span>Modificata {formatDate(p.updated_at)}</span>
                 </div>
               </button>
-              <button className="btn ghost sm match-delete" onClick={() => setDeleting(p)} aria-label={`Elimina ${p.name}`}>
+              <button
+                className="btn ghost sm match-delete"
+                onClick={() => setDeleting(p)}
+                aria-label={`Elimina ${p.name}`}
+                title="Elimina la gara"
+              >
                 Elimina
               </button>
             </li>

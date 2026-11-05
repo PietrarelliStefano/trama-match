@@ -19,7 +19,7 @@
 }
 .fb-row:hover { background: var(--raise); }
 .fb-row.selected { background: color-mix(in srgb, var(--primary) 26%, transparent); }
-.fb-icon { color: var(--faint); font-size: var(--fs-xs); }
+.fb-icon { color: var(--muted); font-size: var(--fs-xs); }
 .fb-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fb-size { font-size: var(--fs-sm); }
 .fb-empty { padding: 20px; color: var(--muted); text-align: center; }

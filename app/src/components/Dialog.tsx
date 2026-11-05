@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 interface DialogProps {
   title: string;
@@ -8,24 +8,91 @@ interface DialogProps {
   wide?: boolean;
 }
 
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/** Open dialogs, innermost last: only that one reacts to Esc and Tab. */
+const stack: HTMLElement[] = [];
+
+function focusables(root: HTMLElement): HTMLElement[] {
+  return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
+    (el) => el.offsetParent !== null || el === document.activeElement,
+  );
+}
+
 export function Dialog({ title, onClose, children, footer, wide }: DialogProps) {
+  const box = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
+  // Read while rendering: by the time effects run, an autoFocus child already holds the focus.
+  const [opener] = useState(() => (typeof document === "undefined" ? null : (document.activeElement as HTMLElement | null)));
+
+  // Initial focus (an autoFocus element wins, then the first field or button of the body), focus kept inside,
+  // and focus back to the opener when the dialog goes away.
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    stack.push(el);
+    if (!el.contains(document.activeElement)) {
+      const body = el.querySelector<HTMLElement>(".dialog-body");
+      const first =
+        (body && focusables(body)[0]) ?? focusables(el).find((f) => !f.classList.contains("dialog-close")) ?? el;
+      first.focus();
+    }
+    return () => {
+      const i = stack.indexOf(el);
+      if (i >= 0) stack.splice(i, 1);
+      if (opener && opener.isConnected && typeof opener.focus === "function") opener.focus();
+    };
+  }, [opener]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      const el = box.current;
+      if (!el || stack[stack.length - 1] !== el) return;
       if (e.key === "Escape") {
         e.stopPropagation();
-        onClose();
+        e.preventDefault();
+        close.current();
+        return;
+      }
+      if (e.key === "Tab") {
+        const items = focusables(el);
+        if (items.length === 0) {
+          e.preventDefault();
+          el.focus();
+          return;
+        }
+        const first = items[0];
+        const last = items[items.length - 1];
+        const active = document.activeElement as HTMLElement | null;
+        const inside = active ? el.contains(active) : false;
+        if (e.shiftKey && (!inside || active === first || active === el)) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && (!inside || active === last)) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [onClose]);
+  }, []);
 
   return (
     <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={`dialog${wide ? " wide" : ""}`} role="dialog" aria-modal="true" aria-label={title}>
+      <div
+        ref={box}
+        className={`dialog${wide ? " wide" : ""}`}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        tabIndex={-1}
+      >
         <div className="dialog-head">
           <h2>{title}</h2>
-          <button className="btn ghost sm icon" onClick={onClose} aria-label="Chiudi">
+          <button className="btn ghost sm icon dialog-close" onClick={onClose} aria-label="Chiudi" title="Chiudi (Esc)">
             ✕
           </button>
         </div>

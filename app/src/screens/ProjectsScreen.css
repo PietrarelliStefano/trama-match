@@ -9,7 +9,12 @@
 .pitch-mark { color: var(--accent); }
 
 .projects-body { width: min(1100px, 100%); margin: 0 auto; padding: 28px 16px 40px; display: grid; gap: 16px; align-content: start; }
-.projects-title { display: flex; align-items: baseline; gap: 10px; }
+.projects-title { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.projects-tools { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; align-self: center; }
+.projects-search { width: 240px; }
+.projects-sort { width: auto; }
+.projects-none { margin: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.projects-empty-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
 .projects-title h2 { font-size: var(--fs-2xl); }
 
 .projects-empty {
@@ -17,11 +22,12 @@
   padding: 56px 16px; border: 1px dashed var(--line-strong); border-radius: var(--r-lg);
 }
 .projects-empty p { max-width: 46ch; margin: 0; }
-.projects-empty .pitch-mark { color: var(--faint); }
+.projects-empty .pitch-mark { color: var(--muted); }
 
 .match-grid { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
 .match-card { position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); }
-.match-card:hover { border-color: var(--line-strong); }
+.match-card:hover, .match-card:focus-within { border-color: var(--line-strong); }
+.match-open:focus-visible { outline-offset: -2px; }
 .match-open {
   display: grid; gap: 12px; width: 100%; padding: 16px; text-align: left;
   background: transparent; border: 0; border-radius: var(--r-lg); cursor: pointer;
@@ -29,7 +35,11 @@
 .match-meta { padding-right: 64px; }
 .match-teams { display: grid; gap: 6px; font-size: var(--fs-lg); font-weight: 600; }
 .match-foot { display: flex; justify-content: space-between; gap: 8px; font-size: var(--fs-sm); flex-wrap: wrap; }
-.match-delete { position: absolute; top: 10px; right: 10px; color: var(--muted); }
+.match-delete { position: absolute; top: 10px; right: 10px; color: var(--muted); transition: opacity 0.12s; }
+/* Shown only when the card is pointed at or has the keyboard focus. */
+@media (hover: hover) {
+  .match-card:not(:hover):not(:focus-within) .match-delete { opacity: 0; }
+}
 .match-delete:hover { color: var(--danger); }
 
 .new-match { display: grid; gap: 14px; }

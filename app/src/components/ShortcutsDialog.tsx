@@ -8,7 +8,7 @@ const SECTIONS: { title: string; rows: [string, string][] }[] = [
   },
   {
     title: "Player",
-    rows: [["Spazio", "Play / pausa"], ["← →", "Un fotogramma indietro / avanti"], [", .", "Fotogramma"], ["J K L", "Indietro, ferma, avanti"]],
+    rows: [["Spazio", "Riproduci / pausa"], ["← →", "Un fotogramma indietro / avanti"], [", .", "Fotogramma"], ["J K L", "Indietro, ferma, avanti"]],
   },
   {
     title: "Analisi, pulsantiera",

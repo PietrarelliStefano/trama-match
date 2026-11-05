@@ -48,15 +48,14 @@ export function ExternalDataPanel({ project, onImported }: Props) {
 
   return (
     <section className="panel external">
-      <div className="external-head">
-        <div>
-          <div className="eyebrow">Dati esterni</div>
-          <p className="muted">Tracking ed eventi di un fornitore (o di un dataset aperto) per questa partita.</p>
-        </div>
-        <button className="btn sm" onClick={() => setOpen(!open)}>
+      <div className="panel-head">
+        <h2>Dati esterni</h2>
+        <button className="btn sm" onClick={() => setOpen(!open)} aria-expanded={open}>
           {open ? "Chiudi" : "Importa…"}
         </button>
       </div>
+      <div className="panel-body">
+        <p className="muted external-help">Tracking ed eventi di un fornitore (o di un dataset aperto) per questa partita.</p>
       {open && (
         <div className="external-body">
           <label className="field">
@@ -114,6 +113,7 @@ export function ExternalDataPanel({ project, onImported }: Props) {
           </button>
         </div>
       )}
+      </div>
       {picking && (
         <FileBrowser
           title={provider?.files.find((f) => f.role === picking)?.label ?? "Scegli il file"}

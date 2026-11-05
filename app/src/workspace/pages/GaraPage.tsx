@@ -117,7 +117,7 @@ export function GaraPage({ project, onChange, reload }: Props) {
             label={`Calcio d'inizio · ${PART_LABELS[selected.part]}`}
             value={selected.kickoff_offset}
             fps={selected.fps}
-            help={'Porta il video al fischio d\'inizio e premi "Imposta qui": il minuto di gioco sarà calcolato da questo punto.'}
+            help="Porta il video al fischio d'inizio e premi «Imposta qui»: il minuto di gioco sarà calcolato da questo punto."
             onGo={(t) => player.current?.seek(t)}
             onSet={() => void run(() => api.updateVideo(project.id, selected.id, { kickoff_offset: now() }))}
           />
@@ -127,7 +127,7 @@ export function GaraPage({ project, onChange, reload }: Props) {
             label="Inizio 2° tempo · partita intera"
             value={selected.second_half}
             fps={selected.fps}
-            help={'Se il video contiene tutta la partita, porta il video al fischio d\'inizio del secondo tempo e premi "Imposta qui": le squadre cambiano campo e l\'analisi AI ne tiene conto.'}
+            help="Se il video contiene tutta la partita, porta il video al fischio d'inizio del secondo tempo e premi «Imposta qui»: le squadre cambiano campo e l'analisi AI ne tiene conto."
             onGo={(t) => player.current?.seek(t)}
             onSet={() => void run(() => api.updateVideo(project.id, selected.id, { second_half: now() }))}
           />
