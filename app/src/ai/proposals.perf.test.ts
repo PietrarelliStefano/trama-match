@@ -15,12 +15,28 @@ const fnv = (s: string) => {
 const withoutIds = (list: ReturnType<typeof propose>) => list.map(({ id: _id, ...rest }) => rest);
 
 describe("proposte su una partita intera sintetica (28k campioni)", () => {
-  it("danno esattamente le proposte della versione lenta (ricerca binaria, voli limitati a SHOT_FLIGHT_S)", () => {
-    // Fingerprint taken from the linear-scan implementation (before binary searches and bounded scans),
-    // with the names below: same moments, events, times, scores and reasons.
+  it("danno esattamente le proposte attese (impronta aggiornata di proposito quando cambiano le regole)", () => {
+    // The first fingerprint (318 proposals, d64b9008) was taken from the linear-scan implementation, before binary
+    // searches and bounded scans. November 2026, changed on purpose with the rules tuned on open tracking
+    // (docs/STATO.md): the ball out and the ball lying still stop play, shots and crosses whose flight is not seen,
+    // first-time finishes, direct play. Same names as then: moments, events, times, scores and reasons.
+    const started = performance.now();
     const out = withoutIds(propose({ data: syntheticMatch(), map, videoId: "v", names: { home: "A", away: "B" } }));
-    expect(out).toHaveLength(318);
-    expect(fnv(JSON.stringify(out))).toBe("d64b9008");
+    const ms = performance.now() - started;
+    expect(out).toHaveLength(321);
+    expect(fnv(JSON.stringify(out))).toBe("9b5b9c63");
+    // About half a second on a developer's machine: far slower than this, something went quadratic again.
+    expect(ms).toBeLessThan(5000);
+  }, 30_000);
+
+  it("con le regole nuove spente restano quelle di prima, più i cross tagliati al primo passo in area", () => {
+    // What cannot be switched off: a cross is no longer dropped when its first sample inside the box is under 8 m
+    // from the kick, and without a settled possession the ball is of the team that last had it at its feet.
+    // On this match: one more proposal than the 318 of before, nothing else.
+    const rules = { stopStillS: 0, stopOutS: 0, shotGapS: 0, shotOutS: 0, shotCloseM: 0, crossGapS: 0, directS: 0 };
+    const out = withoutIds(propose({ data: syntheticMatch(), map, videoId: "v", names: { home: "A", away: "B" }, rules }));
+    expect(out).toHaveLength(319);
+    expect(fnv(JSON.stringify(out))).toBe("5654d4de");
   }, 30_000);
 
   it("sono deterministiche e restano tra i tratti di gioco", () => {

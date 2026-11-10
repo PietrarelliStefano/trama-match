@@ -10,6 +10,35 @@ describe("regole delle fasi", () => {
     expect(isDefault(mergeRules())).toBe(true);
   });
 
+  it("ogni regola numerica ha il suo campo nella finestra, con il predefinito dentro i limiti e sul passo", () => {
+    const fields = RULE_GROUPS.flatMap((g) => g.fields);
+    const numeric = (Object.keys(DEFAULT_RULES) as (keyof typeof DEFAULT_RULES)[]).filter((k) => typeof DEFAULT_RULES[k] === "number");
+    expect(fields.map((f) => f.key).sort()).toEqual([...numeric].sort());
+    for (const f of fields) {
+      const v = DEFAULT_RULES[f.key];
+      expect(v, f.key).toBeGreaterThanOrEqual(f.min);
+      expect(v, f.key).toBeLessThanOrEqual(f.max);
+      expect(Math.abs(v / f.step - Math.round(v / f.step)), f.key).toBeLessThan(1e-6);
+      expect(f.label, f.key).toBeTruthy();
+    }
+  });
+
+  it("i predefiniti di gioco fermo, tiri, cross e gioco diretto tarati sui dati aperti (novembre 2026)", () => {
+    const { stopPlayerMs, stopMinS, stopStillS, stopOutS, shotMs, shotRangeM, shotGapS, shotOutS, shotCloseM, crossDepthM, crossWideM, crossS, crossGapS, directFromM, directM, directToM, directS, directTailS } = DEFAULT_RULES;
+    expect({ stopPlayerMs, stopMinS, stopStillS, stopOutS }).toEqual({ stopPlayerMs: 1.5, stopMinS: 4, stopStillS: 5, stopOutS: 3 });
+    expect({ shotMs, shotRangeM, shotGapS, shotOutS, shotCloseM }).toEqual({ shotMs: 12, shotRangeM: 35, shotGapS: 1.5, shotOutS: 40, shotCloseM: 12 });
+    expect({ crossDepthM, crossWideM, crossS, crossGapS }).toEqual({ crossDepthM: 30, crossWideM: 20, crossS: 1.6, crossGapS: 2.5 });
+    expect({ directFromM, directM, directToM, directS, directTailS }).toEqual({ directFromM: 45, directM: 30, directToM: 60, directS: 4, directTailS: 6 });
+  });
+
+  it("le regole nuove si possono spegnere (0) e restano nei limiti", () => {
+    const off = mergeRules({ stopStillS: 0, stopOutS: 0, shotGapS: 0, shotOutS: 0, shotCloseM: 0, crossGapS: 0, directS: 0 });
+    expect([off.stopStillS, off.stopOutS, off.shotGapS, off.shotOutS, off.shotCloseM, off.crossGapS, off.directS]).toEqual([0, 0, 0, 0, 0, 0, 0]);
+    expect(changedRules(off)).toEqual({ stopStillS: 0, stopOutS: 0, shotGapS: 0, shotOutS: 0, shotCloseM: 0, crossGapS: 0, directS: 0 });
+    const wild = mergeRules({ stopOutS: 99, crossS: 0.1, directM: 5, shotOutS: 37 });
+    expect([wild.stopOutS, wild.crossS, wild.directM, wild.shotOutS]).toEqual([15, 0.8, 15, 35]);
+  });
+
   it("i predefiniti concordati: blocco basso sotto 28 m, alto da 45", () => {
     expect([DEFAULT_RULES.lineLowM, DEFAULT_RULES.lineHighM]).toEqual([28, 45]);
   });
@@ -58,6 +87,10 @@ describe("regole delle fasi", () => {
     expect(s.attack.costruzione_bassa).toEqual({ n: 2, seconds: 40 });
     expect(s.defense.pressing_alto).toEqual({ n: 1, seconds: 20 });
     expect(s.transitions.contropiede.n).toBe(1);
+    expect(s.events).toEqual({});
+    const withCode = phaseSummary([{ kind: "event", code: "tiro" }, { kind: "event", code: "tiro" }, { kind: "event", code: "cross" }] as unknown as TagEvent[]);
+    expect(withCode.events).toEqual({ tiro: 2, cross: 1 });
+    expect(withCode.total).toBe(0);
     expect(s.pressure).toEqual({ libera: 1, contrastata: 1 });
   });
 });

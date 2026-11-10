@@ -8,7 +8,7 @@
 import type { AnalysisData, AnalysisInfo, TagEvent, TeamSide } from "../api/types";
 import { newId } from "../analysis/tagging";
 import { formatTime } from "../lib/format";
-import { attackDirection, PITCH_LENGTH, sideOf } from "./ai";
+import { attackDirection, PITCH_LENGTH, PITCH_WIDTH, sideOf } from "./ai";
 import { DEFAULT_RULES, mergeRules, type PhaseRules } from "./rules";
 import type { LabelMap } from "../api/types";
 
@@ -145,21 +145,33 @@ function touches(ctx: ProposalContext): Touch[] {
 
 /**
  * Play stopped (foul, ball out, substitution, goal, injury): the players walk
- * (median speed under STOP_PLAYER_MS) and the ball stays put or is not seen,
- * for at least STOP_MIN_S. Tuned on a whole Serie A match against ESPN's
+ * (median speed under stopPlayerMs) and the ball stays put or is not seen,
+ * for at least stopMinS. Tuned on a whole Serie A match against ESPN's
  * commentary: 54 of its 58 stoppages caught, 2 of its 35 shots inside a pause.
- * It finds the heart of each stoppage, not all of it (the ball is never seen
- * beyond the lines): about a fifth of the match, against some 40% of real dead time.
+ * That finds the heart of each stoppage, not all of it (about a fifth of the match,
+ * against some 40% of real dead time). The rest comes from the ball, when the club's
+ * rules say so (docs/STATO.md, measured on open tracking made to look like a video):
+ * - stopStillS: the ball lying still that long is a stoppage, whatever the players do;
+ * - stopOutS: the ball last seen by a line (or heading over it) and then not seen
+ *   that long went out: play is stopped from then until it is seen again (the ball is
+ *   never detected beyond the lines, so these are the first seconds of the stoppage).
  */
-export const STOP_PLAYER_MS = 1.5;
+export const STOP_PLAYER_MS = DEFAULT_RULES.stopPlayerMs;
 export const STOP_BALL_M = 2;
-export const STOP_MIN_S = 4;
+export const STOP_MIN_S = DEFAULT_RULES.stopMinS;
 /** A pause starts this much before the players slow down (the whistle comes first). */
 const STOP_LEAD_S = 1;
-const stopCache = new WeakMap<AnalysisData, [number, number][]>();
+/** "By a line": this close to it (m). Heading over it: there within OUT_AHEAD_S at the pace of the last step. */
+const OUT_M = 3;
+const OUT_AHEAD_S = 1.5;
+const stopCache = new WeakMap<AnalysisData, Map<string, [number, number][]>>();
 
-export function stoppages(data: AnalysisData): [number, number][] {
-  const cached = stopCache.get(data);
+export function stoppages(data: AnalysisData, rules?: Partial<PhaseRules>): [number, number][] {
+  const R = mergeRules(rules);
+  const key = `${R.stopPlayerMs}|${R.stopMinS}|${R.stopStillS}|${R.stopOutS}`;
+  let cache = stopCache.get(data);
+  if (!cache) stopCache.set(data, (cache = new Map()));
+  const cached = cache.get(key);
   if (cached) return cached;
   const samples = data.samples;
   // Median speed of the outfield players, from each track's position about 1 s earlier.
@@ -185,7 +197,7 @@ export function stoppages(data: AnalysisData): [number, number][] {
     const near: number[] = [];
     for (let j = i; j >= 0 && t - samples[j].t <= 1.5; j--) if (speed[j] != null) near.push(speed[j]!);
     for (let j = i + 1; j < samples.length && samples[j].t - t <= 1.5; j++) if (speed[j] != null) near.push(speed[j]!);
-    const slow = near.length >= 3 && median(near) < STOP_PLAYER_MS;
+    const slow = near.length >= 3 && median(near) < R.stopPlayerMs;
     while (bi < ball.length && ball[bi].t < t - 1) bi++;
     let still = true;
     let n = 0;
@@ -194,15 +206,69 @@ export function stoppages(data: AnalysisData): [number, number][] {
     }
     dead.push(slow && (still || n < 3));
   }
-  const runs: [number, number][] = [];
+  let runs: [number, number][] = [];
   samples.forEach((s, i) => {
     if (!dead[i]) return;
     const last = runs[runs.length - 1];
     if (last && s.t - last[1] <= GAP_S) last[1] = s.t;
     else runs.push([s.t, s.t]);
   });
-  const out = runs.filter(([a, b]) => b - a >= STOP_MIN_S).map(([a, b]): [number, number] => [a - STOP_LEAD_S, b]);
-  stopCache.set(data, out);
+  runs = runs.filter(([a, b]) => b - a >= R.stopMinS).map(([a, b]): [number, number] => [a - STOP_LEAD_S, b]);
+  if (R.stopStillS > 0) runs.push(...stillBall(ball, R.stopStillS));
+  if (R.stopOutS > 0) runs.push(...ballOut(ball, R.stopOutS));
+  // One list, in order, the pauses that touch or nearly touch joined.
+  runs.sort((x, y) => x[0] - y[0]);
+  const out: [number, number][] = [];
+  for (const [a, b] of runs) {
+    const last = out[out.length - 1];
+    if (last && a - last[1] <= GAP_S) last[1] = Math.max(last[1], b);
+    else out.push([a, b]);
+  }
+  cache.set(key, out);
+  return out;
+}
+
+/** Stretches where the ball lies within STOP_BALL_M of where it was, for at least `min` seconds. */
+function stillBall(ball: { t: number; x: number; y: number }[], min: number): [number, number][] {
+  const out: [number, number][] = [];
+  for (let i = 0; i < ball.length; ) {
+    let x = ball[i].x;
+    let y = ball[i].y;
+    let n = 1;
+    let j = i + 1;
+    // Against the mean so far: a detection that wobbles around a still ball does not end the stretch.
+    while (j < ball.length && ball[j].t - ball[j - 1].t <= GAP_S && Math.hypot(ball[j].x - x / n, ball[j].y - y / n) < STOP_BALL_M) {
+      x += ball[j].x;
+      y += ball[j].y;
+      n++;
+      j++;
+    }
+    if (ball[j - 1].t - ball[i].t >= min) {
+      // Rolling slowly to the spot is not yet lying on it: the stretch starts and ends within reach of where it lay.
+      let from = i;
+      let to = j - 1;
+      while (from < to && Math.hypot(ball[from].x - x / n, ball[from].y - y / n) >= STOP_BALL_M) from++;
+      while (to > from && Math.hypot(ball[to].x - x / n, ball[to].y - y / n) >= STOP_BALL_M) to--;
+      if (ball[to].t - ball[from].t >= min) out.push([ball[from].t, ball[to].t]);
+      i = j;
+    } else i++;
+  }
+  return out;
+}
+
+/** The ball last seen by a line, or heading over it, then not seen for `min` seconds: out, until it is seen again. */
+function ballOut(ball: { t: number; x: number; y: number }[], min: number): [number, number][] {
+  const out: [number, number][] = [];
+  const outside = (x: number, y: number) => x < OUT_M || x > PITCH_LENGTH - OUT_M || y < OUT_M || y > PITCH_WIDTH - OUT_M;
+  for (let i = 0; i + 1 < ball.length; i++) {
+    const a = ball[i];
+    const next = ball[i + 1];
+    if (next.t - a.t < min) continue;
+    const prev = ball[i - 1];
+    const dt = prev ? a.t - prev.t : 0;
+    const heading = dt > 0 && dt <= 0.5 && outside(a.x + ((a.x - prev.x) / dt) * OUT_AHEAD_S, a.y + ((a.y - prev.y) / dt) * OUT_AHEAD_S);
+    if (outside(a.x, a.y) || heading) out.push([a.t, next.t]);
+  }
   return out;
 }
 
@@ -212,11 +278,11 @@ function median(v: number[]): number {
 }
 
 /** Stretches of play: broken at cuts, at stoppages and where the picture shows no play for more than GAP_S. */
-function playStretches(data: AnalysisData): [number, number][] {
+function playStretches(data: AnalysisData, rules?: Partial<PhaseRules>): [number, number][] {
   const out: [number, number][] = [];
   let start: number | null = null;
   let last = 0;
-  const stops = stoppages(data);
+  const stops = stoppages(data, rules);
   let k = 0;
   for (const s of data.samples) {
     while (k < stops.length && stops[k][1] < s.t) k++;
@@ -257,7 +323,7 @@ export function possessions(ctx: ProposalContext): Possession[] {
     return i >= 0 ? seen[i].t : -Infinity;
   };
   const out: Possession[] = [];
-  for (const [from, to] of playStretches(ctx.data)) {
+  for (const [from, to] of playStretches(ctx.data, ctx.rules)) {
     const list = within(all, from, to);
     const raw: Possession[] = [];
     let current: Possession | null = null;
@@ -517,8 +583,10 @@ export function propose(ctx: ProposalContext): TagEvent[] {
   const out: TagEvent[] = [];
   const all = touches(ctx);
   const list = possessions(ctx);
-  const stretches = playStretches(ctx.data);
+  const stretches = playStretches(ctx.data, ctx.rules);
   const lastTransition: Partial<Record<TeamSide, number>> = {};
+  /** The recovery behind each transition (its index in `out`): the clip starts before it. */
+  const recoveries: { t: number; at: number }[] = [];
   for (const p of list) {
     if (p.end - p.start < MIN_POSSESSION_S && !p.won) continue;
     const owner = p.side;
@@ -558,6 +626,7 @@ export function propose(ctx: ProposalContext): TagEvent[] {
           if (p.end > end && p.end - end < R.minClipS && p.end - clipStart <= TRANSITION_MAX_S) end = p.end;
           const w = window(ctx.data, p.start, end);
           lastTransition[owner] = p.start;
+          recoveries.push({ t: p.start, at: out.length });
           out.push(moment(ctx, {
             moment: "transizione", owner, start: clipStart, end,
             attack_phase: counter ? "contropiede" : "consolidamento",
@@ -606,6 +675,55 @@ export function propose(ctx: ProposalContext): TagEvent[] {
       }));
     }
   }
+  if (R.directS > 0) {
+    for (const d of longBalls(ctx, dir, list, R)) {
+      // A long ball inside a counter-attack is that counter-attack: not proposed twice.
+      if (out.some((e) => e.attack_phase === "contropiede" && d.kick.t >= e.start && d.kick.t <= e.end)) continue;
+      const start = Math.max(d.kick.t - DIRECT_LEAD_S, stretchStart(stretches, d.kick.t));
+      let end = Math.min(d.land.t + R.directTailS, stretchEnd(stretches, d.kick.t));
+      // The other team wins it: the long ball's clip runs up to the recovery and the transition starts there,
+      // without its lead (how the ball was won is this clip).
+      for (const r of recoveries) {
+        const tr = out[r.at];
+        if (tr.start <= start || tr.start >= end) continue;
+        end = Math.min(end, Math.max(r.t, d.land.t));
+        if (tr.start < end) {
+          tr.start = Math.round(Math.min(end, tr.end) * 1000) / 1000;
+          if (tr.ai_original) tr.ai_original = { ...tr.ai_original, start: tr.start };
+        }
+      }
+      if (end - start < R.minClipS / 2) continue;
+      // The phases around it make room: the long ball is its own moment.
+      for (const e of [...out]) {
+        if (e.moment !== "possesso" || e.end <= start || e.start >= end) continue;
+        if (e.start < start) {
+          if (e.end - end >= R.minClipS) out.push(moment(ctx, { ...e, id: newId(), start: end, end: e.end }));
+          e.end = Math.round(start * 1000) / 1000;
+        } else e.start = Math.round(Math.min(end, e.end) * 1000) / 1000;
+        if (e.ai_original) e.ai_original = { ...e.ai_original, start: e.start, end: e.end };
+      }
+      const labels: LabelMap = {};
+      const first = all[lowerBound(all, d.land.t - 0.2)];
+      const duel = first && first.t <= d.land.t + DIRECT_DUEL_S ? first.side : null;
+      const later = within(all, (duel ? first.t : d.land.t) + 1, d.land.t + R.directTailS);
+      const mine = later.filter((x) => x.side === d.side).length;
+      const second = later.length >= 3 ? (mine * 2 > later.length ? d.side : mine * 2 < later.length ? other(d.side) : null) : null;
+      if (R.fillLabels) {
+        // The same fact for the two teams: the groups of gioco diretto and of difesa palla lunga.
+        if (duel) [labels.duello, labels.duello_d] = duel === d.side ? ["vinto", "perso"] : ["perso", "vinto"];
+        if (second) [labels.seconda_palla, labels.seconda_d] = second === d.side ? ["nostra", "loro"] : ["loro", "nostra"];
+      }
+      const flight = d.land.t - d.kick.t;
+      out.push(moment(ctx, {
+        moment: "possesso", owner: d.side, start, end, attack_phase: "gioco_diretto", defense_phase: "difesa_palla_lunga", labels,
+        ai_score: Math.round(Math.min(1, 0.45 + 0.3 * seenAround(ctx, d.path, d.kick.t) + (d.seen ? 0.25 : 0.1)) * 100) / 100,
+        ai_reason: `Palla lunga di ${ctx.names[d.side]} a ${formatTime(d.kick.t)}: da ${Math.round(d.from)} a ${Math.round(d.to)} m dalla propria porta in ${flight.toFixed(1).replace(".", ",")} s` +
+          (d.seen ? "" : ", senza vederne il volo") +
+          (duel ? `; primo tocco di ${ctx.names[duel]}` : "; primo tocco non letto") +
+          (second ? `, poi palla a ${ctx.names[second]}` : ""),
+      }));
+    }
+  }
   // Exclusive segments: a transition's lead takes the end of the possession before it.
   out.sort((a, b) => a.start - b.start);
   for (let i = 1; i < out.length; i++) {
@@ -617,7 +735,7 @@ export function propose(ctx: ProposalContext): TagEvent[] {
   }
   const existing = ctx.existing ?? [];
   const moments = out.filter((e) => e.end - e.start >= R.minClipS / 2).filter((e) => e.end - e.start >= 1 && (e.ai_score ?? 0) >= R.minScore && !covered(existing, ctx.videoId, e.start, e.end));
-  const events = ballEvents(ctx, dir, list).filter(
+  const events = ballEvents(ctx, dir, list, R).filter(
     (e) => (e.ai_score ?? 0) >= R.minScore && !existing.some((x) => x.video_id === ctx.videoId && x.kind === "event" && x.code === e.code && x.status !== "proposed" && Math.abs((x.at ?? x.start) - (e.at ?? e.start)) <= EVENT_SAME_S),
   );
   return [...moments, ...events];
@@ -634,11 +752,24 @@ export const EVENT_SAME_S = 3;
  * Faster than this (m/s) towards goal, from within SHOT_RANGE_M of it: a shot (tuned on open tracking + event data,
  * then on a whole Serie A match against ESPN's shots: 63% of the proposals right, 43% of the shots found).
  */
-export const SHOT_MS = 12;
-export const SHOT_RANGE_M = 35;
+export const SHOT_MS = DEFAULT_RULES.shotMs;
+export const SHOT_RANGE_M = DEFAULT_RULES.shotRangeM;
 /** A cross: from a wide channel in the last CROSS_DEPTH_M into the box within CROSS_S. */
-export const CROSS_DEPTH_M = 30;
-export const CROSS_S = 1.6;
+export const CROSS_DEPTH_M = DEFAULT_RULES.crossDepthM;
+export const CROSS_S = DEFAULT_RULES.crossS;
+/** With its flight not seen, a ball from the wing to the box is a cross only at the pace of a pass, not of a dribble (m/s). */
+const CROSS_GAP_MS = 7;
+/** With its flight not seen, a shot is a ball found in front of goal (this far either side of its middle), at this pace at least. */
+const GOAL_MOUTH_HALF = 11;
+const SHOT_GAP_MS = 8;
+const SHOT_GAP_WIDE_M = 20.16;
+/** Without a settled possession, the ball is of the team that had it at its feet no longer ago than this (s). */
+const LAST_TOUCH_S = 2;
+/** Gone for at least this long before the goal kick: sooner than that the ball is still in play. */
+const SHOT_OUT_MIN_S = 2;
+/** A first-time finish: the ball this close (m) to the attacker, leaving him at this pace (m/s) at least. */
+const FIRST_TIME_M = 1.5;
+const FIRST_TIME_MS = 7;
 /** Faster than this the "ball" did not fly there: a wrong detection elsewhere. */
 export const CROSS_MAX_MS = 45;
 const BOX_DEPTH = 16.5;
@@ -652,8 +783,9 @@ interface BallPoint {
   t: number;
   x: number;
   y: number;
-  /** Distance (m) of the nearest player, any team. */
+  /** Distance (m) of the nearest player, any team, and his team. */
   near: number;
+  side: TeamSide | null;
   /** Close to the left or right edge of the picture, where wrong detections gather. */
   edge: boolean;
 }
@@ -671,14 +803,22 @@ const WIDE_RANGE_M = 20;
 const GOAL_LINE_M = 8;
 const SHOT_FLIGHT_S = 1.5;
 
-function ballPath(data: AnalysisData): BallPoint[] {
+function ballPath(ctx: ProposalContext): BallPoint[] {
   const out: BallPoint[] = [];
-  for (const s of data.samples) {
+  for (const s of ctx.data.samples) {
     const b = s.ball?.[3];
     if (!b || !PLAY.has(s.shot)) continue;
     let near = Infinity;
-    for (const o of s.objs) if (o[7] && (o[2] === 0 || o[2] === 1)) near = Math.min(near, Math.hypot(o[7][0] - b[0], o[7][1] - b[1]));
-    out.push({ t: s.t, x: b[0], y: b[1], near, edge: s.ball![0] < 0.03 || s.ball![0] > 0.97 });
+    let side: TeamSide | null = null;
+    for (const o of s.objs) {
+      if (!o[7] || (o[2] !== 0 && o[2] !== 1)) continue;
+      const d = Math.hypot(o[7][0] - b[0], o[7][1] - b[1]);
+      if (d < near) {
+        near = d;
+        side = sideOf(o, ctx.map);
+      }
+    }
+    out.push({ t: s.t, x: b[0], y: b[1], near, side, edge: s.ball![0] < 0.03 || s.ball![0] > 0.97 });
   }
   // Wrong detections (spare balls by the touchline, shirts, heads) make jumps that look like shots.
   return plausible(out);
@@ -740,13 +880,87 @@ function seenAround(ctx: ProposalContext, path: BallPoint[], t: number): number 
   return Math.min(1, seen / n);
 }
 
-export function ballEvents(ctx: ProposalContext, dir: Record<TeamSide, "left" | "right">, list: Possession[]): TagEvent[] {
-  const path = ballPath(ctx.data);
+/** The clip of a long ball starts this long before the kick; the first touch after it lands is looked for this long. */
+const DIRECT_LEAD_S = 3;
+const DIRECT_DUEL_S = 2.5;
+/** Two long balls of a team closer than this (s) are one action. */
+const DIRECT_GAP_S = 8;
+/** A flight is a ball no slower than this on average (m/s): slower, it was carried or passed along. */
+const DIRECT_MIN_MS = 9;
+/** Past the distance asked, the flight is followed to its end for this much longer at most (s). */
+const DIRECT_LAND_S = 2;
+/** Slower than this from one sample to the next (m/s), the ball is no longer flying. */
+const DIRECT_SLOW_MS = 6;
+
+interface LongBall {
+  side: TeamSide;
+  kick: BallPoint;
+  land: BallPoint;
+  /** Distance from the own goal line of the team that plays it, at the kick and where it lands. */
+  from: number;
+  to: number;
+  /** The flight was seen (at least in part). */
+  seen: boolean;
+  path: BallPoint[];
+}
+
+/**
+ * Long balls: from a player's feet in the first directFromM of his team's pitch to at least directM further forward,
+ * past directToM, within directS and in one flight (nobody has the ball at his feet on the way). When the flight is
+ * not seen, where the ball is found again says the same.
+ */
+function longBalls(ctx: ProposalContext, dir: Record<TeamSide, "left" | "right">, list: Possession[], R: PhaseRules): LongBall[] {
+  const path = ballPath(ctx);
+  const out: LongBall[] = [];
+  const last: Partial<Record<TeamSide, number>> = {};
+  const holder = (t: number) => list.find((p) => t >= p.start - 0.5 && t <= p.end + 0.5)?.side ?? null;
+  for (let i = 1; i < path.length; i++) {
+    const a = path[i];
+    if (!kicked(path, i)) continue;
+    const side = a.near <= TOUCH_M && a.side ? a.side : holder(a.t);
+    if (!side || (last[side] !== undefined && a.t - last[side]! < DIRECT_GAP_S)) continue;
+    const d = dir[side];
+    const from = depth(a.x, d);
+    if (from > R.directFromM) continue;
+    const next = path[i + 1];
+    if (!next) break;
+    // It leaves now: half a second later it is already well away (a lofted ball is not fast on the ground), or out of sight.
+    let away = next;
+    for (let j = i + 1; j < path.length && path[j].t - a.t <= 0.7; j++) away = path[j];
+    const leaves = next.t - a.t > 0.5 || Math.hypot(away.x - a.x, away.y - a.y) / (away.t - a.t) >= DIRECT_MIN_MS;
+    if (!leaves) continue;
+    let seen = next.t - a.t <= 0.5;
+    for (let j = i + 1; j < path.length && path[j].t - a.t <= R.directS; j++) {
+      const b = path[j];
+      const prev = path[j - 1];
+      const to = depth(b.x, d);
+      const pace = Math.hypot(b.x - a.x, b.y - a.y) / (b.t - a.t);
+      if (to - from >= R.directM && to >= R.directToM && pace >= DIRECT_MIN_MS && pace <= BALL_JUMP_MS && !b.edge) {
+        // Far enough: it lands where it stops flying (or where it is last seen doing so).
+        let k = j;
+        while (k + 1 < path.length && path[k + 1].t - path[k].t <= 0.5 && path[k + 1].t - a.t <= R.directS + DIRECT_LAND_S &&
+          depth(path[k + 1].x, d) > depth(path[k].x, d) && Math.hypot(path[k + 1].x - path[k].x, path[k + 1].y - path[k].y) / (path[k + 1].t - path[k].t) >= DIRECT_SLOW_MS) k++;
+        out.push({ side, kick: a, land: path[k], from, to: depth(path[k].x, d), seen, path });
+        last[side] = a.t;
+        break;
+      }
+      // Slowed down before getting that far: somebody has it, it was a pass and not a long ball.
+      const step = b.t - prev.t <= 0.5 ? Math.hypot(b.x - prev.x, b.y - prev.y) / (b.t - prev.t) : Infinity;
+      if (j > i + 1 && step < DIRECT_SLOW_MS) break;
+      if (b.t - prev.t <= 0.5) seen = true;
+    }
+  }
+  return out;
+}
+
+export function ballEvents(ctx: ProposalContext, dir: Record<TeamSide, "left" | "right">, list: Possession[], rules?: Partial<PhaseRules>): TagEvent[] {
+  const R = mergeRules(rules ?? ctx.rules);
+  const path = ballPath(ctx);
   const out: TagEvent[] = [];
   const last: Record<string, number> = {};
   const add = (e: TagEvent) => {
     const key = `${e.code}:${e.owner}`;
-    if (last[key] !== undefined && e.at! - last[key] < EVENT_GAP_S) return;
+    if (last[key] !== undefined && Math.abs(e.at! - last[key]) < EVENT_GAP_S) return;
     last[key] = e.at!;
     out.push(e);
   };
@@ -755,7 +969,32 @@ export function ballEvents(ctx: ProposalContext, dir: Record<TeamSide, "left" | 
     const a = path[i - 1];
     const b = path[i];
     const dt = b.t - a.t;
-    if (dt <= 0 || dt > 0.5) continue;
+    if (dt <= 0) continue;
+    if (dt > 0.5) {
+      // The flight was not seen: the ball left an attacker's feet and is next found in front of goal.
+      if (R.shotOutS > 0 && dt > Math.max(R.shotGapS, SHOT_OUT_MIN_S) && dt <= R.shotOutS && kicked(path, i - 1) && a.side) {
+        // Gone from shooting range and next found lying where the goal kick is taken: it went wide or over.
+        const d = dir[a.side];
+        const ga = toGoal(a.x, d);
+        const next = path[i + 1];
+        const still = !!next && next.t - b.t <= 1 && Math.hypot(next.x - b.x, next.y - b.y) < 1.5;
+        const goalKick = toGoal(b.x, d) <= GOAL_LINE_M && Math.abs(b.y - MID_Y) <= GOAL_MOUTH_HALF;
+        if (ga <= R.shotRangeM && ga > GOAL_LINE_M && Math.abs(a.y - MID_Y) <= SHOT_GAP_WIDE_M && still && goalKick) {
+          add(ballEvent(ctx, "tiro", a.side, a.t, 0.45 + 0.2 * seenAround(ctx, path, a.t) + (holder(a.t) === a.side ? 0.2 : 0),
+            `Palla dai piedi di ${ctx.names[a.side]} a ${Math.round(ga)} m dalla porta, poi non vista e ritrovata ferma per la rimessa dal fondo`));
+        }
+      }
+      if (R.shotGapS <= 0 || dt > R.shotGapS || !kicked(path, i - 1) || !a.side) continue;
+      const d = dir[a.side];
+      const ga = toGoal(a.x, d);
+      const gb = toGoal(b.x, d);
+      const mouth = gb <= GOAL_LINE_M && Math.abs(b.y - MID_Y) <= GOAL_MOUTH_HALF;
+      if (ga <= R.shotRangeM && ga > GOAL_LINE_M && Math.abs(a.y - MID_Y) <= SHOT_GAP_WIDE_M && mouth && !b.edge && (ga - gb) / dt >= SHOT_GAP_MS) {
+        add(ballEvent(ctx, "tiro", a.side, a.t, 0.45 + 0.35 * seenAround(ctx, path, a.t) + (holder(a.t) === a.side ? 0.2 : 0) - 0.1,
+          `Palla dai piedi di ${ctx.names[a.side]} a ${Math.round(ga)} m dalla porta, non vista per ${dt.toFixed(1).replace(".", ",")} s e ritrovata davanti alla porta`));
+      }
+      continue;
+    }
     for (const side of ["home", "away"] as const) {
       const d = dir[side];
       // Shot: fast, from shooting range, heading for the goal mouth.
@@ -768,7 +1007,15 @@ export function ballEvents(ctx: ProposalContext, dir: Record<TeamSide, "left" | 
       // A shot gets to the goal line (or out of sight on its way there); a pass stops at a player first.
       // The path is in time order: only the next SHOT_FLIGHT_S after the kick are looked at.
       const reaches = flightReaches(path, i, a.t, d) || (!seenWithin(path, i, 0.6) && gb <= 2 * GOAL_LINE_M) || gb <= GOAL_LINE_M;
-      if (ga <= SHOT_RANGE_M && gb < ga && speed >= SHOT_MS && !b.edge && lands && reaches && kickedBefore(path, i - 1)) {
+      // A header or a first-time finish: the ball comes flying to an attacker close to goal and leaves him towards it.
+      // No kick from a ball under control, and less pace than a shot from afar.
+      let firstTime = false;
+      if (ga <= R.shotCloseM && Math.abs(a.y - MID_Y) <= GOAL_MOUTH_HALF && a.near <= FIRST_TIME_M && a.side === side && speed >= FIRST_TIME_MS && gb < ga - 1) {
+        const before = path[i - 2];
+        const arrived = before && a.t - before.t <= 0.5 ? Math.hypot(a.x - before.x, a.y - before.y) / (a.t - before.t) : 0;
+        firstTime = arrived >= FLIGHT_MS && (reaches || !seenWithin(path, i, 0.6) || gb <= 3);
+      }
+      if (ga <= R.shotRangeM && gb < ga && !b.edge && ((speed >= R.shotMs && lands && reaches && kickedBefore(path, i - 1)) || firstTime)) {
         const k = gb / (ga - gb); // steps left to the goal line at this pace
         const yAtLine = b.y + (b.y - a.y) * k;
         const possessor = holder(a.t);
@@ -779,30 +1026,38 @@ export function ballEvents(ctx: ProposalContext, dir: Record<TeamSide, "left" | 
           const seen = seenAround(ctx, path, a.t);
           add(ballEvent(ctx, "tiro", side, a.t, 0.45 + 0.35 * seen + (possessor === side ? 0.2 : 0),
             // A ball in the air, seen on the ground, looks faster than it is: only plausible speeds are quoted.
-            `Palla ${speed <= 40 ? `a ${Math.round(speed)} m/s` : "molto veloce"} verso la porta da ${Math.round(ga)} m, diretta ${onTarget ? "nello specchio" : "vicino al palo"}`));
+            `Palla ${speed <= 40 ? `a ${Math.round(speed)} m/s` : "molto veloce"} verso la porta da ${Math.round(ga)} m, diretta ${onTarget ? "nello specchio" : "vicino al palo"}` +
+              (firstTime && !(speed >= R.shotMs && kickedBefore(path, i - 1)) ? " (di prima o di testa)" : "")));
         }
       }
     }
   }
-  // Crosses and entries into the box: the side in possession, attacking its goal.
+  // Crosses and entries into the box: the side in possession, attacking its goal. Where possession is not settled
+  // yet (a free kick or a corner just taken, the ball seen on and off), the team of whoever had it at his feet last.
+  let toucher: { t: number; side: TeamSide } | null = null;
   for (let i = 0; i < path.length; i++) {
     const a = path[i];
-    const side = holder(a.t);
+    if (a.near <= TOUCH_M && a.side) toucher = { t: a.t, side: a.side };
+    const side = holder(a.t) ?? (toucher && a.t - toucher.t <= LAST_TOUCH_S ? toucher.side : null);
     if (!side) continue;
     const d = dir[side];
-    // The cross starts where the ball leaves the wing towards the middle.
+    // The cross starts where the ball leaves the wing towards the middle, or is lost from sight there.
     const next = path[i + 1];
     const leaves = !!next && next.t - a.t <= 0.5 && Math.abs(a.y - MID_Y) - Math.abs(next.y - MID_Y) >= 2;
-    const wide = leaves && kicked(path, i) && toGoal(a.x, d) <= CROSS_DEPTH_M && Math.abs(a.y - MID_Y) > BOX_HALF;
-    for (let j = i + 1; j < path.length && path[j].t - a.t <= CROSS_S; j++) {
+    const lost = R.crossGapS > 0 && !!next && next.t - a.t > 0.5;
+    const wide = (leaves || lost) && kicked(path, i) && toGoal(a.x, d) <= R.crossDepthM && Math.abs(a.y - MID_Y) > R.crossWideM;
+    const within = lost ? R.crossGapS : R.crossS;
+    for (let j = i + 1; wide && j < path.length && path[j].t - a.t <= within; j++) {
       const b = path[j];
+      // The first metres inside the box are not yet the cross: it is one once the ball has gone across.
       if (!inBox(b, d)) continue;
       const flight = Math.hypot(b.x - a.x, b.y - a.y) / (b.t - a.t);
-      if (wide && Math.abs(b.y - a.y) >= 8 && !b.edge && flight <= CROSS_MAX_MS) {
-        add(ballEvent(ctx, "cross", side, a.t, 0.5 + 0.5 * seenAround(ctx, path, a.t),
-          `Palla dalla fascia (${Math.round(Math.abs(a.y - MID_Y) - BOX_HALF)} m fuori dall'area) dentro l'area in ${(b.t - a.t).toFixed(1).replace(".", ",")} s`));
+      const outside = Math.round(Math.abs(a.y - MID_Y) - BOX_HALF);
+      if (Math.abs(b.y - a.y) >= 8 && !b.edge && flight <= CROSS_MAX_MS && (!lost || flight >= CROSS_GAP_MS)) {
+        add(ballEvent(ctx, "cross", side, a.t, 0.5 + 0.5 * seenAround(ctx, path, a.t) - (lost ? 0.1 : 0),
+          `Palla dalla fascia (${outside > 0 ? `${outside} m fuori dall'area` : `${Math.round(Math.abs(a.y - MID_Y))} m dal centro`}) dentro l'area in ${(b.t - a.t).toFixed(1).replace(".", ",")} s` + (lost ? ", senza vederne il volo" : "")));
+        break;
       }
-      break;
     }
     const prev = path[i - 1];
     if (prev && a.t - prev.t <= 0.5 && !inBox(prev, d) && inBox(a, d)) {

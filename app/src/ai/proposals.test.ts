@@ -16,9 +16,11 @@ function match(): AnalysisData {
     const t = i * 0.2;
     let bx: number;
     let holder: 0 | 1;
-    if (t < 10) [bx, holder] = [20, 0];
+    // The ball held moves a little (under 3 m/s): lying still for seconds it would be a stoppage.
+    const kept = 20 + 3 * Math.sin(t * 0.9);
+    if (t < 10) [bx, holder] = [kept, 0];
     else if (t < 20) [bx, holder] = [60 - (t - 10) * 4, 1];
-    else [bx, holder] = [20, 1];
+    else [bx, holder] = [kept, 1];
     const objs: AnalysisObject[] = [
       [1, 0, holder, 0, 0, 0, 0, [bx + 0.5, 34]], // on the ball
       [2, 0, 1 - holder, 0, 0, 0, 0, [bx + 15, 20]], // an opponent, far
@@ -211,6 +213,132 @@ describe("events from the ball's path", () => {
     expect(found.some(([code]) => code === "ingresso_area")).toBe(true);
     expect(found.some(([code]) => code === "tiro")).toBe(false);
   });
+
+  /** The same play with the ball not seen in (from, to), and its proposals of one code under the given rules. */
+  const hidden = (data: AnalysisData, from: number, to: number): AnalysisData => ({ ...data, samples: data.samples.map((s) => (s.t > from && s.t < to ? { ...s, ball: null } : s)) });
+  const found = (data: AnalysisData, code: string, rules: Record<string, number> = {}) => {
+    const ctx = { data, map, videoId: "v1", names, rules };
+    return ballEvents(ctx, { home: "right", away: "left" }, possessions(ctx)).filter((e) => e.code === code);
+  };
+
+  it("finds a cross that is not yet 8 m across at its first step inside the box", () => {
+    // From 4 m outside the box (y 58), 20 m/s across: the first sample in the box is only 4 m from the kick.
+    const cross = play((t) => (t < 3 ? [80 + t * 5, 58] : t < 4 ? [95, 58 - (t - 3) * 20] : [95, 38]));
+    expect(found(cross, "cross").map((e) => Math.round(e.at!))).toEqual([3]);
+  });
+
+  it("finds a cross whose flight is not seen, if the club wants it", () => {
+    // Along the wing to x 95, then the ball is lost for 1.2 s and is next seen by the penalty spot.
+    const cross = hidden(play((t) => (t <= 3 ? [80 + t * 5, 62] : [94, 36])), 3, 4.2);
+    const [e] = found(cross, "cross");
+    expect(Math.round(e.at!)).toBe(3);
+    expect(e.owner).toBe("home");
+    expect(e.ai_reason).toContain("senza vederne il volo");
+    expect(found(cross, "cross", { crossGapS: 0 })).toHaveLength(0);
+    // Out of sight for longer than the setting: no longer a cross.
+    expect(found(cross, "cross", { crossGapS: 1 })).toHaveLength(0);
+    // Slower than a pass (the same 26 m in 4 s): carried or passed along, not crossed.
+    const slow = hidden(play((t) => (t <= 1 ? [90 + t * 5, 62] : [94, 36])), 1, 5);
+    expect(found(slow, "cross", { crossGapS: 5 })).toHaveLength(0);
+  });
+
+  it("measures where a cross starts with the club's own rules", () => {
+    // From 16 m off the middle (inside the width of the box): a cross only if the club says so.
+    const inside = play((t) => (t < 3 ? [80 + t * 5, 50] : t < 4 ? [95, 50 - (t - 3) * 20] : [95, 30]));
+    expect(found(inside, "cross")).toHaveLength(0);
+    expect(found(inside, "cross", { crossWideM: 15 })).toHaveLength(1);
+  });
+
+  it("finds a shot whose flight is not seen: from an attacker's feet to the goal mouth", () => {
+    // Dribbles to x 80 (25 m out), then the ball is lost for a second and is next seen in the keeper's hands.
+    const shot = hidden(play((t) => (t <= 3 ? [65 + t * 5, 34] : [101, 35])), 3, 4);
+    const [e] = found(shot, "tiro");
+    expect([e.owner, Math.round(e.at!)]).toEqual(["home", 3]);
+    expect(e.ai_reason).toContain("non vista");
+    expect(found(shot, "tiro", { shotGapS: 0, shotOutS: 0 })).toHaveLength(0);
+    // From too far out it is a long pass to the keeper.
+    expect(found(shot, "tiro", { shotRangeM: 20 })).toHaveLength(0);
+  });
+
+  it("finds a shot never seen again until the ball lies for the goal kick", () => {
+    const shot = hidden(play((t) => (t <= 3 ? [65 + t * 5, 34] : [99.5, 30])), 3, 5.6);
+    const [e] = found(shot, "tiro");
+    expect([e.owner, Math.round(e.at!)]).toEqual(["home", 3]);
+    expect(e.ai_reason).toContain("rimessa dal fondo");
+    expect(found(shot, "tiro", { shotOutS: 0 })).toHaveLength(0);
+  });
+
+  it("finds a header or first-time finish from close in, slower than a shot", () => {
+    // A cross flies in at 14 m/s to an attacker 8 m out, who turns it towards goal at 9 m/s.
+    const header = play((t) => (t < 1 ? [97, 64] : t < 3 ? [97, 64 - (t - 1) * 14] : [97 + (t - 3) * 9, 36 - (t - 3) * 2]));
+    for (const s of header.samples) if (s.ball && s.ball[3]![0] > 105) s.ball = null;
+    const [e] = found(header, "tiro");
+    expect([e.owner, Math.round(e.at!)]).toEqual(["home", 3]);
+    expect(e.ai_reason).toContain("di prima o di testa");
+    expect(found(header, "tiro", { shotCloseM: 0 })).toHaveLength(0);
+  });
+});
+
+describe("direct play", () => {
+  const map = { "0": "home", "1": "away", home_attacks: "right" } as const;
+  /**
+   * Home attacks right. 0-3 s a home defender has the ball around x 22; at 3 s he plays it long: 47 m in 2.6 s.
+   * It lands at x 71 where an away defender takes it (or a home forward, with `won`) and keeps it.
+   */
+  function longBall(won = false, flightSeen = true): AnalysisData {
+    const samples: AnalysisSample[] = [];
+    for (let i = 0; i <= 80; i++) {
+      const t = i * 0.2;
+      const flying = t > 3 && t < 5.6;
+      const x = t <= 3 ? 20 + t * 1.5 : flying ? 24.5 + (t - 3) * 18 : 71.3 + Math.sin(t) * 3;
+      const objs: AnalysisObject[] = [
+        [1, 0, 0, 0, 0, 0, 0, [t <= 3 ? x - 0.5 : 24, 34]], // the defender who plays it
+        [2, 0, won ? 0 : 1, 0, 0, 0, 0, [flying || t <= 3 ? 71 : x + 0.4, 34.3]], // who gets it
+        [3, 0, 1, 0, 0, 0, 0, [60, 20]],
+        [4, 0, 0, 0, 0, 0, 0, [40, 50]],
+      ];
+      samples.push({ t, shot: "campo_largo", cut: i === 0, q: 0.9, H: [1, 0, 0, 0, 1, 0, 0, 0, 1], objs, ball: flying && !flightSeen ? null : [0.5, 0.5, 0.9, [x, 34]] });
+    }
+    return { version: 1, fps: 5, pitch: [105, 68], teams: { colors_bgr: null }, samples };
+  }
+  const direct = (data: AnalysisData, rules: Record<string, number | boolean> = {}) =>
+    propose({ data, map, videoId: "v1", names, rules }).filter((e) => e.attack_phase === "gioco_diretto");
+
+  it("proposes the long ball for both teams: gioco diretto and difesa palla lunga", () => {
+    const [e] = direct(longBall());
+    expect([e.kind, e.moment, e.owner, e.defense_phase]).toEqual(["moment", "possesso", "home", "difesa_palla_lunga"]);
+    // From 3 s before the kick (here the start of play) to the recovery of the other team.
+    expect(e.start).toBe(0);
+    expect(e.end).toBeGreaterThan(5.4);
+    expect(e.ai_reason).toContain("Palla lunga di Casa");
+    expect(e.ai_original).toMatchObject({ attack_phase: "gioco_diretto", start: e.start, end: e.end });
+    // The duel as each team reads it: lost by who played the ball, won by who defended it.
+    expect(e.labels).toMatchObject({ duello: "perso", duello_d: "vinto" });
+  });
+
+  it("gives room to the long ball: the phases around it do not overlap it", () => {
+    const tags = propose({ data: longBall(true), map, videoId: "v1", names }).filter((e) => e.kind === "moment").sort((a, b) => a.start - b.start);
+    const e = tags.find((x) => x.attack_phase === "gioco_diretto")!;
+    expect(e.labels).toMatchObject({ duello: "vinto", duello_d: "perso", seconda_palla: "nostra", seconda_d: "loro" });
+    // Kept by the same team: the clip runs on for the second ball (directTailS after it lands).
+    expect(e.end).toBeCloseTo(5.6 + 6, 0);
+    for (let i = 1; i < tags.length; i++) expect(tags[i].start).toBeGreaterThanOrEqual(tags[i - 1].end);
+  });
+
+  it("reads it from where the ball is found when its flight is not seen", () => {
+    const [e] = direct(longBall(false, false));
+    expect(e.owner).toBe("home");
+    expect(e.ai_reason).toContain("senza vederne il volo");
+  });
+
+  it("follows the club's own rules, and can be switched off", () => {
+    expect(direct(longBall(), { directS: 0 })).toHaveLength(0);
+    expect(direct(longBall(), { directM: 50 })).toHaveLength(0);
+    expect(direct(longBall(), { directToM: 80 })).toHaveLength(0);
+    expect(direct(longBall(), { directFromM: 20 })).toHaveLength(0);
+    expect(direct(longBall(), { directS: 1.5 })).toHaveLength(0);
+    expect(direct(longBall(), { fillLabels: false })[0].labels).toEqual({});
+  });
 });
 
 describe("play stopped", () => {
@@ -246,5 +374,62 @@ describe("play stopped", () => {
     const tags = propose(ctx).filter((e) => e.kind === "moment");
     expect(tags.some((e) => e.start < 18 && e.end > 15)).toBe(false);
     expect(tags.some((e) => e.moment === "transizione")).toBe(false);
+  });
+
+  /**
+   * 12 players who never stop running (3 m/s): by the players alone play is never stopped.
+   * The ball follows `ball(t)`; null = not seen.
+   */
+  function running(ball: (t: number) => [number, number] | null): AnalysisData {
+    const samples: AnalysisSample[] = [];
+    for (let i = 0; i <= 150; i++) {
+      const t = i * 0.2;
+      const objs: AnalysisObject[] = Array.from({ length: 12 }, (_, k): AnalysisObject =>
+        [k + 1, 0, k % 2, 0, 0, 0, 0, [10 + k * 7 + ((t * 3) % 10), 10 + k * 4]]);
+      const b = ball(t);
+      samples.push({ t, shot: "campo_largo", cut: i === 0, q: 0.9, H: [1, 0, 0, 0, 1, 0, 0, 0, 1], objs, ball: b ? [0.5, 0.5, 0.9, b] : null });
+    }
+    return { version: 1, fps: 5, pitch: [105, 68], teams: { colors_bgr: null }, samples };
+  }
+
+  it("starts the stoppage when the ball goes out over a line, before anyone slows down", () => {
+    // Rolls to the touchline (y 68 at 10 s), is not seen for 8 s (out, then in the hands), comes back in at 18 s.
+    const out = running((t) => (t <= 10 ? [50, 34 + t * 3.4] : t < 18 ? null : [50 - (t - 18) * 3, 66 - (t - 18) * 2]));
+    const [pause, ...others] = stoppages(out);
+    expect(others).toHaveLength(0);
+    expect(pause[0]).toBeCloseTo(10, 0);
+    expect(pause[1]).toBeCloseTo(18, 0);
+    expect(stoppages(out, { stopOutS: 0 })).toHaveLength(0);
+    // Not seen for less than the setting: it may just be hidden.
+    expect(stoppages(out, { stopOutS: 10 })).toHaveLength(0);
+    // Lost from sight in the middle of the pitch, going nowhere near a line: that is not the ball going out.
+    const lost = running((t) => (t <= 10 ? [50 + t, 34] : t < 18 ? null : [60, 34 + (t - 18) * 3]));
+    expect(stoppages(lost)).toHaveLength(0);
+  });
+
+  it("takes a ball kicked towards a line and lost from sight for a ball gone out", () => {
+    // Kicked from 12 m inside towards the touchline at 10 m/s and lost at once.
+    const out = running((t) => (t <= 9.8 ? [50, 50] : t <= 10 ? [50, 52] : t < 18 ? null : [50 - (t - 18) * 3, 60]));
+    const [pause] = stoppages(out, { stopStillS: 0 });
+    expect(pause[0]).toBeCloseTo(10, 0);
+  });
+
+  it("calls a ball lying still for seconds a stoppage, whatever the players do", () => {
+    // The ball waits at the spot of a free kick from 10 to 20 s while everybody keeps moving.
+    const still = running((t) => (t < 10 ? [t * 5, 34] : t < 20 ? [50, 34] : [50 + (t - 20) * 5, 34]));
+    const [pause, ...others] = stoppages(still);
+    expect(others).toHaveLength(0);
+    expect(pause[0]).toBeCloseTo(10, 0);
+    expect(pause[1]).toBeCloseTo(20, 0);
+    expect(stoppages(still, { stopStillS: 0 })).toHaveLength(0);
+    expect(stoppages(still, { stopStillS: 12 })).toHaveLength(0);
+  });
+
+  it("measures the players' pace with the club's own rules", () => {
+    const data = stopped();
+    expect(stoppages(data, { stopStillS: 0, stopOutS: 0 })).toHaveLength(1);
+    expect(stoppages(data, { stopStillS: 0, stopOutS: 0, stopMinS: 12 })).toHaveLength(0);
+    // The same document under other rules is computed again, not read from the first answer.
+    expect(stoppages(data, { stopStillS: 0, stopOutS: 0 })).toHaveLength(1);
   });
 });

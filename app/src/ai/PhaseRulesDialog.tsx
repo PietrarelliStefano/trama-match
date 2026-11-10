@@ -14,9 +14,10 @@ interface Props {
   onClose: () => void;
 }
 
-const ATTACK_NAMES: Record<string, string> = { costruzione_bassa: "Costruzione bassa", sviluppo_medio: "Sviluppo medio", sviluppo_alto: "Sviluppo alto" };
-const DEFENSE_NAMES: Record<string, string> = { blocco_basso: "Blocco basso", blocco_medio: "Blocco medio", pressing_alto: "Pressing alto" };
+const ATTACK_NAMES: Record<string, string> = { costruzione_bassa: "Costruzione bassa", sviluppo_medio: "Sviluppo medio", sviluppo_alto: "Sviluppo alto", gioco_diretto: "Gioco diretto" };
+const DEFENSE_NAMES: Record<string, string> = { blocco_basso: "Blocco basso", blocco_medio: "Blocco medio", pressing_alto: "Pressing alto", difesa_palla_lunga: "Difesa palla lunga" };
 const TRANSITION_NAMES: Record<string, string> = { contropiede: "Contropiede", consolidamento: "Consolidamento" };
+const EVENT_NAMES: Record<string, string> = { tiro: "Tiri", cross: "Cross", ingresso_area: "Ingressi in area" };
 
 /** The rules of the proposals: metres on a pitch, a preview on this match, and back to the defaults at any time. */
 export function PhaseRulesDialog({ rules, analysis, onSave, onClose }: Props) {
@@ -239,6 +240,12 @@ function Preview({ state }: { state: PreviewState }) {
       {block("Senza palla", DEFENSE_NAMES, s.defense)}
       {block("Con palla", ATTACK_NAMES, s.attack)}
       {block("Dopo un recupero", TRANSITION_NAMES, s.transitions)}
+      <div className="pr-sum">
+        <h4>Eventi dal percorso della palla</h4>
+        {Object.entries(EVENT_NAMES).map(([key, label]) => (
+          <div key={key} className="pr-sum-row"><span>{label}</span><b className="tabular">{s.events?.[key] ?? 0}</b><span /></div>
+        ))}
+      </div>
       {pressed + free > 0 && (
         <div className="pr-sum">
           <h4>Pressione sul portatore</h4>
