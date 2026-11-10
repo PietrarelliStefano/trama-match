@@ -5,6 +5,7 @@
 import type { TagEvent } from "../api/types";
 import { newId } from "../analysis/tagging";
 import { translate } from "./graphics";
+import { lineupLabel, normalizeLineup, type LineupCard } from "./lineupCard";
 import type { StudioLook, StudioTheme } from "./theme";
 
 export interface Point {
@@ -136,6 +137,8 @@ export interface CardItem extends ItemBase {
   kind: "card";
   duration: number;
   title?: TitleCard;
+  /** The line-up card: the eleven on a pitch, bench and coach. */
+  lineup?: LineupCard;
 }
 
 export type Item = ClipItem | FreezeItem | CardItem;
@@ -172,6 +175,7 @@ export const FREEZE_PRESETS = [1, 1.5, 2, 2.5, 3, 3.5, 4, 5];
 export const ANIM_PRESETS = [0.3, 0.5, 1, 1.5, 2, 3];
 export const CARD_LENGTH = 2.5;
 export const TITLE_LENGTH = 2;
+export const LINEUP_LENGTH = 5;
 
 export function itemLength(item: Item): number {
   return item.kind === "clip" ? Math.max(0.04, (item.src_out - item.src_in) / item.speed) : item.duration;
@@ -281,6 +285,18 @@ export function newTitleCard(from: { team: string; competition: string; matchDat
     team: from.team, phase: "", text: "", credit_label: "MATCH ANALYSIS", credits: from.credits,
   };
   return { ...newCard(titleLabel(title)), duration: TITLE_LENGTH, title };
+}
+
+/** A card showing a line-up; it is named after what it says. */
+export function newLineupCard(lineup: LineupCard): CardItem {
+  return { ...newCard(lineupLabel(lineup)), duration: LINEUP_LENGTH, lineup };
+}
+
+/** Changes the line-up of a card, and its name in the timeline with it. */
+export function setLineup(doc: SequenceDoc, id: string, lineup: LineupCard): SequenceDoc {
+  const item = doc.items.find((it) => it.id === id);
+  if (!item || item.kind !== "card" || !item.lineup || item.lineup === lineup) return doc;
+  return updateItem(doc, id, { lineup, label: lineupLabel(lineup) });
 }
 
 export function clipFromEvent(ev: TagEvent, label: string): ClipItem {
@@ -579,8 +595,10 @@ export function normalizeDoc(raw: unknown): SequenceDoc {
     ...(doc?.theme ? { theme: doc.theme } : {}),
     items: items.map((it) => {
       const base: Partial<Item> = it;
+      const lineup = (base as Partial<CardItem>).lineup;
       return {
         ...base,
+        ...(base.kind === "card" && lineup ? { lineup: normalizeLineup(lineup) } : {}),
         transition: base.transition ?? "cut",
         transition_duration: base.transition_duration ?? 0.5,
         graphics: base.graphics ?? [],
@@ -642,6 +660,7 @@ export function bannerInfos(doc: SequenceDoc, look?: StudioLook): Map<string, Ba
 /**
  * Changes crest and colours of the sequence. Title cards follow: they lose the crest of their
  * own when the crest changes, and those showing the old team's name take the new one.
+ * A line-up card keeps its players (they are a snapshot): it is read again from the roster by hand.
  */
 export function applyTheme(doc: SequenceDoc, patch: StudioTheme, teamName: (side: "home" | "away") => string, current: "home" | "away"): SequenceDoc {
   const theme = { ...doc.theme, ...patch };

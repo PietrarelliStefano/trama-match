@@ -2,8 +2,9 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffec
 import {
   alphaAt, basePoint, bounds, canGoUnder, LENS_RADIUS, lensAt, tracePlate, canLabel, defaultFade, defaults, drawCard, drawGraphic, hitTest, markerNear, MARKER_RX, MARKER_RY, pointsAt, rebase,
   reshapePoints, sceneOf, timingAt, trackHandles, translate, type Scene,
-  drawBanner,
+  drawBanner, lineupHit, lineupPlace, lineupPoint,
 } from "./graphics";
+import { movePlayer } from "./lineupCard";
 import type { GroundView } from "./ground";
 import { activeAt, bendArrow, drawnGraphics, itemAt, setKeyframe, sourceTime, trackClock, videoTime, type BannerInfo, type Graphic, type GraphicType, type Placed, type Point } from "./model";
 import { PlayerMasker, type BoxSample } from "./playerMask";
@@ -49,6 +50,10 @@ interface Props {
   onMoveGraphic: (id: string, dx: number, dy: number, rebase: (g: Graphic) => Graphic) => void;
   onDeleteGraphic: (id: string) => void;
   onLinked?: (itemId: string, markers: string[]) => void;
+  /** A click on a line-up card: it is what the inspector then shows. */
+  onPickItem?: (itemId: string) => void;
+  /** A starter of a line-up card dragged to a new place on its pitch. */
+  onLineupMove?: (itemId: string, playerId: string, x: number, y: number) => void;
   onPlayingChange?: (playing: boolean) => void;
 }
 
@@ -66,6 +71,16 @@ interface Drag {
 type Draft =
   | { kind: "zone"; points: Point[]; down: boolean; free: boolean }
   | { kind: "link"; centers: Point[]; edges: Point[]; press: Point | null; pressEnd: Point | null };
+
+/** A starter of a line-up card being dragged: where he is now, and how far from the pointer his disc was grabbed. */
+interface LineupDrag {
+  itemId: string;
+  playerId: string;
+  grab: { x: number; y: number };
+  x: number;
+  y: number;
+  moved: boolean;
+}
 
 const HANDLE = 0.012;
 const CLOSE_TOLERANCE = 0.02;
@@ -99,6 +114,7 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
   const sizeRef = useRef(size);
   sizeRef.current = size;
   const drag = useRef<Drag | null>(null);
+  const lineupDrag = useRef<LineupDrag | null>(null);
   const [draft, setDraftState] = useState<Draft | null>(null);
   const draftRef = useRef<Draft | null>(null);
   const hover = useRef<Point | null>(null);
@@ -232,8 +248,23 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
       if (p.item.kind === "card") {
         ctx.save();
         ctx.globalAlpha = crossing ? local / p.overlapIn : 1;
-        drawCard(ctx, p.item, W, H, true, latest.current.look);
+        const ld = lineupDrag.current;
+        const held = ld && ld.moved && ld.itemId === p.item.id && p.item.lineup ? movePlayer(p.item.lineup, ld.playerId, ld.x, ld.y) : null;
+        drawCard(ctx, held ? { ...p.item, lineup: held } : p.item, W, H, true, latest.current.look);
         ctx.restore();
+        const spot = held?.starters.find((x) => x.id === ld!.playerId);
+        if (held && spot) {
+          // The disc in hand.
+          const c = lineupPoint(held, spot);
+          ctx.save();
+          ctx.strokeStyle = "#ffffff";
+          ctx.lineWidth = 2 * dpr;
+          ctx.setLineDash([5 * dpr, 4 * dpr]);
+          ctx.beginPath();
+          ctx.arc(c.x * W, c.y * H, (46 / 1080) * H, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
         opaque = true;
       } else if (crossing && opaque && video) {
         // Its <video> is under the canvas, behind what the outgoing item painted: the picture dissolves in here
@@ -463,6 +494,20 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
     }
     const hit = [...candidates].reverse().find((c) => hitTest(c.g, pt, 0.015, c.scene));
     props.onSelectGraphic(hit?.g.id ?? null);
+    if (!hit) {
+      // A line-up card: clicking it opens it in the inspector, and its discs can be dragged about the pitch.
+      const card = [...here].reverse().find((p) => p.item.kind === "card" && p.item.lineup);
+      if (card && card.item.kind === "card" && card.item.lineup) {
+        props.onPickItem?.(card.item.id);
+        const id = lineupHit(card.item.lineup, pt);
+        const spot = card.item.lineup.starters.find((x) => x.id === id);
+        if (spot && props.onLineupMove) {
+          const at = lineupPlace(card.item.lineup, pt);
+          lineupDrag.current = { itemId: card.item.id, playerId: spot.id, grab: { x: spot.x - at.x, y: spot.y - at.y }, x: spot.x, y: spot.y, moved: false };
+          capture();
+        }
+      }
+    }
     if (hit) {
       const start = rebase(hit.g, hit.scene);
       drag.current = { graphic: start, itemId: hit.itemId, mode: start.type === "lens" ? "lensMove" : "move", pointIndex: -1, origin: pt, original: start, scene: hit.scene };
@@ -481,6 +526,17 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
       }
     } else if (dr?.kind === "link" && dr.press) {
       dr.pressEnd = pt;
+    }
+    const ld = lineupDrag.current;
+    if (ld) {
+      const card = placed.find((p) => p.item.id === ld.itemId)?.item;
+      if (card?.kind === "card" && card.lineup) {
+        const at = lineupPlace(card.lineup, pt);
+        const [x, y] = [at.x + ld.grab.x, at.y + ld.grab.y];
+        // A click that trembles is not a move.
+        if (ld.moved || Math.hypot((x - ld.x) * 16, (y - ld.y) * 9) > 0.06) Object.assign(ld, { x, y, moved: true });
+      }
+      return;
     }
     const d = drag.current;
     if (!d) return;
@@ -529,6 +585,9 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
       const edge = dist(press, end) >= 0.004 ? end : { x: press.x + MARKER_RX, y: press.y + MARKER_RY };
       setDraft({ ...dr, centers: [...dr.centers, press], edges: [...dr.edges, edge], press: null, pressEnd: null });
     }
+    const ld = lineupDrag.current;
+    lineupDrag.current = null;
+    if (ld?.moved) props.onLineupMove?.(ld.itemId, ld.playerId, ld.x, ld.y);
     const d = drag.current;
     drag.current = null;
     if (!d) return;

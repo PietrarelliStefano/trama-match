@@ -1,5 +1,5 @@
 /** Turns a sequence into the render plan the engine executes. */
-import { bannerFonts, drawAll, drawBanner, drawCard, inLayer, lensAt, sceneOf, stateKey, titleAssets, type Layer, type Scene } from "./graphics";
+import { bannerFonts, drawAll, drawBanner, drawCard, inLayer, lensAt, lineupAssets, sceneOf, stateKey, titleAssets, type Layer, type Scene } from "./graphics";
 import type { GroundView } from "./ground";
 import type { StudioLook } from "./theme";
 import { drawnGraphics, itemLength, trackClock, videoTime, type BannerInfo, type Graphic, type Item } from "./model";
@@ -115,7 +115,7 @@ export async function buildRequest(
     const graphics = drawnGraphics(it);
     const list = graphics.filter((g) => inLayer(g, layer));
     const banner = layer === "over" ? bannerOf?.(it) : null;
-    const always = it.kind === "card" && layer === "over" ? `${it.label}|` : banner ? `${JSON.stringify({ ...banner, look: lookKey(banner.look) })}|` : "";
+    const always = it.kind === "card" && layer === "over" ? `${it.label || "card"}|` : banner ? `${JSON.stringify({ ...banner, look: lookKey(banner.look) })}|` : "";
     return overlaySpans(list, itemLength(it), options.output.fps, (t) => trackClock(it, t), always, graphics, viewOf?.(it), (t) => videoTime(it, t));
   };
   const overs = items.map((it) => spansOf(it, "over"));
@@ -173,7 +173,8 @@ export function canvasRenderer(
   canvas.height = height;
   const ctx = canvas.getContext("2d")!;
   return async (item, local, layer) => {
-    if (item.kind === "card" && item.title && layer !== "under") await titleAssets(item.title, look);
+    if (item.kind === "card" && item.lineup && layer !== "under") await lineupAssets(item.lineup, look);
+    else if (item.kind === "card" && item.title && layer !== "under") await titleAssets(item.title, look);
     ctx.clearRect(0, 0, width, height);
     // The background of a card is made by the engine.
     if (item.kind === "card" && layer !== "under") drawCard(ctx, item, width, height, false, look);

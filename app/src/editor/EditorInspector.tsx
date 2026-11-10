@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { TagEvent } from "../api/types";
 import { formatTime } from "../lib/format";
 import { canFlash, canGoUnder, canLabel, darkens, canRing, canRotate, GRAPHIC_LABELS, PALETTE, resize, RING_BAND, SPOT_BAND, sizeOf, withSize, LENS_RADIUS, LENS_ZOOM } from "./graphics";
 import { dominantColor, isHex, type Side, type StudioLook, type StudioTheme } from "./theme";
+import { addToBench, editPlayer, FORMATIONS, LINEUP_LABEL, removeFromBench, setFormation, swapPlayers, toBench, toEleven, type LineupCard, type LineupPlayer } from "./lineupCard";
 import { ANIM_PRESETS, FREEZE_PRESETS, itemLength, keyframeCount, SPEEDS, straightenArrow, titleLabel, type BannerInfo, type BannerSettings, type CardItem, type ClipItem, type TitleCard, type Graphic, type Item } from "./model";
 
 interface Props {
@@ -47,6 +48,12 @@ interface Props {
   theme: StudioTheme | undefined;
   teams: Record<Side, string>;
   onTheme: (patch: StudioTheme) => void;
+  /** Changes the line-up of the selected card; `what` names the field being typed in, so that it is one undo step. */
+  onLineup: (lineup: LineupCard, what?: string) => void;
+  /** Reads the line-up of the selected card again from the roster of the sequence's team. */
+  onLineupReset: () => void;
+  /** Whether the sequence's team has a roster with its starters. */
+  hasRoster: boolean;
   /** Nothing in the sequence yet: the inspector explains how to start. */
   empty?: boolean;
 }
@@ -161,6 +168,112 @@ function TitleFields({ title, onItem }: { title: TitleCard; onItem: Props["onIte
   );
 }
 
+const playerName = (p: LineupPlayer) => [p.number ?? "", p.name || "senza nome"].filter((x) => x !== "").join(" · ");
+
+/** One player of a line-up card: number, surname, who he changes places with, and the way to or from the bench. */
+function LineupRow({ card, player, starter, onLineup }: { card: LineupCard; player: LineupPlayer; starter: boolean; onLineup: Props["onLineup"] }) {
+  const others = [...card.starters, ...card.bench].filter((p) => p.id !== player.id);
+  return (
+    <div className="ei-lineup-row">
+      <input className="input mono" inputMode="numeric" value={player.number ?? ""} aria-label="Numero" placeholder="n°"
+        onChange={(e) => {
+          const digits = e.target.value.replace(/\D/g, "").slice(0, 3);
+          onLineup(editPlayer(card, player.id, { number: digits ? Number(digits) : null }), `number:${player.id}`);
+        }} />
+      <input className="input" value={player.name} aria-label="Cognome" placeholder="Cognome"
+        onChange={(e) => onLineup(editPlayer(card, player.id, { name: e.target.value }), `name:${player.id}`)} />
+      <select className="select ei-lineup-swap" value="" aria-label={`Scambia ${playerName(player)} con…`} title="Scambia di posto con…"
+        onChange={(e) => e.target.value && onLineup(swapPlayers(card, player.id, e.target.value))}>
+        <option value="">⇄</option>
+        <optgroup label="Titolari">
+          {others.filter((p) => card.starters.some((x) => x.id === p.id)).map((p) => <option key={p.id} value={p.id}>{playerName(p)}</option>)}
+        </optgroup>
+        <optgroup label="Panchina">
+          {others.filter((p) => card.bench.some((x) => x.id === p.id)).map((p) => <option key={p.id} value={p.id}>{playerName(p)}</option>)}
+        </optgroup>
+      </select>
+      {starter ? (
+        <button className="btn sm" onClick={() => onLineup(toBench(card, player.id))} title="Manda in panchina (il posto resta vuoto)" aria-label={`Manda ${playerName(player)} in panchina`}>↓</button>
+      ) : card.starters.length < 11 ? (
+        <button className="btn sm" onClick={() => onLineup(toEleven(card, player.id))} title="Metti tra i titolari, al centro del campo: poi trascinalo al suo posto" aria-label={`Metti ${playerName(player)} tra i titolari`}>↑</button>
+      ) : (
+        <button className="btn sm" onClick={() => onLineup(removeFromBench(card, player.id))} title="Togli dalla panchina" aria-label={`Togli ${playerName(player)} dalla panchina`}>×</button>
+      )}
+    </div>
+  );
+}
+
+/** The line-up card: what it says, the formation, and each player. Places on the pitch are changed by dragging the discs. */
+function LineupFields({ card, teams, look, hasRoster, onLineup, onLineupReset }: { card: LineupCard } & Pick<Props, "teams" | "look" | "hasRoster" | "onLineup" | "onLineupReset">) {
+  const listed = FORMATIONS.includes(card.formation);
+  // From the keeper forward, each line from the left: as one reads a team sheet.
+  const starters = [...card.starters].sort((a, b) => Math.round(a.x * 12) - Math.round(b.x * 12) || a.y - b.y);
+  const blank = [...card.starters, ...card.bench].every((p) => !p.name && p.number == null);
+  return (
+    <>
+      {!hasRoster && blank && (
+        <p className="notice ei-note" id="ei-lineup-empty">
+          {teams[look.side]} non ha ancora una rosa. Importa le rose nella pagina Gara e poi premi «Rileggi dalla rosa»; intanto puoi scrivere numeri e cognomi a mano.
+        </p>
+      )}
+      {card.side !== look.side && (
+        <p className="notice ei-note">Questa formazione è di {teams[card.side]}, ma logo e colori sono di {teams[look.side]}: «Rileggi dalla rosa» la sostituisce.</p>
+      )}
+      <label className="field">
+        <span>Intestazione</span>
+        <input id="ei-lineup-label" className="input" value={card.label} placeholder={LINEUP_LABEL} list="ei-lineup-labels" onChange={(e) => onLineup({ ...card, label: e.target.value }, "label")} />
+        <datalist id="ei-lineup-labels">
+          <option value="Formazione" />
+          <option value="Probabile formazione" />
+          <option value="Formazione tipo" />
+        </datalist>
+      </label>
+      <label className="field">
+        <span>Squadra</span>
+        <input id="ei-lineup-team" className="input" value={card.team} onChange={(e) => onLineup({ ...card, team: e.target.value }, "team")} />
+      </label>
+      <div className="field">
+        <span>Modulo</span>
+        <div className="ei-row">
+          <select id="ei-lineup-formation" className="select" value={listed ? card.formation : ""} aria-label="Modulo" onChange={(e) => e.target.value && onLineup(setFormation(card, e.target.value))}>
+            {!listed && <option value="">Altro…</option>}
+            {FORMATIONS.map((f) => <option key={f} value={f}>{f}</option>)}
+          </select>
+          <input id="ei-lineup-formation-text" className="input mono" key={card.formation} defaultValue={card.formation} spellCheck={false} aria-label="Modulo, scritto a mano" placeholder="es. 4-3-3"
+            onBlur={(e) => onLineup(setFormation(card, e.target.value))}
+            onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />
+        </div>
+        <p className="muted ei-note">Cambiando modulo i giocatori si rimettono in linea. Per spostarne uno, trascina il suo pallino sul campo.</p>
+      </div>
+      <label className="field">
+        <span>Allenatore (facoltativo)</span>
+        <input id="ei-lineup-coach" className="input" value={card.coach} onChange={(e) => onLineup({ ...card, coach: e.target.value }, "coach")} />
+      </label>
+      <label className="ei-check">
+        <input id="ei-lineup-bench" type="checkbox" checked={card.showBench} onChange={(e) => onLineup({ ...card, showBench: e.target.checked })} />
+        Mostra la panchina
+      </label>
+
+      <div className="ei-section" id="ei-lineup-starters">
+        <h4>Titolari ({card.starters.length})</h4>
+        {starters.map((p) => <LineupRow key={p.id} card={card} player={p} starter onLineup={onLineup} />)}
+      </div>
+      <div className="ei-section" id="ei-lineup-subs">
+        <h4>Panchina ({card.bench.length})</h4>
+        {card.bench.map((p) => <LineupRow key={p.id} card={card} player={p} starter={false} onLineup={onLineup} />)}
+        <div className="ei-buttons">
+          <button className="btn sm" onClick={() => onLineup(addToBench(card))}>Aggiungi un giocatore</button>
+        </div>
+      </div>
+      <div className="ei-section">
+        <div className="ei-buttons">
+          <button id="ei-lineup-reset" className="btn sm" onClick={onLineupReset} title="Rifà il cartello dalla rosa della pagina Gara: titolari, panchina, modulo e posti. Le modifiche fatte qui si perdono (si può annullare).">Rileggi dalla rosa</button>
+        </div>
+      </div>
+    </>
+  );
+}
+
 /** The main colour of a crest just chosen. */
 function logoColor(url: string): Promise<string | null> {
   return new Promise((resolve) => {
@@ -179,6 +292,9 @@ function logoColor(url: string): Promise<string | null> {
 
 /** Crest and colours of banner and title cards, for the whole sequence: they come from the team, and can be changed. */
 function StudioLookFields({ look, theme, teams, onTheme }: Props) {
+  const file = useRef<HTMLInputElement>(null);
+  // The name is only known until the page is left: after that the crest is just "a file of one's own".
+  const [fileName, setFileName] = useState("");
   const colorRow = (label: string, id: string, value: string, custom: string | undefined, key: "accent" | "background") => (
     <div className="field">
       <span>{label}</span>
@@ -205,13 +321,23 @@ function StudioLookFields({ look, theme, teams, onTheme }: Props) {
         <span>Logo</span>
         <div className="ei-look-logo">
           {look.logo ? <img src={look.logo} alt="" /> : <span className="muted ei-note">Nome della squadra</span>}
-          <input id="ei-look-file" type="file" accept="image/*" onChange={(e) => {
-            const file = e.target.files?.[0];
+          {/* The browser's own file button is in English: hidden, with a button of ours in its place. */}
+          <input id="ei-look-file" ref={file} type="file" accept="image/*" hidden tabIndex={-1} onChange={(e) => {
+            const picked = e.target.files?.[0];
             e.target.value = "";
-            if (!file) return;
+            if (!picked) return;
             // Big enough for the title card, not more: it is saved with every edit.
-            void logoDataUrl(file, 800).then(async (logo) => onTheme({ logo, noLogo: undefined, logoAccent: (await logoColor(logo)) ?? undefined })).catch(() => undefined);
+            void logoDataUrl(picked, 800)
+              .then(async (logo) => {
+                onTheme({ logo, noLogo: undefined, logoAccent: (await logoColor(logo)) ?? undefined });
+                setFileName(picked.name);
+              })
+              .catch(() => setFileName(""));
           }} />
+        </div>
+        <div className="ei-look-file">
+          <button id="ei-look-pick" className="btn sm" onClick={() => file.current?.click()}>Scegli un file…</button>
+          <span className="muted ei-sub" id="ei-look-file-name" title={theme?.logo ? fileName : undefined}>{theme?.logo ? fileName || "File caricato" : "Nessun file"}</span>
         </div>
         <div className="ei-buttons">
           {theme?.logo && <button className="btn sm" onClick={() => onTheme({ logo: undefined, logoAccent: undefined })}>Logo della squadra</button>}
@@ -263,10 +389,11 @@ function ItemPanel(props: Props & { item: Item }) {
   return (
     <div className="ei">
       <div className="ei-head">
-        <span className="badge">{item.kind === "freeze" ? "Fermo immagine" : item.kind === "card" ? "Cartello" : "Clip"}</span>
+        <span className="badge">{item.kind === "freeze" ? "Fermo immagine" : item.kind === "card" ? (item.lineup ? "Cartello formazione" : "Cartello") : "Clip"}</span>
         <span className="muted tabular">{formatTime(itemLength(item))}</span>
       </div>
-      {item.kind === "card" && item.title ? <><TitleFields title={item.title} onItem={onItem} /><StudioLookFields {...props} /></> : (
+      {item.kind === "card" && item.lineup ? <><LineupFields card={item.lineup} {...props} /><StudioLookFields {...props} /></>
+      : item.kind === "card" && item.title ? <><TitleFields title={item.title} onItem={onItem} /><StudioLookFields {...props} /></> : (
       <label className="field">
         <span>Titolo</span>
         {item.kind === "card" ? (

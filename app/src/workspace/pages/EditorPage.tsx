@@ -1,16 +1,17 @@
 import { isConfirmed } from "../../analysis/tagging";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../api/client";
-import type { Project, TagEvent, Video } from "../../api/types";
+import type { Player, Project, TagEvent, Video } from "../../api/types";
 import { buildCodebook, type CodebookSettings } from "../../analysis/codebook";
 import { newId } from "../../analysis/tagging";
 import { Bin, binEntries, type BinEntry } from "../../editor/Bin";
 import { EditorInspector, rememberedCredits } from "../../editor/EditorInspector";
-import { bannerFonts, titleAssets, GRAPHIC_LABELS, pointsAt, rebase, sceneOf, settledAt, trackHandles } from "../../editor/graphics";
+import { bannerFonts, lineupAssets, titleAssets, GRAPHIC_LABELS, pointsAt, rebase, sceneOf, settledAt, trackHandles } from "../../editor/graphics";
 import { studioLook } from "../../editor/theme";
+import { lineupFromRoster, movePlayer } from "../../editor/lineupCard";
 import { shouldLoad, useGroundViews } from "../../editor/useGroundViews";
 import {
-  addGraphic, addGraphics, addItems, applyTheme, bannerInfos, newTitleCard, setBanner, clipFromEvent, clipFromVideo, connectMarkers, findGraphic, insertFreeze, isStale, layout, mergeTrack, moveGraphic, moveItem, newCard,
+  addGraphic, addGraphics, addItems, applyTheme, bannerInfos, newTitleCard, setBanner, clipFromEvent, clipFromVideo, connectMarkers, findGraphic, insertFreeze, isStale, layout, mergeTrack, moveGraphic, moveItem, newCard, newLineupCard, setLineup,
   patchGraphic, removeGraphic, removeItem, removeWithGroup, setDuration, setGroupFill, splitAt, totalLength, trackClock, trimItem, updateGraphic, updateGraphics, updateItem, normalizeDoc, videoTime, type Graphic, type Item,
 } from "../../editor/model";
 import { SequenceTimeline } from "../../editor/SequenceTimeline";
@@ -61,8 +62,10 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
   const [analysisStatus, setAnalysisStatus] = useState("");
   const ground = useGroundViews(project.id);
   const team = project.analysis_team || "home";
+  const [players, setPlayers] = useState<Player[]>([]);
 
   useEffect(() => {
+    api.listPlayers(project.id).then(setPlayers).catch(() => undefined);
     api.listEvents(project.id).then((list) => setEvents(list.filter(isConfirmed))).catch(() => undefined);
     api.getCodebook().then((s) => setSettings(s as CodebookSettings)).catch(() => undefined);
   }, [project.id]);
@@ -142,7 +145,10 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
   }, [banners]);
   useEffect(() => {
     // The same for title cards; the crest shows up as soon as it is decoded.
-    for (const it of seq.doc.items) if (it.kind === "card" && it.title) void titleAssets(it.title, look);
+    for (const it of seq.doc.items) {
+      if (it.kind === "card" && it.lineup) void lineupAssets(it.lineup, look);
+      else if (it.kind === "card" && it.title) void titleAssets(it.title, look);
+    }
   }, [seq.doc.items, look]);
   const bannerOf = useCallback((itemId: string) => banners.get(itemId) ?? null, [banners]);
   const toggleBanner = () => {
@@ -166,6 +172,35 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
     setSelectedGraphicId(null);
     setSelectedItemId(card.id);
   }, [seq, placed, getTime, project, look.side]);
+
+  /** The line-up of the sequence's team as the roster has it now (an empty eleven without a roster). */
+  const lineupOf = useCallback((roster: Player[], keep?: { label: string; coach: string; showBench: boolean }) => {
+    const side = look.side;
+    return lineupFromRoster({
+      side, team: (side === "home" ? project.home_name : project.away_name) ?? "", players: roster,
+      formation: (side === "home" ? project.home_formation : project.away_formation) ?? "", sources: project.formation_sources, ...keep,
+    });
+  }, [look.side, project]);
+  const hasRoster = useMemo(() => players.some((p) => p.team === look.side && p.starter), [players, look.side]);
+
+  const addLineup = useCallback(() => {
+    const card = newLineupCard(lineupOf(players));
+    const at = placed.find((p) => getTime() >= p.start && getTime() < p.end)?.index ?? seq.doc.items.length;
+    seq.edit((doc) => addItems(doc, [card], at));
+    setSelectedGraphicId(null);
+    setSelectedItemId(card.id);
+  }, [seq, placed, getTime, players, lineupOf]);
+
+  /** «Rileggi dalla rosa»: the roster may have been changed in Gara since this page was opened. */
+  const resetLineup = useCallback(async (itemId: string) => {
+    const roster = await api.listPlayers(project.id).catch(() => players);
+    setPlayers(roster);
+    seq.edit((doc) => {
+      const it = doc.items.find((x) => x.id === itemId);
+      if (!it || it.kind !== "card" || !it.lineup) return doc;
+      return setLineup(doc, itemId, lineupOf(roster, { label: it.lineup.label, coach: it.lineup.coach, showBench: it.lineup.showBench }));
+    });
+  }, [project.id, players, seq, lineupOf]);
 
   const split = useCallback(() => {
     const t = getTime();
@@ -395,6 +430,10 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
             <button className="btn sm" onClick={freeze} disabled={!total} title="Fermo immagine di 3 s alla testina (F)">Fermo immagine</button>
             <button className="btn sm" onClick={addCard} title="Cartello con un titolo prima della clip alla testina">Cartello</button>
             <button id="editor-title" className="btn sm" onClick={addTitle} title="Cartello d'apertura: squadra, fase, stemma e autori, prima della clip alla testina">Titolo</button>
+            <button id="editor-lineup" className="btn sm" onClick={addLineup}
+              title={hasRoster
+                ? "Cartello con la formazione: gli undici sul campo, panchina e allenatore, prima della clip alla testina. Si può modificare tutto."
+                : "Cartello con la formazione. Questa squadra non ha ancora una rosa (importa le rose nella pagina Gara): si apre un undici vuoto da scrivere a mano."}>Formazione</button>
             <button id="editor-banner" className={`btn sm${seq.doc.banner?.on ? " on" : ""}`} aria-pressed={!!seq.doc.banner?.on} onClick={toggleBanner} title="Fascia in basso su ogni clip: numero, titolo, descrizione e squadra">Banner</button>
             <button className="btn sm" onClick={() => setPresenting(true)} disabled={!total} title="A tutta finestra, senza maniglie (P)">Presenta</button>
           </div>
@@ -437,6 +476,14 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
               setSelectedGraphicId(null);
             }}
             onPlayingChange={setPlaying}
+            onPickItem={(itemId) => {
+              setSelectedItemId(itemId);
+              setSelectedGraphicId(null);
+            }}
+            onLineupMove={(itemId, playerId, x, y) => seq.edit((doc) => {
+              const it = doc.items.find((i) => i.id === itemId);
+              return it?.kind === "card" && it.lineup ? setLineup(doc, itemId, movePlayer(it.lineup, playerId, x, y)) : doc;
+            })}
             onLinked={(itemId, markers) => {
               if (seq.doc.items.find((it) => it.id === itemId)?.kind === "clip") setLinked(markers);
             }}
@@ -453,6 +500,9 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
           theme={seq.doc.theme}
           teams={{ home: project.home_name, away: project.away_name }}
           onTheme={(patch) => seq.edit((doc) => applyTheme(doc, patch, (side) => (side === "home" ? project.home_name : project.away_name), look.side), coalesce("theme", patch))}
+          hasRoster={hasRoster}
+          onLineup={(lineup, what) => selectedItem && seq.edit((doc) => setLineup(doc, selectedItem.id, lineup), what ? { coalesce: `lineup:${selectedItem.id}:${what}` } : undefined)}
+          onLineupReset={() => selectedItem && void resetLineup(selectedItem.id)}
           item={selectedItem}
           graphic={found?.graphic ?? null}
           graphicItem={found?.item ?? null}

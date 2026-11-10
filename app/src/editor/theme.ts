@@ -53,7 +53,8 @@ export function luminance(hex: string): number {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
-function mix(a: string, b: string, amount: number): string {
+/** Between two colours: 0 = the first, 1 = the second. */
+export function mix(a: string, b: string, amount: number): string {
   const [ca, cb] = [rgb(a), rgb(b)];
   return ca && cb ? toHex(ca.map((v, i) => v + (cb[i] - v) * amount)) : a;
 }

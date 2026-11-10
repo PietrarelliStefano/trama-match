@@ -3,8 +3,11 @@
  * layers sent to the export, so the exported video matches the editor.
  */
 import { apply, invert, type GroundView, type Mat } from "./ground";
-import { lookFrom, type StudioLook } from "./theme";
+import { lookFrom, luminance, mix, type StudioLook } from "./theme";
 import type { BannerInfo, CardItem, TitleCard, Graphic, GraphicType, Keyframe, Point } from "./model";
+import { fitName, type LineupCard } from "./lineupCard";
+import { inkOn } from "../analysis/lineupLayout";
+import { cssToken } from "../ai/pitchCanvas";
 
 export const GRAPHIC_LABELS: Record<GraphicType, string> = {
   text: "Testo",
@@ -1134,7 +1137,11 @@ export function drawAll(
 /** The whole picture of a title card: background and centred text. */
 export const inLayer = (g: Graphic, layer: Layer) => (layer === "under" ? !!g.under : !g.under || darkens(g) || !!g.cone && g.type === "spotlight" || !!g.beam);
 
-export function drawCard(ctx: CanvasRenderingContext2D, card: Pick<CardItem, "label" | "title">, w: number, h: number, withBackground = true, look?: StudioLook) {
+export function drawCard(ctx: CanvasRenderingContext2D, card: Pick<CardItem, "label" | "title" | "lineup">, w: number, h: number, withBackground = true, look?: StudioLook) {
+  if (card.lineup) {
+    drawLineupCard(ctx, card.lineup, w, h, look);
+    return;
+  }
   if (card.title) {
     drawTitleCard(ctx, card.title, w, h, look);
     return;
@@ -1298,12 +1305,13 @@ export async function titleAssets(t: TitleCard, look?: StudioLook): Promise<void
 }
 
 /** ctx.letterSpacing is not in every WebKit: letter by letter draws the same everywhere. */
-function fillSpaced(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, space: number) {
+function fillSpaced(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, space: number): number {
   let at = x;
   for (const ch of text) {
     ctx.fillText(ch, at, y);
     at += ctx.measureText(ch).width + space;
   }
+  return at;
 }
 
 /** Largest size up to `size` at which all the lines fit the width. */
@@ -1370,6 +1378,272 @@ export function drawTitleCard(ctx: CanvasRenderingContext2D, t: TitleCard, w: nu
     ctx.fillStyle = look.accent;
     ctx.font = BANNER_NUMBER.replace("{size}", String(sizeToFit(ctx, BANNER_NUMBER, [team], 160 * s, x(780))));
     ctx.fillText(team, x(1428.5), 550 * s);
+  }
+  ctx.restore();
+}
+
+// -- line-up card --------------------------------------------------------------
+
+/** Radius of a player's disc, in pixels at 1080p. */
+const LINEUP_DISC = 37;
+const LINEUP_NAME = 31;
+
+/** Whether the bench stands beside the pitch: not when it is hidden, nor when nobody is on it. */
+export const lineupBench = (card: Pick<LineupCard, "showBench" | "bench">) => card.showBench && card.bench.length > 0;
+
+/** The pitch of a line-up card in the 1920×1080 frame: narrower when the bench stands beside it. */
+export function lineupPitch(card: Pick<LineupCard, "showBench" | "bench">): { x: number; y: number; w: number; h: number } {
+  return { x: 120, y: 236, w: lineupBench(card) ? 1250 : 1680, h: 764 };
+}
+
+/** Where a starter's disc is, as shares of the frame. */
+export function lineupPoint(card: LineupCard, spot: { x: number; y: number }): Point {
+  const p = lineupPitch(card);
+  return { x: (p.x + spot.x * p.w) / 1920, y: (p.y + spot.y * p.h) / 1080 };
+}
+
+/** The place on the pitch under a point of the frame (it may fall outside 0..1). */
+export function lineupPlace(card: LineupCard, at: Point): { x: number; y: number } {
+  const p = lineupPitch(card);
+  return { x: (at.x * 1920 - p.x) / p.w, y: (at.y * 1080 - p.y) / p.h };
+}
+
+/** The starter whose disc is under a point of the frame. */
+export function lineupHit(card: LineupCard, at: Point): string | null {
+  for (let i = card.starters.length - 1; i >= 0; i--) {
+    const c = lineupPoint(card, card.starters[i]);
+    if (Math.hypot((at.x - c.x) * 1920, (at.y - c.y) * 1080) <= LINEUP_DISC * 1.25) return card.starters[i].id;
+  }
+  return null;
+}
+
+/** Fonts and crest of a line-up card: wait for these before drawing it for export. */
+export async function lineupAssets(c: LineupCard, look?: StudioLook): Promise<void> {
+  const people = [...c.starters, ...c.bench];
+  const names = `${people.map((p) => p.name).join("")}${c.label}${c.team}PANCHINA`.toUpperCase();
+  await Promise.all([
+    document.fonts.load(BANNER_NUMBER.replace("{size}", "92"), `${c.team.toUpperCase()}${c.formation}${people.map((p) => p.number ?? "").join("")}0123456789-`),
+    document.fonts.load(BANNER_TITLE.replace("{size}", "30"), names || "a"),
+    document.fonts.load(BANNER_TEXT.replace("{size}", "18"), "ALLENATORE"),
+    document.fonts.load(TITLE_TEXT_BOLD.replace("{size}", "28"), c.coach || "a"),
+    look?.logo ? logoReady(look.logo) : undefined,
+  ]);
+}
+
+/** The markings of a pitch seen from the side, kept quiet: the players are what is read. */
+function drawLineupPitch(ctx: CanvasRenderingContext2D, x0: number, y0: number, pw: number, ph: number, s: number, look: StudioLook) {
+  const grass = mix(cssToken("--pitch", "#14281a"), look.background, 0.18);
+  ctx.save();
+  roundRect(ctx, x0, y0, pw, ph, 14 * s);
+  ctx.clip();
+  ctx.fillStyle = grass;
+  ctx.fillRect(x0, y0, pw, ph);
+  // Mown stripes.
+  ctx.fillStyle = "rgba(255, 255, 255, 0.022)";
+  const STRIPES = 12;
+  for (let i = 0; i < STRIPES; i += 2) ctx.fillRect(x0 + (i * pw) / STRIPES, y0, pw / STRIPES, ph);
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.2)";
+  ctx.fillStyle = "rgba(255, 255, 255, 0.2)";
+  ctx.lineWidth = Math.max(1, 2.5 * s);
+  const m = 22 * s;
+  const [fx, fy, fw, fh] = [x0 + m, y0 + m, pw - 2 * m, ph - 2 * m];
+  // Lengths along the pitch follow its drawn length, widths its drawn width: the card's pitch is not to scale.
+  const [mx, my] = [fw / 105, fh / 68];
+  const cy = fy + fh / 2;
+  ctx.strokeRect(fx, fy, fw, fh);
+  ctx.beginPath();
+  ctx.moveTo(fx + fw / 2, fy);
+  ctx.lineTo(fx + fw / 2, fy + fh);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(fx + fw / 2, cy, 9.15 * my, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(fx + fw / 2, cy, 4 * s, 0, Math.PI * 2);
+  ctx.fill();
+  for (const dir of [1, -1]) {
+    const gx = dir === 1 ? fx : fx + fw;
+    ctx.strokeRect(Math.min(gx, gx + dir * 16.5 * mx), cy - 20.16 * my, 16.5 * mx, 40.32 * my);
+    ctx.strokeRect(Math.min(gx, gx + dir * 5.5 * mx), cy - 9.16 * my, 5.5 * mx, 18.32 * my);
+    ctx.beginPath();
+    ctx.arc(gx + dir * 11 * mx, cy, 3.5 * s, 0, Math.PI * 2);
+    ctx.fill();
+    // The arc outside the box, as far as the box's line.
+    const reach = Math.acos(Math.min(1, (5.5 * mx) / (9.15 * my)));
+    ctx.beginPath();
+    ctx.arc(gx + dir * 11 * mx, cy, 9.15 * my, dir === 1 ? -reach : Math.PI - reach, dir === 1 ? reach : Math.PI + reach);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/** The line-up card, opaque so it also covers the plain background of the export. Measures at 1080p. */
+export function drawLineupCard(ctx: CanvasRenderingContext2D, c: LineupCard, w: number, h: number, look: StudioLook = NEUTRAL_LOOK) {
+  const s = h / 1080;
+  const x = (px: number) => (px / 1920) * w;
+  const font = (template: string, size: number) => template.replace("{size}", String(size * s));
+  // Leaves the context on that font: whoever measures sets its own before writing.
+  const widthAtOne = (template: string) => (text: string) => {
+    ctx.font = template.replace("{size}", "100");
+    return ctx.measureText(text).width / 100;
+  };
+  const pitch = lineupPitch(c);
+  const [px0, py0, pw, ph] = [x(pitch.x), pitch.y * s, x(pitch.w), pitch.h * s];
+  // The words outside the pitch follow the background: a sequence can be given a light one.
+  const onLight = luminance(look.background) > 0.4;
+  const strong = onLight ? "#10151a" : "#f2f6fa";
+  const soft = onLight ? "#4c5a69" : "#9fb0c2";
+  const faint = onLight ? "#5d6b7a" : "#7a8a9c";
+  const rule = (alpha: number) => (onLight ? `rgba(0, 0, 0, ${alpha})` : `rgba(255, 255, 255, ${alpha})`);
+  ctx.save();
+  ctx.fillStyle = look.background;
+  ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = look.accent;
+  ctx.fillRect(0, 1070 * s, w, 10 * s);
+
+  // Header: crest, heading, team; the formation on the right, over the end of the pitch.
+  ctx.textBaseline = "alphabetic";
+  const logo = look.logo ? imageOf(look.logo) : null;
+  // The room of a crest still loading stays, so the words do not jump when it arrives.
+  const crest = !!look.logo && !imageFailed(look.logo);
+  if (logo) {
+    const fit = Math.min(x(124) / logo.naturalWidth, (124 * s) / logo.naturalHeight);
+    const [lw, lh] = [logo.naturalWidth * fit, logo.naturalHeight * fit];
+    ctx.drawImage(logo, x(182) - lw / 2, 130 * s - lh / 2, lw, lh);
+  }
+  const textX = crest ? 276 : 120;
+  // Written on the background, a team's colour too close to it is lifted (or darkened) until it reads.
+  const accentLight = luminance(look.accent);
+  const accentText = onLight
+    ? (accentLight > 0.35 ? mix(look.accent, "#10151a", 0.6) : look.accent)
+    : (accentLight < 0.2 ? mix(look.accent, "#ffffff", 0.45) : look.accent);
+  ctx.fillStyle = accentText;
+  ctx.fillRect(x(textX), 86 * s, x(56), 6 * s);
+  ctx.textAlign = "left";
+  ctx.fillStyle = soft;
+  ctx.font = font(BANNER_TITLE, 30);
+  fillSpaced(ctx, (c.label.trim() || "Formazione").toUpperCase(), x(textX + 76), 100 * s, 5.2 * s);
+
+  const formationRight = px0 + pw;
+  ctx.font = font(BANNER_NUMBER, 104);
+  const formationWidth = c.formation ? ctx.measureText(c.formation).width : 0;
+  ctx.textAlign = "right";
+  ctx.fillStyle = accentText;
+  if (c.formation) ctx.fillText(c.formation, formationRight, 196 * s);
+
+  const team = c.team.toUpperCase();
+  ctx.textAlign = "left";
+  ctx.fillStyle = strong;
+  const teamSize = sizeToFit(ctx, BANNER_NUMBER, [team], 92 * s, formationRight - formationWidth - x(textX) - x(60));
+  ctx.font = BANNER_NUMBER.replace("{size}", String(teamSize));
+  ctx.fillText(team, x(textX), 196 * s);
+
+  drawLineupPitch(ctx, px0, py0, pw, ph, s, look);
+
+  // The eleven.
+  const r = LINEUP_DISC * s;
+  const ink = inkOn(look.accent);
+  // A disc of a very light colour gets a dark rim, the others a light one: either way it stands out from the grass.
+  const rim = luminance(look.accent) > 0.7 ? "rgba(8, 12, 16, 0.85)" : "rgba(255, 255, 255, 0.92)";
+  const at = c.starters.map((p) => ({ p, cx: px0 + p.x * pw, cy: py0 + p.y * ph }));
+  const nameWidth = widthAtOne(BANNER_TITLE);
+  for (const { p, cx, cy } of at) {
+    ctx.save();
+    ctx.shadowColor = "rgba(0, 0, 0, 0.5)";
+    ctx.shadowBlur = 10 * s;
+    ctx.shadowOffsetY = 3 * s;
+    ctx.fillStyle = look.accent;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    ctx.strokeStyle = rim;
+    ctx.lineWidth = 3 * s;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+    if (p.number != null) {
+      const digits = String(p.number);
+      ctx.textAlign = "center";
+      ctx.fillStyle = ink;
+      ctx.font = font(BANNER_NUMBER, digits.length > 2 ? 34 : 44);
+      ctx.fillText(digits, cx, cy + (digits.length > 2 ? 12 : 15.5) * s);
+    }
+    if (!p.name.trim()) continue;
+    // As wide as the gap to whoever stands beside at the same height, and never over the edge of the pitch.
+    let room = Math.min(260 * s, 2 * Math.min(cx - px0, px0 + pw - cx) - 12 * s);
+    for (const o of at) if (o.p !== p && Math.abs(o.cy - cy) < r + LINEUP_NAME * s) room = Math.min(room, Math.abs(o.cx - cx) - 14 * s);
+    const fit = fitName(p.name.toUpperCase(), nameWidth, LINEUP_NAME * s, Math.max(60 * s, room));
+    const lineH = fit.size * 1.02;
+    // Under the disc; above it when there is no pitch left below.
+    const below = cy + r + 12 * s + lineH * fit.lines.length <= py0 + ph;
+    const first = below ? cy + r + 8 * s + fit.size * 0.86 : cy - r - 12 * s - lineH * (fit.lines.length - 1);
+    ctx.save();
+    ctx.textAlign = "center";
+    ctx.font = BANNER_TITLE.replace("{size}", String(fit.size));
+    ctx.shadowColor = "rgba(0, 0, 0, 0.75)";
+    ctx.shadowBlur = 6 * s;
+    ctx.shadowOffsetY = 1 * s;
+    ctx.fillStyle = "#f2f6fa";
+    fit.lines.forEach((line, i) => ctx.fillText(line, cx, first + i * lineH));
+    ctx.restore();
+  }
+
+  const coach = c.coach.trim();
+  const coachLine = (left: number, labelY: number, nameY: number, room: number, inline: boolean) => {
+    ctx.textAlign = "left";
+    ctx.fillStyle = faint;
+    ctx.font = font(BANNER_TEXT, 18);
+    const end = fillSpaced(ctx, "ALLENATORE", left, labelY, 2.7 * s);
+    const lead = inline ? end - left + 16 * s : 0;
+    ctx.fillStyle = onLight ? strong : "#ffffff";
+    ctx.font = TITLE_TEXT_BOLD.replace("{size}", String(sizeToFit(ctx, TITLE_TEXT_BOLD, [coach], 28 * s, room - lead)));
+    ctx.fillText(coach, left + lead, nameY);
+  };
+
+  if (!lineupBench(c)) {
+    // No column: the coach goes under the pitch.
+    if (coach) coachLine(px0, 1044 * s, 1045 * s, pw, true);
+    ctx.restore();
+    return;
+  }
+
+  // The bench, beside the pitch.
+  const [bx, bw] = [x(1430), x(370)];
+  ctx.textAlign = "left";
+  ctx.fillStyle = soft;
+  ctx.font = font(BANNER_TITLE, 30);
+  fillSpaced(ctx, "PANCHINA", bx, py0 + 24 * s, 5.2 * s);
+  ctx.fillStyle = rule(0.16);
+  ctx.fillRect(bx, py0 + 44 * s, bw, Math.max(1, s));
+  const top = py0 + 56 * s;
+  const bottom = py0 + ph - (coach ? 96 * s : 0);
+  const rowH = Math.min(56 * s, (bottom - top) / Math.max(1, c.bench.length));
+  const size = rowH * 0.66;
+  const benchName = widthAtOne(BANNER_TITLE);
+  c.bench.forEach((p, i) => {
+    const base = top + i * rowH + rowH * 0.5 + size * 0.36;
+    if (i > 0) {
+      ctx.fillStyle = rule(0.07);
+      ctx.fillRect(bx, top + i * rowH, bw, Math.max(1, s));
+    }
+    ctx.textAlign = "right";
+    ctx.fillStyle = accentText;
+    ctx.font = BANNER_NUMBER.replace("{size}", String(size));
+    if (p.number != null) ctx.fillText(String(p.number), bx + size * 1.15, base);
+    const name = p.name.trim().toUpperCase();
+    if (!name) return;
+    const left = bx + size * 1.15 + 20 * s;
+    ctx.textAlign = "left";
+    ctx.fillStyle = strong;
+    // On one line: a row of the bench has no second one.
+    ctx.font = BANNER_TITLE.replace("{size}", String(Math.min(size, (bx + bw - left) / Math.max(1e-6, benchName(name)))));
+    ctx.fillText(name, left, base);
+  });
+  if (coach) {
+    ctx.fillStyle = rule(0.16);
+    ctx.fillRect(bx, py0 + ph - 82 * s, bw, Math.max(1, s));
+    coachLine(bx, py0 + ph - 46 * s, py0 + ph - 9 * s, bw, false);
   }
   ctx.restore();
 }

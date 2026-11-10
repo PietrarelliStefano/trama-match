@@ -97,7 +97,13 @@
 .ei-look-color .input { height: 28px; }
 .ei-look-logo { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; align-items: center; }
 .ei-look-logo img { width: 40px; height: 40px; object-fit: contain; }
-.ei-look-logo input { min-width: 0; font-size: var(--fs-xs); }
+.ei-look-file { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ei-look-file .btn { flex: 0 0 auto; }
+.ei-lineup-row { display: grid; grid-template-columns: 38px minmax(0, 1fr) 46px 26px; gap: 4px; align-items: center; }
+.ei-lineup-row .input, .ei-lineup-row .select { height: 28px; padding: 0 6px; font-size: var(--fs-sm); }
+.ei-lineup-row .input.mono { text-align: center; padding: 0 2px; }
+.ei-lineup-row .btn { padding: 0; justify-content: center; }
+.ei-lineup-swap { padding: 0 4px; }
 .ei-banner { display: grid; gap: 8px; padding: 10px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
 .ei-stale { display: grid; gap: 8px; font-size: var(--fs-sm); border-color: var(--warn); }
 .ei input[type="range"] { accent-color: var(--accent); }
