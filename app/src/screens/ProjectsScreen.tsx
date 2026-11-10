@@ -7,17 +7,23 @@ import { ConfirmDialog } from "../components/Dialog";
 import { formatDate, formatDuration } from "../lib/format";
 import { navigate } from "../lib/router";
 import { NewMatchDialog } from "./NewMatchDialog";
+import { workChips, workStage } from "./workStatus";
 import "./ProjectsScreen.css";
 
-type SortKey = "recent" | "date" | "name";
+export type SortKey = "recent" | "date" | "name" | "work";
 
-const SORTS: Record<SortKey, string> = { recent: "Modificate di recente", date: "Data della partita", name: "Nome" };
+const SORTS: Record<SortKey, string> = {
+  recent: "Modificate di recente",
+  date: "Data della partita",
+  name: "Nome",
+  work: "Stato del lavoro",
+};
 const SORT_KEY = "matchmind.projects.sort";
 
 function readSort(): SortKey {
   try {
     const v = localStorage.getItem(SORT_KEY);
-    return v === "date" || v === "name" ? v : "recent";
+    return v === "date" || v === "name" || v === "work" ? v : "recent";
   } catch {
     return "recent";
   }
@@ -33,7 +39,10 @@ export function visibleProjects(projects: ProjectSummary[], query: string, sort:
   const byName = (a: ProjectSummary, b: ProjectSummary) => a.name.localeCompare(b.name, "it", { sensitivity: "base" });
   if (sort === "name") return found.sort(byName);
   if (sort === "date") return found.sort((a, b) => (b.match_date || "").localeCompare(a.match_date || "") || byName(a, b));
-  return found.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+  const byRecent = (a: ProjectSummary, b: ProjectSummary) => b.updated_at.localeCompare(a.updated_at);
+  // By state: what is left to do first (to start, then proposals to review… down to the matches already in a report).
+  if (sort === "work") return found.sort((a, b) => workStage(a.work) - workStage(b.work) || byRecent(a, b));
+  return found.sort(byRecent);
 }
 
 export function ProjectsScreen() {
@@ -183,6 +192,13 @@ export function ProjectsScreen() {
                     <TeamMark color={p.away_color} logo={p.away_logo} size={20} />
                     {p.away_name}
                   </span>
+                </div>
+                <div className="match-work" aria-label="Stato del lavoro">
+                  {workChips(p.work).map((chip) => (
+                    <span key={chip.key} className={`badge tabular work-chip${chip.tone ? ` ${chip.tone}` : ""}`} title={chip.title}>
+                      {chip.label}
+                    </span>
+                  ))}
                 </div>
                 <div className="match-foot muted">
                   {p.video_count === 0 ? (

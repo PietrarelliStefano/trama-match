@@ -37,6 +37,22 @@ export interface Video {
   created_at: string;
 }
 
+/** What has been done on a match so far (only in the list of matches). */
+export interface ProjectWork {
+  /** Confirmed tags, and proposals (AI or imported) still waiting for a decision. */
+  tags: number;
+  proposals: number;
+  /** Montages, finished exports, and reports that use this match. */
+  sequences: number;
+  exports: number;
+  reports: number;
+  /** Pre-analysis over the match videos: `partial` = some videos done, `analysis_progress` = 0…1 overall. */
+  analysis: "none" | "running" | "partial" | "done" | "error";
+  analysis_progress: number;
+  analysed: number;
+  videos: number;
+}
+
 export interface ProjectSummary {
   id: string;
   name: string;
@@ -64,6 +80,7 @@ export interface ProjectSummary {
   formation_sources?: string;
   video_count: number;
   duration: number;
+  work?: ProjectWork;
 }
 
 export interface Project extends ProjectSummary {

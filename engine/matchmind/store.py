@@ -51,10 +51,57 @@ def default_name(home: str, away: str) -> str:
     return f"{home} – {away}"
 
 
+# One statement per project for the cards of the match list: what has been done so far.
+_WORK_SQL = """
+SELECT
+  (SELECT COUNT(*) FROM event WHERE status = 'confirmed') AS tags,
+  (SELECT COUNT(*) FROM event WHERE status = 'proposed') AS proposals,
+  (SELECT COUNT(*) FROM sequence) AS sequences,
+  (SELECT COUNT(*) FROM export_job WHERE status = 'done') AS exports,
+  (SELECT COUNT(*) FROM video WHERE part != 'CLIP') AS videos,
+  (SELECT COUNT(*) FROM analysis a JOIN video v ON v.id = a.video_id
+    WHERE v.part != 'CLIP' AND a.status = 'done') AS analysed,
+  (SELECT COUNT(*) FROM analysis a JOIN video v ON v.id = a.video_id
+    WHERE v.part != 'CLIP' AND a.status IN ('pending', 'running')) AS analysing,
+  (SELECT COALESCE(SUM(a.progress), 0) FROM analysis a JOIN video v ON v.id = a.video_id
+    WHERE v.part != 'CLIP' AND a.status IN ('pending', 'running')) AS analysing_progress,
+  (SELECT COUNT(*) FROM analysis a JOIN video v ON v.id = a.video_id
+    WHERE v.part != 'CLIP' AND a.status = 'error') AS analysis_errors
+"""
+EMPTY_WORK = {"tags": 0, "proposals": 0, "sequences": 0, "exports": 0, "reports": 0,
+              "analysis": "none", "analysis_progress": 0.0, "analysed": 0, "videos": 0}
+
+
+def _work_summary(conn: sqlite3.Connection) -> dict[str, Any]:
+    """Work done on a project, for the match list. A database that lacks a table gives the empty summary."""
+    try:
+        row = dict(conn.execute(_WORK_SQL).fetchone())
+    except sqlite3.OperationalError:
+        return dict(EMPTY_WORK)
+    videos, done, running = row["videos"], row["analysed"], row["analysing"]
+    if running:
+        state = "running"
+    elif videos and done >= videos:
+        state = "done"
+    elif done:
+        state = "partial"
+    elif row["analysis_errors"]:
+        state = "error"
+    else:
+        state = "none"
+    # Share of the match videos analysed so far, counting the ones in progress for what they have done.
+    progress = (done + min(max(row["analysing_progress"], 0.0), running)) / videos if videos else 0.0
+    return {"tags": row["tags"], "proposals": row["proposals"], "sequences": row["sequences"],
+            "exports": row["exports"], "reports": 0, "analysis": state,
+            "analysis_progress": round(min(progress, 1.0), 3), "analysed": done, "videos": videos}
+
+
 class ProjectStore:
     def __init__(self, projects_dir: Path):
         self.root = projects_dir
         self.root.mkdir(parents=True, exist_ok=True)
+        # report.json path -> (mtime_ns, size, project ids of its linked matches)
+        self._report_links: dict[Path, tuple[int, int, frozenset[str]]] = {}
 
     # -- paths -----------------------------------------------------------
     def project_dir(self, project_id: str) -> Path:
@@ -97,13 +144,46 @@ class ProjectStore:
             if not (folder / "project.db").is_file():
                 continue
             try:
-                projects.append(self.get_project(folder.name, with_videos=False))
+                projects.append(self.get_project(folder.name, with_videos=False, with_work=True))
             except (NotFound, sqlite3.DatabaseError, RuntimeError):
                 continue  # unreadable folder: skip rather than break the list
+        reports = self._reports_by_project()
+        for project in projects:
+            project["work"]["reports"] = reports.get(project["id"], 0)
         projects.sort(key=lambda p: p["updated_at"], reverse=True)
         return projects
 
-    def get_project(self, project_id: str, with_videos: bool = True) -> dict[str, Any]:
+    def _reports_by_project(self) -> dict[str, int]:
+        """How many reports use each project as one of their matches (`matches[].project_id`).
+
+        Reports live next to the projects folder, one JSON each; a file is read again only when it changes.
+        """
+        seen: dict[Path, tuple[int, int, frozenset[str]]] = {}
+        counts: dict[str, int] = {}
+        try:
+            files = list((self.root.parent / "report").glob("*/report.json"))
+        except OSError:
+            files = []
+        for file in files:
+            try:
+                stat = file.stat()
+                known = self._report_links.get(file)
+                if known and known[:2] == (stat.st_mtime_ns, stat.st_size):
+                    ids = known[2]
+                else:
+                    doc = json.loads(file.read_text(encoding="utf-8"))
+                    matches = doc.get("matches") if isinstance(doc, dict) else None
+                    ids = frozenset(m["project_id"] for m in matches or []
+                                    if isinstance(m, dict) and isinstance(m.get("project_id"), str) and m["project_id"])
+            except (OSError, ValueError):
+                continue
+            seen[file] = (stat.st_mtime_ns, stat.st_size, ids)
+            for project_id in ids:
+                counts[project_id] = counts.get(project_id, 0) + 1
+        self._report_links = seen
+        return counts
+
+    def get_project(self, project_id: str, with_videos: bool = True, with_work: bool = False) -> dict[str, Any]:
         with self._closing(project_id) as conn:
             row = conn.execute("SELECT * FROM project").fetchone()
             if row is None:
@@ -111,6 +191,9 @@ class ProjectStore:
             project = dict(row)
             everything = [self._video_out(dict(v)) for v in conn.execute(
                 "SELECT * FROM video ORDER BY position, created_at")]
+            work = _work_summary(conn) if with_work else None
+        if work is not None:
+            project["work"] = work
         videos = [v for v in everything if v["part"] != EXTERNAL_PART]
         project["video_count"] = len(videos)
         project["duration"] = round(sum(v["duration"] for v in videos), 3)

@@ -1,15 +1,16 @@
 import { useState, type ChangeEvent } from "react";
 import { api } from "../api/client";
 import type { Project, ProjectInput, VideoGuess } from "../api/types";
+import { DateField } from "../components/DateField";
 import { Dialog } from "../components/Dialog";
 import { FileBrowser } from "../components/FileBrowser";
+import { todayIso } from "../lib/dates";
 
 interface Props {
   onCreated: (project: Project) => void;
   onClose: () => void;
 }
 
-const today = () => new Date().toISOString().slice(0, 10);
 /** A video longer than this holds the whole match, both halves. */
 const WHOLE_MATCH_S = 70 * 60;
 
@@ -25,7 +26,7 @@ export function NewMatchDialog({ onCreated, onClose }: Props) {
     home_name: "",
     away_name: "",
     competition: "",
-    match_date: today(),
+    match_date: todayIso(),
     venue: "",
     home_color: "#3b82f6",
     away_color: "#f97316",
@@ -173,10 +174,7 @@ export function NewMatchDialog({ onCreated, onClose }: Props) {
             <span>Competizione</span>
             <input id="nm-comp" className="input" value={form.competition} onChange={set("competition")} placeholder="es. Serie A, 8ª giornata" />
           </label>
-          <label className="field">
-            <span>Data</span>
-            <input id="nm-date" type="date" className="input" value={form.match_date} onChange={set("match_date")} />
-          </label>
+          <DateField id="nm-date" label="Data" value={form.match_date} onChange={(iso) => setForm((f) => ({ ...f, match_date: iso }))} />
         </div>
         <label className="field">
           <span>Stadio</span>

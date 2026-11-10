@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
 import { PART_LABELS, type Part, type Project, type ProjectInput, type Video } from "../../api/types";
+import { DateField } from "../../components/DateField";
 import { ConfirmDialog } from "../../components/Dialog";
 import { FileBrowser } from "../../components/FileBrowser";
 import { VideoPlayer, type PlayerHandle } from "../../components/VideoPlayer";
@@ -350,7 +351,13 @@ function MatchInfo({ project, onSaved }: { project: Project; onSaved: (p: Projec
         </div>
         <div className="two-col">
           {text("competition", "Competizione")}
-          {text("match_date", "Data", "date")}
+          <DateField
+            id="mi-match_date"
+            label="Data"
+            value={form.match_date ?? ""}
+            onChange={(iso) => setForm((f) => ({ ...f, match_date: iso }))}
+            onCommit={(iso) => void save({ match_date: iso })}
+          />
         </div>
         {text("venue", "Stadio")}
       </div>

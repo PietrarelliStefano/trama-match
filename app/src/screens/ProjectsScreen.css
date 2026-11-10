@@ -34,6 +34,8 @@
 }
 .match-meta { padding-right: 64px; }
 .match-teams { display: grid; gap: 6px; font-size: var(--fs-lg); font-weight: 600; }
+.match-work { display: flex; flex-wrap: wrap; gap: 4px; }
+.work-chip.run { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .match-foot { display: flex; justify-content: space-between; gap: 8px; font-size: var(--fs-sm); flex-wrap: wrap; }
 .match-delete { position: absolute; top: 10px; right: 10px; color: var(--muted); transition: opacity 0.12s; }
 /* Shown only when the card is pointed at or has the keyboard focus. */

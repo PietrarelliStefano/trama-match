@@ -8,6 +8,7 @@ import { aggregate, type Aggregate } from "./aggregate";
 import { blocks as buildBlocks, dateIt, facts, score, type ReportImages } from "./compose";
 import { dayAfter, findProject, loadInputs, matchesFromProjects, newDoc, sideOf } from "./inputs";
 import { bestMatch, sameTeam as sameName } from "./names";
+import { DateField } from "../components/DateField";
 import { ConfirmDialog } from "../components/Dialog";
 import { Autosave } from "../lib/autosave";
 import { ReportPreview } from "./ReportPreview";
@@ -365,9 +366,7 @@ function ReportEditor({ initial, project, onSaved, isDeleted }: EditorProps) {
                 {espnLeagues.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
               </select>
             </label>
-            <label className="field"><span>Partite fino al</span>
-              <input className="input" type="date" value={doc.until ?? ""} onChange={(e) => set({ until: e.target.value })} />
-            </label>
+            <DateField label="Partite fino al" value={doc.until ?? ""} onChange={(iso) => set({ until: iso })} />
           </div>
           <div className="report-actions">
             <button className="btn primary sm" onClick={() => void loadEspn()} disabled={!!espnReason || busy === "espn"}>
