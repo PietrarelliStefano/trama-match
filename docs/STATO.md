@@ -3,7 +3,7 @@
 Il punto della situazione per chi riprende il progetto (una nuova sessione di Claude o l'analista).
 `CLAUDE.md` dice com'è fatto il programma, `PROGETTAZIONE.md` perché; qui: a che punto siamo,
 come si lavora con l'analista, cosa è stato tarato e con quali numeri, cosa resta aperto.
-Aggiornato al **5 novembre 2026**: tienilo aggiornato alla fine di ogni blocco di lavoro.
+Aggiornato al **10 novembre 2026**: tienilo aggiornato alla fine di ogni blocco di lavoro.
 
 ## Come si lavora
 
@@ -65,12 +65,31 @@ Sui dati aperti Metrica (partita 3): tiri 13 giusti su 23, 13 trovati su 20.
 - Gioco fermo (giocatori sotto 1,5 m/s, palla ferma o non vista, almeno 4 s): niente proposte, la ripresa non è un
   recupero (richiesta dell'analista: "confondi situazioni dove la palla sta ferma con ripiegamento, sviluppo alto…").
 
+### Regole nuove tarate sui dati aperti (10 novembre 2026): DA RIMISURARE SUL VIDEO
+
+Senza la partita di riferimento (è sul Mac), gioco fermo, tiri, cross e gioco diretto sono stati tarati sui dati aperti Metrica: partita 1 per tarare, partite 2 e 3 solo per verificare, col tracking degradato «come da video» (5 Hz, palla persa in volo e mai oltre le linee, 10% di giocatori non visti, ±1 m, salti; `scripts/eval/degrade.ts`, fissato prima di tarare in modo che le regole vecchie dessero numeri simili al video vero).
+
+| Partite di verifica, come da video | Prima | Dopo |
+|---|---|---|
+| Gioco fermo vero preso (trovato sul totale della partita; vero 36%) | 47% (17%) | 86% (33%) |
+| Primi 3 s dopo l'interruzione | 10% | 82% |
+| Tiri trovati / precisione | 28% / 39% | 41% / 47% |
+| Cross trovati / precisione | 9% / 89% | 39% / 81% |
+| Gioco diretto trovato / precisione | 0 | 46% / 93% |
+| Transizioni proposte / precisione | 258 / 77% | 177 / 88% |
+
+Cosa è cambiato (ogni soglia è nelle Regole, 0 = spenta): gioco fermo anche da palla uscita (`stopOutS` 3 s) e palla ferma (`stopStillS` 5 s); tiri col volo non visto (`shotGapS`), ritrovati alla rimessa dal fondo (`shotOutS`) e di prima da vicino (`shotCloseM`); cross col volo non visto (`crossGapS`); momenti nuovi Gioco diretto / Difesa palla lunga (`direct*`). Le transizioni calano di circa un terzo: quasi tutte quelle sparite erano a palla ferma o subito dopo una ripresa; circa 6 a partita sono perdite vere.
+Scartati perché non reggevano sulle partite di verifica: fermo anticipato all'ultima palla vista, tiro respinto, tempo di volo secondo la distanza, fascia del cross più larga. Restano non trovati i tiri da fuori area fuori specchio e i respinti.
+**Attenzione**: la palla a gioco fermo nel simulatore è inventata; il guadagno di `stopStillS` e `shotOutS` dipende da questo. Su Frosinone–Sassuolo, coi comandi qui sopra, controllare: gioco fermo verso il 40% senza superarlo (se lo supera alzare `stopOutS`/`stopStillS`), tiri dentro una pausa non oltre 2 su 35, quanti dei tiri nuovi sono falsi (opzione `v`), cross (erano 5 su 24), i 2 fast break veri ancora tra i contropiedi. Dopo l'aggiornamento: Proposte → «Rifai le proposte».
+Comandi: `engine/.venv/bin/python scripts/eval/metrica_matches.py /tmp/metrica`, poi `cd app && npx vite-node ../scripts/eval/metrica_rules.ts -- /tmp/metrica [partite=1] [modo=video] [v=cross] [regola=valore]`.
+
 ## Ordine per importanza dei tag importati (Sportscode)
 
 Concordato con l'analista: i tag fatti a mano in Sportscode sono giusti; per ogni codice (es. tutte le «Costruzione bassa») MatchMind li ordina dal più al meno importante, importanza = ricorrenza (costanti) × efficacia. Codice in `app/src/ai/patterns.ts`, in coda Proposte → «Per importanza», con «Punti di forza / Punti deboli» e «Situazioni ricorrenti» per codice.
-Parametri (tutti in `RANKING_DEFAULTS`, nessuna finestra per cambiarli): finestra 10 s dall'inizio della clip (o fino a palla persa / metà campo), conseguenze 10 s; efficacia 0,5 esito + 0,3 progressione (xT su scala logaritmica e velocità) + 0,2 avversari superati; esiti tiro/gol 1, area 0,8, ultimo terzo 0,6, metà campo 0,4, fallo subito 0,3 (solo dai tag), palla lunga forzata 0,2, palla tenuta dietro 0,25 (aggiunto), persa nel terzo centrale 0,1, nel proprio 0 («perdita pericolosa»); distanza 0,4 percorso + 0,4 struttura + 0,2 esito; costante = gruppo di almeno 3 clip sotto la distanza del 15% delle coppie più simili (tra 0,2 e 0,5); efficacia della costante ristretta verso la media del codice come con 3 clip medie. Gli esiti dei tag dell'analista (tiro, gol, ingresso in area, fallo, etichetta Esito) contano più della lettura AI.
+Parametri (tutti in `RANKING_DEFAULTS`, regolabili da Proposte → «Pesi», salvati in `Dati/classifica.json`): finestra 10 s dall'inizio della clip (o fino a palla persa / metà campo), conseguenze 10 s; efficacia 0,5 esito + 0,3 progressione (xT su scala logaritmica e velocità) + 0,2 avversari superati; esiti tiro/gol 1, area 0,8, ultimo terzo 0,6, metà campo 0,4, fallo subito 0,3 (solo dai tag), palla lunga forzata 0,2, palla tenuta dietro 0,25 (aggiunto), persa nel terzo centrale 0,1, nel proprio 0 («perdita pericolosa»); distanza 0,4 percorso + 0,4 struttura + 0,2 esito; costante = gruppo di almeno 3 clip sotto la distanza del 15% delle coppie più simili (tra 0,2 e 0,5); efficacia della costante ristretta verso la media del codice come con 3 clip medie. Gli esiti dei tag dell'analista (tiro, gol, ingresso in area, fallo, etichetta Esito) contano più della lettura AI.
 **Prova su dati aperti Metrica (partita 3)**, 63 costruzioni dal basso ricavate dagli eventi (38 casa, 25 ospiti), ordine calcolato solo dal tracking: 6 e 4 costanti; efficacia contro l'esito vero degli eventi Spearman ρ = 0,65 (p < 0,001), AUC 0,89 per «arriva all'ultimo terzo»; con rumore da video (palla mancante 24%, 10% giocatori non visti, ±1 m) ρ = 0,60. Costanti con pesi ±20%: indice di Rand corretto mediano 1,0, minimo 0,67. Circa 0,5 s per 63 clip.
-**Limiti**: non provato su un video vero né su un file Sportscode vero; con poche clip per codice (meno di 6–8) le costanti sono poche o nessuna; «mediano tra i centrali» è dedotto (prima linea a 3 centrale con una squadra che difende a 4), non dall'identità del giocatore; il fallo subito si legge solo dai tag; palle inattive solo per efficacia, senza costanti. Da fare: provarlo con l'analista sulla prima gara importata; più gare insieme (l'API le accetta, l'interfaccia ne usa una).
+**Limiti**: non provato su un video vero né su un file Sportscode vero; con poche clip per codice (meno di 6–8) le costanti sono poche o nessuna; «mediano tra i centrali» è dedotto (prima linea a 3 centrale con una squadra che difende a 4), non dall'identità del giocatore; il fallo subito si legge solo dai tag; la marcatura sulle palle inattive è un indizio non verificato. Da fare: provarlo con l'analista sulla prima gara importata.
+**Aggiunte del 10 novembre**: «Questa gara / Ultime gare della squadra» (fino a 4 altre gare con la stessa squadra: contano per costanti, ricorrenza «in N partite su M» ed efficacia; in elenco solo le proposte di questa gara); costanti per corner, punizioni e rimesse (lato e zona della battuta, giocatori in area e al limite, marcatura, primo contatto, seconda palla; efficacia tiro entro 8 s 1, primo contatto 0,6, seconda palla 0,4, respinta 0,1, contropiede subito 0); finestra «Pesi dell'importanza»; «Usa le mie scelte (sperimentale)», spento di base: regressione logistica sulle clip segnalate chiave/staff o montate, servono 30 scelte, mai provato su scelte vere; in coda le importate mostrano «n. 1, n. 2…» e l'efficacia a parte, e le azioni a soglia riguardano solo le proposte AI. Su 3 partite Metrica (272 clip): efficacia contro esito vero ρ 0,71, AUC 0,90 (con rumore 0,68 / 0,87); 39 costanti, 37 in almeno 2 partite; corner: primo contatto giusto 19 su 26, tiri 5 su 7. Limiti: le squadre Metrica sono anonime («casa» trattata come la stessa squadra: prova il metodo, non una squadra vera); con più gare le costanti sono meno stabili (indice di Rand minimo 0,41 con la soglia a ×0,8); sulle punizioni i tiri diretti non si leggono. Strumento: `scripts/eval/patterns.ts -- <cartella> [quota] [rumore] [v]`.
 
 ## Formazioni in Analisi
 
@@ -102,7 +121,7 @@ Nota su Frosinone–Sassuolo: 22 titolari su 22 abbinati, moduli uguali tra ESPN
 
 ## Grafiche da Team Studio
 
-Modello: il video `Team Studio Lazio FNP.mp4`. Fatto: banner sulle clip con logo e cartello titolo con stemma, con colori e logo della squadra personalizzabili (`theme.ts`). Da fare: cartello formazione (da ESPN ma modificabile, perché nel modello è una formazione probabile).
+Modello: il video `Team Studio Lazio FNP.mp4`. Fatto: banner sulle clip con logo e cartello titolo con stemma, con colori e logo della squadra personalizzabili (`theme.ts`). Cartello formazione fatto il 10 novembre (pulsante «Formazione»): logo, modulo, undici sul campo e panchina, precompilato dalla rosa e poi indipendente (istantanea: non segue la rosa né il cambio squadra del tema, si aggiorna con «Rileggi dalla rosa»); modulo, numeri, cognomi, scambi e pallini trascinabili. Controllato con una rosa inserita a mano (senza ESPN/FotMob veri) nel browser di prova, export 1080p compreso; non visto nella finestra del Mac. Limiti: l'allenatore si scrive a mano; lo scambio si fa dal menu, non trascinando un pallino sull'altro; al cambio di modulo i posti messi a mano si perdono.
 
 FootyLogos (footylogos.com, proposto dall'analista): SVG e PNG di buona qualità e codici colore, ma senza API; la sua pagina sui diritti dice che scaricare un file non dà il permesso di usare il marchio e chiede di citare la fonte. Per questo non è integrato in automatico: un logo scaricato a mano si carica con «Logo» nell'editor.
 
@@ -144,7 +163,7 @@ Le regole con cui l'AI decide le fasi sono impostazioni dell'app: Analisi → Pr
 
 **Predefiniti, provvisori**: blocco basso sotto 28 m, medio 28–45, alto da 45; pressing alto con 3 giocatori nei primi 40 m; zone della palla 35 / 70 m; il resto come prima. Scelti sui dati liberi (Metrica: 25° e 75° percentile della linea a 28 e 45 m) e controllati su Frosinone–Sassuolo: 36 blocchi bassi, 37 medi, 29 pressing alto (prima 40 / 44 / 17 sulle 101 proposte di possesso, con la regola sulla zona della palla). Non si sa ancora quale dei due sia più giusto: serve la revisione dell'analista in coda («Qualità AI»). Anteprima e proposte dell'intera partita: circa 3 s.
 
-**Non fatto**: regole diverse per una singola gara, profili con nome e importazione/esportazione del file; gioco diretto e difesa su palla lunga (mai proposti, serve la palla lunga misurata).
+**Non fatto**: regole diverse per una singola gara, profili con nome e importazione/esportazione del file. Gioco diretto e difesa su palla lunga ora sono proposti (vedi «Regole nuove tarate sui dati aperti»).
 
 **Errore che conta di più** (prova sui dati liberi Metrica, non sul video): una linea sbagliata di 3 m cambia fascia al 14% delle finestre, di 6 m al 29%; giocatori non rilevati 20%: 11%; rumore e salti quasi nulla. Quindi per le fasi di squadra conta soprattutto che la calibrazione sia giusta in metri.
 
@@ -185,22 +204,22 @@ Le gare importate prima tengono nel DB le dimensioni dei video senza SAR: solo p
 1. **Fasi di gioco** (transizioni, pressing alto / blocco medio / blocco basso, costruzione): non verificabili con ESPN.
    Servono le decisioni dell'analista (accetta / scarta / correggi in coda) su almeno 15–20 minuti, poi uno zip della
    gara: "Qualità AI" e `quality.ts` danno precisione per tipo.
-2. **Cross**: 5 trovati su 24 reali (ESPN box score: 12 per squadra). A 5 campioni al secondo la palla in aria si perde.
-3. **Tiri**: mancano soprattutto quelli da fuori area e i respinti (la palla si perde prima della porta).
-4. **Gioco fermo**: copre circa un quinto della partita contro circa il 40% reale; mancano i primi secondi dopo
+2. **Cross** (regola nuova da rimisurare sul video): 5 trovati su 24 reali (ESPN box score: 12 per squadra). A 5 campioni al secondo la palla in aria si perde.
+3. **Tiri** (regole nuove da rimisurare sul video): mancano soprattutto quelli da fuori area e i respinti (la palla si perde prima della porta).
+4. **Gioco fermo** (regole nuove da rimisurare sul video): copre circa un quinto della partita contro circa il 40% reale; mancano i primi secondi dopo
    un'uscita (la palla non è mai rilevata oltre le linee).
 5. **Dati evento a pagamento**: se l'analista avrà Opta (Stats Perform) o Wyscout (Hudl), aggiungere il formato in
    `external/load.py` (kloppy li legge) con un file di prova vero, e sincronizzare da solo i dati con il video facendo
    combaciare gol e tiri.
 6. Idee rimandate: portieri nel 2° tempo dei video interi, importazione in un lavoro in background, partita di esempio
    StatsBomb (360), metriche nel tempo (compattezza), validazione delle fasi con SkillCorner.
-7. **Far imparare l'app dai dati** (rimandato dall'analista, 4 novembre 2026). Oggi le proposte sono regole fisse e non c'è addestramento. In ordine: taratura automatica delle soglie di tiri e cross sui dati evento, con prima/dopo e scelta dell'analista (servono una partita con video ed eventi, più una seconda per verificare); poi un modello semplice sulle decisioni in coda (`ai_original` contro la correzione) per le fasi di gioco; modelli sul tracking solo con decine di partite. Ogni modifica va provata su partite mai viste.
+7. **Far imparare l'app dai dati** (rimandato dall'analista, 4 novembre 2026; per l'ordine dei tag importati c'è già un primo modello sulle scelte, spento di base). Oggi le proposte sono regole fisse e non c'è addestramento. In ordine: taratura automatica delle soglie di tiri e cross sui dati evento, con prima/dopo e scelta dell'analista (servono una partita con video ed eventi, più una seconda per verificare); poi un modello semplice sulle decisioni in coda (`ai_original` contro la correzione) per le fasi di gioco; modelli sul tracking solo con decine di partite. Ogni modifica va provata su partite mai viste.
 8. **Confronto pre-analisi contro tracking esterno** (rimandato): stesso video e stessi dati evento come riferimento, cambiando solo le posizioni; automatico in `scripts/eval/`, senza toccare le gare.
 9. **Masking dopo gli ultimi cambi**: ricontrollare a occhio su fotogrammi veri (a video fermo e in export) i segmenti di linee bianche scoperti, visti l'ultima volta nei riquadri dove il modello non trova il giocatore; ripetere i tempi di export, misurati prima del key limitato, anche con disegni piccoli.
 10. **Blocchi dell'editor**: corrette tre cause possibili (vedi Sfarfallio), da confermare sul Mac. Il blocco di circa 1 s visto nel browser di prova era probabilmente il rallentamento della finestra in secondo piano. Provare la riproduzione con la finestra in primo piano per misurarla.
 11. **Regole delle fasi**: profili e regole per gara; gioco diretto e difesa su palla lunga; tarare i predefiniti sulle revisioni dell'analista. Misurare la pre-analisi contro una verità (set d'oro, tiri FotMob): per le fasi conta soprattutto la calibrazione in metri.
 12. **Cono, anelli e bordo del faretto**: da vedere in movimento sul Mac (tremolio rimasto, velo sul giocatore nel cono, piccoli vuoti dietro un piede che si muove) e da provare in un export vero. Finora solo misure, immagini fisse e anteprima a video fermo. Le misure si ripetono con `scripts/eval/masks/` (`flicker.py`, `variants.py`, `cone.py`, `webkit/run.py`).
-14. **Rimasti dal consolidamento**: stato del lavoro sulle card delle Gare (tag, pre-analisi, report: serve un campo nuovo in `store.list_projects`); campo data e selettore di file nativi che seguono la lingua del sistema (mm/gg/aaaa, «Choose File») invece che l'italiano.
+14. **Rimasti dal consolidamento**: fatti il 10 novembre (stato del lavoro sulle card delle Gare, date gg/mm/aaaa con `DateField`, selettore del logo in italiano). Resta da vedere tutto nella finestra del Mac.
 13. **Ricollegare le tracce della pre-analisi**: le tracce durano 2,6 s di mediana; 1.941 coppie si potrebbero riunire. Non fatto.
 
 ## Errori da non ripetere
