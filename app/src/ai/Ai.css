@@ -83,4 +83,25 @@
 .rq-patterns { font-size: var(--fs-xs); }
 .rq-patterns summary { cursor: pointer; }
 .rq-patterns ul { margin: 4px 0 2px; padding-left: 16px; display: grid; gap: 3px; line-height: 1.35; }
-.rq-rankno { font-size: var(--fs-xs); min-width: 18px; }
+.rq-rankno { font-size: var(--fs-xs); font-weight: 700; min-width: 30px; }
+.rq-eff { font-size: var(--fs-xs); white-space: nowrap; }
+.rq-scope { margin: 0; flex-basis: 100%; font-size: var(--fs-xs); line-height: 1.4; }
+.rq-spin { display: inline-block; width: 11px; height: 11px; vertical-align: -2px; margin-right: 5px; }
+
+/* Weights of the order of importance (RankingDialog) */
+.rk-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 28px; align-items: start; }
+.rk-group { display: grid; gap: 6px; min-width: 0; }
+.rk-group h3 { margin: 0; font-size: var(--fs-sm); text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.rk-row { display: grid; grid-template-columns: minmax(0, 1fr) 72px 28px 44px; gap: 8px; align-items: center; font-size: var(--fs-sm); }
+.rk-num { width: 72px; height: 28px; }
+.rk-row .input.changed { border-color: var(--accent); }
+.rk-unit, .rk-default { font-size: var(--fs-xs); }
+.rk-spacer { flex: 1; }
+.rk-learn { display: grid; gap: 8px; padding: 10px; background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--r-md); }
+.rk-learn-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: var(--fs-sm); }
+.rk-learn-note { color: var(--warn); }
+.rk-model { margin: 0; font-size: var(--fs-sm); font-weight: 600; }
+.rk-weights { margin: 0; padding: 0; list-style: none; display: grid; gap: 2px; font-size: var(--fs-xs); }
+.rk-weights li { display: flex; justify-content: space-between; gap: 8px; }
+.rk-check { display: flex; gap: 8px; align-items: flex-start; font-size: var(--fs-sm); }
+@media (max-width: 900px) { .rk-groups { grid-template-columns: 1fr; } }

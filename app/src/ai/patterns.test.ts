@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { AnalysisData, AnalysisObject, AnalysisSample, TagEvent } from "../api/types";
 import { handle } from "./analysisTasks";
+import type { LearnedModel } from "./learn";
+import { loadMatch, type MatchLoader } from "./matchClips";
 import {
-  assignRoles, cluster, codeOf, corridor, corridors, hungarian, mergeRanking, outcomeKind, outcomeValue, RANKING_DEFAULTS, RANKING_LABELS,
-  rankedTag, rankTags, resample, sequenceDistance, xT, xtGain, XT_GRID, type OutcomeEvidence,
+  assignRoles, clipFeaturesOf, cluster, codeOf, corridor, corridors, deliveryZone, describeSetPiece, extractClips, featureKey, hungarian, mergeClips, mergeRanking,
+  outcomeKind, outcomeValue, RANKING_DEFAULTS, RANKING_LABELS, rankClips, rankedTag, rankTags, resample, sequenceDistance, setOutcome, xT, xtGain, XT_GRID,
+  type OutcomeEvidence,
 } from "./patterns";
+import { otherTeamMatches, othersMessage } from "./teamMatches";
 
 // ---------------------------------------------------------------------------
 // A synthetic match with planted build-ups: home attacks right, 5 samples a second.
@@ -305,5 +309,353 @@ describe("worker", () => {
     const direct = rankTags([{ id: "v", matchId: "m1", data: planted.data, map, team: "home", tags: planted.tags, context: [] }]);
     expect(structuredClone((out as { ranking: unknown }).ranking)).toEqual(direct);
     expect(handle(null, msg)).toEqual({ id: 7, error: "Pre-analisi non caricata" });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Several matches: the others inform patterns and effectiveness, only this one is listed
+
+describe("ultime gare della squadra", () => {
+  const src = (id: string, matchId: string, tags: TagEvent[]) => ({ id, matchId, data: planted.data, map, team: "home" as const, tags });
+  // This match: two «left» and one «right» (no pattern alone); the other two matches have the rest.
+  const here = planted.tags.filter((t) => ["left0", "left3", "right1"].includes(t.id));
+  const rest = planted.tags.filter((t) => !here.includes(t));
+  const mine = () => extractClips([src("v", "m1", here)]);
+  const others = () => [...extractClips([src("v2", "m2", rest.slice(0, 6))]), ...extractClips([src("v3", "m3", rest.slice(6))])];
+
+  it("da sola questa gara non ha costanti; con le altre sì, e la ricorrenza conta le partite", () => {
+    const [alone] = rankClips(mine());
+    expect(alone.patterns).toHaveLength(0);
+    expect(alone.listed).toBe(3);
+    const [r] = rankClips(mergeClips(mine(), others()), undefined, { listMatch: "m1" });
+    expect(r.matches).toBe(3);
+    expect(r.clips).toBe(15);
+    expect(r.listed).toBe(3);
+    expect(r.patterns).toHaveLength(3);
+    const left = r.patterns.find((p) => p.clipIds.includes("left0"))!;
+    expect([left.size, left.matches, left.matchesAll, left.here]).toEqual([5, 3, 3, 2]);
+    const long = r.patterns.find((p) => p.clipIds[0].startsWith("long"))!;
+    expect(long.here).toBe(0);
+    expect(long.matches).toBe(2);
+    // A pattern seen in 2 matches out of 3 recurs less than one seen in all three with the same number of clips.
+    expect(long.recurrence).toBeCloseTo((5 / 15) * (2 / 3), 6);
+    expect(left.recurrence).toBeCloseTo(5 / 15, 6);
+  });
+
+  it("in elenco solo le clip di questa gara, numerate tra loro, con «in 3 partite su 3»", () => {
+    const [r] = rankClips(mergeClips(mine(), others()), undefined, { listMatch: "m1" });
+    for (const list of [r.strengths, r.weaknesses]) {
+      expect(new Set(list.map((x) => x.id))).toEqual(new Set(["left0", "left3", "right1"]));
+      expect(list.map((x) => x.rank)).toEqual([0, 1, 2]);
+      expect(list.every((x) => x.matchId === "m1" && !x.exception)).toBe(true);
+    }
+    expect(r.strengths[0].id.startsWith("left")).toBe(true);
+    expect(r.strengths[0].reason).toContain("5 volte in 3 partite su 3");
+    expect(r.strengths[0].E).toBeGreaterThan(0.5);
+    expect(r.weaknesses[0].id).toBe("right1");
+  });
+
+  it("i codici che questa gara non ha non entrano, e senza altre gare non cambia nulla", () => {
+    const foreign = extractClips([src("v2", "m2", rest.map((t) => ({ ...t, attack_phase: "sviluppo_alto" })))]);
+    expect(mergeClips(mine(), foreign).map((g) => [g.key, g.clips.length])).toEqual([["mo:possesso:costruzione_bassa:o", 3]]);
+    expect(rankClips(mergeClips(mine(), []))).toEqual(rankClips(mine()));
+  });
+
+  it("le clip tenute seguono i pesi del momento; la chiave dice quando vanno rilette", () => {
+    const kept = structuredClone(others());
+    const [a] = rankClips(mergeClips(mine(), kept), { outHalfway: 0.4 }, { listMatch: "m1" });
+    const [b] = rankClips(mergeClips(mine(), kept), { outHalfway: 0.9, outFinalThird: 0.95 }, { listMatch: "m1" });
+    expect(b.mean).not.toBe(a.mean);
+    const [fresh] = rankTags([src("v", "m1", here), src("v2", "m2", rest.slice(0, 6)), src("v3", "m3", rest.slice(6))], { outHalfway: 0.9, outFinalThird: 0.95 }, { listMatch: "m1" });
+    expect(b).toEqual(fresh);
+    expect(featureKey({ outHalfway: 0.9 })).toBe(featureKey({}));
+    expect(featureKey({ windowS: 14 })).not.toBe(featureKey({}));
+  });
+
+  it("worker: con le altre gare dà ciò che darebbe il calcolo diretto", () => {
+    const held = structuredClone({ type: "data" as const, data: planted.data, map, names: { home: "A", away: "B" } });
+    const msg = structuredClone({ type: "rank" as const, id: 3, videoId: "v", matchId: "m1", team: "home" as const, tags: here, context: [], settings: { outBox: 0.9 }, others: others() });
+    const out = handle(held, msg, () => 0) as { ranking: unknown };
+    expect(out.ranking).toEqual(rankClips(mergeClips(mine(), others()), { outBox: 0.9 }, { listMatch: "m1" }));
+  });
+
+  it("una gara letta dal worker: solo i video con tag importati e pre-analisi, un documento alla volta", async () => {
+    const asked: string[] = [];
+    const ev = (t: TagEvent, video: string, extra: Partial<TagEvent> = {}): TagEvent => ({ ...t, video_id: video, ...extra });
+    const events = [
+      ...planted.tags.slice(0, 9).map((t, i) => ev(t, "a", i < 6 ? { status: "confirmed", labels: i === 0 ? { flag: ["chiave"] } : {} } : {})),
+      ev(planted.tags[9], "a", { status: "rejected" }),
+      ev(planted.tags[10], "b"),
+      ev(planted.tags[11], "c", { origin: "manual", status: "confirmed" }),
+    ];
+    const loader: MatchLoader = {
+      getProject: async (id) => ({ id, videos: [{ id: "a", second_half: null }, { id: "b", second_half: null }, { id: "c", second_half: null }] }) as never,
+      listEvents: async () => events,
+      getAnalysis: async (_p, v) => ({ has_data: v !== "b", team_map: map }) as never,
+      analysisData: async (_p, v) => {
+        asked.push(v);
+        return structuredClone(planted.data);
+      },
+      listSequences: async () => [{ id: "s", name: "", doc: { items: [{ kind: "clip", event_id: planted.tags[1].id }] }, position: 0, created_at: "", updated_at: "" }],
+    };
+    const match = await loadMatch(loader, { projectId: "p2", team: "home", examples: true });
+    // "b" has no pre-analysis, "c" no imported tags: neither document is downloaded.
+    expect(asked).toEqual(["a"]);
+    expect([match.videos, match.tags]).toEqual([1, 9]);
+    expect(match.groups).toHaveLength(1);
+    expect(match.groups[0].clips.map((c) => c.matchId)).toEqual(new Array(9).fill("p2"));
+    expect(match.groups[0].clips.every((c) => !("data" in c))).toBe(true);
+    // Examples: the 6 accepted ones; chosen = flagged or used in a montage.
+    expect(match.examples!.map((e) => e.chosen)).toEqual([true, true, false, false, false, false]);
+    expect((await loadMatch(loader, { projectId: "p2", team: "home" })).examples).toBeUndefined();
+  });
+
+  it("quali gare: stessa squadra per nome, le più recenti fino a questa, mai questa", () => {
+    const p = (id: string, home: string, away: string, date: string) =>
+      ({ id, name: "", competition: "", match_date: date, venue: "", home_name: home, away_name: away, home_color: "", away_color: "", created_at: `${date}T10:00:00`, updated_at: `u${id}`, analysis_team: "", video_count: 1, duration: 0 }) as const;
+    const all = [p("now", "Frosinone", "Sassuolo", "2026-10-16"), p("a", "Inter", "Frosinone Calcio", "2026-10-04"), p("b", "Frosinone", "Lecce", "2026-09-20"), p("c", "Milan", "Lecce", "2026-10-01"), p("later", "Frosinone", "Roma", "2026-10-25")];
+    const found = otherTeamMatches(all[0], "home", [...all]);
+    expect(found.map((m) => [m.projectId, m.side, m.label, m.stamp])).toEqual([["a", "away", "Inter (04/10)", "ua"], ["b", "home", "Lecce (20/09)", "ub"]]);
+    expect(otherTeamMatches(all[0], "away", [...all])).toEqual([]);
+    expect(otherTeamMatches(all[0], "home", [...all], 1)).toHaveLength(1);
+  });
+
+  it("messaggi della coda: lettura in corso, nessun'altra gara, gare senza tag, gare usate", () => {
+    expect(othersMessage({ status: "off" }, "Frosinone")).toBe("");
+    expect(othersMessage({ status: "loading", done: 1, total: 4 }, "Frosinone")).toBe("Leggo le altre gare (2 di 4)…");
+    expect(othersMessage({ status: "ready", used: 0, found: 0, labels: [] }, "Frosinone")).toBe("Nessun'altra gara di Frosinone in MatchMind: l'ordine usa solo questa.");
+    expect(othersMessage({ status: "ready", used: 0, found: 2, labels: [] }, "Frosinone")).toContain("non hanno tag importati con la pre-analisi");
+    expect(othersMessage({ status: "ready", used: 2, found: 3, labels: ["Inter (04/10)", "Lecce (20/09)"] }, "Frosinone"))
+      .toBe("Costanti su 3 gare: questa e Inter (04/10), Lecce (20/09). Un'altra è senza tag importati o pre-analisi.");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The analyst's choices blended into the order (learn.ts)
+
+describe("ordine con le scelte imparate", () => {
+  const source = { id: "v", matchId: "m1", data: planted.data, map, team: "home" as const, tags: planted.tags };
+  const zero = { outcome: 0, progression: 0, bypassed: 0, typicality: 0, recurrence: 0, patternEffectiveness: 0, residual: 0 };
+  const model = (weights: Partial<typeof zero>, bias = 0): LearnedModel => ({ weights: { ...zero, ...weights }, bias, examples: 100, positives: 40, auc: 0.7, validation: "partita" });
+
+  it("spento: l'ordine è quello di prima", () => {
+    expect(rankTags([source], undefined, { learned: null })).toEqual(rankTags([source]));
+  });
+
+  it("acceso: chi l'analista sceglierebbe sale, i posti restano 1, 2, 3… e il motivo lo dice", () => {
+    const [base] = rankTags([source]);
+    // An analyst who picks the clips that end badly: the «right» ones (lost) come first even among the strengths.
+    const [r] = rankTags([source], { learnedShare: 1 }, { learned: model({ outcome: -8 }, 2) });
+    expect(base.strengths[0].id.startsWith("left")).toBe(true);
+    expect(r.strengths[0].id.startsWith("left")).toBe(false);
+    expect(r.strengths.map((x) => x.rank)).toEqual(r.strengths.map((_, i) => i));
+    expect(r.strengths[0].score).toBe(1);
+    expect(r.strengths[0].chosen!).toBeGreaterThan(r.strengths[r.strengths.length - 1].chosen!);
+    expect(r.strengths[0].reason).toMatch(/dalle tue scelte: \d+% \(era n\. \d+\)$/);
+    expect(new Set(r.strengths.map((x) => x.id))).toEqual(new Set(base.strengths.map((x) => x.id)));
+    // Share 0: the model is shown but does not move anything.
+    const [same] = rankTags([source], { learnedShare: 0 }, { learned: model({ outcome: -8 }, 2) });
+    expect(same.strengths.map((x) => x.id)).toEqual(base.strengths.map((x) => x.id));
+  });
+
+  it("i numeri dietro l'ordine: tipica della costante, ricorrenza ed efficacia della costante", () => {
+    const [r] = rankTags([source]);
+    const inPattern = r.signals[r.patterns[0].clipIds[0]];
+    expect(inPattern.recurrence).toBeCloseTo(r.patterns[0].recurrence, 6);
+    expect(inPattern.patternEffectiveness).toBeCloseTo(r.patterns[0].effectiveness, 2);
+    expect(inPattern.typicality).toBeGreaterThan(0);
+    expect(inPattern.typicality).toBeLessThanOrEqual(1);
+    expect(Object.keys(r.signals)).toHaveLength(planted.tags.length);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Set pieces: synthetic corners by the home team (attacking right), from the right (y = 68)
+
+interface CornerPlan {
+  /** Where the ball goes and how long it flies (s). */
+  target: P;
+  flight: number;
+  /** Attackers who run into the box in the 2 s before the kick (final positions). */
+  runners: P[];
+  marking: "zona" | "uomo";
+  first: "att" | "def";
+  /** After the first contact: where the ball goes, and whose player is there. */
+  then?: { to: P; by: "att" | "def"; carryTo?: P };
+  right?: boolean;
+}
+
+const RUNNERS: P[] = [[96, 30], [97, 36], [99, 40], [95, 33], [98, 27]];
+const ZONE_DEF: P[] = [[100, 30], [100, 34], [100, 38], [96, 31], [96, 37], [93, 34], [102, 33]];
+
+function buildCorners(plans: CornerPlan[]): { data: AnalysisData; kicks: number[] } {
+  const samples: AnalysisSample[] = [];
+  const kicks: number[] = [];
+  let t0 = 0;
+  for (const plan of plans) {
+    for (let k = 0; k < 20; k++) samples.push({ t: round(t0 + k * 0.2), shot: "primo_piano", cut: k === 0, q: 0, objs: [], ball: null });
+    t0 += 4;
+    const kick = t0 + 4;
+    kicks.push(kick);
+    const spot: P = [104.6, plan.right === false ? 0.4 : 67.6];
+    const land = kick + plan.flight;
+    const later = plan.then ? land + 1.4 : Infinity;
+    for (let k = 0; k * 0.2 <= 22; k++) {
+      const t = round(t0 + k * 0.2);
+      const run = Math.max(0, Math.min(1, (t - (kick - 2)) / 1));
+      let ball: P;
+      if (t <= kick) ball = spot;
+      else if (t <= land) ball = mix(spot, plan.target, (t - kick) / plan.flight);
+      else if (!plan.then) ball = plan.target;
+      else if (t <= later) ball = mix(plan.target, plan.then.to, (t - land) / 1.4);
+      else if (plan.then.carryTo) ball = mix(plan.then.to, plan.then.carryTo, Math.min(1, (t - later) / 7));
+      else ball = plan.then.to;
+      const objs: AnalysisObject[] = [];
+      const home = (id: number, p: P) => objs.push([100 + id, 0, 0, 0, 0, 0, 0, p]);
+      const away = (id: number, p: P) => objs.push([200 + id, 0, 1, 0, 0, 0, 0, p]);
+      home(0, [spot[0] - 0.4, spot[1]]); // the taker
+      plan.runners.forEach((p, i) => home(1 + i, [p[0] - 7 * (1 - run), p[1]]));
+      home(7, [84, 30]);
+      home(8, [84, 42]);
+      home(9, [55, 34]);
+      if (plan.marking === "uomo") {
+        plan.runners.forEach((p, i) => away(i, [p[0] - 7 * (1 - run) + 1, p[1] + 0.6]));
+        away(5, [101, 33]);
+        away(6, [101, 36]);
+      } else ZONE_DEF.forEach((p, i) => away(i, p));
+      away(8, [80, 34]);
+      away(9, [60, 30]);
+      // Who gets to the ball first stands where it lands; who gets the second ball stands where it goes next.
+      (plan.first === "att" ? home : away)(20, [plan.target[0] + 0.4, plan.target[1]]);
+      if (plan.then) (plan.then.by === "att" ? home : away)(21, t > later && plan.then.carryTo ? [ball[0] + 0.4, ball[1]] : [plan.then.to[0] + 0.4, plan.then.to[1]]);
+      objs.push([99, 1, 0, 0, 0, 0, 0, [2, 34]], [199, 1, 1, 0, 0, 0, 0, [104, 34]]);
+      samples.push({ t, shot: "campo_largo", cut: k === 0, q: 1, H: [1, 0, 0, 0, 1, 0, 0, 0, 1], objs, ball: [0.5, 0.5, 1, [ball[0], ball[1]]] });
+    }
+    t0 += 22.2;
+  }
+  return { data: { version: 1, fps: 5, pitch: [105, 68], teams: { colors_bgr: null }, samples }, kicks };
+}
+
+const mix = (a: P, b: P, f: number): P => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
+const corner = (id: string, kick: number, extra: Partial<TagEvent> = {}): TagEvent =>
+  tag(id, kick - 2, { moment: "palla_inattiva", attack_phase: "corner", end: kick + 12, ai_reason: "Da Sportscode (a.xml): Corner", ...extra });
+
+const FAR: P = [97, 28];
+const NEAR: P = [99, 41];
+const FAR_CLEARED: CornerPlan = { target: FAR, flight: 1.6, runners: RUNNERS, marking: "zona", first: "def", then: { to: [72, 22], by: "def" } };
+const FAR_SECOND: CornerPlan = { ...FAR_CLEARED, then: { to: [82, 30], by: "att" } };
+const FAR_COUNTER: CornerPlan = { ...FAR_CLEARED, then: { to: [72, 22], by: "def", carryTo: [30, 22] } };
+const NEAR_WON: CornerPlan = { target: NEAR, flight: 1.2, runners: RUNNERS.slice(0, 3), marking: "uomo", first: "att" };
+const SHORT: CornerPlan = { target: [96, 60], flight: 0.8, runners: RUNNERS.slice(0, 4), marking: "zona", first: "att" };
+
+describe("palle inattive", () => {
+  const plans = [FAR_CLEARED, NEAR_WON, FAR_SECOND, NEAR_WON, FAR_COUNTER, NEAR_WON, FAR_CLEARED, SHORT, NEAR_WON, FAR_CLEARED];
+  const { data, kicks } = buildCorners(plans);
+  const tags = kicks.map((k, i) => corner(`k${i}`, k));
+  const shot: TagEvent = { ...tag("tiro", kicks[3] + 3), kind: "event", moment: "", attack_phase: "", code: "tiro", at: kicks[3] + 3, status: "confirmed", origin: "manual" };
+  const source = { id: "v", matchId: "m", data, map, team: "home" as const, tags, context: [shot] };
+  const clips = clipFeaturesOf([source]).get("mo:palla_inattiva:corner:o")!;
+  const of = (i: number) => clips.find((c) => c.id === `k${i}`)!;
+
+  it("zona della battuta vista da dove si batte", () => {
+    const right = { x: 105, y: 68 };
+    expect(deliveryZone(right, { x: 99, y: 41 })).toBe("primo_palo");
+    expect(deliveryZone(right, { x: 99, y: 34 })).toBe("centro");
+    expect(deliveryZone(right, { x: 97, y: 28 })).toBe("secondo_palo");
+    expect(deliveryZone({ x: 105, y: 0 }, { x: 97, y: 28 })).toBe("primo_palo");
+    expect(deliveryZone(right, { x: 84, y: 36 })).toBe("limite");
+    expect(deliveryZone(right, { x: 96, y: 60 })).toBe("corto");
+    expect(deliveryZone({ x: 60, y: 10 }, { x: 40, y: 30 })).toBe("indietro");
+    expect(deliveryZone({ x: 40, y: 10 }, { x: 70, y: 30 })).toBe("lungo");
+  });
+
+  it("battuta, lato, giocatori in area, marcatura e primo contatto dalla pre-analisi", () => {
+    const far = of(0).setPlay!;
+    expect(far.kickAt).toBeCloseTo(kicks[0], 1);
+    expect([far.kind, far.side, far.zone]).toEqual(["corner", 2, "secondo_palo"]);
+    // 5 runners in the box against the 7 of the zone plus the one who heads it away.
+    expect([far.attBox, far.defBox]).toEqual([5, 8]);
+    expect(far.attEdge).toBe(2);
+    expect(far.marking).toBe("zona");
+    expect([far.firstContact, far.secondBall, far.counter]).toEqual(["def", "def", false]);
+    const near = of(1).setPlay!;
+    expect([near.side, near.zone, near.marking, near.firstContact]).toEqual([2, "primo_palo", "uomo", "att"]);
+    expect(near.attBox).toBe(4);
+    expect(of(7).setPlay!.zone).toBe("corto");
+    expect(of(2).setPlay!.secondBall).toBe("att");
+    expect(of(4).setPlay!.counter).toBe(true);
+    expect(of(0).missing).toEqual([]);
+    const { data: left, kicks: lk } = buildCorners([{ ...FAR_CLEARED, right: false, target: [97, 40] }]);
+    const [c] = clipFeaturesOf([{ id: "v", matchId: "m", data: left, map, team: "home", tags: [corner("l", lk[0])] }]).get("mo:palla_inattiva:corner:o")!;
+    expect([c.setPlay!.side, c.setPlay!.zone]).toEqual([0, "secondo_palo"]);
+  });
+
+  it("efficacia: tiro entro 8 s 1, primo contatto 0,6, seconda palla 0,4, respinta 0,1, contropiede subito 0", () => {
+    expect([of(3).outcome, of(3).E, of(3).outcomeByAnalyst]).toEqual(["tiro", 1, true]);
+    expect([of(1).outcome, of(1).E]).toEqual(["pi_primo_contatto", 0.6]);
+    expect([of(2).outcome, of(2).E]).toEqual(["pi_seconda_palla", 0.4]);
+    expect([of(0).outcome, of(0).E]).toEqual(["pi_respinta", 0.1]);
+    expect([of(4).outcome, of(4).E]).toEqual(["pi_contropiede", 0]);
+    // A shot later than 8 s after the kick is another action.
+    const late = { ...shot, at: kicks[3] + 11, start: kicks[3] + 11 };
+    const [again] = clipFeaturesOf([{ ...source, context: [late] }]).get("mo:palla_inattiva:corner:o")!.filter((c) => c.id === "k3");
+    expect(again.outcome).toBe("pi_primo_contatto");
+    // Nobody tagged it, the AI's ball events miss it: a header that sends the ball fast to the goal mouth is a shot.
+    const headed: CornerPlan = { target: [93, 36], flight: 1.4, runners: RUNNERS, marking: "zona", first: "att", then: { to: [104.6, 34], by: "def" } };
+    const { data: hd, kicks: hk } = buildCorners([headed, { ...headed, first: "def" }]);
+    const hs = clipFeaturesOf([{ id: "v", matchId: "m", data: hd, map, team: "home", tags: [corner("h0", hk[0]), corner("h1", hk[1])] }]).get("mo:palla_inattiva:corner:o")!;
+    expect([hs[0].setPlay!.struck, hs[0].outcome, hs[0].outcomeByAnalyst]).toEqual([true, "tiro", false]);
+    expect([hs[1].setPlay!.struck, hs[1].outcome]).toEqual([false, "pi_respinta"]);
+    expect(setOutcome({ firstContact: null, secondBall: null, counter: false }, false, false)).toBe("sconosciuto");
+    expect(setOutcome({ firstContact: null, secondBall: null, counter: false }, false, false, "seconda_nostra")).toBe("pi_seconda_palla");
+    expect(setOutcome({ firstContact: "att", secondBall: null, counter: true }, false, false)).toBe("pi_contropiede");
+    expect(setOutcome({ firstContact: "def", secondBall: null, counter: true }, true, true)).toBe("gol");
+    expect(outcomeValue("pi_primo_contatto", mergeRanking({ outSetFirst: 0.7 }))).toBe(0.7);
+  });
+
+  it("le etichette dell'analista (battuta, marcatura, esito) contano più della lettura", () => {
+    const labelled = corner("k0", kicks[0], { labels: { battuta: "limite", marcatura: "mista", esito_pi: "gol" } });
+    const [c] = clipFeaturesOf([{ ...source, tags: [labelled], context: [] }]).get("mo:palla_inattiva:corner:o")!;
+    expect([c.setPlay!.zone, c.setPlay!.marking, c.outcome, c.outcomeByAnalyst]).toEqual(["limite", "mista", "gol", true]);
+  });
+
+  it("descrizione in italiano, «nostro» è la squadra analizzata", () => {
+    const sp = of(0).setPlay!;
+    expect(describeSetPiece(sp, true)).toBe("corner da destra sul secondo palo, 5 in area contro 8 (2 al limite), marcatura a zona, primo contatto loro");
+    expect(describeSetPiece(sp, false)).toContain("primo contatto nostro");
+    expect(describeSetPiece({ ...sp, zone: "corto", attEdge: 0, marking: null, firstContact: null }, true)).toBe("corner da destra battuto corto, 5 in area contro 8");
+    expect(describeSetPiece({ ...sp, kind: "punizione", side: 1, zone: "limite", attBox: null }, true)).toBe("punizione centrale al limite dell'area, marcatura a zona, primo contatto loro");
+    expect(describeSetPiece({ ...sp, kind: "rimessa_laterale", side: 0, zone: "lungo", attBox: null, marking: null, firstContact: "att" }, true)).toBe("rimessa laterale da sinistra lunga in avanti, primo contatto nostro");
+  });
+
+  it("costanti anche sui corner: secondo palo contro primo palo, la corta è un'eccezione", () => {
+    const [r] = rankTags([source]);
+    expect(r.setPiece).toBe(true);
+    expect(r.patterns).toHaveLength(2);
+    const far = r.patterns.find((p) => p.clipIds.includes("k0"))!;
+    const near = r.patterns.find((p) => p.clipIds.includes("k1"))!;
+    expect(far.clipIds).toEqual(["k0", "k2", "k4", "k6", "k9"]);
+    expect(near.clipIds).toEqual(["k1", "k3", "k5", "k8"]);
+    expect(far.description).toContain("corner da destra sul secondo palo");
+    expect(near.description).toContain("sul primo palo");
+    expect(near.successText).toBe("primo contatto o tiro 4 volte su 4");
+    expect(far.successText).toBe("primo contatto o tiro 0 volte su 5");
+    expect(near.effectiveness).toBeGreaterThan(far.effectiveness);
+    expect(r.strengths[0].id.startsWith("k")).toBe(true);
+    expect(near.clipIds).toContain(r.strengths[0].id);
+    expect(far.clipIds).toContain(r.weaknesses[0].id);
+    expect(r.weaknesses[0].reason).toContain("1 contropiede subito");
+    const short = r.strengths.find((x) => x.id === "k7")!;
+    expect(short.exception).toBe(true);
+  });
+
+  it("corner contro: stesso codice visto dall'altra squadra, rigori ancora solo per efficacia", () => {
+    const [r] = rankTags([{ ...source, team: "away" }]);
+    expect(r.key).toBe("mo:palla_inattiva:corner:x");
+    expect(r.patterns.find((p) => p.clipIds.includes("k0"))!.description).toContain("primo contatto nostro");
+    const pens = tags.slice(0, 3).map((t) => ({ ...t, attack_phase: "rigore" }));
+    const [p] = rankTags([{ ...source, tags: pens }]);
+    expect(p.patterns).toEqual([]);
+    expect(p.strengths[0].reason).toContain("Palla inattiva, ordinata per efficacia");
   });
 });

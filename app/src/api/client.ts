@@ -120,6 +120,9 @@ export const api = {
   getCodebook: () => request<Record<string, unknown>>("GET", "/api/settings/codebook"),
   getPhaseRules: () => request<Record<string, unknown>>("GET", "/api/settings/phases"),
   savePhaseRules: (body: object) => request<Record<string, unknown>>("PUT", "/api/settings/phases", body),
+  /** Weights of the order of importance (Dati/classifica.json): only what differs from the defaults. */
+  getRankingSettings: () => request<Record<string, number | boolean>>("GET", "/api/settings/ranking"),
+  saveRankingSettings: (body: Record<string, number | boolean>) => request<Record<string, number | boolean>>("PUT", "/api/settings/ranking", body),
   saveCodebook: (body: object) => request<Record<string, unknown>>("PUT", "/api/settings/codebook", body),
 
   listSequences: (projectId: string) => request<Sequence[]>("GET", `/api/projects/${enc(projectId)}/sequences`),

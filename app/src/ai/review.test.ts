@@ -45,18 +45,24 @@ describe("review of AI proposals", () => {
     const list = [ai("p1", 0, 5, 0.9), ai("p2", 5, 9, 0.2), ev("s1", 9, 12, { origin: "import", status: "proposed", ai_score: null }), ev("s2", 9, 12, { origin: "import", status: "proposed", ai_score: 0.1 })];
     const { reliable, doubtful } = bulkTargets(list, 0.7);
     expect(reliable.map((e) => e.id)).toEqual(["p1"]);
+    // A high place in the order of importance is not a reliability: ranked imported ones are not accepted at the threshold either.
+    const top = ev("s3", 12, 15, { origin: "import", status: "proposed", ai_score: 1 });
+    expect(bulkTargets([...list, top], 0.7).reliable.map((e) => e.id)).toEqual(["p1"]);
     expect(doubtful.map((e) => e.id)).toEqual(["p2"]);
   });
 
   it("coda per importanza: per codice nell'ordine della lista, il resto per tempo", () => {
     const imp = (id: string, start: number) => ev(id, start, start + 5, { origin: "import", status: "proposed", ai_score: null });
     const proposals = [imp("a", 0), imp("b", 10), imp("c", 20), ai("p1", 30, 35, 0.8)];
-    const rc = (id: string, rank: number): RankedClip => ({ id, sourceId: "v", matchId: "m", rank, score: 1 - rank / 4, reason: `r${rank}`, pattern: 0, exception: false, effective: false });
+    const rc = (id: string, rank: number): RankedClip => ({ id, sourceId: "v", matchId: "m", rank, score: 1 - rank / 4, reason: `r${rank}`, pattern: 0, exception: false, effective: false, E: rank === 0 ? 0.62 : null });
     const ranking = { key: "k", strengths: [rc("c", 0), rc("a", 1), rc("gone", 2), rc("b", 3)], weaknesses: [rc("b", 0), rc("a", 1), rc("c", 2)] } as unknown as CodeRanking;
     const groups = importanceGroups(proposals, [ranking], "strengths");
     expect(groups.map((g) => g.items.map((e) => e.id))).toEqual([["c", "a", "b"], ["p1"]]);
     expect(groups[0].items[0].ai_score).toBe(1);
     expect(groups[0].items[0].ai_reason).toContain("Punti di forza n. 1");
+    // What the queue shows for imported proposals: the place in the list and the clip's effectiveness, not a reliability.
+    expect(groups[0].figures).toEqual({ c: { E: 0.62 }, a: { E: null }, b: { E: null } });
+    expect(groups[1].figures).toEqual({});
     expect(importanceGroups(proposals, [ranking], "weaknesses")[0].items.map((e) => e.id)).toEqual(["b", "a", "c"]);
   });
 });

@@ -56,6 +56,11 @@ export interface QueueGroup {
   ranking: CodeRanking | null;
   /** In the list's order, with the ranking written into ai_score / ai_reason (kept when accepted). */
   items: TagEvent[];
+  /**
+   * Per ranked item, what the queue shows instead of a reliability: the effectiveness of the clip (null = not read)
+   * and, with the learned model on, the probability of being chosen. The position is the item's place in `items`.
+   */
+  figures: Record<string, { E: number | null; chosen?: number }>;
 }
 
 /**
@@ -68,28 +73,31 @@ export function importanceGroups(proposals: TagEvent[], rankings: CodeRanking[],
   const groups: QueueGroup[] = [];
   for (const r of rankings) {
     const items: TagEvent[] = [];
+    const figures: QueueGroup["figures"] = {};
     for (const x of r[list]) {
       const p = byId.get(x.id);
       if (!p || used.has(p.id)) continue;
       used.add(p.id);
       items.push(rankedTag(p, x, list));
+      figures[p.id] = { E: x.E ?? null, chosen: x.chosen };
     }
-    if (items.length) groups.push({ key: r.key, ranking: r, items });
+    if (items.length) groups.push({ key: r.key, ranking: r, items, figures });
   }
   groups.sort((a, b) => b.items.length - a.items.length || a.key.localeCompare(b.key));
   const rest = proposals.filter((p) => !used.has(p.id)).sort((a, b) => a.start - b.start);
-  if (rest.length) groups.push({ key: "", ranking: null, items: rest });
+  if (rest.length) groups.push({ key: "", ranking: null, items: rest, figures: {} });
   return groups;
 }
 
 /**
- * The bulk actions of the queue at a threshold: only proposals with a score count, and imported ones (Sportscode)
- * are never thrown away in bulk (unranked they have no score; ranked, a low rank is not a reason to discard them).
+ * The bulk actions of the queue at a reliability threshold: only the AI's proposals. The score of an imported one
+ * (Sportscode) is its place in the order of importance, not a reliability: it is neither accepted nor thrown away
+ * at a threshold (its group has «Accetta le prime N» for that).
  */
 export function bulkTargets(list: TagEvent[], threshold: number): { reliable: TagEvent[]; doubtful: TagEvent[] } {
-  const scored = list.filter((p) => p.ai_score != null);
+  const scored = list.filter((p) => p.ai_score != null && p.origin !== "import");
   return {
     reliable: scored.filter((p) => p.ai_score! >= threshold),
-    doubtful: scored.filter((p) => p.ai_score! < threshold && p.origin !== "import"),
+    doubtful: scored.filter((p) => p.ai_score! < threshold),
   };
 }

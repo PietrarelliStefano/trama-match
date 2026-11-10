@@ -5,7 +5,7 @@ import { readEvent } from "../analysis/perspective";
 import { formatTime } from "../lib/format";
 import { isTyping } from "../lib/keys";
 import { QualityDialog } from "./QualityDialog";
-import type { CodeRanking, RankList } from "./patterns";
+import { recurrenceText, type CodeRanking, type RankList } from "./patterns";
 import type { BenchmarkRow } from "./quality";
 import { bulkTargets, importanceGroups, ordered, type QueueGroup } from "./review";
 
@@ -33,13 +33,23 @@ interface Props {
   rankings?: CodeRanking[] | null;
   /** The ranking is being computed. */
   ranking?: boolean;
+  /** Opens the weights of the order of importance. */
+  onWeights?: () => void;
+  /** Patterns from this match only, or from the team's last matches too (only this match is listed either way). */
+  scope?: RankScope;
+  onScope?: (scope: RankScope) => void;
+  /** What is known of the other matches: being read, how many, none. */
+  scopeNote?: string;
+  scopeLoading?: boolean;
 }
+
+export type RankScope = "match" | "team";
 
 const THRESHOLD = 0.7;
 type By = "time" | "score" | "importance";
 
 /** AI proposals waiting for the analyst: A accept, E accept and edit, X reject, ← → move, Enter play. */
-export function ReviewQueue({ proposals, events, benchmark, team, book, canPropose, proposing = false, selectedId, onSelect, onPropose, onRules, onAccept, onReject, onPlay, rankings = null, ranking = false }: Props) {
+export function ReviewQueue({ proposals, events, benchmark, team, book, canPropose, proposing = false, selectedId, onSelect, onPropose, onRules, onAccept, onReject, onPlay, rankings = null, ranking = false, onWeights, scope = "match", onScope, scopeNote = "", scopeLoading = false }: Props) {
   const hasImports = proposals.some((p) => p.origin === "import");
   const [by, setBy] = useState<By>(hasImports ? "importance" : "time");
   const [rankList, setRankList] = useState<RankList>("strengths");
@@ -77,6 +87,7 @@ export function ReviewQueue({ proposals, events, benchmark, team, book, canPropo
   const listRef = useRef<HTMLDivElement>(null);
   // Thresholds only on what has a score: imported proposals not ranked yet (ai_score null) are never thrown away in bulk.
   const { reliable, doubtful } = bulkTargets(list, THRESHOLD);
+  const hasAi = list.some((p) => p.origin !== "import");
 
   // After accepting or rejecting, move on to the next proposal.
   const next = (from: number) => list[from + 1] ?? list[from - 1] ?? null;
@@ -131,6 +142,11 @@ export function ReviewQueue({ proposals, events, benchmark, team, book, canPropo
         <button className="btn ghost bordered sm" onClick={onRules} title="Altezze, zone e durate con cui l'AI decide le fasi: le regole di questo programma">
           Regole
         </button>
+        {by === "importance" && list.length > 0 && onWeights && (
+          <button className="btn ghost bordered sm" onClick={onWeights} title="Pesi dell'importanza: quanto contano esito, progressione, somiglianza tra clip…">
+            Pesi
+          </button>
+        )}
         <button className="btn ghost bordered sm" onClick={openQuality} title="Quante proposte erano giuste, per tipo">
           Qualità AI
         </button>
@@ -152,12 +168,16 @@ export function ReviewQueue({ proposals, events, benchmark, team, book, canPropo
         <>
           <div className="rq-bulk">
             <span className="muted tabular">{list.length} da rivedere</span>
-            <button className="btn ghost sm" disabled={!reliable.length} onClick={() => onAccept(reliable)}>
-              Accetta le {reliable.length} ≥ {Math.round(THRESHOLD * 100)}%
-            </button>
-            <button className="btn ghost sm" disabled={!doubtful.length} onClick={() => onReject(doubtful)} title="Solo proposte dell'AI: le importate non si scartano in blocco. Le scartate non vengono riproposte; ⌘Z per annullare">
-              Scarta le {doubtful.length} &lt; {Math.round(THRESHOLD * 100)}%
-            </button>
+            {hasAi && (
+              <>
+                <button className="btn ghost sm" disabled={!reliable.length} onClick={() => onAccept(reliable)} title="Solo proposte dell'AI, per affidabilità: l'ordine delle importate non è un'affidabilità">
+                  Accetta le {reliable.length} ≥ {Math.round(THRESHOLD * 100)}%
+                </button>
+                <button className="btn ghost sm" disabled={!doubtful.length} onClick={() => onReject(doubtful)} title="Solo proposte dell'AI: le importate non si scartano in blocco. Le scartate non vengono riproposte; ⌘Z per annullare">
+                  Scarta le {doubtful.length} &lt; {Math.round(THRESHOLD * 100)}%
+                </button>
+              </>
+            )}
             <button className="btn ghost sm" onClick={() => onAccept(list)} title="Tutte le proposte in elenco; ⌘Z per annullare">
               Accetta tutte
             </button>
@@ -172,12 +192,25 @@ export function ReviewQueue({ proposals, events, benchmark, team, book, canPropo
                   Punti deboli
                 </button>
               </div>
-              {ranking && <span className="muted">Calcolo l'ordine…</span>}
+              {onScope && (
+                <div className="rq-toggle" role="group" aria-label="Costanti calcolate su">
+                  <button className={`btn sm${scope === "match" ? " on" : ""}`} onClick={() => onScope("match")} title="Situazioni ricorrenti cercate in questa gara">
+                    Questa gara
+                  </button>
+                  <button className={`btn sm${scope === "team" ? " on" : ""}`} onClick={() => onScope("team")} title="Situazioni ricorrenti cercate anche nelle altre gare della squadra in MatchMind: in elenco restano solo le proposte di questa">
+                    Ultime gare della squadra
+                  </button>
+                </div>
+              )}
+              {ranking && !scopeLoading && <span className="muted">Calcolo l'ordine…</span>}
               {!ranking && !rankings && <span className="muted">Ordine non disponibile: serve la pre-analisi AI.</span>}
+              {scope === "team" && scopeNote && (
+                <p className="rq-scope muted" role="status">{scopeLoading && <span className="spinner rq-spin" />}{scopeNote}</p>
+              )}
             </div>
           )}
           <div className="rq-list" ref={listRef}>
-            {(groups ?? [{ key: "_all", ranking: null, items: list }]).map((g) => (
+            {(groups ?? [{ key: "_all", ranking: null, items: list, figures: {} } satisfies QueueGroup]).map((g) => (
               <div key={g.key} className={groups ? "rq-group" : "rq-flat"}>
                 {groups && <GroupHead group={g} team={team} book={book} list={rankList} n={firstN[g.key] ?? 5} onN={(n) => setFirstN({ ...firstN, [g.key]: n })} onAccept={onAccept} />}
             {g.items.map((p) => {
@@ -186,17 +219,28 @@ export function ReviewQueue({ proposals, events, benchmark, team, book, canPropo
               const score = Math.round((p.ai_score ?? 0) * 100);
               const isSel = p.id === selectedId;
               const ranked = !!g.ranking;
+              // Imported proposals have no reliability: their place in the list, and the clip's effectiveness apart.
+              const imported = p.origin === "import";
+              const figure = g.figures?.[p.id];
               return (
                 <div key={p.id} className={`rq-item${isSel ? " selected" : ""}`} onClick={() => onSelect(p)}>
                   <div className="rq-line">
-                    {ranked && <span className="rq-rankno tabular muted">{g.items.indexOf(p) + 1}.</span>}
+                    {ranked && <span className="rq-rankno tabular" title="Posto nella lista di questo codice">n. {g.items.indexOf(p) + 1}</span>}
                     {info && <span className="rq-chip" style={{ color: info.color, borderColor: info.color }}>{info.label}</span>}
                     <b className="rq-name">{r.name}</b>
                     <span className="muted tabular">{formatTime(p.start)}–{formatTime(p.end)}</span>
-                    {p.ai_score == null ? (
-                      <span className="rq-score tabular muted" title="Non ancora ordinata">–</span>
+                    {imported ? (
+                      ranked && figure && figure.E !== null ? (
+                        <span className="rq-eff tabular muted" title="Efficacia di questa clip (esito, progressione, avversari superati). Non è l'affidabilità dell'AI: i tag importati sono tuoi.">
+                          eff. {Math.round(figure.E * 100)}%
+                        </span>
+                      ) : (
+                        <span className="rq-eff tabular muted" title={ranked ? "Efficacia non letta" : "Non ancora ordinata"}>–</span>
+                      )
+                    ) : p.ai_score == null ? (
+                      <span className="rq-score tabular muted" title="Senza affidabilità">–</span>
                     ) : (
-                      <span className={`rq-score tabular${score >= 70 ? " ok" : score >= 50 ? " mid" : " low"}`} title={ranked ? "Importanza nella lista (100% = la prima)" : "Affidabilità"}>{score}%</span>
+                      <span className={`rq-score tabular${score >= 70 ? " ok" : score >= 50 ? " mid" : " low"}`} title="Affidabilità">{score}%</span>
                     )}
                   </div>
                   {isSel && (
@@ -264,14 +308,16 @@ function GroupHead({ group, team, book, list, n, onN, onAccept }: GroupHeadProps
       {r && (
         <details className="rq-patterns">
           <summary className="muted">
-            Situazioni ricorrenti: {patterns.length ? `${patterns.length} su ${r.clips} clip` : r.setPiece ? "palle inattive, solo efficacia" : "nessuna (troppo diverse tra loro)"}
-            {r.matches > 1 ? ` · ${r.matches} partite` : ""} · efficacia media {Math.round(r.mean * 100)}%
+            Situazioni ricorrenti: {patterns.length ? `${patterns.length} su ${r.clips} clip` : r.code === "rigore" || r.code === "calcio_inizio" ? "solo efficacia" : "nessuna (troppo diverse tra loro, o troppo poche)"}
+            {r.matches > 1 ? ` di ${r.matches} partite` : ""} · efficacia media {Math.round(r.mean * 100)}%
           </summary>
           <ul>
             {patterns.map((p) => (
               <li key={p.index}>
                 <span>{p.description}</span>
-                <span className="muted tabular"> · {p.size} volte · efficacia {Math.round(p.effectiveness * 100)}% · {p.successText}</span>
+                <span className="muted tabular">
+                  {" "}· {p.size} volte{recurrenceText(p)}{p.matchesAll > 1 ? ` (${p.here} in questa)` : ""} · efficacia {Math.round(p.effectiveness * 100)}% · {p.successText}
+                </span>
               </li>
             ))}
           </ul>

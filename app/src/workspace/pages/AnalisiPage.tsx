@@ -25,7 +25,11 @@ import { TopDownView, topDownSnapshot } from "../../ai/TopDownView";
 import { useAnalysisWorker, type ProposerInput } from "../../ai/useProposer";
 import { codeOf, type CodeRanking } from "../../ai/patterns";
 import { benchmark, benchmarkEspn } from "../../ai/quality";
-import { ReviewQueue } from "../../ai/ReviewQueue";
+import { ReviewQueue, type RankScope } from "../../ai/ReviewQueue";
+import { RankingDialog } from "../../ai/RankingDialog";
+import { choiceFromFile, choiceToFile, DEFAULT_CHOICE, type RankingChoice } from "../../ai/rankingSettings";
+import { othersMessage } from "../../ai/teamMatches";
+import { learnFromChoices, useOtherMatches } from "../../ai/useOtherMatches";
 import { PhaseRulesDialog } from "../../ai/PhaseRulesDialog";
 import { changedRules, DEFAULT_RULES, mergeRules, type PhaseRules } from "../../ai/rules";
 import { acceptOps, rejectOps, replaceProposalsOps } from "../../ai/review";
@@ -118,7 +122,10 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
   const [activeGroup, setActiveGroup] = useState(0);
   const [tab, setTab] = useState<"codes" | "list" | "ai" | "queue">("codes");
   const [proposalId, setProposalId] = useState<string | null>(null);
-  const [dialog, setDialog] = useState<"" | "players" | "export" | "editor" | "heatmap" | "rules">("");
+  const [dialog, setDialog] = useState<"" | "players" | "export" | "editor" | "heatmap" | "rules" | "ranking">("");
+  // The weights of the order of importance (and «Usa le mie scelte»), one file per installation like the rules.
+  const [rankChoice, setRankChoice] = useState<RankingChoice>(DEFAULT_CHOICE);
+  const [rankScope, setRankScope] = useState<RankScope>("match");
   const [rules, setRules] = useState<PhaseRules>(DEFAULT_RULES);
   const [showDetections, setShowDetections] = useState(false);
   const [view, setView] = useState<"video" | "top" | "side">("video");
@@ -182,6 +189,7 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
   useEffect(() => {
     api.getCodebook().then((s) => setSettings(s as CodebookSettings)).catch(() => undefined);
     api.getPhaseRules().then((r) => setRules(mergeRules(r))).catch(() => undefined);
+    api.getRankingSettings().then((r) => setRankChoice(choiceFromFile(r))).catch(() => undefined);
     api
       .listPlayers(project.id)
       .then((list) => {
@@ -382,7 +390,7 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
   const proposalInput = useMemo((): ProposerInput | null => (
     analysis.data && teamMap ? { data: analysis.data, map: teamMap, names: { home: project.home_name, away: project.away_name } } : null
   ), [analysis.data, teamMap, project.home_name, project.away_name]);
-  const { propose: proposeAway, rank: rankAway } = useAnalysisWorker(proposalInput);
+  const { propose: proposeAway, rank: rankAway, match: readMatch } = useAnalysisWorker(proposalInput);
   // Imported proposals (Sportscode) ranked per code from the most to the least important (patterns.ts, in the worker):
   // every imported tag of a code that still has proposals counts, accepted ones too, so the order does not change
   // while the analyst works through the queue. The ranking goes on the tags (ai_score / ai_reason) when accepted.
@@ -395,25 +403,30 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
     const key = `${video.id}|${team}|${tags.map((e) => `${e.id}:${e.start}:${e.end}`).sort().join(",")}|${context.map((e) => e.id).sort().join(",")}`;
     return { key, tags, context };
   }, [state.events, video.id, team]);
-  const rankKey = rankInput?.key ?? null;
+  // «Ultime gare della squadra»: the other matches only inform patterns and effectiveness; read in the worker, one at a time.
+  const rankFile = useMemo(() => choiceToFile(rankChoice), [rankChoice]);
+  const others = useOtherMatches(rankScope === "team" && !!rankInput, project, team, rankFile, readMatch, proposalInput);
+  const othersLoading = others.state.status === "loading";
+  const rankKey = rankInput ? `${rankInput.key}|${JSON.stringify(rankFile)}|${rankScope}|${others.key}` : null;
   const [rankings, setRankings] = useState<{ key: string; list: CodeRanking[] } | null>(null);
   const [rankingNow, setRankingNow] = useState(false);
   const rankRef = useRef(rankInput);
   rankRef.current = rankInput;
   useEffect(() => {
     const req = rankRef.current;
-    if (!req || !proposalInput) return;
+    // While the other matches are being read the order on screen stays: it is redone once, when they are all there.
+    if (!req || !rankKey || !proposalInput || othersLoading) return;
     let live = true;
     setRankingNow(true);
-    rankAway({ videoId: video.id, matchId: project.id, team, tags: req.tags, context: req.context })
-      .then((list) => live && setRankings({ key: req.key, list }))
+    rankAway({ videoId: video.id, matchId: project.id, team, tags: req.tags, context: req.context, settings: rankFile, others: others.clips })
+      .then((list) => live && setRankings({ key: rankKey, list }))
       .catch(() => live && setRankings(null))
       .finally(() => live && setRankingNow(false));
     return () => {
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rankKey, proposalInput, rankAway]);
+  }, [rankKey, proposalInput, rankAway, othersLoading]);
   const currentRankings = rankings && rankings.key === rankKey ? rankings.list : rankings?.list ?? null;
   const [proposing, setProposing] = useState(false);
   const proposeRun = useRef(0);
@@ -632,6 +645,11 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
               onPlay={(p) => play([p])}
               rankings={currentRankings}
               ranking={rankingNow}
+              onWeights={() => setDialog("ranking")}
+              scope={rankScope}
+              onScope={setRankScope}
+              scopeNote={othersMessage(others.state, team === "home" ? project.home_name : project.away_name)}
+              scopeLoading={othersLoading}
             />
           ) : tab === "ai" ? (
             <AiPanel
@@ -770,6 +788,18 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
             setRules(next);
             if (remake) void makeProposals(next);
           }}
+          onClose={() => setDialog("")}
+        />
+      )}
+      {dialog === "ranking" && (
+        <RankingDialog
+          choice={rankChoice}
+          onSave={async (next) => {
+            // Only what differs from the defaults (plus the learned model): no changes is the empty file.
+            await api.saveRankingSettings(choiceToFile(next));
+            setRankChoice(next);
+          }}
+          onLearn={(settings, onProgress) => learnFromChoices(readMatch, choiceToFile({ ...rankChoice, settings, useLearned: false }), onProgress)}
           onClose={() => setDialog("")}
         />
       )}

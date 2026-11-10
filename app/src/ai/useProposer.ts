@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import type { AnalysisData, AnalysisInfo, TagEvent, TeamSide } from "../api/types";
-import { handle, type PreviewIn, type PreviewOut } from "./analysisTasks";
-import type { CodeRanking } from "./patterns";
+import { api } from "../api/client";
+import { handle, handleMatch, type PreviewIn, type PreviewOut } from "./analysisTasks";
+import type { MatchClips, MatchRequest } from "./matchClips";
+import type { CodedClips, CodeRanking } from "./patterns";
 import type { PhaseRules } from "./rules";
 
 export interface ProposerInput {
@@ -20,9 +22,15 @@ export interface RankRequest {
   /** The tags to rank (e.g. the Sportscode import) and the video's other tags (outcome evidence). */
   tags: TagEvent[];
   context: TagEvent[];
+  /** The weights file (rankingSettings.choiceToFile); none = the defaults. */
+  settings?: unknown;
+  /** Clips of the team's other matches: they inform patterns and effectiveness, only this match is listed. */
+  others?: CodedClips[];
 }
 
 export type Ranker = (req: RankRequest) => Promise<CodeRanking[]>;
+/** Reads another match of the team in the worker (matchClips.ts): its analyses never reach the page. */
+export type MatchReader = (req: MatchRequest) => Promise<MatchClips>;
 
 type Request = Exclude<PreviewIn, { type: "data" }>;
 type Body<T extends Request> = T extends unknown ? Omit<T, "id"> : never;
@@ -34,11 +42,12 @@ interface Job {
 
 /**
  * The analysis work away from the page (a whole match takes a moment and would freeze video and buttons): proposals
- * (`propose`) and the ranking of imported tags (`rank`, patterns.ts), in one worker that keeps the analysis document
- * until it changes. Without a worker the same code runs on the page (analysisTasks.handle).
+ * (`propose`), the ranking of imported tags (`rank`, patterns.ts) and the reading of the team's other matches
+ * (`match`), in one worker that keeps the analysis document until it changes. Without a worker the same code runs on
+ * the page (analysisTasks).
  * `input` must be memoised by the caller: a new object means a new analysis.
  */
-export function useAnalysisWorker(input: ProposerInput | null): { propose: Proposer; rank: Ranker } {
+export function useAnalysisWorker(input: ProposerInput | null): { propose: Proposer; rank: Ranker; match: MatchReader } {
   const worker = useRef<Worker | null>(null);
   const failed = useRef(false);
   const jobs = useRef(new Map<number, Job>());
@@ -56,11 +65,11 @@ export function useAnalysisWorker(input: ProposerInput | null): { propose: Propo
   // A new analysis (or leaving the page): the worker and its copy of the old document go.
   useEffect(() => () => stop("Pre-analisi cambiata"), [input, stop]);
 
-  const start = useCallback((src: ProposerInput): Worker | null => {
+  const start = useCallback((src: ProposerInput | null): Worker | null => {
     if (worker.current || failed.current) return worker.current;
     try {
       const w = new Worker(new URL("./phasePreview.worker.ts", import.meta.url), { type: "module" });
-      w.postMessage({ type: "data", data: src.data, map: src.map, names: src.names } satisfies PreviewIn);
+      if (src) w.postMessage({ type: "data", data: src.data, map: src.map, names: src.names } satisfies PreviewIn);
       w.onmessage = ({ data }: MessageEvent<PreviewOut>) => {
         const job = jobs.current.get(data.id);
         if (!job) return;
@@ -81,20 +90,15 @@ export function useAnalysisWorker(input: ProposerInput | null): { propose: Propo
 
   const run = useCallback((body: Body<Request>): Promise<PreviewOut> => {
     const src = latest.current;
-    if (!src) return Promise.reject(new Error("Pre-analisi non caricata"));
-    const onPage = () => {
-      const out = handle({ type: "data", ...src }, { ...body, id: 0 } as Request);
+    // Another match needs no analysis held; everything else does.
+    if (!src && body.type !== "match") return Promise.reject(new Error("Pre-analisi non caricata"));
+    const onPage = async () => {
+      const out = body.type === "match" ? await handleMatch(api, { ...body, id: 0 }) : handle({ type: "data", ...src! }, { ...body, id: 0 } as Exclude<Request, { type: "match" }>);
       if ("error" in out) throw new Error(out.error);
       return out;
     };
     const w = start(src);
-    if (!w) return new Promise((resolve, reject) => window.setTimeout(() => {
-      try {
-        resolve(onPage());
-      } catch (e) {
-        reject(e);
-      }
-    }, 0));
+    if (!w) return new Promise((resolve, reject) => window.setTimeout(() => onPage().then(resolve, reject), 0));
     const id = ++nextId.current;
     return new Promise<PreviewOut>((resolve, reject) => {
       jobs.current.set(id, { resolve, reject });
@@ -117,7 +121,13 @@ export function useAnalysisWorker(input: ProposerInput | null): { propose: Propo
     return out.ranking;
   }, [run]);
 
-  return useMemo(() => ({ propose, rank }), [propose, rank]);
+  const match = useCallback<MatchReader>(async (req) => {
+    const out = await run({ type: "match", ...req });
+    if (!("match" in out)) throw new Error("Lettura della gara non riuscita");
+    return out.match;
+  }, [run]);
+
+  return useMemo(() => ({ propose, rank, match }), [propose, rank, match]);
 }
 
 /** Only the proposals (see useAnalysisWorker). */

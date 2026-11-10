@@ -14,11 +14,22 @@
  * 5. Two lists: «Punti di forza» (recurrence × effectiveness) and «Punti deboli» (recurrence × (1 − effectiveness)),
  *    round robin across patterns, exceptions last.
  *
- * Pure and deterministic: it runs in the proposals worker (phasePreview.worker.ts), and scripts/eval/patterns.ts
- * measures it on open data. Several analyses (videos) and matches can be ranked together: recurrence counts matches.
+ * 6. Set pieces (corner, free kick, throw-in): the features are the delivery (side, and where the ball goes in the
+ *    first seconds: short, near post, centre, far post, edge of the box), the players in the box and at its edge,
+ *    a hint of zonal or man marking, who touches the ball first; effectiveness is the set-piece table (shot or goal,
+ *    first contact, second ball, cleared, counter-attack conceded). Penalties and kick-offs: effectiveness only.
+ * 7. Several matches: the features of each match are read once (extractClips) and kept without its analysis; all
+ *    the clips of a code are ranked together (rankClips), recurrence counts the matches a pattern appears in, and
+ *    with `listMatch` only the clips of the match on screen are listed.
+ * 8. Experimental: with a model learned from the analyst's choices (learn.ts) the order is blended with the
+ *    probability of being chosen.
+ *
+ * Pure and deterministic: it runs in the analysis worker (phasePreview.worker.ts), and scripts/eval/patterns.ts
+ * measures it on open data. The weights are settings of the installation (rankingSettings.ts, RankingDialog.tsx).
  */
 import type { AnalysisData, AnalysisInfo, TagEvent, TeamSide } from "../api/types";
 import { attackDirection, PITCH_LENGTH, PITCH_WIDTH, sideOf } from "./ai";
+import { probability, type ClipSignals, type LearnedModel } from "./learn";
 import { ballEvents, plausible, possessions, span, stoppages, type Possession } from "./proposals";
 
 type Dir = "left" | "right";
@@ -68,6 +79,16 @@ export interface RankingSettings {
   shrinkClips: number;
   /** Outfield players of the team on the ball needed to read the structure. */
   minPlayers: number;
+  /** Set pieces (corner, free kick, throw-in): outcome table of the team taking it. */
+  outSetFirst: number;
+  outSetSecond: number;
+  outSetCleared: number;
+  outSetCounter: number;
+  /** A shot or a goal counts within this time of the kick (s); the delivery is read in the first seconds (s). */
+  setShotS: number;
+  setFlightS: number;
+  /** Experimental: share of the probability learned from the analyst's choices in the order (the rest is the rank). */
+  learnedShare: number;
 }
 
 export const RANKING_DEFAULTS: RankingSettings = {
@@ -95,6 +116,13 @@ export const RANKING_DEFAULTS: RankingSettings = {
   minPattern: 3,
   shrinkClips: 3,
   minPlayers: 8,
+  outSetFirst: 0.6,
+  outSetSecond: 0.4,
+  outSetCleared: 0.1,
+  outSetCounter: 0,
+  setShotS: 8,
+  setFlightS: 3,
+  learnedShare: 0.5,
 };
 
 export const RANKING_LABELS: Record<keyof RankingSettings, string> = {
@@ -122,6 +150,13 @@ export const RANKING_LABELS: Record<keyof RankingSettings, string> = {
   minPattern: "Clip minime per una costante",
   shrinkClips: "Prudenza sull'efficacia delle costanti (clip medie aggiunte)",
   minPlayers: "Giocatori visti per leggere la struttura",
+  outSetFirst: "Palla inattiva: primo contatto vinto",
+  outSetSecond: "Palla inattiva: seconda palla vinta",
+  outSetCleared: "Palla inattiva: respinta dalla difesa",
+  outSetCounter: "Palla inattiva: contropiede subito",
+  setShotS: "Palla inattiva: tiro o gol entro (s)",
+  setFlightS: "Palla inattiva: battuta letta nei primi (s)",
+  learnedShare: "Quota delle mie scelte nell'ordine (0-1, sperimentale)",
 };
 
 export function mergeRanking(partial?: unknown): RankingSettings {
@@ -347,7 +382,8 @@ export function codeOf(ev: TagEvent, team: TeamSide): CodeOf | null {
 // Features
 
 export type OutcomeKind =
-  | "gol" | "tiro" | "area" | "ultimo_terzo" | "meta_campo" | "fallo" | "palla_lunga" | "tenuta" | "persa_centrocampo" | "persa_dietro" | "sconosciuto";
+  | "gol" | "tiro" | "area" | "ultimo_terzo" | "meta_campo" | "fallo" | "palla_lunga" | "tenuta" | "persa_centrocampo" | "persa_dietro" | "sconosciuto"
+  | "pi_primo_contatto" | "pi_seconda_palla" | "pi_respinta" | "pi_contropiede";
 
 export const OUTCOME_TEXT: Record<OutcomeKind, string> = {
   gol: "gol",
@@ -361,6 +397,10 @@ export const OUTCOME_TEXT: Record<OutcomeKind, string> = {
   persa_centrocampo: "persa nel terzo centrale",
   persa_dietro: "perdita pericolosa",
   sconosciuto: "esito non letto",
+  pi_primo_contatto: "primo contatto vinto",
+  pi_seconda_palla: "seconda palla vinta",
+  pi_respinta: "respinta dalla difesa",
+  pi_contropiede: "contropiede subito",
 };
 
 export function outcomeValue(kind: OutcomeKind, S: RankingSettings): number | null {
@@ -384,6 +424,14 @@ export function outcomeValue(kind: OutcomeKind, S: RankingSettings): number | nu
       return S.outLostMiddle;
     case "persa_dietro":
       return S.outLostOwn;
+    case "pi_primo_contatto":
+      return S.outSetFirst;
+    case "pi_seconda_palla":
+      return S.outSetSecond;
+    case "pi_respinta":
+      return S.outSetCleared;
+    case "pi_contropiede":
+      return S.outSetCounter;
     default:
       return null;
   }
@@ -430,6 +478,34 @@ export interface Traits {
   length: number;
 }
 
+export type SetPieceKind = "corner" | "punizione" | "rimessa_laterale";
+export type DeliveryZone = "corto" | "primo_palo" | "centro" | "secondo_palo" | "limite" | "lungo" | "indietro";
+type Contact = "att" | "def";
+
+/** A corner, free kick or throw-in, from the team taking it (attacking left → right). */
+export interface SetPieceFeatures {
+  kind: SetPieceKind;
+  /** The kick (video time): the ball leaving the spot, else the tag's instant. */
+  kickAt: number;
+  /** Where it is taken from: 0 left, 1 centre (free kicks), 2 right; null if the ball is not seen there. */
+  side: 0 | 1 | 2 | null;
+  /** Where the ball goes in the first setFlightS seconds. */
+  zone: DeliveryZone | null;
+  /** Outfield players in the box and within 10 m of it, at the kick. */
+  attBox: number | null;
+  defBox: number | null;
+  attEdge: number | null;
+  defEdge: number | null;
+  /** Defenders in the box standing still before the kick (zona) or following an attacker (uomo). */
+  marking: "zona" | "uomo" | "mista" | null;
+  firstContact: Contact | null;
+  secondBall: Contact | null;
+  /** The defending team carried the ball past halfway within the consequences. */
+  counter: boolean;
+  /** After a touch of the taking team the ball went fast to the goal mouth: a shot, even if nobody tagged it. */
+  struck: boolean;
+}
+
 export interface ClipFeatures {
   id: string;
   sourceId: string;
@@ -440,6 +516,10 @@ export interface ClipFeatures {
   possessor: TeamSide;
   defensive: boolean;
   setPiece: boolean;
+  /** The actor is the analysed team («nostro» / «loro» in the descriptions). */
+  own: boolean;
+  /** Corner, free kick, throw-in: the delivery and the box (null for every other code). */
+  setPlay: SetPieceFeatures | null;
   /** Ball route (10 points) and corridors, attack left → right; null if the ball is hardly seen. */
   route: Pt[] | null;
   lanes: number[] | null;
@@ -698,8 +778,24 @@ function clipFeatures(sc: SourceCtx, ev: TagEvent, code: CodeOf, S: RankingSetti
       }
     }
   }
-  const kind = outcomeKind(evidence);
-  const oValue = outcomeValue(kind, S);
+  let kind = outcomeKind(evidence);
+  let byAnalyst = outcomeByAnalyst;
+
+  // Corner, free kick, throw-in: the delivery, the box and who gets to the ball decide the outcome.
+  let setPlay: SetPieceFeatures | null = null;
+  if (code.setPiece && SET_KINDS.has(code.code)) {
+    setPlay = setPieceFeatures(sc, ev, code, S);
+    const k = setPlay.kickAt;
+    const near = (e: TagEvent) => e.id !== ev.id && e.owner === possessor && evAt(e) >= k - 1 && evAt(e) <= k + S.setShotS + 1;
+    const tag = (codeId: string) => sc.evidence.some((e) => e.code === codeId && near(e));
+    const aiShot = (sc.aiEvents ?? []).some((e) => e.code === "tiro" && e.owner === possessor && evAt(e) >= k && evAt(e) <= k + S.setShotS);
+    const goal = tag("gol") || label === "gol";
+    const shot = tag("tiro") || label === "tiro" || aiShot || setPlay.struck;
+    kind = setOutcome(setPlay, goal, shot, label);
+    byAnalyst = tag("gol") || tag("tiro") || !!label;
+    if (!setPlay.zone) missing.push("battuta (palla non vista)");
+    if (setPlay.attBox === null || setPlay.defBox === null) missing.push("giocatori in area");
+  }
 
   // Progression (xT on a log scale, and forward speed) and opponents bypassed, over the action.
   let progression: number | null = null;
@@ -719,23 +815,256 @@ function clipFeatures(sc: SourceCtx, ev: TagEvent, code: CodeOf, S: RankingSetti
   }
   if (bypassed === null && !code.setPiece) missing.push("avversari superati");
 
-  let E: number | null = null;
-  if (oValue !== null) {
-    const parts: [number, number][] = [[S.outcomeShare, oValue]];
-    if (progression !== null) parts.push([S.progressionShare, progression]);
-    if (bypassed !== null) parts.push([S.bypassShare, bypassed]);
-    const w = parts.reduce((s, [a]) => s + a, 0);
-    const e = w > 0 ? parts.reduce((s, [a, v]) => s + a * v, 0) / w : oValue;
-    E = Math.round((code.defensive ? 1 - e : e) * 1000) / 1000;
-  }
   const changes = sc.poss.filter((p) => p.start > start && p.start <= consEnd).length;
-  return {
+  return evaluate({
     id: ev.id, sourceId: sc.src.id, matchId: sc.src.matchId, start, end: ev.end,
-    actor: code.actor, possessor, defensive: code.defensive, setPiece: code.setPiece,
+    actor: code.actor, possessor, defensive: code.defensive, setPiece: code.setPiece, own: code.actor === sc.src.team, setPlay,
     route, lanes, exit, roles: null, players, traits, pressure, pressureSpread, startX,
-    evidence, outcome: kind, outcomeValue: oValue, outcomeByAnalyst, progression, bypassed,
-    duration: Math.round((actionEnd - start) * 10) / 10, changes, E, residual: null, missing,
+    evidence, outcome: kind, outcomeValue: null, outcomeByAnalyst: byAnalyst, progression, bypassed,
+    duration: Math.round((actionEnd - start) * 10) / 10, changes, E: null, residual: null, missing,
+  }, S);
+}
+
+/**
+ * Outcome value and effectiveness of a clip from the settings' tables. Features are kept between runs (the other
+ * matches of the team are read once): with this they follow the weights of the moment.
+ */
+export function evaluate(c: ClipFeatures, S: RankingSettings): ClipFeatures {
+  const o = outcomeValue(c.outcome, S);
+  c.outcomeValue = o;
+  c.E = null;
+  if (o !== null) {
+    const parts: [number, number][] = [[S.outcomeShare, o]];
+    if (!c.setPlay) {
+      if (c.progression !== null) parts.push([S.progressionShare, c.progression]);
+      if (c.bypassed !== null) parts.push([S.bypassShare, c.bypassed]);
+    }
+    const w = parts.reduce((s, [a]) => s + a, 0);
+    const e = w > 0 ? parts.reduce((s, [a, v]) => s + a * v, 0) / w : o;
+    c.E = Math.round((c.defensive ? 1 - e : e) * 1000) / 1000;
+  }
+  return c;
+}
+
+/** What the features read from the analysis depend on: the same key = the kept features are still good. */
+export function featureKey(settings?: unknown): string {
+  const S = mergeRanking(settings);
+  return [S.windowS, S.consequenceS, S.pressZoneM, S.minPlayers, S.setShotS, S.setFlightS].join("|");
+}
+
+// ---------------------------------------------------------------------------
+// Set pieces
+
+const SET_KINDS = new Set<string>(["corner", "punizione", "rimessa_laterale"]);
+/** The ball leaves the spot at this speed (m/s) or more. */
+const KICK_MS = 7;
+/** A player this close (m) to a ball that slows down or changes direction touched it. */
+const CONTACT_M = 2.5;
+/** «Al limite»: within this distance (m) of the box. */
+const EDGE_M = 10;
+/** Near and far post: this far (m) from the middle of the goal. */
+const POST_M = 3;
+/** A delivery shorter than this (m) is short. */
+const SHORT_M = 15;
+/** A ball struck toward goal ends within this distance (m) of the middle of the goal. */
+const GOAL_MOUTH_M = 6;
+
+const inBox = (p: Pt) => p[0] >= PITCH_LENGTH - BOX_DEPTH && Math.abs(p[1] - MID_Y) <= BOX_HALF;
+const atEdge = (p: Pt) => !inBox(p) && p[0] >= PITCH_LENGTH - BOX_DEPTH - EDGE_M && Math.abs(p[1] - MID_Y) <= BOX_HALF + EDGE_M;
+
+/** Outfield players of `side` by track, averaged over [a, b], in the frame of `dir`. */
+function tracksAt(sc: SourceCtx, side: TeamSide, a: number, b: number, dir: Dir): Map<number, Pt> {
+  const acc = new Map<number, [number, number, number]>();
+  const [i0, i1] = span(sc.src.data.samples, a, b);
+  for (let i = i0; i < i1; i++) {
+    const s = sc.src.data.samples[i];
+    if (!PLAY.has(s.shot)) continue;
+    for (const o of s.objs) {
+      if (o[1] !== 0 || !o[7] || sideOf(o, sc.src.map) !== side) continue;
+      const cur = acc.get(o[0]) ?? [0, 0, 0];
+      cur[0] += o[7][0];
+      cur[1] += o[7][1];
+      cur[2] += 1;
+      acc.set(o[0], cur);
+    }
+  }
+  return new Map([...acc.entries()].map(([id, [x, y, n]]) => [id, turn(x / n, y / n, dir)]));
+}
+
+interface Touched { t: number; side: TeamSide; track: number; x: number; y: number }
+
+/**
+ * Who touches the ball in [a, b]: a player within CONTACT_M of a ball that is slow, slows down, speeds up or changes
+ * direction there (a cross flying over a player's head keeps its course and is not a touch). `away` = the ball must
+ * be this far from that point (the kick: the taker is not a contact).
+ */
+function contacts(sc: SourceCtx, a: number, b: number, away: { x: number; y: number } | null): Touched[] {
+  const samples = sc.src.data.samples;
+  const [i0, i1] = span(samples, a - 0.6, b + 0.6);
+  const seen = [];
+  for (let i = i0; i < i1; i++) {
+    const s = samples[i];
+    const p = s.ball?.[3];
+    if (p && PLAY.has(s.shot)) seen.push({ t: s.t, x: p[0], y: p[1], objs: s.objs });
+  }
+  const out: Touched[] = [];
+  for (let i = 0; i < seen.length; i++) {
+    const c = seen[i];
+    if (c.t < a || c.t > b) continue;
+    if (away ? Math.hypot(c.x - away.x, c.y - away.y) < 4 : c.t < a + 0.5) continue;
+    let best: { d: number; side: TeamSide; track: number } | null = null;
+    for (const o of c.objs) {
+      const side = o[7] && o[1] <= 1 ? sideOf(o, sc.src.map) : null;
+      if (!side) continue;
+      const d = Math.hypot(o[7]![0] - c.x, o[7]![1] - c.y);
+      if (!best || d < best.d) best = { d, side, track: o[0] };
+    }
+    if (!best || best.d > CONTACT_M) continue;
+    const prev = seen[i - 1] && c.t - seen[i - 1].t <= 0.6 ? seen[i - 1] : null;
+    const next = seen[i + 1] && seen[i + 1].t - c.t <= 0.6 ? seen[i + 1] : null;
+    let touched = !prev || !next;
+    if (prev && next) {
+      const v1: Pt = [(c.x - prev.x) / (c.t - prev.t), (c.y - prev.y) / (c.t - prev.t)];
+      const v2: Pt = [(next.x - c.x) / (next.t - c.t), (next.y - c.y) / (next.t - c.t)];
+      const s1 = Math.hypot(v1[0], v1[1]);
+      const s2 = Math.hypot(v2[0], v2[1]);
+      const cos = s1 > 0 && s2 > 0 ? (v1[0] * v2[0] + v1[1] * v2[1]) / (s1 * s2) : 1;
+      touched = s1 < 4 || s2 < 0.6 * s1 || s2 > 1.6 * s1 || cos < 0.9;
+    }
+    if (!touched) continue;
+    const last = out[out.length - 1];
+    if (last && last.track === best.track && c.t - last.t <= 0.8) continue;
+    out.push({ t: c.t, side: best.side, track: best.track, x: c.x, y: c.y });
+  }
+  return out;
+}
+
+/** Where the delivery goes, seen from where it is taken (near post = the post on the taker's side). */
+export function deliveryZone(from: { x: number; y: number }, to: { x: number; y: number }): DeliveryZone {
+  if (Math.hypot(to.x - from.x, to.y - from.y) < SHORT_M) return "corto";
+  const p: Pt = [to.x, to.y];
+  if (inBox(p)) {
+    const nearSide = (to.y - MID_Y) * (from.y < MID_Y ? -1 : 1);
+    return nearSide > POST_M ? "primo_palo" : nearSide < -POST_M ? "secondo_palo" : "centro";
+  }
+  if (atEdge(p)) return "limite";
+  return to.x < from.x - 5 ? "indietro" : "lungo";
+}
+
+const LABEL_ZONE: Record<string, DeliveryZone> = { corta: "corto", primo_palo: "primo_palo", centro: "centro", secondo_palo: "secondo_palo", limite: "limite" };
+
+function setPieceFeatures(sc: SourceCtx, ev: TagEvent, code: CodeOf, S: RankingSettings): SetPieceFeatures {
+  const kind = code.code as SetPieceKind;
+  const att = code.possessor;
+  const def = other(att);
+  const d = sc.dir[att];
+  // The kick: around the tag's instant when it has one (a one-touch code), else anywhere in the clip.
+  const [from, to] = ev.at !== null ? [ev.at - 3, ev.at + 4] : [ev.start - 1, Math.max(ev.end, ev.start + 6)];
+  const [bi, bj] = span(sc.ball, from, to + S.consequenceS + 6);
+  const path = sc.ball.slice(bi, bj).map((b) => {
+    const [x, y] = turn(b.x, b.y, d);
+    return { t: b.t, x, y, raw: b };
+  });
+  const onSpot = (p: { t: number; x: number; y: number }, i: number) => {
+    if (kind === "corner") return p.x >= PITCH_LENGTH - 6 && (p.y <= 6 || p.y >= PITCH_WIDTH - 6);
+    if (kind === "rimessa_laterale") return p.y <= 3 || p.y >= PITCH_WIDTH - 3;
+    // A free kick: the ball was still, or not seen (play stopped) until now.
+    const q = path[i - 1];
+    return !q || p.t - q.t > 1 || Math.hypot(p.x - q.x, p.y - q.y) / Math.max(0.05, p.t - q.t) < 2;
   };
+  let k = -1;
+  for (let i = 0; i + 1 < path.length && path[i].t <= to; i++) {
+    const dt = path[i + 1].t - path[i].t;
+    if (dt <= 0 || dt > 1) continue;
+    if (Math.hypot(path[i + 1].x - path[i].x, path[i + 1].y - path[i].y) / dt >= KICK_MS && onSpot(path[i], i)) {
+      k = i;
+      break;
+    }
+  }
+  const spot = k >= 0 ? path[k] : null;
+  const kickAt = spot ? spot.t : ev.at ?? Math.min(ev.end, ev.start + 2);
+
+  const touched = contacts(sc, kickAt + 0.2, kickAt + S.setShotS, spot ? spot.raw : null);
+  const first = touched[0] ?? null;
+  const second = first ? touched.find((c) => c.t >= first.t + 0.6 && c.track !== first.track) ?? null : null;
+  const who = (c: Touched | null): Contact | null => (c ? (c.side === att ? "att" : "def") : null);
+
+  // Where it goes: the first contact when it comes within the flight, else where the ball is at the end of it.
+  const flight = path.filter((p) => p.t > kickAt && p.t <= kickAt + S.setFlightS);
+  let target: { x: number; y: number } | null = flight.length ? flight[flight.length - 1] : null;
+  if (first && first.t <= kickAt + S.setFlightS) {
+    const [x, y] = turn(first.x, first.y, d);
+    target = { x, y };
+  }
+  // Seen from where the kick is taken. Not seen leaving its spot: a corner is read from the side the ball first
+  // appears on, a free kick or a throw-in from where the ball is at the tag's instant.
+  const about = path.find((p) => Math.abs(p.t - kickAt) <= 1) ?? null;
+  const origin = spot ?? (kind !== "corner" ? about : flight.length && Math.abs(flight[0].y - MID_Y) > 12 ? { x: PITCH_LENGTH, y: flight[0].y < MID_Y ? 0 : PITCH_WIDTH } : null);
+  let side: 0 | 1 | 2 | null = null;
+  if (origin) side = kind === "punizione" ? laneOf(origin.y) : origin.y < MID_Y ? 0 : 2;
+  const battuta = String(ev.labels.battuta ?? "");
+  const zone = LABEL_ZONE[battuta] ?? (origin && target ? deliveryZone(origin, target) : null);
+
+  const attNow = tracksAt(sc, att, kickAt - 1, kickAt + 0.2, d);
+  const defNow = tracksAt(sc, def, kickAt - 1, kickAt + 0.2, d);
+  const count = (m: Map<number, Pt>, where: (p: Pt) => boolean) => (m.size >= 5 ? [...m.values()].filter(where).length : null);
+
+  // Marking: defenders in the box who were already there and stood still, against those who moved with an attacker.
+  let marking: SetPieceFeatures["marking"] = null;
+  const said = String(ev.labels.marcatura ?? "");
+  if (said === "zona" || said === "uomo" || said === "mista") marking = said;
+  else {
+    const defBefore = tracksAt(sc, def, kickAt - 3, kickAt - 2, d);
+    const attBefore = tracksAt(sc, att, kickAt - 3, kickAt - 2, d);
+    const dist = (p: Pt, q: Pt) => Math.hypot(p[0] - q[0], p[1] - q[1]);
+    let n = 0;
+    let follow = 0;
+    for (const [id, now] of defNow) {
+      const before = defBefore.get(id);
+      if (!before || !(inBox(now) || atEdge(now))) continue;
+      n++;
+      if (dist(before, now) < 2) continue;
+      for (const [aid, a] of attNow) {
+        const ab = attBefore.get(aid);
+        if (ab && dist(a, now) <= 3 && dist(ab, before) <= 3.5) {
+          follow++;
+          break;
+        }
+      }
+    }
+    if (n >= 4) marking = follow / n >= 0.5 ? "uomo" : follow / n <= 0.2 ? "zona" : "mista";
+  }
+
+  // A counter-attack conceded: from an attacking set piece, the other team has the ball past halfway soon after.
+  const attacking = kind === "corner" || (origin?.x ?? 0) >= FINAL_THIRD;
+  const counter = attacking && path.some((p) => p.t > kickAt + 1 && p.t <= kickAt + S.consequenceS + 5 && p.x <= HALFWAY - 5 &&
+    sc.poss.some((q) => q.side === def && q.start <= p.t && q.end >= p.t));
+
+  // A shot the AI's ball events miss (headers from a cross): after a touch of the taking team, the ball goes fast
+  // to the goal mouth.
+  const header = touched.find((c) => c.side === att);
+  const struck = !!header && path.some((p, i) => {
+    const q = path[i - 1];
+    if (!q || p.t <= header.t || p.t > kickAt + S.setShotS || p.t - q.t > 0.6) return false;
+    return p.x >= PITCH_LENGTH - 2 && Math.abs(p.y - MID_Y) <= GOAL_MOUTH_M && q.x < PITCH_LENGTH - 2 && (p.x - q.x) / (p.t - q.t) >= 6;
+  });
+
+  return {
+    kind, kickAt, side, zone, struck,
+    attBox: count(attNow, inBox), defBox: count(defNow, inBox), attEdge: count(attNow, atEdge), defEdge: count(defNow, atEdge),
+    marking, firstContact: who(first), secondBall: who(second), counter,
+  };
+}
+
+/** The set-piece table: shot or goal, counter-attack conceded, first contact, second ball, cleared. */
+export function setOutcome(sp: Pick<SetPieceFeatures, "firstContact" | "secondBall" | "counter">, goal: boolean, shot: boolean, label = ""): OutcomeKind {
+  if (goal) return "gol";
+  if (shot) return "tiro";
+  if (sp.counter) return "pi_contropiede";
+  if (sp.firstContact === "att") return "pi_primo_contatto";
+  if (sp.secondBall === "att" || label === "seconda_nostra") return "pi_seconda_palla";
+  if (sp.firstContact === "def" || label === "seconda_loro" || label === "nessun_pericolo") return "pi_respinta";
+  return "sconosciuto";
 }
 
 /** The code's average shape (10 roles, centred) and each clip's players in that order. */
@@ -769,7 +1098,7 @@ export function fitRoles(clips: ClipFeatures[], iterations = 4): Pt[] | null {
 export interface PairDistance {
   d: number;
   /** Components compared. */
-  parts: ("percorso" | "struttura" | "esito")[];
+  parts: ("percorso" | "struttura" | "esito" | "battuta" | "area")[];
 }
 
 /** Route 35 m apart on average, shapes 12 m apart: as different as it gets. */
@@ -777,11 +1106,43 @@ const ROUTE_SCALE_M = 45;
 const SHAPE_SCALE_M = 15;
 /** Pressing players: 4 more is as different as it gets. */
 const PRESSURE_SCALE = 4;
+/** Players in the box: 4 more or fewer is as different as it gets. */
+const BOX_SCALE = 4;
+
+const POSTS: DeliveryZone[] = ["primo_palo", "centro", "secondo_palo"];
+/** Neighbouring zones in front of goal are half as different as two unrelated deliveries. */
+function zoneDistance(a: DeliveryZone, b: DeliveryZone): number {
+  if (a === b) return 0;
+  const i = POSTS.indexOf(a);
+  const j = POSTS.indexOf(b);
+  return i >= 0 && j >= 0 && Math.abs(i - j) === 1 ? 0.5 : 1;
+}
 
 export function clipDistance(a: ClipFeatures, b: ClipFeatures, S: RankingSettings): PairDistance {
   const parts: PairDistance["parts"] = [];
   let sum = 0;
   let w = 0;
+  if (a.setPlay && b.setPlay) {
+    // Set pieces: the delivery (side and zone) as the route, the box (numbers, marking) as the structure.
+    const p = a.setPlay;
+    const q = b.setPlay;
+    if (p.zone && q.zone) {
+      const d = 0.4 * (p.side !== null && q.side !== null && p.side !== q.side ? 1 : 0) + 0.6 * zoneDistance(p.zone, q.zone);
+      sum += S.routeWeight * d;
+      w += S.routeWeight;
+      parts.push("battuta");
+    }
+    const box: number[] = [];
+    if (p.attBox !== null && q.attBox !== null) box.push(clamp(Math.abs(p.attBox - q.attBox) / BOX_SCALE));
+    if (p.defBox !== null && q.defBox !== null) box.push(clamp(Math.abs(p.defBox - q.defBox) / BOX_SCALE));
+    if (p.attEdge !== null && q.attEdge !== null) box.push(clamp(Math.abs(p.attEdge - q.attEdge) / BOX_SCALE));
+    if (p.marking && q.marking) box.push(p.marking === q.marking ? 0 : p.marking === "mista" || q.marking === "mista" ? 0.5 : 1);
+    if (box.length) {
+      sum += S.structureWeight * (box.reduce((x, y) => x + y, 0) / box.length);
+      w += S.structureWeight;
+      parts.push("area");
+    }
+  }
   if (a.route && b.route && a.lanes && b.lanes) {
     let m = 0;
     for (let i = 0; i < a.route.length; i++) m += Math.hypot(a.route[i][0] - b.route[i][0], a.route[i][1] - b.route[i][1]);
@@ -863,8 +1224,11 @@ export interface Pattern {
   clipIds: string[];
   medoid: string;
   size: number;
-  /** Matches where it appears. */
+  /** Matches where it appears, out of the matches ranked together. */
   matches: number;
+  matchesAll: number;
+  /** Clips of the match on screen (all of them when one match is ranked). */
+  here: number;
   description: string;
   /** Mean E shrunk toward the code's mean, as if shrinkClips average clips were added. */
   effectiveness: number;
@@ -893,6 +1257,10 @@ export interface RankedClip {
   exception: boolean;
   /** An exception that ended with a shot or a goal. */
   effective: boolean;
+  /** Effectiveness of this clip (0..1), null when nothing is known. */
+  E: number | null;
+  /** Probability of being chosen, from the analyst's past choices (only with a learned model). */
+  chosen?: number;
 }
 
 export type RankList = "strengths" | "weaknesses";
@@ -902,7 +1270,9 @@ export interface CodeRanking {
   code: string;
   defensive: boolean;
   setPiece: boolean;
+  /** Clips the patterns were computed on (every match), and those listed (the match on screen). */
   clips: number;
+  listed: number;
   matches: number;
   /** Mean E of the code's clips (the team's mean, toward which patterns are shrunk). */
   mean: number;
@@ -911,10 +1281,27 @@ export interface CodeRanking {
   weaknesses: RankedClip[];
   /** Per clip, in words: outcome and what could not be compared. */
   notes: Record<string, string>;
+  /** Per clip, the figures the order comes from (learn.ts fits the analyst's choices on them). */
+  signals: Record<string, ClipSignals>;
+}
+
+/** The clips of one code, with their features: what is kept of a match once its analysis is dropped. */
+export interface CodedClips {
+  key: string;
+  code: CodeOf;
+  clips: ClipFeatures[];
+}
+
+export interface RankOptions {
+  /** Only the clips of this match are listed; the others count for patterns, recurrence and effectiveness. */
+  listMatch?: string;
+  /** Experimental: the order is blended with the probability learned from the analyst's choices. */
+  learned?: LearnedModel | null;
 }
 
 /** Where a clip of this code is meant to get, from the median start: past halfway, into the final third, into the box. */
 function successLevel(clips: ClipFeatures[], S: RankingSettings): { value: number; text: string; defText: string } {
+  if (clips.some((c) => c.setPlay)) return { value: S.outSetFirst, text: "primo contatto o tiro", defText: "primo contatto o tiro" };
   const xs = clips.map((c) => c.startX).filter((x): x is number => x !== null);
   const x = xs.length ? median(xs) : 0;
   if (x < HALFWAY) return { value: S.outHalfway, text: "supera metà campo", defText: "li ferma prima di metà campo" };
@@ -939,8 +1326,29 @@ function pressureText(c: ClipFeatures): string {
   return `contro pressing a ${n}${shape}`;
 }
 
+const SET_NAMES: Record<SetPieceKind, string> = { corner: "corner", punizione: "punizione", rimessa_laterale: "rimessa laterale" };
+const SIDE_TEXT = ["da sinistra", "centrale", "da destra"];
+const ZONE_TEXT: Record<DeliveryZone, string> = {
+  corto: "corta", primo_palo: "sul primo palo", centro: "al centro dell'area", secondo_palo: "sul secondo palo",
+  limite: "al limite dell'area", lungo: "lunga in avanti", indietro: "all'indietro",
+};
+
+/** A set piece in words: «corner da destra sul secondo palo, 6 in area contro 8, primo contatto loro». */
+export function describeSetPiece(sp: SetPieceFeatures, own: boolean): string {
+  let head = SET_NAMES[sp.kind];
+  if (sp.side !== null) head += ` ${SIDE_TEXT[sp.side]}`;
+  if (sp.zone) head += ` ${sp.kind === "corner" && sp.zone === "corto" ? "battuto corto" : ZONE_TEXT[sp.zone]}`;
+  const bits = [head];
+  if (sp.attBox !== null && sp.defBox !== null) bits.push(`${sp.attBox} in area contro ${sp.defBox}${sp.attEdge ? ` (${sp.attEdge} al limite)` : ""}`);
+  if (sp.marking) bits.push(sp.marking === "mista" ? "marcatura mista" : `marcatura a ${sp.marking}`);
+  // «Nostro» is the analysed team, whoever takes the set piece.
+  if (sp.firstContact) bits.push(`primo contatto ${(sp.firstContact === "att") === own ? "nostro" : "loro"}`);
+  return bits.join(", ");
+}
+
 /** The medoid's traits in words: «uscita a sinistra, mediano tra i centrali, terzino destro alto; contro pressing a 2». */
 export function describe(c: ClipFeatures): string {
+  if (c.setPlay) return describeSetPiece(c.setPlay, c.own);
   const bits: string[] = [];
   if (c.exit !== null) bits.push(`uscita ${LANE_NAMES[c.exit]}`);
   const t = c.traits;
@@ -962,60 +1370,88 @@ export function describe(c: ClipFeatures): string {
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 
-/** Ranks the tags of every code found in the sources (several videos and matches are ranked together). */
-export function rankTags(sources: RankingSource[], settings?: Partial<RankingSettings>): CodeRanking[] {
+/** The features of every tagged clip of the sources, by code (the analyses are only read here). */
+export function extractClips(sources: RankingSource[], settings?: unknown): CodedClips[] {
   const S = mergeRanking(settings);
-  const byCode = new Map<string, { code: CodeOf; clips: ClipFeatures[] }>();
+  const byCode = new Map<string, CodedClips>();
   for (const src of sources) {
     const coded = src.tags.map((ev) => [ev, codeOf(ev, src.team)] as const).filter((x): x is readonly [TagEvent, CodeOf] => !!x[1]);
     if (!coded.length) continue;
     const sc = sourceCtx(src);
     for (const [ev, code] of [...coded].sort((a, b) => a[0].start - b[0].start || a[0].id.localeCompare(b[0].id))) {
-      const entry = byCode.get(code.key) ?? { code, clips: [] };
+      const entry = byCode.get(code.key) ?? { key: code.key, code, clips: [] };
       entry.clips.push(clipFeatures(sc, ev, code, S));
       byCode.set(code.key, entry);
     }
   }
-  return [...byCode.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([key, { code, clips }]) => rankCode(key, code, clips, S));
+  return [...byCode.values()];
 }
 
-function rankCode(key: string, code: CodeOf, clips: ClipFeatures[], S: RankingSettings): CodeRanking {
+/** The clips of several matches by code: the codes of the first list (the match on screen), with the others' clips after its own. */
+export function mergeClips(mine: CodedClips[], others: CodedClips[]): CodedClips[] {
+  return mine.map((g) => ({ ...g, clips: [...g.clips, ...others.filter((o) => o.key === g.key).flatMap((o) => o.clips)] }));
+}
+
+/** Ranks the clips of every code (see the header). */
+export function rankClips(groups: CodedClips[], settings?: unknown, options: RankOptions = {}): CodeRanking[] {
+  const S = mergeRanking(settings);
+  return [...groups].sort((a, b) => a.key.localeCompare(b.key)).map((g) => rankCode(g.key, g.code, g.clips.map((c) => evaluate(c, S)), S, options));
+}
+
+/** Ranks the tags of every code found in the sources (several videos and matches are ranked together). */
+export function rankTags(sources: RankingSource[], settings?: Partial<RankingSettings>, options: RankOptions = {}): CodeRanking[] {
+  return rankClips(extractClips(sources, settings), settings, options);
+}
+
+function rankCode(key: string, code: CodeOf, clips: ClipFeatures[], S: RankingSettings, options: RankOptions): CodeRanking {
   const matchesAll = new Set(clips.map((c) => c.matchId)).size;
+  const listed = (c: ClipFeatures) => !options.listMatch || c.matchId === options.listMatch;
   const known = clips.filter((c) => c.E !== null);
   const mean = known.length ? known.reduce((s, c) => s + c.E!, 0) / known.length : 0.5;
   const E = (c: ClipFeatures) => c.E ?? mean;
   // Difficulty: against the median of the clips facing the same pressure (0, 1, 2, 3, 4 or more).
   const bucket = (c: ClipFeatures) => (c.pressure === null ? -1 : Math.min(4, c.pressure));
   const byBucket = new Map<number, number[]>();
+  for (const c of clips) c.residual = null;
   for (const c of known) byBucket.set(bucket(c), [...(byBucket.get(bucket(c)) ?? []), c.E!]);
   for (const c of known) c.residual = Math.round((c.E! - median(byBucket.get(bucket(c))!)) * 1000) / 1000;
 
   const level = successLevel(clips, S);
   const notes: Record<string, string> = {};
+  const signals: Record<string, ClipSignals> = {};
   for (const c of clips) {
     const bits = [`questa: ${OUTCOME_TEXT[c.outcome]}${c.outcomeByAnalyst ? " (dai tuoi tag)" : ""}`];
     if (c.E !== null) bits.push(`efficacia ${pct(c.E)}`);
-    if (c.residual !== null && Math.abs(c.residual) >= 0.05 && c.pressure !== null) {
+    if (c.residual !== null && Math.abs(c.residual) >= 0.05 && c.pressure !== null && !c.setPlay) {
       bits.push(`${c.residual > 0 ? "meglio" : "peggio"} della media con la stessa pressione (${c.residual > 0 ? "+" : "−"}${Math.round(Math.abs(c.residual) * 100)})`);
     }
     if (c.missing.length) bits.push(`confronto senza ${c.missing.join(", ")}`);
     notes[c.id] = bits.join(" · ");
+    signals[c.id] = {
+      outcome: c.outcomeValue ?? mean, progression: c.progression ?? 0, bypassed: c.bypassed ?? 0,
+      typicality: 0, recurrence: 0, patternEffectiveness: mean, residual: c.residual ?? 0,
+    };
   }
+  const shown = clips.filter(listed);
+  const base = { key, code: code.code, defensive: code.defensive, setPiece: code.setPiece, clips: clips.length, listed: shown.length, matches: matchesAll, mean: Math.round(mean * 1000) / 1000, notes, signals };
+  const chosen = (c: ClipFeatures) => (options.learned ? probability(options.learned, signals[c.id]) : null);
 
-  // Set pieces: effectiveness only.
-  if (code.setPiece) {
-    const strengths = [...clips].sort((a, b) => E(b) - E(a) || a.start - b.start);
-    const weak = [...clips].sort((a, b) => E(a) - E(b) || a.start - b.start);
-    const mk = (list: ClipFeatures[], what: string) =>
-      list.map((c, i) => ranked(c, i, list.length, null, false, effectiveException(c), `Palla inattiva, ordinata per efficacia (${what}) · ${notes[c.id]}`));
-    return { key, code: code.code, defensive: false, setPiece: true, clips: clips.length, matches: matchesAll, mean, patterns: [], strengths: mk(strengths, "prima le migliori"), weaknesses: mk(weak, "prima le peggiori"), notes };
+  // Penalties and kick-offs: effectiveness only.
+  if (code.setPiece && !clips.some((c) => c.setPlay)) {
+    const mk = (strong: boolean) => {
+      const list = [...shown].sort((a, b) => (strong ? E(b) - E(a) : E(a) - E(b)) || a.start - b.start);
+      const what = strong ? "prima le migliori" : "prima le peggiori";
+      return blend(list.map((c, i) => ranked(c, i, list.length, null, false, effectiveException(c), `Palla inattiva, ordinata per efficacia (${what}) · ${notes[c.id]}`)), list.map(chosen), S);
+    };
+    return { ...base, patterns: [], strengths: mk(true), weaknesses: mk(false) };
   }
 
   fitRoles(clips);
   const n = clips.length;
   const dist = Array.from({ length: n }, () => new Array<number>(n).fill(0));
   for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) dist[i][j] = dist[j][i] = clipDistance(clips[i], clips[j], S).d;
-  const groups = cluster(dist, clusterThreshold(dist, S));
+  const threshold = clusterThreshold(dist, S);
+  const groups = cluster(dist, threshold);
 
   const patterns: Pattern[] = [];
   const typical = new Map<number, number>(); // clip index → mean distance to its pattern
@@ -1032,13 +1468,19 @@ function rankCode(key: string, code: CodeOf, clips: ClipFeatures[], S: RankingSe
     const matches = new Set(members.map((c) => c.matchId)).size;
     const recurrence = (members.length / n) * (matches / matchesAll);
     const index = patterns.length;
-    g.forEach((i) => patternOf.set(i, index));
+    g.forEach((i) => {
+      patternOf.set(i, index);
+      const s = signals[clips[i].id];
+      s.typicality = threshold > 0 ? clamp(1 - typical.get(i)! / threshold) : 1;
+      s.recurrence = recurrence;
+      s.patternEffectiveness = eff;
+    });
     patterns.push({
-      index, clipIds: members.map((c) => c.id), medoid: clips[m].id, size: members.length, matches,
+      index, clipIds: members.map((c) => c.id), medoid: clips[m].id, size: members.length, matches, matchesAll, here: members.filter(listed).length,
       description: describe(clips[m]),
       effectiveness: Math.round(eff * 1000) / 1000, rawMean: Math.round(raw * 1000) / 1000,
       successes: ok, successText: `${code.defensive ? level.defText : level.text} ${ok} volte su ${members.length}`,
-      dangerousLosses: members.filter((c) => c.outcome === "persa_dietro").length,
+      dangerousLosses: members.filter((c) => c.outcome === "persa_dietro" || c.outcome === "pi_contropiede").length,
       shots: members.filter((c) => c.outcome === "tiro" || c.outcome === "gol").length,
       recurrence, strength: recurrence * eff, weakness: recurrence * (1 - eff),
     });
@@ -1049,13 +1491,13 @@ function rankCode(key: string, code: CodeOf, clips: ClipFeatures[], S: RankingSe
     const order = [...patterns].sort((a, b) => (strong ? b.strength - a.strength : b.weakness - a.weakness) || a.index - b.index);
     // Within a pattern: the most typical clips consistent with the list first (successful for strengths, failed for weaknesses).
     const queues = order.map((p) => {
-      const idx = clips.map((_, i) => i).filter((i) => patternOf.get(i) === p.index);
+      const idx = clips.map((_, i) => i).filter((i) => patternOf.get(i) === p.index && listed(clips[i]));
       const fits = (i: number) => (strong ? succeeded(clips[i], level.value) : !succeeded(clips[i], level.value));
       return idx.sort((a, b) => Number(fits(b)) - Number(fits(a)) || typical.get(a)! - typical.get(b)! || clips[a].start - clips[b].start);
     });
     const out: number[] = [];
     for (let round = 0; queues.some((q) => q.length > round); round++) for (const q of queues) if (q.length > round) out.push(q[round]);
-    const exceptions = clips.map((_, i) => i).filter((i) => !patternOf.has(i));
+    const exceptions = clips.map((_, i) => i).filter((i) => !patternOf.has(i) && listed(clips[i]));
     exceptions.sort((a, b) => {
       const ea = effectiveException(clips[a]);
       const eb = effectiveException(clips[b]);
@@ -1064,7 +1506,7 @@ function rankCode(key: string, code: CodeOf, clips: ClipFeatures[], S: RankingSe
     });
     out.push(...exceptions);
     const firstOf = new Set<number>();
-    return out.map((i, rank) => {
+    const rows = out.map((i, rank) => {
       const c = clips[i];
       const p = patternOf.has(i) ? patterns[patternOf.get(i)!] : null;
       if (!p) {
@@ -1073,21 +1515,41 @@ function rankCode(key: string, code: CodeOf, clips: ClipFeatures[], S: RankingSe
       }
       const isFirst = !firstOf.has(p.index);
       firstOf.add(p.index);
+      const danger = c.setPlay ? "contropiede subito" : "perdita pericolosa";
+      const dangers = c.setPlay ? "contropiedi subiti" : "perdite pericolose";
       const label = strong
         ? p.effectiveness >= mean - 1e-9 ? (p.shots > 0 && !c.defensive ? "Costante pericolosa" : "Costante efficace") : "Costante poco efficace"
         : p.effectiveness <= mean + 1e-9 ? (p.dangerousLosses > 0 ? "Costante a rischio" : "Costante che non rende") : "Costante che rende";
-      const parts = [label, p.description, `${p.size} volte${p.matches > 1 ? ` in ${p.matches} partite` : ""}`, p.successText];
-      if (p.dangerousLosses && !strong) parts.push(`${p.dangerousLosses} ${p.dangerousLosses === 1 ? "perdita pericolosa" : "perdite pericolose"}`);
+      const parts = [label, p.description, `${p.size} volte${recurrenceText(p)}`, p.successText];
+      if (p.dangerousLosses && !strong) parts.push(`${p.dangerousLosses} ${p.dangerousLosses === 1 ? danger : dangers}`);
       parts.push(isFirst ? "la più tipica" : `${ordinal(queuePos(out, rank, patternOf, p.index))} della costante`);
       parts.push(notes[c.id]);
       return ranked(c, rank, out.length, p.index, false, false, parts.join(" · "));
     });
+    return blend(rows, out.map((i) => chosen(clips[i])), S);
   };
 
-  return {
-    key, code: code.code, defensive: code.defensive, setPiece: false, clips: n, matches: matchesAll,
-    mean: Math.round(mean * 1000) / 1000, patterns, strengths: list("strengths"), weaknesses: list("weaknesses"), notes,
-  };
+  return { ...base, setPiece: code.setPiece, patterns, strengths: list("strengths"), weaknesses: list("weaknesses") };
+}
+
+/** «in 4 partite su 5», when several matches are ranked together. */
+export function recurrenceText(p: Pick<Pattern, "matches" | "matchesAll">): string {
+  return p.matchesAll > 1 ? ` in ${p.matches} ${p.matches === 1 ? "partita" : "partite"} su ${p.matchesAll}` : "";
+}
+
+/**
+ * Experimental: the order blended with the probability learned from the analyst's choices (learn.ts):
+ * (1 − learnedShare) · rank score + learnedShare · probability, then ranks and scores are given again.
+ */
+function blend(rows: RankedClip[], chosen: (number | null)[], S: RankingSettings): RankedClip[] {
+  if (!rows.length || chosen[0] === null) return rows;
+  const share = clamp(S.learnedShare);
+  const mixed = rows.map((r, i) => ({ r, p: chosen[i]!, v: (1 - share) * r.score + share * chosen[i]! }));
+  mixed.sort((a, b) => b.v - a.v || a.r.rank - b.r.rank);
+  return mixed.map(({ r, p }, rank) => ({
+    ...r, rank, score: Math.round((1 - rank / rows.length) * 100) / 100, chosen: Math.round(p * 100) / 100,
+    reason: `${r.reason} · dalle tue scelte: ${pct(p)} (era n. ${r.rank + 1})`,
+  }));
 }
 
 /** The merge threshold of a code: the distance of its clusterQuantile closest pairs, within [clusterMinDistance, clusterMaxDistance]. */
@@ -1116,21 +1578,13 @@ function ranked(c: ClipFeatures, rank: number, total: number, pattern: number | 
   return {
     id: c.id, sourceId: c.sourceId, matchId: c.matchId, rank,
     score: Math.round((1 - rank / Math.max(1, total)) * 100) / 100,
-    reason, pattern, exception, effective,
+    reason, pattern, exception, effective, E: c.E,
   };
 }
 
 /** Exposed for the evaluation script and tests: the features of every clip, by code. */
 export function clipFeaturesOf(sources: RankingSource[], settings?: Partial<RankingSettings>): Map<string, ClipFeatures[]> {
-  const S = mergeRanking(settings);
-  const out = new Map<string, ClipFeatures[]>();
-  for (const src of sources) {
-    const coded = src.tags.map((ev) => [ev, codeOf(ev, src.team)] as const).filter((x): x is readonly [TagEvent, CodeOf] => !!x[1]);
-    if (!coded.length) continue;
-    const sc = sourceCtx(src);
-    for (const [ev, code] of coded) out.set(code.key, [...(out.get(code.key) ?? []), clipFeatures(sc, ev, code, S)]);
-  }
-  return out;
+  return new Map(extractClips(sources, settings).map((g) => [g.key, g.clips]));
 }
 
 /** The ranking of a list as the tags' ai_score / ai_reason (written when they are accepted). */

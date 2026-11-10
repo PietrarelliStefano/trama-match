@@ -725,6 +725,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         tmp.replace(phases_path)
         return body
 
+    # The weights of the order of importance of imported tags (and the model learned from the analyst's choices):
+    # one file per installation, only what differs from the defaults.
+    ranking_path = settings.home / "classifica.json"
+
+    @app.get("/api/settings/ranking")
+    def get_ranking_settings() -> dict[str, Any]:
+        """The installation's own weights for the ranking (empty = the defaults, which the interface knows)."""
+        try:
+            data = json.loads(ranking_path.read_text(encoding="utf-8"))
+        except (FileNotFoundError, json.JSONDecodeError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    @app.put("/api/settings/ranking")
+    def put_ranking_settings(body: dict[str, Any]) -> dict[str, Any]:
+        if len(body) > 60 or not all(isinstance(v, (int, float, bool)) for v in body.values()):
+            raise HTTPException(422, "Pesi non validi: servono solo numeri e interruttori")
+        ranking_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = ranking_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(body, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(ranking_path)
+        return body
+
     # -- outside tracking and event data ---------------------------------------
     @app.get("/api/external/providers")
     def external_providers() -> dict[str, Any]:
