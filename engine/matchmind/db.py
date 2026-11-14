@@ -169,6 +169,28 @@ MIGRATIONS: list[str] = [
     ALTER TABLE player ADD COLUMN slot_x REAL;
     ALTER TABLE player ADD COLUMN slot_y REAL;
     """,
+    # v12: the rules of the AI's proposals for this match: a profile of Dati/fasi.json ("" = the installation's
+    # default) and the values changed for this match only (JSON object, "" = none)
+    """
+    ALTER TABLE project ADD COLUMN rules_profile TEXT NOT NULL DEFAULT '';
+    ALTER TABLE project ADD COLUMN rules_overrides TEXT NOT NULL DEFAULT '';
+    """,
+    # v13: imports of outside data (provider files or a sample match) as background jobs (external/imports.py)
+    """
+    CREATE TABLE import_job (
+        id           TEXT PRIMARY KEY,
+        kind         TEXT NOT NULL,
+        label        TEXT NOT NULL DEFAULT '',
+        request      TEXT NOT NULL DEFAULT '{}',
+        status       TEXT NOT NULL DEFAULT 'pending',
+        step         TEXT NOT NULL DEFAULT '',
+        progress     REAL NOT NULL DEFAULT 0,
+        error        TEXT NOT NULL DEFAULT '',
+        summary      TEXT,
+        created_at   TEXT NOT NULL,
+        finished_at  TEXT
+    );
+    """,
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)

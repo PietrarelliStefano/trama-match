@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import gzip
+import hashlib
+import json
 import uuid
-from typing import Any
+from pathlib import Path
+from typing import Any, Callable
 
-from .model import ExtEvent, ExtMatch
+from .model import ExtEvent, ExtFrame, ExtMatch
 
 # Clip around each imported event (lead, lag), as the codebook's buttons.
 EVENT_CLIP = {"tiro": (8, 3), "gol": (15, 8), "cross": (5, 3), "fallo": (4, 3), "cartellino": (6, 3)}
@@ -43,31 +47,99 @@ def period_starts(videos: list[dict[str, Any]], periods: set[int]) -> dict[int, 
     return out
 
 
+def _header(match: ExtMatch) -> dict[str, Any]:
+    return {
+        "version": 1, "fps": 5.0, "pitch": [105.0, 68.0], "teams": {"colors_bgr": None}, "samples": [],
+        "elapsed": 0, "source": match.source,
+        "players": {str(p.track): {"name": p.name, "number": p.number, "team": p.team} for p in match.players.values()},
+    }
+
+
+def _sample(match: ExtMatch, f: ExtFrame, base: float, cut: bool) -> dict[str, Any]:
+    objs = []
+    for track, x, y in f.players:
+        p = match.players[track]
+        objs.append([track, 1 if p.keeper else 0, 0 if p.team == "home" else 1, 0, 0, 0, 0, [x, y]])
+    return {
+        "t": round(base + f.t, 3), "shot": "campo_largo", "cut": cut, "q": 1.0,
+        "H": IDENTITY_H, "objs": objs, "ball": [0.5, 0.5, 1.0, list(f.ball)] if f.ball else None,
+    }
+
+
+def _by_video(match: ExtMatch, starts: dict[int, tuple[str, float]]) -> dict[str, list[int]]:
+    """Video → indexes of its frames in time order."""
+    out: dict[str, list[int]] = {}
+    for i, f in enumerate(match.frames):
+        if f.period in starts:
+            out.setdefault(starts[f.period][0], []).append(i)
+    for video, idx in out.items():
+        idx.sort(key=lambda i: starts[match.frames[i].period][1] + match.frames[i].t)
+    return out
+
+
 def analysis_documents(match: ExtMatch, starts: dict[int, tuple[str, float]]) -> dict[str, dict[str, Any]]:
     """One analysis document per video, in the AI pre-analysis format (see vision/pipeline)."""
     docs: dict[str, dict[str, Any]] = {}
-    previous: dict[str, int] = {}
-    for f in match.frames:
-        if f.period not in starts:
-            continue
-        video, base = starts[f.period]
-        doc = docs.setdefault(video, {
-            "version": 1, "fps": 5.0, "pitch": [105.0, 68.0], "teams": {"colors_bgr": None}, "samples": [],
-            "elapsed": 0, "source": match.source,
-            "players": {str(p.track): {"name": p.name, "number": p.number, "team": p.team} for p in match.players.values()},
-        })
-        objs = []
-        for track, x, y in f.players:
-            p = match.players[track]
-            objs.append([track, 1 if p.keeper else 0, 0 if p.team == "home" else 1, 0, 0, 0, 0, [x, y]])
-        doc["samples"].append({
-            "t": round(base + f.t, 3), "shot": "campo_largo", "cut": previous.get(video) != f.period, "q": 1.0,
-            "H": IDENTITY_H, "objs": objs, "ball": [0.5, 0.5, 1.0, list(f.ball)] if f.ball else None,
-        })
-        previous[video] = f.period
-    for doc in docs.values():
-        doc["samples"].sort(key=lambda s: s["t"])
+    for video, idx in _by_video(match, starts).items():
+        doc = docs[video] = _header(match)
+        previous = None
+        for i in idx:
+            f = match.frames[i]
+            doc["samples"].append(_sample(match, f, starts[f.period][1], previous != f.period))
+            previous = f.period
     return docs
+
+
+def write_analysis(match: ExtMatch, starts: dict[int, tuple[str, float]], path_for: Callable[[str], Path],
+                   progress: Callable[[float], None] | None = None) -> dict[str, dict[str, Any]]:
+    """The documents of `analysis_documents` written one sample at a time to gzip JSON (`path_for(video)`), never
+    whole in memory. Returns video → {"path", "samples", "stats"}, stats as `vision.pipeline.summary` gives them.
+    A failure (or a stop asked through `progress`) leaves no file behind."""
+    from ..vision import shots
+
+    groups = _by_video(match, starts)
+    total = sum(len(v) for v in groups.values()) or 1
+    done = 0
+    out: dict[str, dict[str, Any]] = {}
+    try:
+        for video, idx in groups.items():
+            path = path_for(video)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            out[video] = {"path": path}
+            header = json.dumps(_header(match), separators=(",", ":"))
+            head, tail = header.split('"samples":[]', 1)
+            with_ball = positions = 0
+            tracks: set[int] = set()
+            with gzip.open(path, "wt", encoding="utf-8", compresslevel=6) as fh:
+                fh.write(head + '"samples":[')
+                previous = None
+                for n, i in enumerate(idx):
+                    f = match.frames[i]
+                    sample = _sample(match, f, starts[f.period][1], previous != f.period)
+                    previous = f.period
+                    fh.write(("," if n else "") + json.dumps(sample, separators=(",", ":")))
+                    with_ball += sample["ball"] is not None
+                    positions += len(sample["objs"])
+                    tracks.update(o[0] for o in sample["objs"] if o[0])
+                    done += 1
+                    if progress is not None and done % 500 == 0:
+                        progress(done / total)
+                fh.write("]" + tail)
+            n = len(idx)
+            out[video]["samples"] = n
+            out[video]["stats"] = {
+                "samples": n, "fps": 5.0, "analysable": n, "calibrated": n, "with_ball": with_ball, "spare_balls": 0,
+                "positions": positions, "detections": positions, "tracks": len(tracks),
+                "shots": {k: (n if k == shots.WIDE else 0) for k in (shots.WIDE, shots.MEDIUM, shots.CLOSE, shots.OTHER, shots.REPLAY)},
+                "elapsed": 0,
+            }
+    except BaseException:
+        for info in out.values():
+            info["path"].unlink(missing_ok=True)
+        raise
+    if progress is not None:
+        progress(1.0)
+    return out
 
 
 def team_map(match: ExtMatch) -> dict[str, str]:
@@ -75,14 +147,15 @@ def team_map(match: ExtMatch) -> dict[str, str]:
 
 
 def roster(match: ExtMatch, side: str) -> list[dict[str, Any]]:
-    players = sorted((p for p in match.players.values() if p.team == side), key=lambda p: (not p.keeper, p.number or 999))
-    return [{"number": p.number, "name": p.name, "role": "P" if p.keeper else "", "starter": False} for p in players]
+    players = sorted((p for p in match.players.values() if p.team == side), key=lambda p: (not p.starter, not p.keeper, p.number or 999))
+    return [{"number": p.number, "name": p.name, "role": "P" if p.keeper else p.role, "starter": p.starter,
+             "pos": p.pos if p.starter else ""} for p in players]
 
 
-def _tag(e: ExtEvent, video: str, at: float, status: str, player_ids: dict[int, str]) -> dict[str, Any]:
+def _tag(e: ExtEvent, video: str, at: float, status: str, player_ids: dict[int, str], tag_id: str) -> dict[str, Any]:
     owner = e.team or ""
     tag: dict[str, Any] = {
-        "id": uuid.uuid4().hex[:12], "video_id": video, "owner": owner, "labels": dict(e.labels),
+        "id": tag_id, "video_id": video, "owner": owner, "labels": dict(e.labels),
         "players": [player_ids[e.player]] if e.player in player_ids else [], "note": "",
         "origin": "import", "status": status, "ai_score": None, "ai_reason": "", "ai_original": None,
     }
@@ -98,14 +171,18 @@ def _tag(e: ExtEvent, video: str, at: float, status: str, player_ids: dict[int, 
     return tag
 
 
-def tags(match: ExtMatch, starts: dict[int, tuple[str, float]], status: str, player_ids: dict[int, str]) -> list[dict[str, Any]]:
-    """Imported events as tags; set-piece moments are cut where the next one starts, as moments never overlap."""
+def tags(match: ExtMatch, starts: dict[int, tuple[str, float]], status: str, player_ids: dict[int, str],
+         seed: str | None = None) -> list[dict[str, Any]]:
+    """Imported events as tags; set-piece moments are cut where the next one starts, as moments never overlap.
+    With `seed` (the import job) the ids are always the same, so an import resumed after closing MatchMind
+    rewrites its tags instead of adding them twice."""
     out = []
     for e in sorted(match.events, key=lambda e: (e.period, e.t)):
         if e.period not in starts or (e.code not in EVENT_CLIP and e.code not in MOMENT_CLIP):
             continue
         video, base = starts[e.period]
-        out.append(_tag(e, video, base + e.t, status, player_ids))
+        tag_id = hashlib.sha1(f"{seed}:{len(out)}".encode()).hexdigest()[:12] if seed else uuid.uuid4().hex[:12]
+        out.append(_tag(e, video, base + e.t, status, player_ids, tag_id))
     moments = [t for t in out if t["kind"] == "moment"]
     for a, b in zip(moments, moments[1:]):
         if a["video_id"] == b["video_id"] and a["end"] > b["start"]:

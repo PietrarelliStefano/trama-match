@@ -139,7 +139,7 @@ export function ReviewQueue({ proposals, events, benchmark, team, book, canPropo
         <button className={`btn sm${proposals.length ? "" : " primary"}`} onClick={onPropose} disabled={!canPropose || proposing} title={canPropose ? "" : "Serve prima la pre-analisi AI (scheda AI)"}>
           {proposing ? "Calcolo le proposte…" : proposals.length ? "Rifai le proposte" : "Proponi i tag"}
         </button>
-        <button className="btn ghost bordered sm" onClick={onRules} title="Altezze, zone e durate con cui l'AI decide le fasi: le regole di questo programma">
+        <button className="btn ghost bordered sm" onClick={onRules} title="Altezze, zone e durate con cui l'AI decide le fasi: le regole del profilo o di questa gara">
           Regole
         </button>
         {by === "importance" && list.length > 0 && onWeights && (

@@ -5,6 +5,7 @@ import { handle, handleMatch, type PreviewIn, type PreviewOut } from "./analysis
 import type { MatchClips, MatchRequest } from "./matchClips";
 import type { CodedClips, CodeRanking } from "./patterns";
 import type { PhaseRules } from "./rules";
+import type { TeamMetrics } from "./teamMetrics";
 
 export interface ProposerInput {
   data: AnalysisData;
@@ -31,6 +32,8 @@ export interface RankRequest {
 export type Ranker = (req: RankRequest) => Promise<CodeRanking[]>;
 /** Reads another match of the team in the worker (matchClips.ts): its analyses never reach the page. */
 export type MatchReader = (req: MatchRequest) => Promise<MatchClips>;
+/** Team shape over time of the held analysis (teamMetrics.ts). */
+export type MetricsReader = (secondHalf: number | null, rules?: PhaseRules) => Promise<TeamMetrics>;
 
 type Request = Exclude<PreviewIn, { type: "data" }>;
 type Body<T extends Request> = T extends unknown ? Omit<T, "id"> : never;
@@ -47,7 +50,7 @@ interface Job {
  * the page (analysisTasks).
  * `input` must be memoised by the caller: a new object means a new analysis.
  */
-export function useAnalysisWorker(input: ProposerInput | null): { propose: Proposer; rank: Ranker; match: MatchReader } {
+export function useAnalysisWorker(input: ProposerInput | null): { propose: Proposer; rank: Ranker; match: MatchReader; metrics: MetricsReader } {
   const worker = useRef<Worker | null>(null);
   const failed = useRef(false);
   const jobs = useRef(new Map<number, Job>());
@@ -127,7 +130,13 @@ export function useAnalysisWorker(input: ProposerInput | null): { propose: Propo
     return out.match;
   }, [run]);
 
-  return useMemo(() => ({ propose, rank, match }), [propose, rank, match]);
+  const metrics = useCallback<MetricsReader>(async (secondHalf, rules) => {
+    const out = await run({ type: "metrics", secondHalf, rules });
+    if (!("metrics" in out)) throw new Error("Metriche non riuscite");
+    return out.metrics;
+  }, [run]);
+
+  return useMemo(() => ({ propose, rank, match, metrics }), [propose, rank, match, metrics]);
 }
 
 /** Only the proposals (see useAnalysisWorker). */

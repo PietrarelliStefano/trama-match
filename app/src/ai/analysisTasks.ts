@@ -9,6 +9,7 @@ import { extractClips, mergeClips, rankClips, type CodedClips, type CodeRanking 
 import { propose } from "./proposals";
 import { cleanRanking } from "./rankingSettings";
 import { mergeRules, phaseSummary } from "./rules";
+import { teamMetrics, type TeamMetrics } from "./teamMetrics";
 
 export type PreviewIn =
   | { type: "data"; data: AnalysisData; map: AnalysisInfo["team_map"]; names: { home: string; away: string } }
@@ -21,6 +22,8 @@ export type PreviewIn =
    * effectiveness, and only the clips of this match are listed.
    */
   | { type: "rank"; id: number; videoId: string; matchId: string; team: TeamSide; tags: TagEvent[]; context: TagEvent[]; settings?: unknown; others?: CodedClips[] }
+  /** Team shape over time (teamMetrics.ts) on the held analysis; `secondHalf` splits a whole-match video. */
+  | { type: "metrics"; id: number; secondHalf: number | null; rules?: unknown }
   /** Another match of the team: read here (the worker downloads its analyses), no held analysis needed. */
   | ({ type: "match"; id: number } & MatchRequest);
 
@@ -29,6 +32,7 @@ export type PreviewOut =
   | { id: number; tags: TagEvent[]; ms: number }
   | { id: number; ranking: CodeRanking[]; ms: number }
   | { id: number; match: MatchClips; ms: number }
+  | { id: number; metrics: TeamMetrics; ms: number }
   | { id: number; error: string };
 
 export type Held = Extract<PreviewIn, { type: "data" }>;
@@ -42,6 +46,10 @@ export function handle(held: Held | null, msg: Exclude<PreviewIn, { type: "data"
     if (msg.type === "propose") {
       const tags = propose({ data: held.data, map: held.map, videoId: msg.videoId, names: held.names, existing: msg.existing, rules: mergeRules(msg.rules) });
       return { id: msg.id, tags, ms: now() - started };
+    }
+    if (msg.type === "metrics") {
+      const metrics = teamMetrics(held.data, held.map, { secondHalf: msg.secondHalf, rules: mergeRules(msg.rules) });
+      return { id: msg.id, metrics, ms: now() - started };
     }
     if (msg.type === "rank") {
       const settings = cleanRanking(msg.settings);

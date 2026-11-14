@@ -21,13 +21,13 @@ from urllib.parse import quote
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool, StrictFloat, StrictInt
 
 from .. import __version__, fs, media
 from ..config import Settings, load_settings
 from ..jobs import JobRunner
 from ..store import PARTS, NotFound, ProjectStore
-from .. import claude, opendata, report_pdf
+from .. import claude, opendata, phase_profiles, report_pdf
 from ..opendata import form as opendata_form
 from ..opendata import espn, fotmob
 from ..opendata.names import similarity
@@ -63,6 +63,10 @@ class ProjectPatch(BaseModel):
     away_color: str | None = Field(default=None, pattern=COLOR)
     home_formation: str | None = Field(default=None, max_length=20)
     away_formation: str | None = Field(default=None, max_length=20)
+    # The rules of the proposals for this match: a profile of Dati/fasi.json ("" = the installation's default)
+    # and the values changed for this match only (stored as JSON text, like formation_sources).
+    rules_profile: str | None = Field(default=None, pattern=r"^$|^[a-z0-9][a-z0-9-]{0,39}$")
+    rules_overrides: dict[str, StrictBool | StrictInt | StrictFloat] | None = Field(default=None, max_length=60)
 
 
 class ExternalImportIn(BaseModel):
@@ -684,6 +688,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Already gzip-compressed JSON: the browser decompresses it.
         return FileResponse(path, media_type="application/json", headers={"Content-Encoding": "gzip"})
 
+    @app.post("/api/projects/{project_id}/videos/{video_id}/analysis/relink", status_code=202)
+    def relink_analysis(project_id: str, video_id: str) -> dict[str, Any] | None:
+        """Joins the broken tracks of an analysis made before (vision/relink.py), in the background and only once."""
+        current = store.get_analysis(project_id, video_id)
+        if current is None or not current["has_data"]:
+            raise HTTPException(404, "Analisi non disponibile")
+        if current["status"] in ("pending", "running"):
+            raise HTTPException(409, "La pre-analisi è ancora in corso")
+        from ..vision import relink
+
+        if ((current["stats"] or {}).get("relinked") or {}).get("version") != relink.VERSION:
+            jobs.enqueue_relink(project_id, video_id)
+        return current
+
     # -- user settings -----------------------------------------------------
     codebook_path = settings.home / "pulsantiera.json"
 
@@ -703,27 +721,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         tmp.replace(codebook_path)
         return body
 
-    # The rules of the AI's phase proposals (heights, zones, durations): one file per installation, so each club has its own.
-    phases_path = settings.home / "fasi.json"
-
-    @app.get("/api/settings/phases")
-    def get_phase_rules() -> dict[str, Any]:
-        """The club's own rules for the proposals (empty = the defaults, which the interface knows)."""
-        try:
-            data = json.loads(phases_path.read_text(encoding="utf-8"))
-        except (FileNotFoundError, json.JSONDecodeError):
-            return {}
-        return data if isinstance(data, dict) else {}
-
-    @app.put("/api/settings/phases")
-    def put_phase_rules(body: dict[str, Any]) -> dict[str, Any]:
-        if len(body) > 60 or not all(isinstance(v, (int, float, bool)) for v in body.values()):
-            raise HTTPException(422, "Regole non valide: servono solo numeri e interruttori")
-        phases_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = phases_path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(body, ensure_ascii=False, indent=2), encoding="utf-8")
-        tmp.replace(phases_path)
-        return body
+    # The rules of the AI's phase proposals: named profiles in one file per installation (Dati/fasi.json),
+    # so each club has its own; a match can pick a profile and its own overrides (project.rules_*).
+    phase_profiles.register(app, settings.home)
 
     # The weights of the order of importance of imported tags (and the model learned from the analyst's choices):
     # one file per installation, only what differs from the defaults.
@@ -757,33 +757,77 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {
             "providers": [{"id": k, "label": v["label"], "files": [{"role": r, "label": label, "optional": r in v["optional"]}
                                                                   for r, label in v["files"].items()]} for k, v in PROVIDERS.items()],
-            "samples": [{"id": k, "label": v["label"], "credit": v["credit"]} for k, v in SAMPLES.items()],
+            "samples": [{"id": k, "label": v["label"], "description": v["description"], "credit": v["credit"]}
+                        for k, v in SAMPLES.items()],
         }
 
-    @app.post("/api/projects/{project_id}/external/import")
+    @app.post("/api/projects/{project_id}/external/import", status_code=202)
     def external_import(project_id: str, body: ExternalImportIn) -> dict[str, Any]:
-        from ..external.convert import SyncError
-        from ..external.importer import import_match
-        from ..external.load import ExternalError
+        """Queues the import (external/imports.py) and returns its job at once; the interface polls it."""
+        from ..external import convert, imports
+        from ..external.load import PROVIDERS, ExternalError, check_files
+
+        project = store.get_project(project_id)
+        files = {k: str(Path(v).expanduser()) for k, v in body.files.items() if v}
+        try:
+            check_files(body.provider, {k: Path(v) for k, v in files.items()})
+            # The most common slip, told before reading for a minute: the kickoff is not marked yet.
+            convert.period_starts(project["videos"], {1})
+        except (ExternalError, convert.SyncError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+        request = {"provider": body.provider, "files": files, "tracking": body.tracking, "events": body.events, "roster": body.roster}
+        job = imports.create(store, project_id, "files", request, PROVIDERS[body.provider]["label"])
+        jobs.enqueue_import(project_id, job["id"])
+        return job
+
+    @app.get("/api/projects/{project_id}/external/jobs")
+    def external_jobs(project_id: str) -> list[dict[str, Any]]:
+        from ..external import imports
 
         store.get_project(project_id, with_videos=False)
-        try:
-            return import_match(store, project_id, body.provider, {k: Path(v).expanduser() for k, v in body.files.items() if v},
-                                tracking=body.tracking, events=body.events, roster=body.roster)
-        except (ExternalError, SyncError) as exc:
-            raise HTTPException(422, str(exc)) from exc
+        return imports.list_jobs(store, project_id)
+
+    @app.get("/api/projects/{project_id}/external/jobs/{job_id}")
+    def external_job(project_id: str, job_id: str) -> dict[str, Any]:
+        from ..external import imports
+
+        return imports.get(store, project_id, job_id)
+
+    @app.post("/api/projects/{project_id}/external/jobs/{job_id}/cancel")
+    def external_job_cancel(project_id: str, job_id: str) -> dict[str, Any]:
+        from ..external import imports
+
+        job = imports.get(store, project_id, job_id)
+        if job["status"] in ("pending", "running"):
+            if not jobs.cancel_import(project_id, job_id) or job["status"] == "pending":
+                # Not in the runner (or not started yet): nothing to wait for.
+                imports.set_state(store, project_id, job_id, status="cancelled", error="Importazione annullata.")
+        return imports.get(store, project_id, job_id)
+
+    @app.post("/api/projects/{project_id}/external/jobs/{job_id}/retry", status_code=202)
+    def external_job_retry(project_id: str, job_id: str) -> dict[str, Any]:
+        """The same import again (after an error or a stop), as a new job."""
+        from ..external import imports
+
+        old = imports.get(store, project_id, job_id)
+        if old["status"] in ("pending", "running"):
+            return old
+        job = imports.create(store, project_id, old["kind"], old["request"], old["label"])
+        jobs.enqueue_import(project_id, job["id"])
+        return job
 
     @app.post("/api/external/samples/{sample}", status_code=201)
     def external_sample(sample: str) -> dict[str, Any]:
-        from ..external.load import ExternalError
-        from ..external.samples import SAMPLES, create_sample_project
+        """Creates the sample's project at once and fills it with an import job: {project, job}."""
+        from ..external import imports
+        from ..external.samples import SAMPLES, new_sample_project
 
         if sample not in SAMPLES:
             raise HTTPException(404, "Partita di esempio non disponibile")
-        try:
-            return create_sample_project(store, settings.home, sample)
-        except (opendata.SourceError, ExternalError, media.MediaError) as exc:
-            raise HTTPException(502, str(exc)) from exc
+        project = new_sample_project(store, sample)
+        job = imports.create(store, project["id"], "sample", {"sample": sample}, SAMPLES[sample]["label"])
+        jobs.enqueue_import(project["id"], job["id"])
+        return {"project": project, "job": job}
 
     # -- Sportscode / Hudl timelines (the analyst's own tags) --------------------
     @app.post("/api/projects/{project_id}/sportscode/parse")
@@ -902,6 +946,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/espn/leagues")
     def espn_leagues() -> list[dict[str, str]]:
         return [{"id": k, "name": v[1]} for k, v in espn.LEAGUES.items()]
+
+    @app.get("/api/espn/team-squad")
+    def espn_team_squad(league: str, team: str, before: str | None = None) -> dict[str, Any]:
+        """Squad bio and season figures, coach, colour and next match of a team (team report, section 1-2)."""
+        from ..opendata import squad as opendata_squad
+
+        if league not in espn.LEAGUES:
+            raise HTTPException(404, "Competizione non disponibile")
+        try:
+            return opendata_squad.team_squad(league, team, before, opendata_cache, logos_dir)
+        except (opendata.SourceError, ValueError, KeyError) as exc:
+            raise HTTPException(502, f"ESPN non raggiungibile o squadra non trovata: {exc}") from exc
 
     @app.get("/api/espn/team-form")
     def espn_team_form(league: str, team: str, before: str | None = None) -> dict[str, Any]:

@@ -1,16 +1,44 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { api } from "../api/client";
 import type { AnalysisData, AnalysisInfo } from "../api/types";
-import { Dialog } from "../components/Dialog";
+import { ConfirmDialog, Dialog } from "../components/Dialog";
+import { FileBrowser } from "../components/FileBrowser";
+import { download } from "../analysis/exporters";
 import type { PreviewIn, PreviewOut } from "./phasePreview.worker";
-import { DEFAULT_RULES, isDefault, mergeRules, phaseSummary, RULE_GROUPS, ruleProblems, type PhaseRules, type PhaseSummary } from "./rules";
+import { changedRules, DEFAULT_RULES, phaseSummary, RULE_GROUPS, ruleProblems, type PhaseRules, type PhaseSummary } from "./rules";
+import {
+  effectiveRules,
+  nameProblem,
+  newProfileId,
+  overridesFor,
+  profileFile,
+  profileFileName,
+  profileOf,
+  readProfileFile,
+  ruleSource,
+  uniqueName,
+  withImported,
+  type MatchRules,
+  type RulesSettings,
+} from "./ruleProfiles";
 import { propose } from "./proposals";
 import "./PhaseRulesDialog.css";
 
+/** What the dialog gives back: the profiles of the installation and this match's choice. */
+export interface RulesChoice {
+  settings: RulesSettings;
+  /** "" = the installation's default profile. */
+  profile: string;
+  overrides: Partial<PhaseRules>;
+}
+
 interface Props {
-  rules: PhaseRules;
+  settings: RulesSettings;
+  /** This match's choice (the project's rules_profile / rules_overrides). */
+  match: MatchRules;
   /** The pre-analysis of the video on screen, for the preview; without it the rules can still be set. */
   analysis: { data: AnalysisData; map: AnalysisInfo["team_map"]; names: { home: string; away: string } } | null;
-  onSave: (rules: PhaseRules, remake: boolean) => Promise<void>;
+  onSave: (choice: RulesChoice, remake: boolean) => Promise<void>;
   onClose: () => void;
 }
 
@@ -19,27 +47,140 @@ const DEFENSE_NAMES: Record<string, string> = { blocco_basso: "Blocco basso", bl
 const TRANSITION_NAMES: Record<string, string> = { contropiede: "Contropiede", consolidamento: "Consolidamento" };
 const EVENT_NAMES: Record<string, string> = { tiro: "Tiri", cross: "Cross", ingresso_area: "Ingressi in area" };
 
-/** The rules of the proposals: metres on a pitch, a preview on this match, and back to the defaults at any time. */
-export function PhaseRulesDialog({ rules, analysis, onSave, onClose }: Props) {
-  const [draft, setDraft] = useState<PhaseRules>(rules);
+type Scope = "profile" | "match";
+type Naming = { mode: "new" | "rename" | "duplicate"; name: string } | null;
+
+function shownValue(key: keyof PhaseRules, v: number | boolean): string {
+  if (typeof v === "boolean") return v ? "sì" : "no";
+  const f = RULE_GROUPS.flatMap((g) => g.fields).find((x) => x.key === key);
+  return String(Math.round(v * (f?.scale ?? 1) * 100) / 100).replace(".", ",");
+}
+
+/**
+ * The rules of the proposals: named profiles for all matches, values of this match only on top of its profile,
+ * metres on a pitch, a preview on this match, profiles to and from a file.
+ */
+export function PhaseRulesDialog({ settings: savedSettings, match, analysis, onSave, onClose }: Props) {
+  const [settings, setSettings] = useState<RulesSettings>(savedSettings);
+  const [profileId, setProfileId] = useState<string>(match.rules_profile ?? "");
+  const [overrides, setOverrides] = useState<Partial<PhaseRules>>(() => effectiveRules(savedSettings, match).overrides);
+  const [scope, setScope] = useState<Scope>(() => (Object.keys(effectiveRules(savedSettings, match).overrides).length ? "match" : "profile"));
+  const [naming, setNaming] = useState<Naming>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [pickFolder, setPickFolder] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const problems = ruleProblems(draft);
-  const set = (patch: Partial<PhaseRules>) => setDraft((d) => ({ ...d, ...patch }));
-  const preview = usePreview(analysis, draft);
-  const changed = JSON.stringify(draft) !== JSON.stringify(rules);
+  const [notices, setNotices] = useState<string[]>([]);
+  const fileInput = useRef<HTMLInputElement>(null);
+
+  const draftMatch: MatchRules = { rules_profile: profileId, rules_overrides: JSON.stringify(overrides) };
+  const eff = effectiveRules(settings, draftMatch);
+  const profile = eff.profile;
+  const isDefaultProfile = profile.id === settings.default;
+  // What the fields show: the profile alone, or what this match uses.
+  const shown: PhaseRules = scope === "profile" ? eff.profileRules : eff.rules;
+  const problems = ruleProblems(eff.rules);
+  const preview = usePreview(analysis, eff.rules);
+  const savedEff = effectiveRules(savedSettings, match);
+  const changed =
+    JSON.stringify(settings) !== JSON.stringify(savedSettings) ||
+    (profileId || "") !== (match.rules_profile || "") ||
+    JSON.stringify(eff.overrides) !== JSON.stringify(savedEff.overrides);
+
+  const setProfileValues = (values: Partial<PhaseRules>) =>
+    setSettings((s) => ({ ...s, profiles: s.profiles.map((p) => (p.id === profile.id ? { ...p, values } : p)) }));
+
+  const set = (patch: Partial<PhaseRules>) => {
+    if (scope === "profile") {
+      setProfileValues(changedRules({ ...eff.profileRules, ...patch }));
+      // A value set for all the matches of the profile is no longer this match's own.
+      setOverrides((o) => {
+        const next = { ...o };
+        for (const k of Object.keys(patch) as (keyof PhaseRules)[]) delete next[k];
+        return next;
+      });
+    } else {
+      setOverrides(overridesFor({ ...eff.rules, ...patch }, eff.profileRules));
+    }
+  };
+
+  /** This match uses `id` ("" when it is the installation's default, so it follows a later change of default). */
+  const chooseProfile = (id: string) => {
+    setProfileId(id === settings.default ? "" : id);
+    setNotices([]);
+  };
+
+  const commitName = () => {
+    if (!naming) return;
+    const problem = nameProblem(settings, naming.name, naming.mode === "rename" ? profile.id : undefined);
+    if (problem) return;
+    const name = naming.name.trim();
+    if (naming.mode === "rename") {
+      setSettings((s) => ({ ...s, profiles: s.profiles.map((p) => (p.id === profile.id ? { ...p, name } : p)) }));
+    } else {
+      // «Nuovo»: from the rules this match uses now (its own values go into the profile); «Duplica»: the profile alone.
+      const values = naming.mode === "new" ? changedRules(eff.rules) : { ...profile.values };
+      const id = newProfileId(settings, name);
+      setSettings((s) => ({ ...s, profiles: [...s.profiles, { id, name, values }] }));
+      setProfileId(id);
+      if (naming.mode === "new") setOverrides({});
+      setScope("profile");
+    }
+    setNaming(null);
+  };
+
+  const deleteProfile = () => {
+    const rest = settings.profiles.filter((p) => p.id !== profile.id);
+    setSettings((s) => ({ ...s, profiles: rest }));
+    setProfileId("");
+    setConfirmDelete(false);
+    setNotices([`Profilo «${profile.name}» eliminato (al salvataggio). Questa gara e quelle che lo usavano passano a «${profileOf({ ...settings, profiles: rest }).name}».`]);
+  };
+
+  const exportFile = async (folder?: string) => {
+    const health = await api.health().catch(() => null);
+    const content = profileFile(profile, health?.version ?? "");
+    if (!folder) {
+      download(profileFileName(profile), JSON.stringify(content, null, 2), "application/json");
+      setNotices([`Profilo «${profile.name}» scaricato come «${profileFileName(profile)}». Se il file non compare, usa «Salva in una cartella…».`]);
+      return;
+    }
+    try {
+      const { path } = await api.saveRuleProfileFile(folder, profileFileName(profile), content);
+      setNotices([`Profilo «${profile.name}» salvato in ${path}.`]);
+    } catch (e) {
+      setError((e as Error).message || "Non sono riuscito a salvare il file.");
+    }
+  };
+
+  const importFile = async (file: File | undefined) => {
+    if (!file) return;
+    setError("");
+    const read = readProfileFile(await file.text());
+    if (!read.ok) {
+      setError(read.error);
+      return;
+    }
+    const { settings: next, profile: added } = withImported(settings, read.name, read.values);
+    setSettings(next);
+    const renamed = added.name !== read.name ? ` come «${added.name}» (il nome «${read.name}» c'era già)` : "";
+    setNotices([`Importato il profilo «${read.name}»${renamed}. Sceglilo qui sopra per usarlo su questa gara; si salva con «Salva».`, ...read.notices]);
+  };
 
   const save = async (remake: boolean) => {
     setBusy(true);
     setError("");
     try {
-      await onSave(mergeRules(draft), remake);
+      await onSave({ settings, profile: profileId === settings.default ? "" : profileId, overrides: eff.overrides }, remake);
       onClose();
-    } catch {
-      setError("Non sono riuscito a salvare le regole.");
+    } catch (e) {
+      setError(`Non sono riuscito a salvare le regole. ${(e as Error).message ?? ""}`.trim());
       setBusy(false);
     }
   };
+
+  const ownCount = Object.keys(eff.overrides).length;
+  const nameError = naming ? nameProblem(settings, naming.name, naming.mode === "rename" ? profile.id : undefined) : "";
 
   return (
     <Dialog
@@ -48,25 +189,94 @@ export function PhaseRulesDialog({ rules, analysis, onSave, onClose }: Props) {
       onClose={onClose}
       footer={
         <>
-          <button className="btn danger" onClick={() => setDraft({ ...DEFAULT_RULES })} disabled={isDefault(draft)}>Ripristina predefinite</button>
+          {scope === "profile" ? (
+            <button className="btn danger" onClick={() => setProfileValues({})} disabled={!Object.keys(profile.values).length}
+              title="Tutti i valori del profilo tornano a quelli predefiniti">
+              Profilo ai predefiniti
+            </button>
+          ) : (
+            <button className="btn danger" onClick={() => setOverrides({})} disabled={!ownCount}
+              title="Toglie i valori cambiati solo per questa gara: restano quelli del profilo">
+              Riporta questa gara al profilo
+            </button>
+          )}
           <span className="pr-spacer" />
           <button className="btn" onClick={onClose}>Annulla</button>
           <button className="btn" onClick={() => void save(false)} disabled={busy || problems.length > 0 || !changed}>Salva</button>
           <button className="btn primary" onClick={() => void save(true)} disabled={busy || problems.length > 0 || !analysis}
-            title={analysis ? "Salva e rifà le proposte con queste regole" : "Serve prima la pre-analisi AI"}>
+            title={analysis ? "Salva e rifà le proposte di questa gara con queste regole" : "Serve prima la pre-analisi AI"}>
             Salva e rifai le proposte
           </button>
         </>
       }
     >
-      <p className="muted hint">
-        Valgono per tutte le gare di questo programma: ogni staff ha le sue. I valori di partenza sono provvisori, da tarare sulle tue revisioni.
-        Cambiarli non rifà la pre-analisi: le proposte si ricalcolano in qualche secondo.
-      </p>
+      <section className="pr-profiles" aria-label="Profilo delle regole">
+        <div className="pr-profile-row">
+          <label className="pr-profile-pick">
+            <span className="muted">Profilo di questa gara</span>
+            <select className="select" value={profile.id} onChange={(e) => chooseProfile(e.target.value)} aria-label="Profilo di questa gara">
+              {settings.profiles.map((p) => (
+                <option key={p.id} value={p.id}>{p.name}{p.id === settings.default ? " (predefinito)" : ""}</option>
+              ))}
+            </select>
+          </label>
+          <div className="pr-profile-actions">
+            <button className="btn sm" onClick={() => setNaming({ mode: "new", name: uniqueName(settings.profiles.map((p) => p.name), "Nuovo profilo") })}
+              title="Un profilo nuovo con le regole che questa gara usa adesso">Nuovo</button>
+            <button className="btn sm" onClick={() => setNaming({ mode: "rename", name: profile.name })}>Rinomina</button>
+            <button className="btn sm" onClick={() => setNaming({ mode: "duplicate", name: uniqueName(settings.profiles.map((p) => p.name), `${profile.name} copia`) })}>Duplica</button>
+            <button className="btn sm danger" onClick={() => setConfirmDelete(true)} disabled={isDefaultProfile || settings.profiles.length < 2}
+              title={isDefaultProfile ? "Il profilo predefinito non si elimina: prima scegline un altro come predefinito" : "Elimina il profilo"}>Elimina</button>
+            <button className="btn sm" onClick={() => setSettings((s) => ({ ...s, default: profile.id }))} disabled={isDefaultProfile}
+              title="Lo usano le gare nuove e quelle che non hanno scelto un profilo">
+              {isDefaultProfile ? "È il predefinito" : "Predefinito per le gare nuove"}
+            </button>
+          </div>
+        </div>
+        {naming && (
+          <form className="pr-naming" onSubmit={(e) => { e.preventDefault(); commitName(); }}>
+            <label>
+              <span className="muted">{naming.mode === "rename" ? "Nuovo nome" : naming.mode === "new" ? "Nome del profilo nuovo (con le regole attuali)" : "Nome della copia"}</span>
+              <input className="input" value={naming.name} autoFocus maxLength={80} onChange={(e) => setNaming({ ...naming, name: e.target.value })} />
+            </label>
+            <button className="btn sm primary" type="submit" disabled={!!nameError}>{naming.mode === "rename" ? "Rinomina" : "Crea"}</button>
+            <button className="btn sm" type="button" onClick={() => setNaming(null)}>Annulla</button>
+            {nameError && <span className="pr-name-error">{nameError}</span>}
+          </form>
+        )}
+        <div className="pr-profile-row">
+          <div className="pr-scope" role="group" aria-label="Dove valgono le modifiche">
+            <button className={`btn sm${scope === "profile" ? " on" : ""}`} aria-pressed={scope === "profile"} onClick={() => setScope("profile")}>
+              Per tutte le gare (profilo)
+            </button>
+            <button className={`btn sm${scope === "match" ? " on" : ""}`} aria-pressed={scope === "match"} onClick={() => setScope("match")}>
+              Solo per questa gara{ownCount ? ` (${ownCount})` : ""}
+            </button>
+          </div>
+          <span className="pr-spacer" />
+          <button className="btn sm ghost bordered" onClick={() => void exportFile()} title="Scarica il profilo come file .json, da passare a un altro staff">Esporta profilo…</button>
+          <button className="btn sm ghost bordered" onClick={() => setPickFolder(true)} title="Scrive il file .json in una cartella a scelta">Salva in una cartella…</button>
+          <button className="btn sm ghost bordered" onClick={() => fileInput.current?.click()} title="Aggiunge un profilo da un file .json">Importa profilo…</button>
+          <input ref={fileInput} type="file" accept=".json,application/json" hidden tabIndex={-1} aria-hidden
+            onChange={(e) => { void importFile(e.target.files?.[0]); e.target.value = ""; }} />
+        </div>
+        <p className="muted hint">
+          {scope === "profile"
+            ? <>Le modifiche valgono per tutte le gare che usano «{profile.name}». {ownCount ? `Questa gara ha ${ownCount === 1 ? "un valore suo" : `${ownCount} valori suoi`}, che restano sopra al profilo.` : ""}</>
+            : <>Le modifiche valgono solo per questa gara, sopra al profilo «{profile.name}». I valori della gara sono segnati in blu, quelli del profilo in giallo.</>}
+          {" "}Cambiarle non rifà la pre-analisi: le proposte si ricalcolano in qualche secondo.
+        </p>
+        {eff.missingProfile && <div className="notice">Il profilo scelto per questa gara non esiste più: uso «{profile.name}».</div>}
+      </section>
       {error && <div className="notice error">{error}</div>}
+      {notices.length > 0 && (
+        <div className="notice pr-notice" role="status">
+          {notices.map((n) => <p key={n}>{n}</p>)}
+        </div>
+      )}
       {problems.map((p) => <div key={p} className="notice error">{p}</div>)}
 
-      <PitchScheme rules={draft} />
+      <PitchScheme rules={shown} />
 
       <div className="pr-body">
         <div className="pr-fields">
@@ -76,13 +286,14 @@ export function PhaseRulesDialog({ rules, analysis, onSave, onClose }: Props) {
               {g.note && <p className="muted hint">{g.note}</p>}
               {g.fields.map((f) => {
                 const scale = f.scale ?? 1;
-                const value = Math.round(draft[f.key] * scale * 100) / 100;
-                const isDiff = draft[f.key] !== DEFAULT_RULES[f.key];
+                const value = Math.round(shown[f.key] * scale * 100) / 100;
+                const source = ruleSource(f.key, profile, eff.overrides);
+                const mark = scope === "match" ? (source === "match" ? " own" : source === "profile" ? " changed" : "") : source !== "default" ? " changed" : "";
                 return (
                   <label key={f.key} className="pr-row" title={f.hint}>
                     <span className="pr-label">{f.label}</span>
                     <input
-                      className={`input pr-num${isDiff ? " changed" : ""}`}
+                      className={`input pr-num${mark}`}
                       type="number"
                       min={f.min * scale}
                       max={f.max * scale}
@@ -90,18 +301,19 @@ export function PhaseRulesDialog({ rules, analysis, onSave, onClose }: Props) {
                       value={value}
                       onChange={(e) => {
                         const n = Number(e.target.value);
-                        if (Number.isFinite(n)) set({ [f.key]: n / scale } as Partial<PhaseRules>);
+                        if (Number.isFinite(n) && e.target.value !== "") set({ [f.key]: n / scale } as Partial<PhaseRules>);
                       }}
                     />
                     <span className="pr-unit muted">{f.unit}</span>
-                    {isDiff && <span className="pr-default muted" title="Valore predefinito">({DEFAULT_RULES[f.key] * scale})</span>}
+                    <RowNote rkey={f.key} scope={scope} source={source} profileRules={eff.profileRules} overrides={eff.overrides} profileName={profile.name} />
                   </label>
                 );
               })}
               {g.title.startsWith("Informazioni") && (
                 <label className="check pr-check">
-                  <input type="checkbox" checked={draft.fillLabels} onChange={(e) => set({ fillLabels: e.target.checked })} />
+                  <input type="checkbox" checked={shown.fillLabels} onChange={(e) => set({ fillLabels: e.target.checked })} />
                   <span>Compila «Pressione avversaria» (libera / contrastata) nella costruzione bassa e nello sviluppo medio</span>
+                  <RowNote rkey="fillLabels" scope={scope} source={ruleSource("fillLabels", profile, eff.overrides)} profileRules={eff.profileRules} overrides={eff.overrides} profileName={profile.name} />
                 </label>
               )}
             </section>
@@ -109,11 +321,53 @@ export function PhaseRulesDialog({ rules, analysis, onSave, onClose }: Props) {
         </div>
         <aside className="pr-preview">
           <h3>Su questa gara</h3>
+          <p className="muted hint pr-uses">
+            Regole: «{profile.name}»{ownCount ? ` + ${ownCount === 1 ? "un valore" : `${ownCount} valori`} di questa gara` : ""}.
+          </p>
           <Preview state={preview} />
         </aside>
       </div>
+      {confirmDelete && (
+        <ConfirmDialog
+          title="Eliminare il profilo?"
+          message={<>Il profilo «{profile.name}» verrà eliminato al salvataggio. Le gare che lo usano passeranno al profilo predefinito «{profileOf(settings, settings.default).name}», tenendo i loro valori propri.</>}
+          confirmLabel="Elimina"
+          onConfirm={deleteProfile}
+          onCancel={() => setConfirmDelete(false)}
+        />
+      )}
+      {pickFolder && (
+        <FileBrowser
+          title="Cartella dove salvare il profilo"
+          mode="folder"
+          kind="data"
+          onPick={(folder) => { setPickFolder(false); void exportFile(folder); }}
+          onClose={() => setPickFolder(false)}
+        />
+      )}
     </Dialog>
   );
+}
+
+/** Next to a value: where it comes from, and what it would be without this match's / the profile's change. */
+function RowNote({ rkey, scope, source, profileRules, overrides, profileName }: {
+  rkey: keyof PhaseRules;
+  scope: Scope;
+  source: "match" | "profile" | "default";
+  profileRules: PhaseRules;
+  overrides: Partial<PhaseRules>;
+  profileName: string;
+}) {
+  const def = DEFAULT_RULES[rkey];
+  if (scope === "match") {
+    if (source === "match") return <span className="pr-default pr-own-note" title={`Valore solo di questa gara. Nel profilo «${profileName}»: ${shownValue(rkey, profileRules[rkey])}`}>profilo {shownValue(rkey, profileRules[rkey])}</span>;
+    if (source === "profile") return <span className="pr-default muted" title={`Valore del profilo «${profileName}». Predefinito: ${shownValue(rkey, def)}`}>predef. {shownValue(rkey, def)}</span>;
+    return <span />;
+  }
+  // In the profile: the default next to a changed value, and this match's own value when it has one.
+  const own = rkey in overrides ? <span className="pr-own-note" title="Questa gara usa un valore suo (vedi «Solo per questa gara»)">gara {shownValue(rkey, overrides[rkey] as number | boolean)}</span> : null;
+  const changed = profileRules[rkey] !== def ? <span className="muted" title="Valore predefinito">predef. {shownValue(rkey, def)}</span> : null;
+  return <span className="pr-default">{changed}{changed && own && " · "}{own}</span>;
 }
 
 /** The thresholds on a pitch, as the analyst thinks of them: metres from the own goal. */
@@ -131,6 +385,8 @@ function PitchScheme({ rules }: { rules: PhaseRules }) {
       );
     });
   return (
+    // In a block of its own: straight in the dialog's grid, the row was sized before the SVG's height and it covered the fields.
+    <div className="pr-scheme-box">
     <svg className="pr-scheme" viewBox="-2 -2 109 90" role="img" aria-label="Soglie sul campo">
       <rect x={0} y={0} width={L} height={40} className="pr-pitch" />
       <line x1={L / 2} y1={0} x2={L / 2} y2={40} className="pr-line" />
@@ -153,6 +409,7 @@ function PitchScheme({ rules }: { rules: PhaseRules }) {
         { at: L, label: "sviluppo alto", color: "#b07a3a" },
       ], 76)}
     </svg>
+    </div>
   );
 }
 

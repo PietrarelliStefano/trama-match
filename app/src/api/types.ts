@@ -78,6 +78,10 @@ export interface ProjectSummary {
   fotmob_event?: string;
   /** JSON: what each source says, { home: { espn: "4-2-3-1", fotmob: "4-3-3" }, away: … }. */
   formation_sources?: string;
+  /** Rules of the AI's proposals for this match: a profile id ("" = the installation's default) and, as JSON text,
+   * the values changed for this match only ("" = none). Read them with ai/ruleProfiles.effectiveRules. */
+  rules_profile?: string;
+  rules_overrides?: string;
   video_count: number;
   duration: number;
   work?: ProjectWork;
@@ -279,6 +283,13 @@ export interface ReportMatch {
   box_against?: EspnBox;
   formation?: string;
   scorers?: string[];
+  /** ESPN match sheet of the team (line-ups with positions, substitutions, goals), for the formations page. */
+  sheet?: MatchSheet | null;
+  /** The team's n-th match of the league season; home and away names; stadium. */
+  matchday?: number | null;
+  home?: string;
+  away?: string;
+  venue_name?: string;
   event_id?: string;
   /** MatchMind project of this match (its tags and AI analysis feed the report). */
   project_id?: string | null;
@@ -360,6 +371,138 @@ export interface ReportDoc {
   notes: string;
   created_at?: string;
   updated_at?: string;
+  /** Team report on the analyst's model (version 2): the parts the analyst edits. Old documents are normalised. */
+  version?: number;
+  squad?: SquadRow[];
+  squad_info?: { coach: string; color: string; season_matches: number; sources: string[]; warnings: string[] } | null;
+  next?: NextMatch | null;
+  cover?: { season: string; coach: string; color: string };
+  overview?: { formation: string; slots: OverviewSlot[] | null; injured: string; suspended: string; doubts: string };
+  /** Comment under each block of «Analisi dati», «Palle inattive»… (ids: compose.COMMENT_BLOCKS). */
+  comments?: Record<string, string>;
+  /** Set-piece tables and texts as edited; null = computed from the data. */
+  set_pieces?: SetPieceDoc | null;
+  /** Sections included in the PDF. */
+  sections?: Record<ReportSection, boolean>;
+}
+
+export type ReportSection = "rosa" | "overview" | "dati" | "formazioni" | "inattive";
+
+/** A player of the squad table (section 1): ESPN bio and season, FotMob foot; every cell editable. */
+export interface SquadRow {
+  name: string;
+  number: number | null;
+  /** ESPN roster position (G, D, M, F) and the role in words ("Difensore centrale"). */
+  position: string;
+  role: string;
+  birth: string | null;
+  age: number | null;
+  /** Country code (ESPN, "ITA") and name. */
+  country: string;
+  nationality: string;
+  height: number | null;
+  foot: string;
+  apps: number;
+  starts: number;
+  minutes: number;
+  goals: number;
+  assists: number;
+  shots: number;
+  on_target: number;
+  fouls_won: number;
+  yellow: number;
+  red: number;
+  injured: string;
+  /** Fields the analyst changed: kept when the squad is loaded again. */
+  edited?: string[];
+  /** Left out of the PDF. */
+  hidden?: boolean;
+}
+
+export interface NextMatch {
+  event_id?: string;
+  date: string;
+  time: string;
+  home: string;
+  away: string;
+  home_logo?: string;
+  away_logo?: string;
+  home_color?: string;
+  away_color?: string;
+  team_is_home: boolean;
+  stadium: string;
+  city: string;
+  matchday: number | null;
+  competition: string;
+}
+
+export interface TeamSquad {
+  team: string;
+  team_id: string;
+  league: string;
+  league_name: string;
+  color: string;
+  logo: string;
+  coach: string;
+  next: NextMatch | null;
+  season_matches: number;
+  players: SquadRow[];
+  warnings: string[];
+  sources: string[];
+}
+
+/** A place of the probable formation (section 2), x across (0 = left) and y along (0 = own goal) the pitch. */
+export interface OverviewSlot {
+  x: number;
+  y: number;
+  starter: string;
+  /** "14 Shomurodov 190 Dx", one per line. */
+  alternatives: string;
+}
+
+export interface SetPieceTable {
+  kind: "table";
+  id: string;
+  title: string;
+  columns: string[];
+  rows: { label: string; cells: string[] }[];
+}
+
+export interface SetPieceText {
+  kind: "text";
+  id: string;
+  title: string;
+  text: string;
+}
+
+export type SetPieceItem = SetPieceTable | SetPieceText;
+
+export interface SetPieceDoc {
+  for: SetPieceItem[];
+  against: SetPieceItem[];
+}
+
+export interface SheetPlayer {
+  name: string;
+  number: number | null;
+  role: string;
+  pos: string;
+  starter: boolean;
+  sub_in: number | null;
+  sub_out: number | null;
+  minutes?: number;
+}
+
+export interface MatchSheet {
+  home: string;
+  away: string;
+  side: TeamSide;
+  formation: string;
+  opp_formation: string;
+  players: SheetPlayer[];
+  opponents: SheetPlayer[];
+  subs: { minute: string; period: number; side: "" | TeamSide; in: string; out: string; seconds: number | null }[];
+  goals: { minute: string; player: string; side: "" | TeamSide; own: boolean; penalty: boolean }[];
 }
 
 export interface ReportListItem {
@@ -420,10 +563,19 @@ export type ReportBlock =
   | { type: "title"; text: string; subtitle?: string; logo?: string }
   | { type: "heading" | "paragraph" | "note"; text: string }
   | { type: "bullets"; items: string[] }
-  | { type: "table"; columns: string[]; rows: string[][]; widths?: number[] }
   | { type: "image"; src: string; caption?: string; width?: number }
   | { type: "images"; items: { src: string; caption?: string }[] }
-  | { type: "pagebreak" };
+  | { type: "pagebreak" }
+  | { type: "header"; home: string; away: string; home_logo?: string; away_logo?: string; home_color?: string; away_color?: string; lines: string[] }
+  | { type: "cover"; title: string; matchday: string; season: string; competition: string; logo?: string; team: string; color: string; coach: string; when: string; stadium: string; sections: { label: string; color: string }[] }
+  | { type: "section"; text: string; color?: string }
+  | { type: "band"; text: string; color?: string; width?: number }
+  | { type: "subheading" | "comment"; text: string }
+  | { type: "fields"; items: { label: string; text: string }[] }
+  | { type: "table"; columns: string[]; rows: string[][]; widths?: number[]; style?: "model" | "plain" | "grid"; numbered?: boolean; align?: ("left" | "center" | "right")[]; size?: number; shade?: (string | null)[][]; bold?: number[] }
+  | { type: "columns"; widths?: number[]; items: ReportBlock[][]; border?: boolean; backgrounds?: (string | null)[]; valign?: "top" | "middle" }
+  | { type: "box"; items: ReportBlock[] }
+  | { type: "spacer"; height: number };
 
 // ---------------------------------------------------------------------------
 // Outside tracking and event data
@@ -437,6 +589,8 @@ export interface ExternalProvider {
 export interface ExternalSample {
   id: string;
   label: string;
+  /** What the sample contains, in a line. */
+  description: string;
   credit: string;
 }
 
@@ -456,6 +610,21 @@ export interface ExternalSummary {
   samples: number;
   tags: number;
   players: number;
+}
+
+/** An import of outside data (provider files or a sample match) running in the background. */
+export interface ExternalJob {
+  id: string;
+  kind: "files" | "sample";
+  label: string;
+  status: "pending" | "running" | "done" | "error" | "cancelled";
+  /** Current step: download, read, video, write, save. */
+  step: string;
+  progress: number;
+  error: string;
+  summary: ExternalSummary | null;
+  created_at: string;
+  finished_at: string | null;
 }
 
 /** A moment of the match from ESPN: kind, period, seconds from that period's kickoff, side of the project. */

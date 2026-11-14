@@ -31,6 +31,8 @@ class JobRunner:
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="matchmind-job")
         self._queued: set[tuple[str, str]] = set()
         self._analyses: set[tuple[str, str]] = set()
+        # Imports of outside data queued or running → their own token, cancelled when the analyst stops one.
+        self._imports: dict[tuple[str, str], media.CancelToken] = {}
         self._lock = threading.Lock()
         # Cancelled on shutdown: progress callbacks raise, running ffmpeg processes are terminated.
         self._token = media.CancelToken()
@@ -75,6 +77,11 @@ class JobRunner:
             self.enqueue_proxy(project_id, video_id)
         for project_id, video_id in self.store.interrupted_analyses():
             self.enqueue_analysis(project_id, video_id)
+        # Imports start again: their inputs are on disk and running one twice rewrites what it wrote.
+        from .external import imports
+
+        for project_id, job_id in imports.interrupted(self.store):
+            self.enqueue_import(project_id, job_id)
         # Exports are not resumed: their graphics were prepared by the interface.
         for project_id, export_id in self.store.interrupted_exports():
             self.store.set_export_state(project_id, export_id, status="error",
@@ -96,18 +103,93 @@ class JobRunner:
         self._submit(self._run_analysis, project_id, video_id)
         return True
 
+    def enqueue_relink(self, project_id: str, video_id: str) -> bool:
+        """Queues joining the broken tracks of a saved analysis (vision/relink.py), unless an analysis of it is queued or running."""
+        key = (project_id, video_id)
+        with self._lock:
+            if key in self._analyses:
+                return False
+            self._analyses.add(key)
+        self._submit(self._run_relink, project_id, video_id)
+        return True
+
     def enqueue_export(self, project_id: str, export_id: str) -> None:
         self._submit(self._run_export, project_id, export_id)
 
+    def enqueue_import(self, project_id: str, job_id: str) -> None:
+        """Queues an import of outside data (external/imports.py) unless it is already queued or running."""
+        key = (project_id, job_id)
+        with self._lock:
+            if key in self._imports:
+                return
+            self._imports[key] = media.CancelToken()
+        self._submit(self._run_import, project_id, job_id)
+
+    def cancel_import(self, project_id: str, job_id: str) -> bool:
+        """Stops an import queued or running; False when it is neither."""
+        with self._lock:
+            token = self._imports.get((project_id, job_id))
+        if token is None:
+            return False
+        token.cancel()
+        return True
+
     def shutdown(self, timeout: float = SHUTDOWN_WAIT_S) -> None:
         """Stops the job in progress (its ffmpeg is terminated) and drops the queued ones; their state stays in
-        the database, so proxies and analyses start again at the next launch."""
+        the database, so proxies, analyses and imports start again at the next launch."""
         self._token.cancel()
+        with self._lock:
+            import_tokens = list(self._imports.values())
+        for token in import_tokens:
+            token.cancel()
         self._pool.shutdown(wait=False, cancel_futures=True)
         with self._lock:
             running = list(self._futures)
         if running:
             wait(running, timeout=timeout)
+
+    def _run_import(self, project_id: str, job_id: str) -> None:
+        from .external import imports
+        from .external.convert import SyncError
+        from .external.load import ExternalError
+        from .opendata import SourceError
+
+        key = (project_id, job_id)
+        token = self._imports[key]
+
+        def check() -> None:
+            self._check()
+            if token.cancelled:
+                raise imports.ImportCancelled()
+
+        try:
+            if token.cancelled or imports.get(self.store, project_id, job_id)["status"] == "cancelled":
+                imports.set_state(self.store, project_id, job_id, status="cancelled", error="Importazione annullata.")
+                return
+            # Its own token: stopping the import also terminates its ffmpeg (the placeholder video of a sample).
+            with media.cancel_scope(token):
+                summary = imports.run(self.store, self.home, project_id, job_id, check)
+            imports.set_state(self.store, project_id, job_id, status="done", progress=1, summary=summary)
+        except NotFound:
+            pass  # project deleted while queued
+        except Exception as exc:  # noqa: BLE001 - report any failure to the UI
+            if self.stopping:
+                return  # closing: left "running", resumed at the next launch
+            try:
+                if token.cancelled:
+                    imports.set_state(self.store, project_id, job_id, status="cancelled", error="Importazione annullata.")
+                    return
+                if isinstance(exc, (ExternalError, SyncError, SourceError, media.MediaError)):
+                    message = str(exc)
+                else:
+                    log.exception("import failed for %s/%s", project_id, job_id)
+                    message = f"Importazione non riuscita: {exc}"
+                imports.set_state(self.store, project_id, job_id, status="error", error=message)
+            except NotFound:
+                pass
+        finally:
+            with self._lock:
+                self._imports.pop(key, None)
 
     def _run_proxy(self, project_id: str, video_id: str) -> None:
         try:
@@ -261,6 +343,24 @@ class JobRunner:
                 self.store.set_analysis_state(project_id, video_id, status="error", error=str(exc))
             except NotFound:
                 pass
+        finally:
+            with self._lock:
+                self._analyses.discard((project_id, video_id))
+
+    def _run_relink(self, project_id: str, video_id: str) -> None:
+        # The analysis stays "done" meanwhile (a few seconds): marked "running", a closing would redo it whole.
+        from .vision import pipeline
+
+        try:
+            stats = pipeline.relink_saved(self.store.analysis_path(project_id, video_id))
+            current = self.store.get_analysis(project_id, video_id)
+            if stats is not None and current and current["status"] == "done":
+                # New finished_at: the interface loads the joined tracks.
+                self.store.set_analysis_state(project_id, video_id, status="done", stats=stats)
+        except (NotFound, FileNotFoundError):
+            pass
+        except Exception:  # noqa: BLE001 - the analysis is left as it was
+            log.exception("relinking tracks failed for %s/%s", project_id, video_id)
         finally:
             with self._lock:
                 self._analyses.discard((project_id, video_id))

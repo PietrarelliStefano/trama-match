@@ -29,6 +29,8 @@ export function GaraPage({ project, onChange, reload }: Props) {
   const [error, setError] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(project.videos[0]?.id ?? null);
   const [removing, setRemoving] = useState<Video | null>(null);
+  // Bumped when an import filled the rosters: the panel reads the players again.
+  const [rosterKey, setRosterKey] = useState(0);
   const player = useRef<PlayerHandle>(null);
 
   const selected = project.videos.find((v) => v.id === selectedId) ?? project.videos[0] ?? null;
@@ -94,8 +96,14 @@ export function GaraPage({ project, onChange, reload }: Props) {
           </div>
         </section>
 
-        <RosterPanel project={project} onChange={onChange} />
-        <ExternalDataPanel project={project} onImported={reload} />
+        <RosterPanel key={rosterKey} project={project} onChange={onChange} />
+        <ExternalDataPanel
+          project={project}
+          onImported={async (summary) => {
+            await reload();
+            if (summary?.players) setRosterKey((k) => k + 1);
+          }}
+        />
       </div>
 
       <section className="gara-preview">

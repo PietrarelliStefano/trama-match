@@ -20,7 +20,7 @@ from .media import ProbeResult
 PROJECT_FIELDS = ("name", "competition", "match_date", "venue",
                   "home_name", "away_name", "home_color", "away_color", "analysis_team",
                   "espn_league", "espn_event", "home_logo", "away_logo", "home_formation", "away_formation",
-                  "fotmob_event", "formation_sources")
+                  "fotmob_event", "formation_sources", "rules_profile", "rules_overrides")
 EVENT_COLUMNS = {
     # API name -> column
     "id": "id", "video_id": "video_id", "kind": "kind", "moment": "moment", "owner": "owner",
@@ -204,6 +204,9 @@ class ProjectStore:
 
     def update_project(self, project_id: str, data: dict[str, Any]) -> dict[str, Any]:
         changes = {k: v for k, v in data.items() if k in PROJECT_FIELDS and v is not None}
+        if isinstance(changes.get("rules_overrides"), dict):
+            # The values changed for this match only, as JSON text (empty object = none: back to the profile).
+            changes["rules_overrides"] = json.dumps(changes["rules_overrides"], ensure_ascii=False) if changes["rules_overrides"] else ""
         if changes:
             with self._closing(project_id) as conn, conn:
                 sets = ", ".join(f"{k}=?" for k in changes)

@@ -15,7 +15,7 @@ from typing import Any, Callable
 
 import numpy as np
 
-from . import lines, shots, teams
+from . import lines, relink, shots, teams
 from .ball import OUTSIDE_MARGIN, BallPicker, distance_outside
 from .detect import KINDS, Detector, ball_tiles
 from .frames import read_frames
@@ -212,10 +212,11 @@ def analyze(path: Path, models: Models, fps: float = 5.0, duration: float | None
     # The two kits are learnt from players only; referees' shirts are then judged against them.
     player_colors = [c for c, (si, oi) in zip(colors, color_refs) if samples[si]["objs"][oi][1] in PERSON]
     team_model = teams.fit(np.array(player_colors)) if player_colors else None
-    _assign_teams(samples, team_model, colors, color_refs)
+    joined = _assign_teams(samples, team_model, colors, color_refs, relink_tracks=True)
     if progress:
         progress(1.0)
     return {
+        "relinked": {"version": relink.VERSION, "joined": joined},
         "version": FORMAT_VERSION,
         "fps": fps,
         "pitch": [LENGTH, WIDTH],
@@ -262,7 +263,7 @@ SPLIT_OFFSET = 100_000      # new track ids for the pieces of a split track
 
 
 def _assign_teams(samples: list[dict[str, Any]], model: teams.TeamModel | None,
-                  colors: list[np.ndarray], refs: list[tuple[int, int]]) -> None:
+                  colors: list[np.ndarray], refs: list[tuple[int, int]], relink_tracks: bool = False) -> int:
     """Team 0/1, referee (-3) or unknown (-1) for every detection, consistent along each track.
 
     The detector calls a player "referee" in a few frames (and the other way
@@ -272,11 +273,16 @@ def _assign_teams(samples: list[dict[str, Any]], model: teams.TeamModel | None,
     so, or many are with a shirt matching neither team. Where a track turns from
     referee to player (or back) it is split in two, and every piece takes the
     team of its shirts.
+
+    `relink_tracks`: broken tracks are joined first (relink.py), on the shirt
+    colours of each detection, so the teams are voted on the whole track.
+    Returns the number of joins.
     """
     if model is not None and colors:
         labels, _ = model.assign(np.array(colors))
         for (si, oi), label in zip(refs, labels):
             samples[si]["objs"][oi][2] = int(label)
+    joined = relink.relink(samples)["joined"] if relink_tracks else 0
     tracks: dict[int, list[list[Any]]] = {}
     for s in samples:
         for obj in s["objs"]:
@@ -339,23 +345,99 @@ def _assign_teams(samples: list[dict[str, Any]], model: teams.TeamModel | None,
                 obj[2] = -3
             elif obj[2] not in (0, 1):
                 obj[2] = -1
+    return joined
 
 
 KEEPER_SHARE = 0.7      # of a track's positions inside one penalty area
 ASSISTANT_SHARE = 0.6   # of a track's positions beyond a touchline
 KEEPER_WINDOW_S = 300.0  # s around a track where the teams' sides are read (they change ends at half time)
 SIDE_MIN_POSITIONS = 20  # positions of each team needed in the window, else it is widened
+SIDE_BUCKET_S = 30.0     # the teams' sides are compared in stretches this long to find the change of ends
+SIDE_MIN_BUCKETS = 10    # stretches needed on each side of a change of ends (5 minutes)
+SIDE_MIN_GAP_M = 2.0     # mean distance between the two teams' average x on each side of it
+SIDE_PAUSE_S = 5.0       # a pause in the positions this long, near the change, is half time
 
 
-def _left_team(team_t: dict[int, np.ndarray], team_x: dict[int, np.ndarray], t0: float, t1: float) -> int | None:
-    """The team standing on average on the left half around [t0, t1]; the window grows until both teams are seen."""
+def _change_of_ends(team_t: dict[int, np.ndarray], team_x: dict[int, np.ndarray]) -> float | None:
+    """When the teams change ends (whole-match video), or None if they never do.
+
+    Every SIDE_BUCKET_S the gap between the two teams' average x is taken; the
+    change is the one split of the video after which that gap has the opposite
+    sign, consistently on both sides (a window around a goalkeeper track near
+    half time would otherwise mix the two halves and can pick the wrong team).
+    """
+    if not len(team_t[0]) or not len(team_t[1]):
+        return None
+    b0 = (team_t[0] // SIDE_BUCKET_S).astype(int)
+    b1 = (team_t[1] // SIDE_BUCKET_S).astype(int)
+    first = min(b0.min(), b1.min())
+    n = int(max(b0.max(), b1.max()) - first + 1)
+    cnt0 = np.bincount(b0 - first, minlength=n)
+    cnt1 = np.bincount(b1 - first, minlength=n)
+    sum0 = np.bincount(b0 - first, weights=team_x[0], minlength=n)
+    sum1 = np.bincount(b1 - first, weights=team_x[1], minlength=n)
+    ok = (cnt0 >= 5) & (cnt1 >= 5)
+    if ok.sum() < 2 * SIDE_MIN_BUCKETS:
+        return None
+    idx = np.where(ok)[0]
+    gap = np.clip(sum0[ok] / cnt0[ok] - sum1[ok] / cnt1[ok], -15, 15)   # team 0 left of team 1: negative
+    before = np.cumsum(gap)
+    total = before[-1]
+    best, best_k = 0.0, None
+    for k in range(SIDE_MIN_BUCKETS, len(gap) - SIDE_MIN_BUCKETS + 1):
+        a, b = before[k - 1], total - before[k - 1]
+        if a * b >= 0:
+            continue
+        mean_a, mean_b = a / k, b / (len(gap) - k)
+        if min(abs(mean_a), abs(mean_b)) < SIDE_MIN_GAP_M:
+            continue
+        agree = (np.mean(np.sign(gap[:k]) == np.sign(a)) + np.mean(np.sign(gap[k:]) == np.sign(b))) / 2
+        if agree < 0.6:
+            continue
+        score = abs(a - b)
+        if score > best:
+            best, best_k = score, k
+    if best_k is None or best < 1.5 * abs(total):
+        return None
+    # The stretch at the change mixes the two halves: the change itself is the
+    # longest pause in the play near it (half time; at least a few seconds even
+    # when the video skips the break), else where the sides flip second by second.
+    lo = (idx[best_k - 1] + first - 1) * SIDE_BUCKET_S
+    hi = (idx[best_k] + first + 2) * SIDE_BUCKET_S
+    times = np.unique(np.concatenate([team_t[0], team_t[1]]))
+    times = times[(times >= lo) & (times <= hi)]
+    if len(times) >= 2:
+        pause = np.diff(times)
+        j = int(pause.argmax())
+        if pause[j] >= SIDE_PAUSE_S:
+            return float(times[j] + times[j + 1]) / 2
+    sign_a = np.sign(before[best_k - 1])   # < 0: team 0 on the left before the change
+    steps = np.arange(lo, hi, 1.0)
+    fit = []
+    for c in steps:
+        score = 0.0
+        for k, sign in ((0, 1), (1, -1)):
+            sel = (team_t[k] >= lo) & (team_t[k] <= hi)
+            side = np.where(team_t[k][sel] < c, sign_a, -sign_a)
+            # Positive when the team stands on the side it should have at that time.
+            score += np.sum(side * sign * (team_x[k][sel] - LENGTH / 2))
+        fit.append(score)
+    return float(steps[int(np.argmax(fit))])
+
+
+def _left_team(team_t: dict[int, np.ndarray], team_x: dict[int, np.ndarray], t0: float, t1: float,
+               bounds: tuple[float, float] = (-np.inf, np.inf)) -> int | None:
+    """The team standing on average on the left half around [t0, t1]; the window grows until both teams are seen.
+
+    `bounds`: the half the track is in; the window never leaves it.
+    """
     if not len(team_x[0]) or not len(team_x[1]):
         return None
     span = KEEPER_WINDOW_S
-    end = max(float(team_t[0].max()), float(team_t[1].max()))
-    start = min(float(team_t[0].min()), float(team_t[1].min()))
+    end = min(bounds[1], max(float(team_t[0].max()), float(team_t[1].max())))
+    start = max(bounds[0], min(float(team_t[0].min()), float(team_t[1].min())))
     while True:
-        lo, hi = t0 - span, t1 + span
+        lo, hi = max(bounds[0], t0 - span), min(bounds[1], t1 + span)
         means = []
         for k in (0, 1):
             inside = (team_t[k] >= lo) & (team_t[k] <= hi)
@@ -363,7 +445,10 @@ def _left_team(team_t: dict[int, np.ndarray], team_x: dict[int, np.ndarray], t0:
         if means[0] is not None and means[1] is not None:
             return 0 if means[0].mean() < means[1].mean() else 1
         if lo <= start and hi >= end:
-            # Not enough even over the whole video: whatever there is.
+            # Not enough even over the whole half (or video): whatever there is.
+            inside = [(team_t[k] >= bounds[0]) & (team_t[k] <= bounds[1]) for k in (0, 1)]
+            if inside[0].any() and inside[1].any():
+                return 0 if team_x[0][inside[0]].mean() < team_x[1][inside[1]].mean() else 1
             return 0 if team_x[0].mean() < team_x[1].mean() else 1
         span *= 2
 
@@ -373,8 +458,8 @@ def _keepers_and_assistants(samples: list[dict[str, Any]], label: dict[int, int]
 
     An assistant runs along a touchline, outside the pitch; a goalkeeper stays
     in a penalty area and belongs to the team that defends that goal (the team
-    standing on average nearer to it, around the time of the track: the teams
-    change ends at half time). Returns the goalkeepers' track ids.
+    standing on average nearer to it, around the time of the track and in the
+    same half: the teams change ends at half time). Returns the goalkeepers' track ids.
     """
     pos: dict[int, list[tuple[float, float]]] = {}
     when: dict[int, list[float]] = {}
@@ -390,6 +475,7 @@ def _keepers_and_assistants(samples: list[dict[str, Any]], label: dict[int, int]
                 team_pts[label[obj[0]]].append((t, obj[7][0]))
     team_t = {k: np.array([p[0] for p in v], float) for k, v in team_pts.items()}
     team_x = {k: np.array([p[1] for p in v], float) for k, v in team_pts.items()}
+    change = _change_of_ends(team_t, team_x)
     y0, y1 = (WIDTH - PENALTY_W) / 2, (WIDTH + PENALTY_W) / 2
     keepers: set[int] = set()
     for tid, pts in pos.items():
@@ -403,7 +489,11 @@ def _keepers_and_assistants(samples: list[dict[str, Any]], label: dict[int, int]
         if outside >= ASSISTANT_SHARE:
             label[tid] = -3
         elif max(left, right) >= KEEPER_SHARE:
-            left_team = _left_team(team_t, team_x, min(when[tid]), max(when[tid]))
+            t0, t1 = min(when[tid]), max(when[tid])
+            bounds = (-np.inf, np.inf)
+            if change is not None:
+                bounds = (-np.inf, change) if (t0 + t1) / 2 < change else (change, np.inf)
+            left_team = _left_team(team_t, team_x, t0, t1, bounds)
             if left_team is None:
                 continue
             label[tid] = left_team if left > right else 1 - left_team
@@ -422,6 +512,15 @@ def save(result: dict[str, Any], path: Path) -> None:
 def load(path: Path) -> dict[str, Any]:
     with gzip.open(path, "rt", encoding="utf-8") as fh:
         return json.load(fh)
+
+
+def relink_saved(path: Path) -> dict[str, Any] | None:
+    """Joins the broken tracks of an analysis made before relink.py (once): the new summary, or None if nothing changed."""
+    result = load(path)
+    if relink.relink_document(result) is None:
+        return None
+    save(result, path)
+    return summary(result)
 
 
 def heatmap(samples: list[dict[str, Any]], team: int, track: int | None = None, cell: float = 1.0) -> np.ndarray:
@@ -445,7 +544,7 @@ def summary(result: dict[str, Any]) -> dict[str, Any]:
     analysable = [s for s in samples if s["shot"] in ANALYSABLE]
     objs = [o for s in analysable for o in s["objs"]]
     tracks = {o[0] for o in objs if o[0]}
-    return {
+    out = {
         "samples": len(samples),
         "fps": result["fps"],
         "analysable": len(analysable),
@@ -458,3 +557,6 @@ def summary(result: dict[str, Any]) -> dict[str, Any]:
         "shots": {k: sum(1 for s in samples if s["shot"] == k) for k in (shots.WIDE, shots.MEDIUM, shots.CLOSE, shots.OTHER, shots.REPLAY)},
         "elapsed": result["elapsed"],
     }
+    if result.get("relinked"):
+        out["relinked"] = result["relinked"]   # tracks already joined (relink.py)
+    return out

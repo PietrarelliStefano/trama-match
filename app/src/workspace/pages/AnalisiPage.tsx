@@ -17,6 +17,7 @@ import { isConfirmed, keyForCode, openMoment, pressEvent, pressMoment, resize, t
 import { Timeline } from "../../analysis/Timeline";
 import { VideoPlayer, type PlayerHandle } from "../../components/VideoPlayer";
 import { AiPanel, teamColors } from "../../ai/AiPanel";
+import { AiViews, MetricsPanel } from "../../ai/MetricsPanel";
 import { DetectionOverlay } from "../../ai/DetectionOverlay";
 import { HeatmapDialog } from "../../ai/HeatmapDialog";
 import { useVideoAnalysis } from "../../ai/useVideoAnalysis";
@@ -31,7 +32,8 @@ import { choiceFromFile, choiceToFile, DEFAULT_CHOICE, type RankingChoice } from
 import { othersMessage } from "../../ai/teamMatches";
 import { learnFromChoices, useOtherMatches } from "../../ai/useOtherMatches";
 import { PhaseRulesDialog } from "../../ai/PhaseRulesDialog";
-import { changedRules, DEFAULT_RULES, mergeRules, type PhaseRules } from "../../ai/rules";
+import type { PhaseRules } from "../../ai/rules";
+import { effectiveRules, emptySettings, readRulesSettings, type RulesSettings } from "../../ai/ruleProfiles";
 import { acceptOps, rejectOps, replaceProposalsOps } from "../../ai/review";
 import { formatTime } from "../../lib/format";
 import { isTyping } from "../../lib/keys";
@@ -126,7 +128,10 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
   // The weights of the order of importance (and «Usa le mie scelte»), one file per installation like the rules.
   const [rankChoice, setRankChoice] = useState<RankingChoice>(DEFAULT_CHOICE);
   const [rankScope, setRankScope] = useState<RankScope>("match");
-  const [rules, setRules] = useState<PhaseRules>(DEFAULT_RULES);
+  // The rules of the proposals: profiles of the installation (Dati/fasi.json) + this match's choice (project.rules_*).
+  // Everything that proposes on this match uses `rules` (effectiveRules), never a profile alone.
+  const [ruleSettings, setRuleSettings] = useState<RulesSettings>(emptySettings);
+  const rules = useMemo(() => effectiveRules(ruleSettings, project).rules, [ruleSettings, project.rules_profile, project.rules_overrides]); // eslint-disable-line react-hooks/exhaustive-deps
   const [showDetections, setShowDetections] = useState(false);
   const [view, setView] = useState<"video" | "top" | "side">("video");
   const [teamRight, setTeamRight] = useState(false);
@@ -188,7 +193,7 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
   };
   useEffect(() => {
     api.getCodebook().then((s) => setSettings(s as CodebookSettings)).catch(() => undefined);
-    api.getPhaseRules().then((r) => setRules(mergeRules(r))).catch(() => undefined);
+    api.getRuleProfiles().then((r) => setRuleSettings(readRulesSettings(r))).catch(() => undefined);
     api.getRankingSettings().then((r) => setRankChoice(choiceFromFile(r))).catch(() => undefined);
     api
       .listPlayers(project.id)
@@ -390,7 +395,7 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
   const proposalInput = useMemo((): ProposerInput | null => (
     analysis.data && teamMap ? { data: analysis.data, map: teamMap, names: { home: project.home_name, away: project.away_name } } : null
   ), [analysis.data, teamMap, project.home_name, project.away_name]);
-  const { propose: proposeAway, rank: rankAway, match: readMatch } = useAnalysisWorker(proposalInput);
+  const { propose: proposeAway, rank: rankAway, match: readMatch, metrics: readMetrics } = useAnalysisWorker(proposalInput);
   // Imported proposals (Sportscode) ranked per code from the most to the least important (patterns.ts, in the worker):
   // every imported tag of a code that still has proposals counts, accepted ones too, so the order does not change
   // while the analyst works through the queue. The ranking goes on the tags (ai_score / ai_reason) when accepted.
@@ -652,18 +657,24 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
               scopeLoading={othersLoading}
             />
           ) : tab === "ai" ? (
-            <AiPanel
-              project={project}
-              analysis={analysis}
-              overlay={showDetections}
-              onOverlay={setShowDetections}
-              teamRight={teamRight}
-              onTeamRight={setTeamRight}
-              teamName={teamNames[team]}
-              onHeatmap={() => setDialog("heatmap")}
-              getTime={getTime}
-              secondHalf={video.second_half}
-            />
+            <AiViews
+              metrics={proposalInput && (
+                <MetricsPanel source={proposalInput} load={readMetrics} rules={rules} video={video} team={team} names={teamNames} colors={colors} events={matchEvents} getTime={getTime} onSeek={(t) => player.current?.seek(t)} />
+              )}
+            >
+              <AiPanel
+                project={project}
+                analysis={analysis}
+                overlay={showDetections}
+                onOverlay={setShowDetections}
+                teamRight={teamRight}
+                onTeamRight={setTeamRight}
+                teamName={teamNames[team]}
+                onHeatmap={() => setDialog("heatmap")}
+                getTime={getTime}
+                secondHalf={video.second_half}
+              />
+            </AiViews>
           ) : tab === "codes" ? (
             <CodeWindow
               book={book}
@@ -780,13 +791,18 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
       )}
       {dialog === "rules" && (
         <PhaseRulesDialog
-          rules={rules}
+          settings={ruleSettings}
+          match={project}
           analysis={proposalInput}
           onSave={async (next, remake) => {
-            // Only what differs from the defaults: no changes is the empty file.
-            await api.savePhaseRules(changedRules(next));
-            setRules(next);
-            if (remake) void makeProposals(next);
+            // Profiles for the installation (each only what differs from the defaults), the choice for this match.
+            const settings = JSON.stringify(next.settings) !== JSON.stringify(ruleSettings)
+              ? readRulesSettings(await api.saveRuleProfiles(next.settings))
+              : ruleSettings;
+            setRuleSettings(settings);
+            const saved = await api.updateProject(project.id, { rules_profile: next.profile, rules_overrides: next.overrides as Record<string, number | boolean> });
+            onChange(saved);
+            if (remake) void makeProposals(effectiveRules(settings, saved).rules);
           }}
           onClose={() => setDialog("")}
         />

@@ -15,6 +15,9 @@ class ExtPlayer:
     name: str
     number: int | None
     keeper: bool
+    starter: bool = False
+    pos: str = ""              # position as ESPN writes it ("CD-L", "RB", "ST"…), when the source has it
+    role: str = ""             # P, D, C, A
 
 
 @dataclass
@@ -22,7 +25,7 @@ class ExtFrame:
     period: int                # 1, 2 (3, 4 extra time)
     t: float                   # seconds from the start of the period
     ball: tuple[float, float] | None
-    players: list[tuple[int, float, float]]   # (track, x m, y m)
+    players: tuple[tuple[int, float, float], ...]   # (track, x m, y m)
 
 
 @dataclass
@@ -47,3 +50,7 @@ class ExtMatch:
     events: list[ExtEvent]
     # Positions as filmed: home attacks right in the first half and the teams change ends after it.
     home_attacks_first: Literal["left", "right"] = "right"
+    # Period → its length in seconds, as the source declares it (or as far as its data goes).
+    period_lengths: dict[int, float] = field(default_factory=dict)
+    # Side → starting formation ("4-2-3-1"), when the source has it.
+    formations: dict[str, str] = field(default_factory=dict)

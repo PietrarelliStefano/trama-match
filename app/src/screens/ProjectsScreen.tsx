@@ -2,8 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { useCommands } from "../lib/useCommands";
 import { TeamMark } from "../components/TeamMark";
 import { api } from "../api/client";
-import type { ProjectSummary } from "../api/types";
-import { ConfirmDialog } from "../components/Dialog";
+import type { ExternalSample, ProjectSummary } from "../api/types";
+import { ConfirmDialog, Dialog } from "../components/Dialog";
 import { formatDate, formatDuration } from "../lib/format";
 import { navigate } from "../lib/router";
 import { NewMatchDialog } from "./NewMatchDialog";
@@ -57,18 +57,9 @@ export function ProjectsScreen() {
 
   const open = (id: string) => navigate({ screen: "project", projectId: id, page: "gara" });
 
-  // A match from open tracking and event data, to try the analysis without a provider.
-  const createSample = async () => {
-    setSampling(true);
-    setError("");
-    try {
-      const { project } = await api.createSample("metrica3");
-      open(project.id);
-    } catch (e) {
-      setError((e as Error).message);
-      setSampling(false);
-    }
-  };
+  // A match from open tracking and event data, to try the analysis without a provider: the project is created at
+  // once and filled in the background (the Gara page shows the import's progress).
+  const createSample = () => setSampling(true);
 
   const load = () =>
     api
@@ -93,8 +84,7 @@ export function ProjectsScreen() {
   };
 
   const shown = useMemo(() => (projects ? visibleProjects(projects, query, sort) : []), [projects, query, sort]);
-  const sampleTitle =
-    "Crea una gara con tracking ed eventi aperti (Metrica Sports, partita anonima): serve Internet la prima volta";
+  const sampleTitle = "Crea una gara con dati aperti (tracking o eventi) per provare l'analisi: serve Internet la prima volta";
 
   return (
     <div className="projects">
@@ -143,7 +133,7 @@ export function ProjectsScreen() {
                 ))}
               </select>
               <button className="btn ghost bordered" onClick={createSample} disabled={sampling} title={sampleTitle}>
-                {sampling ? "Scarico i dati aperti…" : "Partita di esempio"}
+                Partita di esempio
               </button>
             </div>
           )}
@@ -155,17 +145,17 @@ export function ProjectsScreen() {
             <h3>Nessuna gara ancora</h3>
             <p className="muted">
               Crea la prima gara: indichi le squadre, colleghi il video della partita e puoi iniziare l'analisi. Per
-              provare subito c'è una partita di esempio con tracking ed eventi aperti.
+              provare subito ci sono due partite di esempio con dati aperti (tracking ed eventi).
             </p>
             <div className="projects-empty-actions">
               <button className="btn primary" onClick={() => setCreating(true)}>
                 Nuova gara
               </button>
               <button className="btn ghost bordered" onClick={createSample} disabled={sampling} title={sampleTitle}>
-                {sampling ? "Scarico i dati aperti…" : "Partita di esempio"}
+                Partita di esempio
               </button>
             </div>
-            <p className="muted hint">La partita di esempio scarica i dati da Internet la prima volta.</p>
+            <p className="muted hint">Le partite di esempio scaricano i dati da Internet la prima volta.</p>
           </div>
         )}
         {projects && projects.length > 0 && shown.length === 0 && (
@@ -224,6 +214,7 @@ export function ProjectsScreen() {
         </ul>
       </main>
 
+      {sampling && <SampleDialog onClose={() => setSampling(false)} onCreated={open} />}
       {creating && (
         <NewMatchDialog
           onClose={() => setCreating(false)}
@@ -271,5 +262,58 @@ export function PitchMark({ large }: { large?: boolean }) {
       <rect x="1.5" y="13.85" width="16.5" height="40.3" fill="none" stroke="currentColor" strokeWidth="3" />
       <rect x="87" y="13.85" width="16.5" height="40.3" fill="none" stroke="currentColor" strokeWidth="3" />
     </svg>
+  );
+}
+
+/** The open sample matches, each with what it contains; choosing one creates its project and opens it in Gara. */
+function SampleDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (projectId: string) => void }) {
+  const [samples, setSamples] = useState<ExternalSample[] | null>(null);
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    api
+      .externalProviders()
+      .then((r) => setSamples(r.samples))
+      .catch((e: Error) => setError(e.message));
+  }, []);
+
+  const choose = async (id: string) => {
+    setBusy(id);
+    setError("");
+    try {
+      const { project } = await api.createSample(id);
+      onCreated(project.id);
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy("");
+    }
+  };
+
+  return (
+    <Dialog title="Partita di esempio" onClose={onClose}>
+      <p className="muted" style={{ marginTop: 0 }}>
+        La gara si crea subito e si riempie da sola: il caricamento dei dati si segue nella pagina Gara.
+      </p>
+      {error && <div className="notice error">{error}</div>}
+      {!samples && !error && <p className="muted">Carico l'elenco…</p>}
+      <div style={{ display: "grid", gap: 10 }}>
+        {samples?.map((s) => (
+          <button
+            key={s.id}
+            className="btn ghost bordered sample-choice"
+            style={{ display: "grid", gap: 4, textAlign: "left", padding: "10px 12px", height: "auto", whiteSpace: "normal" }}
+            disabled={!!busy}
+            onClick={() => void choose(s.id)}
+          >
+            <strong>{busy === s.id ? "Creo la gara…" : s.label}</strong>
+            <span>{s.description}</span>
+            <span className="muted" style={{ fontSize: "var(--fs-sm)" }}>
+              {s.credit}
+            </span>
+          </button>
+        ))}
+      </div>
+    </Dialog>
   );
 }

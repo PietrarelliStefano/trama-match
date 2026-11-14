@@ -7,10 +7,10 @@ import type {
   ExternalImport,
   ExternalProvider,
   ExternalSample,
-  ExternalSummary,
+  ExternalJob,
   SportscodeFile,
   SportscodeSettings,
-  AiStatus, AnalysisData, AnalysisInfo, ClaudeStatus, LineupMatch, OpenForm, ReportBlock, ReportDoc, ReportListItem, ReportSummary, TeamForm, EventOps, ExportJob, FsListing, Health, Part, Player, Project, ProjectInput, ProjectSummary, Sequence, TagEvent, TeamSide, Video,
+  AiStatus, AnalysisData, AnalysisInfo, ClaudeStatus, LineupMatch, OpenForm, ReportBlock, ReportDoc, ReportListItem, ReportSummary, TeamForm, TeamSquad, EventOps, ExportJob, FsListing, Health, Part, Player, Project, ProjectInput, ProjectSummary, Sequence, TagEvent, TeamSide, Video,
 } from "./types";
 
 export class ApiError extends Error {
@@ -73,20 +73,27 @@ export const api = {
   matchEvents: (projectId: string) =>
     request<{ events: MatchEvent[]; linked: boolean }>("GET", `/api/projects/${projectId}/espn/match-events`),
   logoUrl: (name: string) => `/api/logos/${enc(name)}`,
+  teamSquad: (league: string, team: string, before?: string) =>
+    request<TeamSquad>("GET", `/api/espn/team-squad?league=${enc(league)}&team=${enc(team)}${before ? `&before=${enc(before)}` : ""}`),
   teamForm: (league: string, team: string, before?: string) =>
     request<TeamForm>("GET", `/api/espn/team-form?league=${enc(league)}&team=${enc(team)}${before ? `&before=${enc(before)}` : ""}`),
   externalProviders: () => request<{ providers: ExternalProvider[]; samples: ExternalSample[] }>("GET", "/api/external/providers"),
   importExternal: (projectId: string, body: ExternalImport) =>
-    request<ExternalSummary>("POST", `/api/projects/${projectId}/external/import`, body),
+    request<ExternalJob>("POST", `/api/projects/${enc(projectId)}/external/import`, body),
+  externalJobs: (projectId: string) => request<ExternalJob[]>("GET", `/api/projects/${enc(projectId)}/external/jobs`),
+  cancelExternalJob: (projectId: string, jobId: string) =>
+    request<ExternalJob>("POST", `/api/projects/${enc(projectId)}/external/jobs/${enc(jobId)}/cancel`),
+  retryExternalJob: (projectId: string, jobId: string) =>
+    request<ExternalJob>("POST", `/api/projects/${enc(projectId)}/external/jobs/${enc(jobId)}/retry`),
   parseSportscode: (projectId: string, source: { path?: string; text?: string }) =>
     request<SportscodeFile>("POST", `/api/projects/${enc(projectId)}/sportscode/parse`, source),
   getSportscodeMap: () => request<SportscodeSettings>("GET", "/api/settings/sportscode"),
   saveSportscodeMap: (body: SportscodeSettings) => request<SportscodeSettings>("PUT", "/api/settings/sportscode", body),
   createSample: (sample: string) =>
-    request<{ project: Project; summary: ExternalSummary }>("POST", `/api/external/samples/${sample}`),
+    request<{ project: Project; job: ExternalJob }>("POST", `/api/external/samples/${enc(sample)}`),
   createProject: (input: ProjectInput) => request<Project>("POST", "/api/projects", input),
   getProject: (id: string) => request<Project>("GET", `/api/projects/${enc(id)}`),
-  updateProject: (id: string, patch: Partial<ProjectInput> & { analysis_team?: "" | TeamSide }) =>
+  updateProject: (id: string, patch: Partial<ProjectInput> & { analysis_team?: "" | TeamSide; rules_profile?: string; rules_overrides?: Record<string, number | boolean> }) =>
     request<Project>("PATCH", `/api/projects/${enc(id)}`, patch),
   deleteProject: (id: string) => request<void>("DELETE", `/api/projects/${enc(id)}`),
 
@@ -118,8 +125,12 @@ export const api = {
     request<{ upserted: number; deleted: number }>("POST", `/api/projects/${enc(projectId)}/events/batch`, ops),
 
   getCodebook: () => request<Record<string, unknown>>("GET", "/api/settings/codebook"),
-  getPhaseRules: () => request<Record<string, unknown>>("GET", "/api/settings/phases"),
-  savePhaseRules: (body: object) => request<Record<string, unknown>>("PUT", "/api/settings/phases", body),
+  /** Profiles of the rules of the proposals (Dati/fasi.json; read with ai/ruleProfiles.readRulesSettings). */
+  getRuleProfiles: () => request<unknown>("GET", "/api/settings/phase-profiles"),
+  saveRuleProfiles: (body: object) => request<unknown>("PUT", "/api/settings/phase-profiles", body),
+  /** «Esporta profilo» into a folder chosen with the file browser: never overwrites, gives back the file written. */
+  saveRuleProfileFile: (folder: string, fileName: string, content: object) =>
+    request<{ path: string }>("POST", "/api/settings/phase-profiles/file", { folder, file_name: fileName, content }),
   /** Weights of the order of importance (Dati/classifica.json): only what differs from the defaults. */
   getRankingSettings: () => request<Record<string, number | boolean>>("GET", "/api/settings/ranking"),
   saveRankingSettings: (body: Record<string, number | boolean>) => request<Record<string, number | boolean>>("PUT", "/api/settings/ranking", body),
