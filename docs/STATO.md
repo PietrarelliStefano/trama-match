@@ -3,7 +3,7 @@
 Il punto della situazione per chi riprende il progetto (una nuova sessione di Claude o l'analista).
 `CLAUDE.md` dice com'è fatto il programma, `PROGETTAZIONE.md` perché; qui: a che punto siamo,
 come si lavora con l'analista, cosa è stato tarato e con quali numeri, cosa resta aperto.
-Aggiornato al **10 novembre 2026**: tienilo aggiornato alla fine di ogni blocco di lavoro.
+Aggiornato al **14 novembre 2026**: tienilo aggiornato alla fine di ogni blocco di lavoro.
 
 ## Come si lavora
 
@@ -163,7 +163,7 @@ Le regole con cui l'AI decide le fasi sono impostazioni dell'app: Analisi → Pr
 
 **Predefiniti, provvisori**: blocco basso sotto 28 m, medio 28–45, alto da 45; pressing alto con 3 giocatori nei primi 40 m; zone della palla 35 / 70 m; il resto come prima. Scelti sui dati liberi (Metrica: 25° e 75° percentile della linea a 28 e 45 m) e controllati su Frosinone–Sassuolo: 36 blocchi bassi, 37 medi, 29 pressing alto (prima 40 / 44 / 17 sulle 101 proposte di possesso, con la regola sulla zona della palla). Non si sa ancora quale dei due sia più giusto: serve la revisione dell'analista in coda («Qualità AI»). Anteprima e proposte dell'intera partita: circa 3 s.
 
-**Non fatto**: regole diverse per una singola gara, profili con nome e importazione/esportazione del file. Gioco diretto e difesa su palla lunga ora sono proposti (vedi «Regole nuove tarate sui dati aperti»).
+**Profili e regole per gara** (14 novembre): profili con nome in `Dati/fasi.json` (versione 2; il vecchio file diventa «Predefinito»), un profilo predefinito per le gare nuove, valori «solo per questa gara» salvati nella gara (migrazione v12), esportazione e importazione del profilo in .json (con avvisi su chiavi sconosciute e valori fuori dai limiti), oppure «Salva in una cartella…». Da provare sul Mac lo scaricamento e il campo file nella finestra WKWebView. Gioco diretto e difesa su palla lunga ora sono proposti (vedi «Regole nuove tarate sui dati aperti»).
 
 **Errore che conta di più** (prova sui dati liberi Metrica, non sul video): una linea sbagliata di 3 m cambia fascia al 14% delle finestre, di 6 m al 29%; giocatori non rilevati 20%: 11%; rumore e salti quasi nulla. Quindi per le fasi di squadra conta soprattutto che la calibrazione sia giusta in metri.
 
@@ -199,6 +199,12 @@ Corretti fra gli altri: lavori bloccati per sempre da ffmpeg su video con errori
 **Non visto sul Mac**: tutto è provato con test e nel browser di prova (Chromium), non nella finestra WKWebView. Da controllare: chiusura dell'app durante un'analisi (deve riprendere alla riapertura), export con dissolvenze, PDF con nomi slavi o turchi.
 Le gare importate prima tengono nel DB le dimensioni dei video senza SAR: solo per i video anamorfici (HDV, TV SD) conviene reinserire il video.
 
+## Report sul modello dell'analista (14 novembre 2026)
+
+L'analista ha mandato un suo report (Roma, 15 pagine) e ha deciso di sostituire il report da 3 pagine con quel modello. Ora: copertina, intestazione della prossima partita su ogni pagina, 1 Rosa e statistiche, 2 Team overview, 3 Analisi dati, 4 Formazioni schierate per gara, 5 Palle inattive; tutto modificabile nell'editor. Provato dall'interfaccia su Roma–Sassuolo (dati ESPN veri, 15 pagine) e sulla partita Metrica (9 pagine).
+Manca rispetto al modello, perché non è nei dati gratuiti o perché dal video i giocatori non si riconoscono: expected threat e classifiche per giocatore, uno-due, passaggi chiave, xA da palla inattiva, rete di passaggi, foto dell'allenatore; battitori «1 o 2» e barriera/schermo si scrivono a mano.
+**Da verificare**: FotMob da qui risponde 403, quindi piede e allenatore non sono provati dal vero (sul Mac dovrebbe funzionare; se no, si scrivono a mano); le posizioni FP/FNP della sezione 4 sono state provate solo su una pre-analisi sintetica e su Metrica (squadre anonime): vanno guardate su una gara vera con pre-analisi; alcune sigle di nazionalità ESPN sono strane (Serbia = «SBA»), si correggono nella cella.
+
 ## Lavori aperti
 
 1. **Fasi di gioco** (transizioni, pressing alto / blocco medio / blocco basso, costruzione): non verificabili con ESPN.
@@ -211,16 +217,15 @@ Le gare importate prima tengono nel DB le dimensioni dei video senza SAR: solo p
 5. **Dati evento a pagamento**: se l'analista avrà Opta (Stats Perform) o Wyscout (Hudl), aggiungere il formato in
    `external/load.py` (kloppy li legge) con un file di prova vero, e sincronizzare da solo i dati con il video facendo
    combaciare gol e tiri.
-6. Idee rimandate: portieri nel 2° tempo dei video interi, importazione in un lavoro in background, partita di esempio
-   StatsBomb (360), metriche nel tempo (compattezza), validazione delle fasi con SkillCorner.
+6. Idee rimandate: validazione delle fasi con SkillCorner. Fatti il 14 novembre: portieri nel 2° tempo, importazione in background (memoria della partita di esempio 858 → 175 MB), partita di esempio StatsBomb (finale Euro 2024, solo eventi: il 360 è fatto di istantanee senza identità, non serve all'app), metriche di squadra nel tempo (Analisi › AI › Metriche di squadra; sui dati Metrica peggiorati l'errore per tempo è circa 0,8 m sulla linea, ma una calibrazione spostata di 3 m passa tutta nella linea; la copertura vera con la regia TV non è misurata).
 7. **Far imparare l'app dai dati** (rimandato dall'analista, 4 novembre 2026; per l'ordine dei tag importati c'è già un primo modello sulle scelte, spento di base). Oggi le proposte sono regole fisse e non c'è addestramento. In ordine: taratura automatica delle soglie di tiri e cross sui dati evento, con prima/dopo e scelta dell'analista (servono una partita con video ed eventi, più una seconda per verificare); poi un modello semplice sulle decisioni in coda (`ai_original` contro la correzione) per le fasi di gioco; modelli sul tracking solo con decine di partite. Ogni modifica va provata su partite mai viste.
 8. **Confronto pre-analisi contro tracking esterno** (rimandato): stesso video e stessi dati evento come riferimento, cambiando solo le posizioni; automatico in `scripts/eval/`, senza toccare le gare.
 9. **Masking dopo gli ultimi cambi**: ricontrollare a occhio su fotogrammi veri (a video fermo e in export) i segmenti di linee bianche scoperti, visti l'ultima volta nei riquadri dove il modello non trova il giocatore; ripetere i tempi di export, misurati prima del key limitato, anche con disegni piccoli.
 10. **Blocchi dell'editor**: corrette tre cause possibili (vedi Sfarfallio), da confermare sul Mac. Il blocco di circa 1 s visto nel browser di prova era probabilmente il rallentamento della finestra in secondo piano. Provare la riproduzione con la finestra in primo piano per misurarla.
-11. **Regole delle fasi**: profili e regole per gara; gioco diretto e difesa su palla lunga; tarare i predefiniti sulle revisioni dell'analista. Misurare la pre-analisi contro una verità (set d'oro, tiri FotMob): per le fasi conta soprattutto la calibrazione in metri.
+11. **Regole delle fasi**: tarare i predefiniti sulle revisioni dell'analista. Misurare la pre-analisi contro una verità (set d'oro, tiri FotMob): per le fasi conta soprattutto la calibrazione in metri.
 12. **Cono, anelli e bordo del faretto**: da vedere in movimento sul Mac (tremolio rimasto, velo sul giocatore nel cono, piccoli vuoti dietro un piede che si muove) e da provare in un export vero. Finora solo misure, immagini fisse e anteprima a video fermo. Le misure si ripetono con `scripts/eval/masks/` (`flicker.py`, `variants.py`, `cone.py`, `webkit/run.py`).
 14. **Rimasti dal consolidamento**: fatti il 10 novembre (stato del lavoro sulle card delle Gare, date gg/mm/aaaa con `DateField`, selettore del logo in italiano). Resta da vedere tutto nella finestra del Mac.
-13. **Ricollegare le tracce della pre-analisi**: le tracce durano 2,6 s di mediana; 1.941 coppie si potrebbero riunire. Non fatto.
+13. **Ricollegare le tracce della pre-analisi**: fatto il 14 novembre (`vision/relink.py`). Sui dati Metrica peggiorati (tarato sulla partita 1, verificato su 2 e 3): unioni giuste 99,9%, continuazioni ritrovate 90–94%, durata mediana per traccia 2,6 → 14,7 s; nel caso difficile (due giocatori che spariscono insieme) 98–99% e 79–87%. Circa 2 s per partita. Portieri attorno all'intervallo: 92–98% → 100%. **Da rimisurare su Frosinone–Sassuolo**: `engine/.venv/bin/python scripts/eval/relink.py file=<gara>/cache/analysis/<video>.json.gz` (non scrive nulla; confrontare con le 1.941 coppie), poi la rotta `POST /api/projects/<id>/videos/<video>/analysis/relink` (manca ancora un pulsante), vista dall'alto e «Segui il giocatore» a occhio, «Rifai le proposte».
 
 ## Errori da non ripetere
 
