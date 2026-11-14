@@ -292,6 +292,14 @@ def lineup(doc: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return out
 
 
+def _team_colour(matches: list[dict[str, Any]], team_id: str) -> str:
+    for m in matches:
+        colour = m.get("home_color") if m.get("home_id") == team_id else m.get("away_color") if m.get("away_id") == team_id else ""
+        if colour:
+            return colour
+    return ""
+
+
 def logo(team_id: str, url: str, logos_dir: Path) -> str:
     """Downloads a team logo once; returns its file name in `logos_dir`."""
     if not team_id.isdigit() or not url.startswith("https://a.espncdn.com/"):
@@ -451,8 +459,13 @@ def team_form(league: str, team: str, before: str | None, cache_dir: Path, logos
     found = find_team(league, team, cache_dir)
     if found is None:
         raise SourceError(f"ESPN: squadra «{team}» non trovata in {LEAGUES[league][1]}")
-    played = [m for m in schedule(league, found["id"], cache_dir) if m["played"] and (not before or m["date"] < before)]
+    season = schedule(league, found["id"], cache_dir)
+    played = [m for m in season if m["played"] and (not before or m["date"] < before)]
     played.sort(key=lambda m: m["date"], reverse=True)
+    try:
+        days = matchdays(season, fixtures(league, found["id"], cache_dir))
+    except SourceError:
+        days = matchdays(season, [])
     matches = []
     warnings: list[str] = []
     squad: dict[str, dict[str, Any]] = {}
@@ -474,6 +487,10 @@ def team_form(league: str, team: str, before: str | None, cache_dir: Path, logos
             log.warning("ESPN team_form: match %s skipped: %s", m["id"], exc)
             warnings.append(f"Partita del {m['date']} contro {opponent} esclusa: {reason}.")
             continue
+        try:
+            sheet = match_sheet(doc, side)
+        except (SourceError, KeyError, ValueError, TypeError, IndexError):
+            sheet = None
         mine = lineups[side]
         gf, ga = (m["home_goals"], m["away_goals"]) if home else (m["away_goals"], m["home_goals"])
         scorers = [e["players"][0] for e in events if e["kind"] == "gol" and e["side"] == side and e["players"]]
@@ -496,7 +513,8 @@ def team_form(league: str, team: str, before: str | None, cache_dir: Path, logos
             "result": "" if gf is None or ga is None else ("V" if gf > ga else "N" if gf == ga else "P"),
             "box_for": box.get(found["id"], {}), "box_against": box.get(m["away_id"] if home else m["home_id"], {}),
             "formation": mine["formation"], "starters": [p["name"] for p in mine["players"] if p["starter"]],
-            "scorers": scorers,
+            "scorers": scorers, "sheet": sheet, "matchday": days.get(m["id"]), "venue_name": m.get("venue", ""),
+            "home": m["home"], "away": m["away"],
         })
     logo_name = ""
     if logos_dir is not None and found.get("logo"):
@@ -506,6 +524,236 @@ def team_form(league: str, team: str, before: str | None, cache_dir: Path, logos
             pass
     players = sorted((p for p in squad.values() if p["apps"]), key=lambda p: (-p["minutes"], -p["starts"]))
     common = max(set(formations), key=formations.count) if formations else ""
-    return {"team": found["name"], "team_id": found["id"], "league": league, "league_name": LEAGUES[league][1],
+    return {"team": found["name"], "team_id": found["id"], "team_color": _team_colour(season, found["id"]), "league": league, "league_name": LEAGUES[league][1],
             "logo": logo_name, "matches": matches, "players": players, "formations": formations, "formation": common,
             "warnings": warnings}
+
+
+# -- team report: squad bio, season figures, match sheets, next match -------------------------
+
+INCH_CM = 2.54
+# ESPN's position names (roster) → Italian role as the analyst writes it.
+POSITION_IT = {"G": "Portiere", "D": "Difensore", "M": "Centrocampista", "F": "Attaccante"}
+# Detailed match positions → Italian role (from the match sheets, more precise than the roster's G/D/M/F).
+DETAIL_IT = {
+    "G": "Portiere", "GK": "Portiere", "CD": "Difensore centrale", "CB": "Difensore centrale", "SW": "Difensore centrale",
+    "LB": "Terzino sinistro", "RB": "Terzino destro", "LWB": "Esterno sinistro", "RWB": "Esterno destro",
+    "DM": "Mediano", "CM": "Centrocampista", "LM": "Esterno sinistro", "RM": "Esterno destro", "AM": "Trequartista",
+    "LW": "Ala sinistra", "RW": "Ala destra", "F": "Punta centrale", "CF": "Punta centrale", "ST": "Punta centrale",
+}
+
+
+def parse_roster(doc: dict[str, Any]) -> list[dict[str, Any]]:
+    """Squad of a team (ESPN /teams/<id>/roster): bio and this season's figures in the league, as ESPN gives them.
+    Missing values stay None: the analyst fills them in the report."""
+    out = []
+    for a in doc.get("athletes") or []:
+        if not isinstance(a, dict) or not a.get("displayName"):
+            continue
+        stats: dict[str, float] = {}
+        for cat in ((a.get("statistics") or {}).get("splits") or {}).get("categories") or []:
+            for s in cat.get("stats") or []:
+                try:
+                    stats[s["name"]] = float(s.get("value"))
+                except (KeyError, TypeError, ValueError):
+                    continue
+        height = a.get("height")
+        try:
+            height_cm = round(float(height) * INCH_CM) if height else None
+        except (TypeError, ValueError):
+            height_cm = None
+        birth = str(a.get("dateOfBirth") or "")[:10] or None
+        country = (a.get("citizenshipCountry") or {}).get("abbreviation") or ""
+        position = (a.get("position") or {}).get("abbreviation") or ""
+        jersey = str(a.get("jersey") or "")
+        injuries = []
+        for inj in a.get("injuries") or []:
+            if isinstance(inj, dict):
+                injuries.append(str(inj.get("status") or inj.get("type", {}).get("description") or "infortunato"))
+        out.append({
+            "espn_id": str(a.get("id") or ""), "name": a["displayName"],
+            "number": int(jersey) if jersey.isdigit() else None,
+            "position": position, "role_it": POSITION_IT.get(position, ""),
+            "birth": birth, "age": a.get("age") if isinstance(a.get("age"), int) else None,
+            "height": height_cm if height_cm and 140 <= height_cm <= 215 else None,
+            "nationality": a.get("citizenship") or "", "country": country,
+            "season_apps": int(stats["appearances"]) if "appearances" in stats else None,
+            "season_goals": int(stats["totalGoals"]) if "totalGoals" in stats else None,
+            "season_assists": int(stats["goalAssists"]) if "goalAssists" in stats else None,
+            "injuries": injuries,
+        })
+    return out
+
+
+def roster(league: str, team_id: str, cache_dir: Path) -> list[dict[str, Any]]:
+    if not team_id.isdigit():
+        raise SourceError("Squadra ESPN non valida")
+    slug = _slug(league)
+    doc = _get(f"{BASE}/{slug}/teams/{team_id}/roster", cache_dir / f"espn_{slug}_roster_{team_id}.json", max_age=24 * 3600)
+    return parse_roster(doc)
+
+
+def fixtures(league: str, team_id: str, cache_dir: Path) -> list[dict[str, Any]]:
+    """The team's matches still to play in the league (with kick-off time in UTC)."""
+    if not team_id.isdigit():
+        raise SourceError("Squadra ESPN non valida")
+    slug = _slug(league)
+    doc = _get(f"{BASE}/{slug}/teams/{team_id}/schedule?fixture=true", cache_dir / f"espn_{slug}_fixtures_{team_id}.json",
+               max_age=6 * 3600)
+    out = []
+    for e in doc.get("events", []):
+        m = _match(e)
+        if not m:
+            continue
+        m["kickoff"] = e.get("date", "") if e.get("timeValid", True) else ""
+        m["city"] = ((e["competitions"][0].get("venue") or {}).get("address") or {}).get("city", "")
+        out.append(m)
+    return out
+
+
+_MONTHS = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre",
+           "novembre", "dicembre"]
+_DAYS = ["Lunedì", "Martedì", "Mercoledì", "Giovedì", "Venerdì", "Sabato", "Domenica"]
+
+
+def local_kickoff(iso: str, tz: str = "Europe/Rome") -> tuple[str, str]:
+    """(date YYYY-MM-DD, time HH:MM) of an ESPN UTC time, in Italian time. ("", "") if not readable."""
+    try:
+        from zoneinfo import ZoneInfo
+
+        when = datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone(ZoneInfo(tz))
+    except (ValueError, KeyError, ImportError):
+        return "", ""
+    return when.date().isoformat(), when.strftime("%H:%M")
+
+
+def italian_day(day: str) -> str:
+    """"2026-11-22" → "Domenica 22 novembre 2026"."""
+    try:
+        d = date.fromisoformat(day)
+    except ValueError:
+        return day
+    return f"{_DAYS[d.weekday()]} {d.day} {_MONTHS[d.month - 1]} {d.year}"
+
+
+def matchdays(played: list[dict[str, Any]], upcoming: list[dict[str, Any]]) -> dict[str, int]:
+    """Event id → matchday of the team (its n-th match of the league season, by date)."""
+    seen: dict[str, dict[str, Any]] = {}
+    for m in played + upcoming:
+        seen.setdefault(m["id"], m)
+    ordered = sorted(seen.values(), key=lambda m: (m.get("kickoff") or m["date"]))
+    return {m["id"]: k + 1 for k, m in enumerate(ordered)}
+
+
+def next_match(league: str, team_id: str, after: str | None, cache_dir: Path) -> dict[str, Any] | None:
+    """The team's first league match after `after` (or from today): opponent, venue, time, matchday."""
+    upcoming = fixtures(league, team_id, cache_dir)
+    played = schedule(league, team_id, cache_dir)
+    days = matchdays(played, upcoming)
+    start = after or datetime.now(timezone.utc).date().isoformat()
+    pool = sorted((m for m in played + upcoming if m["date"] > start), key=lambda m: m["date"])
+    if not pool:
+        return None
+    m = pool[0]
+    home = m["home_id"] == team_id
+    day, time_ = local_kickoff(m.get("kickoff") or "") if m.get("kickoff") else (m["date"], "")
+    return {
+        "event_id": m["id"], "date": day or m["date"], "time": time_, "home": m["home"], "away": m["away"],
+        "home_id": m["home_id"], "away_id": m["away_id"], "home_color": m.get("home_color", ""),
+        "away_color": m.get("away_color", ""), "team_is_home": home, "stadium": m.get("venue", ""),
+        "city": m.get("city", ""), "matchday": days.get(m["id"]), "competition": LEAGUES[league][1],
+    }
+
+
+def _player_stats(entry: dict[str, Any]) -> dict[str, float]:
+    out = {}
+    for s in entry.get("stats") or []:
+        try:
+            out[s["name"]] = float(s.get("value"))
+        except (KeyError, TypeError, ValueError):
+            continue
+    return out
+
+
+def match_sheet(doc: dict[str, Any], side: str) -> dict[str, Any]:
+    """What the report draws of one match for the team on `side`: both line-ups with positions, the substitutions
+    with minutes, the goals (own goals and penalties marked), per-player figures of the team."""
+    lu = lineup(doc)
+    home = home_team(doc)
+    other = "away" if side == "home" else "home"
+    figures: dict[str, dict[str, float]] = {}
+    for team in doc.get("rosters", []):
+        if team.get("homeAway") == side:
+            for p in team.get("roster", []):
+                name = (p.get("athlete") or {}).get("displayName")
+                if name:
+                    figures[name] = _player_stats(p)
+    subs, goals = [], []
+    for k in doc.get("keyEvents") or []:
+        kind = (k.get("type") or {}).get("type", "")
+        team = k.get("team") or {}
+        who = "home" if str(team.get("id", "")) == home["id"] else "away" if team else ""
+        names = [p["athlete"]["displayName"] for p in k.get("participants") or [] if p.get("athlete", {}).get("displayName")]
+        minute = (k.get("clock") or {}).get("displayValue", "")
+        period = int((k.get("period") or {}).get("number") or 0)
+        if kind == "substitution" and len(names) == 2:
+            subs.append({"minute": minute, "period": period, "side": who, "in": names[0], "out": names[1],
+                         "seconds": _elapsed(period, (k.get("clock") or {}).get("value"), minute)})
+        elif kind in ("goal", "own-goal", "penalty---scored") and names:
+            goals.append({"minute": minute, "player": names[0], "side": who, "own": kind == "own-goal",
+                          "penalty": kind == "penalty---scored"})
+    return {
+        "home": lu["home"]["team"], "away": lu["away"]["team"], "side": side,
+        "formation": lu[side]["formation"], "opp_formation": lu[other]["formation"],
+        "players": [{**p, "figures": figures.get(p["name"], {})} for p in lu[side]["players"]],
+        "opponents": [{k: p[k] for k in ("name", "number", "role", "pos", "starter", "sub_in", "sub_out")} for p in lu[other]["players"]],
+        "subs": subs, "goals": goals,
+    }
+
+
+SEASON_MAX = 40   # league matches read for the season figures (a whole season)
+
+
+def season_figures(league: str, team_id: str, before: str | None, cache_dir: Path) -> dict[str, Any]:
+    """Each player's league season so far (before a date): appearances, starts, minutes, goals, assists, shots,
+    shots on target, fouls won, cards; from the match sheets (finished matches are cached for good)."""
+    played = [m for m in schedule(league, team_id, cache_dir) if m["played"] and (not before or m["date"] < before)]
+    played.sort(key=lambda m: m["date"])
+    players: dict[str, dict[str, Any]] = {}
+    read = 0
+    for m in played[-SEASON_MAX:]:
+        side = "home" if m["home_id"] == team_id else "away"
+        try:
+            sheet = match_sheet(summary(league, m["id"], cache_dir), side)
+        except (SourceError, KeyError, ValueError, TypeError, IndexError) as exc:
+            log.warning("ESPN season_figures: match %s skipped: %s", m["id"], exc)
+            continue
+        read += 1
+        for p in sheet["players"]:
+            row = players.setdefault(p["name"], {"name": p["name"], "apps": 0, "starts": 0, "minutes": 0, "goals": 0,
+                                                 "assists": 0, "shots": 0, "on_target": 0, "fouls_won": 0,
+                                                 "yellow": 0, "red": 0, "positions": {}})
+            if p["minutes"] <= 0:
+                continue
+            f = p["figures"]
+            row["apps"] += 1
+            row["starts"] += int(p["starter"])
+            row["minutes"] += p["minutes"]
+            row["goals"] += int(f.get("totalGoals", 0))
+            row["assists"] += int(f.get("goalAssists", 0))
+            row["shots"] += int(f.get("totalShots", 0))
+            row["on_target"] += int(f.get("shotsOnTarget", 0))
+            row["fouls_won"] += int(f.get("foulsSuffered", 0))
+            row["yellow"] += int(f.get("yellowCards", 0))
+            row["red"] += int(f.get("redCards", 0))
+            if p.get("pos"):
+                row["positions"][p["pos"]] = row["positions"].get(p["pos"], 0) + 1
+    return {"matches": read, "players": players}
+
+
+def detailed_role(positions: dict[str, int]) -> str:
+    """The Italian role of the position a player played most ("CD-L" → "Difensore centrale")."""
+    if not positions:
+        return ""
+    top = max(positions.items(), key=lambda kv: kv[1])[0]
+    return DETAIL_IT.get(top.split("-")[0].upper(), "")

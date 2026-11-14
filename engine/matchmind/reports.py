@@ -1,8 +1,10 @@
-"""Opponent reports: one JSON document per report in $MATCHMIND_HOME/report/<id>/.
+"""Team reports: one JSON document per report in $MATCHMIND_HOME/report/<id>/.
 
 A report spans several matches (several projects), so it lives outside the
 project folders. The interface owns the document's shape; the engine stores
-it whole and keeps the generated PDF next to it.
+it whole and keeps the generated PDF next to it. Documents written before the
+team report on the analyst's model (version 1: at most 3 pages) are completed
+on reading (`normalize`), so they still open; the interface does the same.
 """
 
 from __future__ import annotations
@@ -12,6 +14,35 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+
+VERSION = 2
+SECTIONS = ("rosa", "overview", "dati", "formazioni", "inattive")
+
+
+def normalize(doc: dict[str, Any]) -> dict[str, Any]:
+    """The document with every field of the current version (old reports gain empty editable parts)."""
+    out = dict(doc)
+    for key, value in (("matches", []), ("warnings", []), ("sources", []), ("notes", ""), ("summary", None),
+                       ("summary_at", None), ("squad", []), ("next", None), ("comments", {}), ("set_pieces", None)):
+        if value is None:
+            out.setdefault(key, None)
+        elif not isinstance(out.get(key), type(value)):
+            out[key] = value
+    cover = out.get("cover") if isinstance(out.get("cover"), dict) else {}
+    out["cover"] = {"season": "", "coach": "", "color": "", **cover}
+    overview = out.get("overview") if isinstance(out.get("overview"), dict) else {}
+    out["overview"] = {"formation": "", "slots": None, "injured": "", "suspended": "", "doubts": "", **overview}
+    sections = out.get("sections") if isinstance(out.get("sections"), dict) else {}
+    out["sections"] = {k: bool(sections.get(k, True)) for k in SECTIONS}
+    # The written summary of version 1 becomes the comments of the blocks it spoke about.
+    summary = out.get("summary")
+    if (out.get("version") or 1) < VERSION and isinstance(summary, dict) and not out["comments"]:
+        moved = {"costruzione": summary.get("fase_possesso"), "recuperi": summary.get("transizioni"),
+                 "progressione_concessa": summary.get("fase_non_possesso"), "inattive_favore": summary.get("palle_inattive")}
+        out["comments"] = {k: v for k, v in moved.items() if isinstance(v, str) and v}
+    out["version"] = VERSION
+    return out
 
 
 class ReportStore:
@@ -39,7 +70,7 @@ class ReportStore:
 
     def get(self, report_id: str) -> dict[str, Any]:
         try:
-            return json.loads(self._file(report_id).read_text(encoding="utf-8"))
+            return normalize(json.loads(self._file(report_id).read_text(encoding="utf-8")))
         except FileNotFoundError as exc:
             raise KeyError(report_id) from exc
 
@@ -50,6 +81,7 @@ class ReportStore:
             doc["created_at"] = now
         else:
             doc["created_at"] = self.get(report_id).get("created_at", now)
+        doc = normalize(doc)
         doc["id"] = report_id
         doc["updated_at"] = now
         path = self._file(report_id)

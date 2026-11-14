@@ -1,50 +1,26 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError } from "../api/client";
-import type { ClaudeStatus, Project, ProjectSummary, ReportDoc, ReportListItem, ReportMatch, ReportSummary } from "../api/types";
-import { buildCodebook, type CodebookSettings } from "../analysis/codebook";
-import { smooth } from "../ai/ai";
-import { drawHeat, drawPitch, fitPitch, PRINT_GRASS, PRINT_LINE } from "../ai/pitchCanvas";
-import { aggregate, type Aggregate } from "./aggregate";
-import { blocks as buildBlocks, dateIt, facts, score, type ReportImages } from "./compose";
-import { dayAfter, findProject, loadInputs, matchesFromProjects, newDoc, sideOf } from "./inputs";
-import { bestMatch, sameTeam as sameName } from "./names";
+import type {
+  ClaudeStatus, Project, ProjectSummary, ReportDoc, ReportListItem, ReportMatch, ReportSection, SetPieceDoc, SetPieceItem, SquadRow,
+} from "../api/types";
+import { blocks as buildBlocks, COMMENT_BLOCKS, dateIt, facts, score, type ReportImages } from "./compose";
+import type { Computed } from "./compute";
+import { probableXI, playerLine } from "./formations";
+import { reportImages } from "./images";
+import { dayAfter, findProject, matchesFromProjects, newDoc, sideOf } from "./inputs";
+import { emptyRow, mergeSquad, normalizeDoc, seasonOf } from "./model";
+import { sameTeam as sameName } from "./names";
+import { defaultSetPieces } from "./setPieces";
+import type { WorkerIn, WorkerOut } from "./report.worker";
 import { DateField } from "../components/DateField";
 import { ConfirmDialog } from "../components/Dialog";
 import { Autosave } from "../lib/autosave";
+import { FORMATIONS } from "../editor/lineupCard";
 import { ReportPreview } from "./ReportPreview";
 import "./Report.css";
 
 const errorText = (e: unknown) => (e instanceof ApiError ? e.message : String(e));
-/** The report is a synthesis: at most this many pages (the engine sets it smaller to fit). */
-const MAX_PAGES = 3;
 const today = () => new Date().toISOString().slice(0, 10);
-
-function heatImage(grid: Float32Array): string | undefined {
-  if (!grid.some((v) => v > 0)) return undefined;
-  const c = document.createElement("canvas");
-  c.width = 1050;
-  c.height = 700;
-  const ctx = c.getContext("2d")!;
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, c.width, c.height);
-  const f = fitPitch(c.width, c.height, 24);
-  drawPitch(ctx, f, PRINT_GRASS, PRINT_LINE);
-  drawHeat(ctx, f, smooth(grid, 2));
-  // Attack direction.
-  ctx.strokeStyle = ctx.fillStyle = "#16191d";
-  ctx.lineWidth = 3;
-  const y = c.height - 8;
-  ctx.beginPath();
-  ctx.moveTo(c.width / 2 - 70, y);
-  ctx.lineTo(c.width / 2 + 70, y);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(c.width / 2 + 80, y);
-  ctx.lineTo(c.width / 2 + 66, y - 7);
-  ctx.lineTo(c.width / 2 + 66, y + 7);
-  ctx.fill();
-  return c.toDataURL("image/png");
-}
 
 export function ReportPage({ project }: { project: Project }) {
   const [list, setList] = useState<ReportListItem[]>([]);
@@ -62,7 +38,7 @@ export function ReportPage({ project }: { project: Project }) {
   const create = async () => {
     try {
       const doc = await api.createReport(newDoc(project));
-      setCurrent(doc);
+      setCurrent(normalizeDoc(doc));
       void refresh();
     } catch (e) {
       setError(errorText(e));
@@ -70,7 +46,7 @@ export function ReportPage({ project }: { project: Project }) {
   };
   const open = async (id: string) => {
     try {
-      setCurrent(await api.getReport(id));
+      setCurrent(normalizeDoc(await api.getReport(id)));
     } catch (e) {
       setError(errorText(e));
     }
@@ -102,18 +78,13 @@ export function ReportPage({ project }: { project: Project }) {
         <div className="report-empty muted">
           {list.length
             ? "Apri un report dall'elenco o creane uno nuovo."
-            : "Il report raccoglie le ultime 5 partite di una squadra: dati aperti, le tue analisi in MatchMind e una sintesi scritta da Claude. Crea il primo con «Nuovo report»."}
+            : "Il Team Report segue il modello dell'analista: copertina, rosa e statistiche, team overview, analisi dati, formazioni schierate e palle inattive, dalle ultime 5 partite e dalle tue gare in MatchMind. Crea il primo con «Nuovo report»."}
         </div>
       )}
       {removing && (
         <ConfirmDialog
           title="Elimina report"
-          message={
-            <>
-              Eliminare il report <b>{removing.name}</b>? Si perdono anche la sintesi di Claude e le note. Le gare e i tag non
-              vengono toccati.
-            </>
-          }
+          message={<>Eliminare il report <b>{removing.name}</b>? Si perdono anche i commenti e le modifiche fatte. Le gare e i tag non vengono toccati.</>}
           confirmLabel="Elimina"
           onCancel={() => setRemoving(null)}
           onConfirm={() => {
@@ -131,44 +102,54 @@ interface EditorProps {
   initial: ReportDoc;
   project: Project;
   onSaved: () => void;
-  /** The report was deleted: nothing left to save when the editor closes. */
   isDeleted: (id: string) => boolean;
+}
+
+/** The report worker: one at a time, the latest request wins. */
+function useReportWorker() {
+  const worker = useRef<Worker | null>(null);
+  const seq = useRef(0);
+  useEffect(() => () => worker.current?.terminate(), []);
+  return useCallback((matches: WorkerIn["matches"]): Promise<Computed> => {
+    if (!worker.current) worker.current = new Worker(new URL("./report.worker.ts", import.meta.url), { type: "module" });
+    const id = ++seq.current;
+    const w = worker.current;
+    return new Promise((resolve, reject) => {
+      const onMessage = ({ data }: MessageEvent<WorkerOut>) => {
+        if (data.id !== id) return;
+        w.removeEventListener("message", onMessage);
+        if (data.ok) resolve(data.result);
+        else reject(new Error(data.error));
+      };
+      w.addEventListener("message", onMessage);
+      w.postMessage({ id, matches } satisfies WorkerIn);
+    });
+  }, []);
 }
 
 function ReportEditor({ initial, project, onSaved, isDeleted }: EditorProps) {
   const [doc, setDoc] = useState<ReportDoc>(initial);
   const [saved, setSaved] = useState(true);
-  const [leagues, setLeagues] = useState<{ id: string; name: string }[]>([]);
-  const [season, setSeason] = useState(initial.season || new Date().getFullYear());
-  const [teams, setTeams] = useState<string[]>([]);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [claude, setClaude] = useState<ClaudeStatus | null>(null);
-  const [agg, setAgg] = useState<Aggregate | null>(null);
+  const [computed, setComputed] = useState<Computed | null>(null);
+  const [computing, setComputing] = useState(false);
   const [images, setImages] = useState<ReportImages>({});
-  const [settings, setSettings] = useState<CodebookSettings>({});
   const [espnLeagues, setEspnLeagues] = useState<{ id: string; name: string }[]>([]);
-  const [logo, setLogo] = useState<string | undefined>();
-  const [pdfWarning, setPdfWarning] = useState("");
-  const book = useMemo(() => buildCodebook(settings), [settings]);
   const first = useRef(true);
   const savedCallback = useRef(onSaved);
   savedCallback.current = onSaved;
+  const compute = useReportWorker();
 
   useEffect(() => {
-    api.openLeagues().then((r) => {
-      setLeagues(r.leagues);
-      if (!initial.season) setSeason(r.season);
-    }).catch(() => undefined);
     api.listProjects().then(setProjects).catch(() => undefined);
     api.espnLeagues().then(setEspnLeagues).catch(() => undefined);
     api.claudeStatus().then(setClaude).catch(() => undefined);
-    api.getCodebook().then((s) => setSettings(s as CodebookSettings)).catch(() => undefined);
-  }, [initial.season]);
+  }, []);
 
-  // Autosave: shortly after the last change, and at once when the editor goes away (another report, another page),
-  // so that what was just typed is never lost. Saves go one after the other, in order.
+  // Autosave: shortly after the last change, and at once when the editor goes away.
   const alive = useRef(true);
   const deletedRef = useRef(isDeleted);
   deletedRef.current = isDeleted;
@@ -201,102 +182,108 @@ function ReportEditor({ initial, project, onSaved, isDeleted }: EditorProps) {
     };
   }, [autosave, initial.id]);
 
-  const leagueId = leagues.find((l) => l.name === doc.league)?.id ?? "";
-  useEffect(() => {
-    if (!leagueId) return;
-    api.openTeams(leagueId, season).then((r) => {
-      setTeams(r.teams);
-      setDoc((d) => (d.source_team && r.teams.includes(d.source_team) ? d : { ...d, source_team: bestMatch(d.team, r.teams) ?? "" }));
-    }).catch((e) => setError(errorText(e)));
-  }, [leagueId, season]);
+  const set = (patch: Partial<ReportDoc>) => setDoc((d) => ({ ...d, ...patch }));
 
-  // Tags and AI analyses of the linked matches -> aggregates and heat map images.
-  const linkKey = doc.matches.map((m) => `${m.project_id ?? ""}:${m.side ?? ""}`).join(",");
+  // Linked matches → maps, shapes, figures and set plays (worker).
+  const linked = doc.matches.filter((m) => m.project_id && m.side);
+  const linkKey = linked.map((m) => `${m.project_id}:${m.side}:${m.sheet ? 1 : 0}`).join(",");
   useEffect(() => {
-    let alive = true;
-    loadInputs(doc.matches).then((inputs) => {
-      if (!alive) return;
-      const a = inputs.length ? aggregate(inputs, book) : null;
-      setAgg(a);
-      setImages(a && a.heat.matches ? { heatFP: heatImage(a.heat.FP), heatFNP: heatImage(a.heat.FNP) } : {});
-    }).catch((e) => alive && setError(errorText(e)));
+    let live = true;
+    if (!linked.length) {
+      setComputed(null);
+      return;
+    }
+    setComputing(true);
+    compute(linked.map((m) => ({ project_id: m.project_id!, side: m.side!, sheet: m.sheet ?? null })))
+      .then((r) => live && setComputed(r))
+      .catch((e) => live && setError(`Calcolo delle mappe non riuscito: ${errorText(e)}`))
+      .finally(() => live && setComputing(false));
     return () => {
-      alive = false;
+      live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [linkKey, book]);
+  }, [linkKey, compute]);
 
-  // The team logo, as a data URL for the preview and the PDF.
+  // What is shown when the analyst has not edited it: the probable formation and the set pieces from the data.
+  const sheets = useMemo(() => doc.matches.flatMap((m) => (m.sheet ? [{ ...m.sheet, side: m.side ?? m.sheet.side }] : [])), [doc.matches]);
+  const autoXI = useMemo(() => probableXI(sheets, doc.squad ?? [], doc.overview?.formation ?? ""), [sheets, doc.squad, doc.overview?.formation]);
+  const setPieces: SetPieceDoc = useMemo(
+    () => doc.set_pieces ?? defaultSetPieces(computed?.setPlays ?? { plays: [], tags: [] }, doc.squad ?? [], sheets),
+    [doc.set_pieces, computed, doc.squad, sheets],
+  );
+  const view: ReportDoc = useMemo(() => ({
+    ...doc,
+    overview: {
+      ...doc.overview!,
+      formation: doc.overview?.formation || autoXI?.formation || "",
+      slots: doc.overview?.slots ?? autoXI?.slots ?? null,
+    },
+  }), [doc, autoXI]);
+
+  // Pictures: redrawn a moment after the last change.
   useEffect(() => {
-    let alive = true;
-    setLogo(undefined);
-    if (!doc.logo) return;
-    fetch(api.logoUrl(doc.logo))
-      .then((r) => (r.ok ? r.blob() : Promise.reject(new Error(String(r.status)))))
-      .then((b) => new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result));
-        reader.onerror = () => reject(reader.error);
-        reader.readAsDataURL(b);
-      }))
-      .then((url) => alive && setLogo(url))
-      .catch(() => undefined);
+    let live = true;
+    const t = setTimeout(() => {
+      reportImages(view, computed).then((im) => live && setImages(im)).catch((e) => live && setError(errorText(e)));
+    }, 350);
     return () => {
-      alive = false;
+      live = false;
+      clearTimeout(t);
     };
-  }, [doc.logo]);
+  }, [view, computed]);
 
-  const set = (patch: Partial<ReportDoc>) => setDoc((d) => ({ ...d, ...patch }));
-  // Matches already analysed in MatchMind are linked automatically (same date and teams).
   const link = (matches: ReportMatch[]) =>
     matches.map((m) => {
       const found = m.project_id ? null : findProject(m, doc.team, projects);
       return found ? { ...m, project_id: found.id, side: found.side } : m;
     });
 
-  const loadOpen = async () => {
-    if (!leagueId || !doc.source_team) return;
-    setBusy("open");
-    setError("");
-    try {
-      const form = await api.openForm(leagueId, season, doc.source_team, 5);
-      set({ matches: link(form.matches), warnings: form.warnings, sources: form.sources, season, players: [], formations: [], formation: "" });
-    } catch (e) {
-      setError(errorText(e));
-    } finally {
-      setBusy("");
-    }
-  };
   const loadEspn = async () => {
     if (!doc.espn_league || !doc.team.trim()) return;
     setBusy("espn");
     setError("");
+    const before = doc.until ? dayAfter(doc.until) : undefined;
     try {
-      const form = await api.teamForm(doc.espn_league, doc.team.trim(), doc.until ? dayAfter(doc.until) : undefined);
-      if (!form.matches.length) {
-        // Matches skipped by ESPN (no lineups…) are said even when none is left.
-        set({ warnings: form.warnings ?? [] });
-        setError(`Nessuna partita giocata di ${form.team} in ${form.league_name}${doc.until ? ` fino al ${dateIt(doc.until)}` : ""}.`);
-        return;
+      const [form, squad] = await Promise.all([
+        api.teamForm(doc.espn_league, doc.team.trim(), before),
+        api.teamSquad(doc.espn_league, doc.team.trim(), before).catch((e) => {
+          setError(`Rosa non caricata: ${errorText(e)}`);
+          return null;
+        }),
+      ]);
+      const patch: Partial<ReportDoc> = {
+        matches: link(form.matches), warnings: [...form.warnings, ...(squad?.warnings ?? [])], sources: form.sources,
+        league: form.league_name, logo: form.logo || squad?.logo, players: form.players, formations: form.formations, formation: form.formation, source_team: "",
+      };
+      if (squad) {
+        patch.squad = mergeSquad(doc.squad ?? [], squad.players);
+        patch.squad_info = { coach: squad.coach, color: squad.color, season_matches: squad.season_matches, sources: squad.sources, warnings: squad.warnings };
+        patch.next = squad.next;
+        patch.cover = { ...doc.cover!, season: doc.cover?.season || seasonOf(squad.next?.date || doc.until || today()) };
+        const injured = squad.players.filter((p) => p.injured).map((p) => `${p.name} (${p.injured})`).join(", ");
+        if (injured && !doc.overview?.injured) patch.overview = { ...doc.overview!, injured };
       }
-      set({
-        matches: link(form.matches), warnings: form.warnings, sources: form.sources, league: form.league_name,
-        logo: form.logo, players: form.players, formations: form.formations, formation: form.formation, source_team: "",
-      });
+      if (!form.matches.length) setError(`Nessuna partita giocata di ${form.team} in ${form.league_name}${doc.until ? ` fino al ${dateIt(doc.until)}` : ""}.`);
+      set(patch);
     } catch (e) {
       setError(errorText(e));
     } finally {
       setBusy("");
     }
   };
-  const loadProjects = () => set({ matches: matchesFromProjects(doc.team, projects), warnings: [], sources: [] });
+  const teamProjects = projects.filter((p) => sideOf(p, doc.team));
 
-  const writeSummary = async () => {
+  const writeComments = async () => {
     setBusy("claude");
     setError("");
     try {
-      const summary: ReportSummary = await api.reportSummary(doc.id, facts(doc, agg));
-      set({ summary, summary_at: new Date().toISOString() });
+      const out = (await api.reportSummary(doc.id, facts(view, computed))) as unknown as Record<string, unknown>;
+      const comments = { ...(doc.comments ?? {}) };
+      for (const b of COMMENT_BLOCKS) {
+        const text = out[b.id];
+        if (typeof text === "string" && text.trim() && !comments[b.id]?.trim()) comments[b.id] = text.trim();
+      }
+      set({ comments, summary_at: new Date().toISOString() });
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -304,16 +291,16 @@ function ReportEditor({ initial, project, onSaved, isDeleted }: EditorProps) {
     }
   };
 
-  const blocks = useMemo(() => buildBlocks(doc, agg, { ...images, logo }, today()), [doc, agg, images, logo]);
+  const blocks = useMemo(() => buildBlocks({ doc: view, computed, images, setPieces, today: today() }), [view, computed, images, setPieces]);
   const exportPdf = async () => {
     setBusy("pdf");
     setError("");
-    setPdfWarning("");
     try {
-      const file = `Report ${doc.team} ${today()}.pdf`;
-      // The engine says (X-MatchMind-Warning, read by client.reportPdf) when the PDF still runs past MAX_PAGES.
-      const blob = await api.reportPdf(doc.id, { blocks, title: `Report ${doc.team}`, footer: `MatchMind · Report ${doc.team}`, file_name: file, max_pages: MAX_PAGES });
-      setPdfWarning(blob.warning ?? "");
+      // The pictures of the current state, drawn now (the preview may still be waiting for its redraw).
+      const im = await reportImages(view, computed);
+      const final = buildBlocks({ doc: view, computed, images: im, setPieces, today: today() });
+      const file = `Team Report ${doc.team} ${today()}.pdf`;
+      const blob = await api.reportPdf(doc.id, { blocks: final, title: `Team Report ${doc.team}`, footer: `MatchMind · Team Report ${doc.team}`, file_name: file });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -327,11 +314,18 @@ function ReportEditor({ initial, project, onSaved, isDeleted }: EditorProps) {
     }
   };
 
-  const teamProjects = projects.filter((p) => sideOf(p, doc.team));
   const gameTeams = [project.home_name, project.away_name].filter(Boolean);
-  // Why a button cannot be used yet: said next to it (a title on a disabled button often does not show).
   const espnReason = !doc.espn_league ? "Scegli la competizione ESPN." : !doc.team.trim() ? "Scrivi il nome della squadra." : "";
-  const summaryReason = !claude?.configured ? "Serve la chiave API di Claude (qui sopra)." : !doc.matches.length ? "Carica prima le partite." : "";
+  const comment = (id: string, label: string, hint?: string) => (
+    <label className="field" key={id}><span>{label}{hint ? <em className="muted"> · {hint}</em> : null}</span>
+      <textarea className="input report-comment" rows={2} value={doc.comments?.[id] ?? ""} onChange={(e) => set({ comments: { ...doc.comments, [id]: e.target.value } })} placeholder="Commento (entra nel PDF sotto il blocco)" />
+    </label>
+  );
+  const sectionToggle = (id: ReportSection) => (
+    <label className="report-include" onClick={(e) => e.stopPropagation()}>
+      <input type="checkbox" checked={doc.sections?.[id] !== false} onChange={(e) => set({ sections: { ...doc.sections!, [id]: e.target.checked } })} /> nel PDF
+    </label>
+  );
 
   return (
     <div className="report-main">
@@ -342,20 +336,18 @@ function ReportEditor({ initial, project, onSaved, isDeleted }: EditorProps) {
         </div>
 
         <section className="report-sec">
-          <h3>1 · Squadra</h3>
+          <h3>Squadra e partite</h3>
           <div className="report-grid">
-            <label className="field"><span>Squadra analizzata</span>
+            <label className="field"><span>Squadra del report</span>
               <input className="input" value={doc.team} onChange={(e) => set({ team: e.target.value })} list="report-teams" />
-              <datalist id="report-teams">
-                {[project.home_name, project.away_name].filter(Boolean).map((t) => <option key={t} value={t} />)}
-              </datalist>
+              <datalist id="report-teams">{gameTeams.map((t) => <option key={t} value={t} />)}</datalist>
             </label>
             {gameTeams.length > 0 && (
               <div className="field">
                 <span>Squadre di questa gara</span>
                 <div className="report-teams" role="group" aria-label="Squadre di questa gara">
                   {gameTeams.map((t) => (
-                    <button key={t} className={`btn sm${sameName(t, doc.team) ? " active" : ""}`} aria-pressed={sameName(t, doc.team)} onClick={() => set({ team: t, name: `${t} · ultime 5` })}>{t}</button>
+                    <button key={t} className={`btn sm${sameName(t, doc.team) ? " active" : ""}`} aria-pressed={sameName(t, doc.team)} onClick={() => set({ team: t, name: `${t} · Team Report` })}>{t}</button>
                   ))}
                 </div>
               </div>
@@ -370,55 +362,14 @@ function ReportEditor({ initial, project, onSaved, isDeleted }: EditorProps) {
           </div>
           <div className="report-actions">
             <button className="btn primary sm" onClick={() => void loadEspn()} disabled={!!espnReason || busy === "espn"}>
-              {busy === "espn" ? "Scarico da ESPN…" : "Carica le ultime 5 (ESPN)"}
+              {busy === "espn" ? "Scarico da ESPN… (la prima volta fino a un minuto)" : "Carica da ESPN: ultime 5, rosa e prossima partita"}
             </button>
-            <button className="btn sm" onClick={loadProjects} disabled={!teamProjects.length} title="Le gare in MatchMind in cui compare la squadra">
+            <button className="btn sm" onClick={() => set({ matches: matchesFromProjects(doc.team, projects) })} disabled={!teamProjects.length} title="Le gare in MatchMind in cui compare la squadra">
               Usa le gare in MatchMind ({teamProjects.length})
             </button>
             {espnReason && <span className="hint report-reason">{espnReason}</span>}
           </div>
-          <p className="muted">Da ESPN: risultati, moduli, rosa con minuti e gol, statistiche di squadra e logo; xG e PPDA da Understat quando c'è. Le gare già analizzate in MatchMind si collegano da sole.</p>
-          <details className="report-more">
-            <summary className="muted">Altra fonte: football-data.co.uk</summary>
-            <div className="report-grid">
-              <label className="field"><span>Campionato</span>
-                <select className="select" value={doc.league} onChange={(e) => set({ league: e.target.value, source_team: "" })}>
-                  <option value="">Nessuno</option>
-                  {leagues.map((l) => <option key={l.id} value={l.name}>{l.name}</option>)}
-                </select>
-              </label>
-              {leagueId && (
-                <>
-                  <label className="field"><span>Stagione</span>
-                    <select className="select" value={season} onChange={(e) => setSeason(Number(e.target.value))}>
-                      {[0, 1].map((k) => { const y = new Date().getFullYear() - k; return <option key={y} value={y}>{y}/{String((y + 1) % 100).padStart(2, "0")}</option>; })}
-                    </select>
-                  </label>
-                  <label className="field"><span>Nome nei dati aperti</span>
-                    <select className="select" value={doc.source_team} onChange={(e) => set({ source_team: e.target.value })} disabled={!teams.length}>
-                      <option value="">{teams.length ? "Scegli la squadra" : "Elenco non disponibile"}</option>
-                      {teams.map((t) => <option key={t} value={t}>{t}</option>)}
-                    </select>
-                  </label>
-                </>
-              )}
-            </div>
-            {leagueId && (
-              <div className="report-actions">
-                <button className="btn sm" onClick={() => void loadOpen()} disabled={!doc.source_team || busy === "open"}>
-                  {busy === "open" ? "Scarico…" : "Carica le ultime 5 partite"}
-                </button>
-                {!doc.source_team && <span className="hint report-reason">Scegli prima il nome della squadra nei dati aperti.</span>}
-              </div>
-            )}
-          </details>
-        </section>
-
-        <section className="report-sec">
-          <h3>2 · Partite</h3>
-          {!doc.matches.length ? (
-            <p className="muted">Nessuna partita: caricale dal punto 1.</p>
-          ) : (
+          {!doc.matches.length ? <p className="muted">Nessuna partita.</p> : (
             <table className="report-table">
               <thead><tr><th>Data</th><th>Avversario</th><th>Ris.</th><th>Gara in MatchMind (tag e AI)</th><th /></tr></thead>
               <tbody>
@@ -428,17 +379,13 @@ function ReportEditor({ initial, project, onSaved, isDeleted }: EditorProps) {
                     <td>{m.opponent} <span className="muted">({m.venue || "–"})</span></td>
                     <td className="tabular">{score(m)} {m.result}</td>
                     <td>
-                      <select
-                        className="select sm"
-                        value={m.project_id ?? ""}
-                        onChange={(e) => {
-                          const p = projects.find((x) => x.id === e.target.value);
-                          const matches = [...doc.matches];
-                          matches[i] = { ...m, project_id: p?.id ?? null, side: p ? sideOf(p, doc.team) : null };
-                          set({ matches });
-                        }}
-                      >
-                        <option value="">— solo dati partita</option>
+                      <select className="select sm" value={m.project_id ?? ""} onChange={(e) => {
+                        const p = projects.find((x) => x.id === e.target.value);
+                        const matches = [...doc.matches];
+                        matches[i] = { ...m, project_id: p?.id ?? null, side: p ? sideOf(p, doc.team) : null };
+                        set({ matches });
+                      }}>
+                        <option value="">— solo dati ESPN</option>
                         {teamProjects.map((p) => <option key={p.id} value={p.id}>{p.home_name} – {p.away_name}{p.match_date ? ` · ${dateIt(p.match_date)}` : ""}</option>)}
                       </select>
                     </td>
@@ -449,24 +396,84 @@ function ReportEditor({ initial, project, onSaved, isDeleted }: EditorProps) {
             </table>
           )}
           {doc.warnings.map((w) => <p key={w} className="muted report-warn">{w}</p>)}
-          {agg && <p className="muted">Dai video: {agg.matches} partite con tag, {Math.round(agg.seconds / 60)} minuti di momenti, heat map da {agg.heat.matches} partite con pre-analisi AI.</p>}
+          {computing ? <p className="muted">Calcolo mappe e formazioni dalle gare collegate…</p> : computed && (
+            <p className="muted">Dalle gare collegate: {computed.zones.matches} gare, {computed.zones.analysed} con pre-analisi AI, {computed.setPlays.plays.length} palle inattive lette.</p>
+          )}
         </section>
 
-        <section className="report-sec">
-          <h3>3 · Sintesi scritta da Claude</h3>
+        <details className="report-sec report-panel" open>
+          <summary><h3>Copertina e prossima partita</h3></summary>
+          <div className="report-grid">
+            <label className="field"><span>Stagione</span><input className="input" value={doc.cover?.season ?? ""} placeholder="2026-27" onChange={(e) => set({ cover: { ...doc.cover!, season: e.target.value } })} /></label>
+            <label className="field"><span>Allenatore</span><input className="input" value={doc.cover?.coach || doc.squad_info?.coach || ""} onChange={(e) => set({ cover: { ...doc.cover!, coach: e.target.value } })} /></label>
+            <label className="field"><span>Colore della squadra</span>
+              <input className="input report-colour" type="color" value={doc.cover?.color || doc.squad_info?.color || "#123a5a"} onChange={(e) => set({ cover: { ...doc.cover!, color: e.target.value } })} />
+            </label>
+          </div>
+          <NextMatchEditor doc={doc} onChange={(next) => set({ next })} />
+        </details>
+
+        <details className="report-sec report-panel">
+          <summary><h3>1 · Rosa e statistiche</h3>{sectionToggle("rosa")}</summary>
+          <SquadEditor rows={doc.squad ?? []} onChange={(squad) => set({ squad })} />
+          {doc.squad_info?.warnings.map((w) => <p key={w} className="muted report-warn">{w}</p>)}
+          {comment("rosa", "Commento alla rosa")}
+        </details>
+
+        <details className="report-sec report-panel">
+          <summary><h3>2 · Team overview</h3>{sectionToggle("overview")}</summary>
+          <OverviewEditor doc={doc} auto={autoXI} onChange={(overview) => set({ overview })} />
+          {comment("overview", "Commento")}
+        </details>
+
+        <details className="report-sec report-panel">
+          <summary><h3>3 · Analisi dati</h3>{sectionToggle("dati")}</summary>
+          <p className="muted">Mappe di squadra dai tag confermati delle gare collegate e, dove mancano, dalla pre-analisi AI. I commenti entrano nel PDF sotto ogni mappa.</p>
           <ClaudeKey status={claude} onChange={setClaude} />
           <div className="report-actions">
-            <button className="btn primary sm" onClick={() => void writeSummary()} disabled={!!summaryReason || busy === "claude"}>
-              {busy === "claude" ? "Claude sta scrivendo… (fino a un minuto)" : doc.summary ? "Riscrivi la sintesi" : "Scrivi la sintesi"}
+            <button className="btn sm" onClick={() => void writeComments()} disabled={!claude?.configured || !doc.matches.length || busy === "claude"}>
+              {busy === "claude" ? "Claude sta scrivendo… (fino a un minuto)" : "Proponi i commenti vuoti con Claude"}
             </button>
-            {summaryReason ? <span className="hint report-reason">{summaryReason}</span> : <span className="muted">A Claude vanno solo numeri e conteggi, mai i video.</span>}
+            <span className="muted">A Claude vanno solo conteggi e numeri, mai i video; riempie solo i commenti vuoti.</span>
           </div>
-          {doc.summary && <SummaryEditor summary={doc.summary} onChange={(summary) => set({ summary })} />}
-        </section>
+          {COMMENT_BLOCKS.filter((b) => b.section === "dati").map((b) => comment(b.id, b.label))}
+        </details>
+
+        <details className="report-sec report-panel">
+          <summary><h3>4 · Formazioni schierate</h3>{sectionToggle("formazioni")}</summary>
+          <ul className="report-matchlist">
+            {doc.matches.map((m, i) => {
+              const sh = m.project_id ? computed?.shapes[m.project_id] : undefined;
+              return (
+                <li key={i}>
+                  {m.sheet ? `${m.sheet.home} – ${m.sheet.away}` : m.opponent} · {dateIt(m.date)}:{" "}
+                  <span className="muted">
+                    {!m.sheet ? "senza distinta ESPN (non entra)" : sh?.analysed ? `posizioni medie FP/FNP in ${sh.stretches.length} tratti tra i cambi` : m.project_id ? "gara senza pre-analisi: formazione iniziale ESPN" : "non collegata: formazione iniziale ESPN"}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+          {comment("formazioni", "Commento")}
+        </details>
+
+        <details className="report-sec report-panel">
+          <summary><h3>5 · Palle inattive</h3>{sectionToggle("inattive")}</summary>
+          <div className="report-actions">
+            <span className="muted">{doc.set_pieces ? "Modificate a mano." : "Calcolate dai dati: diventano tue alla prima modifica."}</span>
+            {doc.set_pieces && <button className="btn ghost sm" onClick={() => set({ set_pieces: null })}>Ricalcola dai dati</button>}
+          </div>
+          <div className="report-sp">
+            <SetPieceColumn title="A favore" items={setPieces.for} squad={doc.squad ?? []} onChange={(items) => set({ set_pieces: { ...setPieces, for: items } })} />
+            <SetPieceColumn title="Contro" items={setPieces.against} squad={doc.squad ?? []} onChange={(items) => set({ set_pieces: { ...setPieces, against: items } })} />
+          </div>
+          {comment("inattive_favore", "Commento: a favore")}
+          {comment("inattive_contro", "Commento: contro")}
+        </details>
 
         <section className="report-sec">
-          <h3>4 · Note dell'analista</h3>
-          <textarea className="input report-notes" value={doc.notes} onChange={(e) => set({ notes: e.target.value })} placeholder="Osservazioni tue: entrano nel PDF e Claude le tiene in conto." />
+          <h3>Note dell'analista</h3>
+          <textarea className="input report-notes" value={doc.notes} onChange={(e) => set({ notes: e.target.value })} placeholder="Osservazioni tue: entrano in fondo al PDF e Claude le tiene in conto." />
         </section>
 
         {error && <p className="report-error">{error}</p>}
@@ -474,24 +481,191 @@ function ReportEditor({ initial, project, onSaved, isDeleted }: EditorProps) {
 
       <div className="report-preview-col">
         <div className="report-preview-bar">
-          <span className="muted">Anteprima</span>
+          <span className="muted">Anteprima{computing ? " (calcolo in corso…)" : ""}</span>
           <div className="report-actions">
-            {!doc.matches.length && <span className="hint report-reason">Carica prima le partite.</span>}
-            <button className="btn primary sm" onClick={() => void exportPdf()} disabled={!doc.matches.length || busy === "pdf"}>
+            {!doc.matches.length && !doc.squad?.length && <span className="hint report-reason">Carica prima i dati.</span>}
+            <button className="btn primary sm" onClick={() => void exportPdf()} disabled={(!doc.matches.length && !doc.squad?.length) || busy === "pdf"}>
               {busy === "pdf" ? "Creo il PDF…" : "Esporta PDF"}
             </button>
           </div>
         </div>
-        {pdfWarning && <p className="report-warn report-pdf-warn" role="status">{pdfWarning}</p>}
-        {doc.matches.length ? (
+        {doc.matches.length || doc.squad?.length ? (
           <ReportPreview blocks={blocks} />
         ) : (
           <div className="report-preview-empty">
-            <b>Carica le partite per vedere l'anteprima</b>
-            <span>Qui compare il report come sarà nel PDF (al massimo {MAX_PAGES} pagine).</span>
+            <b>Carica i dati per vedere l'anteprima</b>
+            <span>Qui compare il report pagina per pagina, come sarà nel PDF.</span>
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+function NextMatchEditor({ doc, onChange }: { doc: ReportDoc; onChange: (n: ReportDoc["next"]) => void }) {
+  const n = doc.next ?? { date: "", time: "", home: doc.team, away: "", team_is_home: true, stadium: "", city: "", matchday: null, competition: doc.league || "" };
+  const patch = (p: Partial<NonNullable<ReportDoc["next"]>>) => onChange({ ...n, ...p });
+  return (
+    <div className="report-grid">
+      <label className="field"><span>Casa</span><input className="input" value={n.home} onChange={(e) => patch({ home: e.target.value })} /></label>
+      <label className="field"><span>Ospiti</span><input className="input" value={n.away} onChange={(e) => patch({ away: e.target.value })} /></label>
+      <DateField label="Data" value={n.date} onChange={(iso) => patch({ date: iso })} />
+      <label className="field"><span>Ora</span><input className="input" value={n.time} placeholder="18:00" onChange={(e) => patch({ time: e.target.value })} /></label>
+      <label className="field"><span>Stadio</span><input className="input" value={n.stadium} onChange={(e) => patch({ stadium: e.target.value })} /></label>
+      <label className="field"><span>Città</span><input className="input" value={n.city} onChange={(e) => patch({ city: e.target.value })} /></label>
+      <label className="field"><span>Competizione</span><input className="input" value={n.competition} onChange={(e) => patch({ competition: e.target.value })} /></label>
+      <label className="field"><span>Giornata</span><input className="input" inputMode="numeric" value={n.matchday ?? ""} onChange={(e) => patch({ matchday: Number(e.target.value) || null })} /></label>
+    </div>
+  );
+}
+
+const FOOT = ["", "destro", "sinistro", "ambidestro"];
+const SQUAD_COLS: { key: keyof SquadRow; label: string; width: string; numeric?: boolean }[] = [
+  { key: "number", label: "#", width: "3.2em", numeric: true },
+  { key: "name", label: "Giocatore", width: "11em" },
+  { key: "role", label: "Ruolo", width: "9em" },
+  { key: "birth", label: "Nato il (aaaa-mm-gg)", width: "7.5em" },
+  { key: "country", label: "Naz", width: "3.6em" },
+  { key: "height", label: "Alt. cm", width: "3.8em", numeric: true },
+  { key: "foot", label: "Piede", width: "6.5em" },
+  { key: "apps", label: "Pres", width: "3.2em", numeric: true },
+  { key: "goals", label: "Gol", width: "3em", numeric: true },
+  { key: "minutes", label: "Min", width: "4em", numeric: true },
+  { key: "shots", label: "Tiri", width: "3.2em", numeric: true },
+  { key: "assists", label: "Ass.", width: "3.2em", numeric: true },
+  { key: "fouls_won", label: "Falli sub.", width: "3.6em", numeric: true },
+];
+
+function SquadEditor({ rows, onChange }: { rows: SquadRow[]; onChange: (rows: SquadRow[]) => void }) {
+  if (!rows.length) {
+    return (
+      <div className="report-actions">
+        <span className="muted">Rosa non caricata: usa «Carica da ESPN» qui sopra, o aggiungi i giocatori a mano.</span>
+        <button className="btn sm" onClick={() => onChange([emptyRow("Nuovo giocatore")])}>Aggiungi giocatore</button>
+      </div>
+    );
+  }
+  const edit = (i: number, key: keyof SquadRow, raw: string, numeric?: boolean) => {
+    const next = [...rows];
+    const value = numeric ? (raw.trim() === "" ? (key === "number" || key === "height" ? null : 0) : Number(raw.replace(",", "."))) : raw;
+    if (numeric && value != null && Number.isNaN(value as number)) return;
+    const edited = new Set(next[i].edited ?? []);
+    edited.add(key);
+    next[i] = { ...next[i], [key]: value, edited: [...edited] };
+    onChange(next);
+  };
+  return (
+    <div className="report-squad">
+      <table className="report-table report-edit">
+        <thead><tr><th title="Nel PDF">PDF</th>{SQUAD_COLS.map((c) => <th key={c.key} style={{ width: c.width }}>{c.label}</th>)}<th /></tr></thead>
+        <tbody>
+          {rows.map((r, i) => (
+            <tr key={i} className={r.hidden ? "off" : ""}>
+              <td><input type="checkbox" checked={!r.hidden} aria-label={`${r.name} nel PDF`} onChange={(e) => { const next = [...rows]; next[i] = { ...r, hidden: !e.target.checked }; onChange(next); }} /></td>
+              {SQUAD_COLS.map((c) => (
+                <td key={c.key}>
+                  {c.key === "foot" ? (
+                    <select className="select sm" value={r.foot} onChange={(e) => edit(i, "foot", e.target.value)}>
+                      {FOOT.map((f) => <option key={f} value={f}>{f || "–"}</option>)}
+                    </select>
+                  ) : (
+                    <input className="input sm" value={r[c.key] == null ? "" : String(r[c.key])} inputMode={c.numeric ? "numeric" : undefined} onChange={(e) => edit(i, c.key, e.target.value, c.numeric)} />
+                  )}
+                </td>
+              ))}
+              <td><button className="btn ghost sm icon" title="Togli" onClick={() => onChange(rows.filter((_, k) => k !== i))}>✕</button></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="report-actions">
+        <button className="btn sm" onClick={() => onChange([...rows, { ...emptyRow("Nuovo giocatore"), edited: ["name"] }])}>Aggiungi giocatore</button>
+        <span className="muted">Le celle cambiate restano anche ricaricando da ESPN.</span>
+      </div>
+    </div>
+  );
+}
+
+function OverviewEditor({ doc, auto, onChange }: { doc: ReportDoc; auto: ReturnType<typeof probableXI>; onChange: (o: NonNullable<ReportDoc["overview"]>) => void }) {
+  const ov = doc.overview!;
+  const slots = ov.slots ?? auto?.slots ?? [];
+  const squad = doc.squad ?? [];
+  const patch = (p: Partial<NonNullable<ReportDoc["overview"]>>) => onChange({ ...ov, ...p });
+  const setSlot = (i: number, p: Partial<(typeof slots)[number]>) => patch({ slots: slots.map((s, k) => (k === i ? { ...s, ...p } : s)) });
+  const formations = [...new Set([auto?.formation, ...FORMATIONS].filter((x): x is string => !!x))];
+  return (
+    <div className="report-overview">
+      <div className="report-actions">
+        <label className="field"><span>Sistema</span>
+          <select className="select sm" value={ov.formation || auto?.formation || ""} onChange={(e) => patch({ formation: e.target.value, slots: null })}>
+            <option value="">automatico</option>
+            {formations.map((f) => <option key={f} value={f}>1-{f}</option>)}
+          </select>
+        </label>
+        <span className="muted">{ov.slots ? "Formazione modificata a mano." : "Dalle distinte delle ultime partite (titolare = chi ha giocato di più in quel posto)."}</span>
+        {ov.slots && <button className="btn ghost sm" onClick={() => patch({ slots: null })}>Ricalcola</button>}
+      </div>
+      {slots.length > 0 && (
+        <table className="report-table report-edit">
+          <thead><tr><th>Posto</th><th>Titolare</th><th>Alternative (una per riga: «14 Shomurodov 190 Dx»)</th></tr></thead>
+          <tbody>
+            {slots.map((s, i) => (
+              <tr key={i}>
+                <td className="muted tabular">{Math.round(s.y * 100)}/{Math.round(s.x * 100)}</td>
+                <td>
+                  <input className="input sm" list="report-squad-names" value={s.starter} onChange={(e) => setSlot(i, { starter: e.target.value })} />
+                  <span className="muted report-line">{playerLine(s.starter, squad, null, true)}</span>
+                </td>
+                <td><textarea className="input sm" rows={2} value={s.alternatives} onChange={(e) => setSlot(i, { alternatives: e.target.value })} /></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <datalist id="report-squad-names">{squad.map((r) => <option key={r.name} value={r.name} />)}</datalist>
+      <div className="report-grid">
+        <label className="field"><span>Infortunati</span><textarea className="input" rows={2} value={ov.injured} onChange={(e) => patch({ injured: e.target.value })} /></label>
+        <label className="field"><span>Squalificati</span><textarea className="input" rows={2} value={ov.suspended} onChange={(e) => patch({ suspended: e.target.value })} /></label>
+        <label className="field"><span>Dubbi</span><textarea className="input" rows={2} value={ov.doubts} onChange={(e) => patch({ doubts: e.target.value })} /></label>
+      </div>
+    </div>
+  );
+}
+
+function SetPieceColumn({ title, items, squad, onChange }: { title: string; items: SetPieceItem[]; squad: SquadRow[]; onChange: (items: SetPieceItem[]) => void }) {
+  const put = (i: number, it: SetPieceItem) => onChange(items.map((x, k) => (k === i ? it : x)));
+  return (
+    <div className="report-sp-col">
+      <h4>{title}</h4>
+      {items.map((it, i) => (
+        <div key={it.id} className="report-sp-item">
+          <input className="input sm report-sp-title" value={it.title} onChange={(e) => put(i, { ...it, title: e.target.value })} aria-label="Titolo" />
+          {it.kind === "text" ? (
+            <textarea className="input sm" rows={2} value={it.text} onChange={(e) => put(i, { ...it, text: e.target.value })} placeholder={it.id === "jumpers" && !squad.length ? "Carica la rosa per i suggerimenti" : ""} />
+          ) : (
+            <table className="report-table report-edit">
+              <thead>
+                <tr>
+                  <th />
+                  {it.columns.map((c, k) => (
+                    <th key={k}><input className="input sm" value={c} onChange={(e) => put(i, { ...it, columns: it.columns.map((x, j) => (j === k ? e.target.value : x)) })} /></th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {it.rows.map((r, ri) => (
+                  <tr key={ri}>
+                    <td><input className="input sm" value={r.label} onChange={(e) => put(i, { ...it, rows: it.rows.map((x, j) => (j === ri ? { ...x, label: e.target.value } : x)) })} /></td>
+                    {r.cells.map((c, ci) => (
+                      <td key={ci}><input className="input sm" value={c} onChange={(e) => put(i, { ...it, rows: it.rows.map((x, j) => (j === ri ? { ...x, cells: x.cells.map((y, q) => (q === ci ? e.target.value : y)) } : x)) })} /></td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      ))}
     </div>
   );
 }
@@ -510,46 +684,12 @@ function ClaudeKey({ status, onChange }: { status: ClaudeStatus | null; onChange
   }
   return (
     <div className="report-key">
-      <p className="muted">
-        Serve una chiave API di Anthropic: platform.claude.com → Settings → API keys. Resta salvata solo su questo Mac.
-      </p>
+      <p className="muted">Per i commenti proposti da Claude serve una chiave API di Anthropic: platform.claude.com → Settings → API keys. Resta salvata solo su questo Mac. Senza chiave i commenti si scrivono a mano.</p>
       <div className="report-actions">
         <input className="input" type="password" placeholder="sk-ant-…" value={key} onChange={(e) => setKey(e.target.value)} autoComplete="off" />
-        <button className="btn sm" disabled={!key.trim()} onClick={() => api.setClaudeKey(key.trim()).then((s) => { setKey(""); onChange(s); }).catch((e) => setError(errorText(e)))}>
-          Salva chiave
-        </button>
+        <button className="btn sm" disabled={!key.trim()} onClick={() => api.setClaudeKey(key.trim()).then((s) => { setKey(""); onChange(s); }).catch((e) => setError(errorText(e)))}>Salva chiave</button>
       </div>
       {error && <p className="report-error">{error}</p>}
-    </div>
-  );
-}
-
-const TEXT_FIELDS: [keyof ReportSummary, string][] = [
-  ["sintesi", "Sintesi"],
-  ["fase_possesso", "Fase di possesso"],
-  ["fase_non_possesso", "Fase di non possesso"],
-  ["transizioni", "Transizioni"],
-  ["palle_inattive", "Palle inattive"],
-];
-const LIST_FIELDS: [keyof ReportSummary, string][] = [
-  ["punti_forza", "Punti di forza (uno per riga)"],
-  ["punti_deboli", "Punti deboli (uno per riga)"],
-  ["indicazioni", "Indicazioni (una per riga)"],
-];
-
-function SummaryEditor({ summary, onChange }: { summary: ReportSummary; onChange: (s: ReportSummary) => void }) {
-  return (
-    <div className="report-summary">
-      {TEXT_FIELDS.map(([k, label]) => (
-        <label key={k} className="field"><span>{label}</span>
-          <textarea className="input" rows={k === "sintesi" ? 5 : 3} value={summary[k] as string} onChange={(e) => onChange({ ...summary, [k]: e.target.value })} />
-        </label>
-      ))}
-      {LIST_FIELDS.map(([k, label]) => (
-        <label key={k} className="field"><span>{label}</span>
-          <textarea className="input" rows={4} value={(summary[k] as string[]).join("\n")} onChange={(e) => onChange({ ...summary, [k]: e.target.value.split("\n").filter((x, i, all) => x.trim() || i < all.length - 1) })} />
-        </label>
-      ))}
     </div>
   );
 }

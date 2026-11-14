@@ -32,8 +32,9 @@ vi.mock("../api/client", () => ({
 
 describe("analisi per il report", () => {
   it("come in Analisi: posizioni impossibili tolte e 2° tempo di una partita intera ribaltato", async () => {
-    const { loadInputs } = await import("./inputs");
-    const [input] = await loadInputs([{ date: "2026-10-01", opponent: "X", venue: "casa", goals_for: 1, goals_against: 0, result: "V", project_id: "p1", side: "home" }]);
+    const { loadMatch } = await import("./load");
+    const { api } = await import("../api/client");
+    const input = await loadMatch(api, { project_id: "p1", side: "home", sheet: null });
     const [first, broken, second] = input.analyses[0].data.samples;
     expect(first.objs[0][7]).toEqual([10, 10]);
     expect(second.objs[0][7]).toEqual([105 - 10, 68 - 10]); // turned round, as if the teams had not changed ends

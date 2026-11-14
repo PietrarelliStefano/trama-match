@@ -1,4 +1,4 @@
-"""PDF of the report: Unicode names, bad blocks, page limit, parallel builds."""
+"""PDF of the report: Unicode names, bad blocks, no page limit, parallel builds."""
 
 from __future__ import annotations
 
@@ -57,43 +57,37 @@ def test_unicode_names_are_written_with_the_embedded_font(tmp_path):
             assert n in text
 
 
-def test_page_limit_never_touches_shared_styles_and_says_when_it_does_not_fit(tmp_path):
+def test_no_shrinking_any_more_and_shared_styles_untouched(tmp_path):
     blocks = _long_report()
-    fitted = report_pdf.build_pdf(blocks, tmp_path / "tre.pdf", "Report", "MatchMind", max_pages=3)
-    assert fitted.fits and fitted.warning is None and fitted.pages <= 3 and fitted.scale < 1
-    assert report_pdf.page_count(fitted.path) == fitted.pages
+    free = report_pdf.build_pdf(blocks, tmp_path / "libero.pdf", "Report", "MatchMind")
+    limited = report_pdf.build_pdf(blocks, tmp_path / "tre.pdf", "Report", "MatchMind", max_pages=3)
+    # The team report has no page limit: a limit only gives a warning, the layout is the same.
+    assert free.pages == limited.pages > 3 and free.warning is None and "pagine" in limited.warning
+    assert report_pdf.page_count(free.path) == free.pages
     assert report_pdf.STYLES["paragraph"].fontSize == report_pdf._make_styles()["paragraph"].fontSize == 8.55
-    over = report_pdf.build_pdf(blocks * 3, tmp_path / "uno.pdf", "Report", "MatchMind", max_pages=1)
-    assert not over.fits and over.pages > 1 and over.scale == report_pdf.FIT_STEPS[-1][0]
-    assert "massimo 1" in over.warning and over.path.is_file()
-    # build() still returns the path.
     assert report_pdf.build(blocks[:3], tmp_path / "p.pdf", "R", "M") == tmp_path / "p.pdf"
     assert not list(tmp_path.glob("*.tmp.pdf")) and not list(tmp_path.glob(".*.tmp.pdf"))
 
 
-def test_parallel_builds_do_not_mix_their_settings(tmp_path):
+def test_parallel_builds_give_the_same_pages(tmp_path):
     blocks = _long_report()
-    alone_fit = report_pdf.build_pdf(blocks, tmp_path / "a0.pdf", "R", "M", max_pages=3).pages
-    alone_free = report_pdf.build_pdf(blocks, tmp_path / "b0.pdf", "R", "M").pages
+    alone = report_pdf.build_pdf(blocks, tmp_path / "a0.pdf", "R", "M").pages
     got: dict[str, int] = {}
     errors: list[BaseException] = []
 
-    def run(name: str, limit: int | None) -> None:
+    def run(name: str) -> None:
         try:
             for k in range(3):
-                got[f"{name}{k}"] = report_pdf.build_pdf(blocks, tmp_path / f"{name}{k}.pdf", "R", "M", max_pages=limit).pages
+                got[f"{name}{k}"] = report_pdf.build_pdf(blocks, tmp_path / f"{name}{k}.pdf", "R", "M").pages
         except BaseException as exc:  # noqa: BLE001
             errors.append(exc)
 
-    threads = [threading.Thread(target=run, args=("fit", 3)), threading.Thread(target=run, args=("free", None)),
-               threading.Thread(target=run, args=("same", 3))]
+    threads = [threading.Thread(target=run, args=(n,)) for n in ("a", "b", "c")]
     for t in threads:
         t.start()
     for t in threads:
         t.join()
-    assert not errors
-    assert {got[f"fit{k}"] for k in range(3)} == {alone_fit} == {got[f"same{k}"] for k in range(3)}
-    assert {got[f"free{k}"] for k in range(3)} == {alone_free}
+    assert not errors and set(got.values()) == {alone}
 
 
 def test_bad_blocks_raise_clear_errors(tmp_path):

@@ -1,0 +1,6 @@
+{"id": 1234, "name": "Paulo Dybala", "birthDate": {"utcTime": "1993-11-15T00:00:00.000Z"},
+ "playerInformation": [
+  {"value": {"numberValue": 177, "fallback": "177 cm"}, "title": "Height", "translationKey": "height_sentencecase"},
+  {"value": {"key": "left", "fallback": "Left"}, "title": "Preferred foot", "translationKey": "preferred_foot"},
+  {"value": {"fallback": "Argentina"}, "title": "Country", "translationKey": "country_sentencecase"}
+ ]}

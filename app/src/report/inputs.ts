@@ -1,9 +1,6 @@
 /** Linking the report's matches to MatchMind projects, and loading their tags and AI analyses. */
-import { api } from "../api/client";
 import type { Project, ProjectSummary, ReportDoc, ReportMatch, TeamSide } from "../api/types";
 import { guessLeague } from "../workspace/pages/RosterPanel";
-import { prepareAnalysis } from "../ai/ai";
-import type { ReportMatchInput } from "./aggregate";
 import { sameTeam } from "./names";
 
 /** Which side of a project is the team, if any. */
@@ -45,25 +42,6 @@ export function matchesFromProjects(team: string, projects: ProjectSummary[], n 
     }));
 }
 
-/** Tags and AI analyses of the linked projects. */
-export async function loadInputs(matches: ReportMatch[]): Promise<ReportMatchInput[]> {
-  const linked = matches.filter((m) => m.project_id && m.side);
-  return Promise.all(
-    linked.map(async (m) => {
-      const [project, events] = await Promise.all([api.getProject(m.project_id!), api.listEvents(m.project_id!)]);
-      const analyses: ReportMatchInput["analyses"] = [];
-      for (const v of project.videos) {
-        const info = await api.getAnalysis(project.id, v.id).catch(() => null);
-        if (!info?.has_data) continue;
-        const data = await api.analysisData(project.id, v.id).catch(() => null);
-        // Same preparation as in Analisi: on a whole-match video the heat maps must not swap ends at half time.
-        if (data) analyses.push({ videoId: v.id, data: prepareAnalysis(data, v.second_half), map: info.team_map });
-      }
-      return { events, side: m.side!, analyses };
-    }),
-  );
-}
-
 /** The day after an ISO date (ESPN's "before" is exclusive). */
 export function dayAfter(iso: string): string {
   const d = new Date(`${iso}T12:00:00Z`);
@@ -72,12 +50,12 @@ export function dayAfter(iso: string): string {
   return d.toISOString().slice(0, 10);
 }
 
-/** A new report on the analysed team of this match (home when none is set), its last 5 matches up to this one. */
+/** A new team report on the analysed team of this match (home when none is set), its last 5 matches up to this one. */
 export function newDoc(project: Pick<Project, "analysis_team" | "home_name" | "away_name" | "competition" | "match_date"> & { espn_league?: string }): Partial<ReportDoc> {
   const team = project.analysis_team === "away" ? project.away_name : project.home_name;
   return {
-    name: `${team} · ultime 5`, team, league: "", season: 0, source_team: "", matches: [], warnings: [], sources: [],
-    summary: null, summary_at: null, notes: "",
+    name: `${team} · Team Report`, team, league: "", season: 0, source_team: "", matches: [], warnings: [], sources: [],
+    summary: null, summary_at: null, notes: "", version: 2,
     espn_league: project.espn_league || guessLeague(project.competition || ""), until: project.match_date || "",
   };
 }

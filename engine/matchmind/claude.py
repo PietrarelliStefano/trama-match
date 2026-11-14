@@ -1,4 +1,4 @@
-"""Written summary of the opponent report, by Claude (the only online AI feature).
+"""Comments of the team report, by Claude (the only online AI feature).
 
 Only aggregated figures and tag counts are sent, never video or images. The
 API key is the analyst's own and is stored in $MATCHMIND_HOME/segreti.json
@@ -14,33 +14,35 @@ from typing import Any
 
 MODEL = "claude-opus-5-5"
 
+# One comment per block of the team report (ids shared with app/src/report/compose.ts COMMENT_BLOCKS).
 SECTIONS = {
-    "sintesi": "Chi sono e come giocano, in 4-6 frasi.",
-    "fase_possesso": "Come costruiscono e sviluppano l'azione.",
-    "fase_non_possesso": "Come difendono: altezza del pressing, blocco, recuperi.",
-    "transizioni": "Dopo un recupero e dopo una perdita.",
-    "palle_inattive": "A favore e contro.",
+    "rosa": "La rosa: chi gioca di più, età, marcatori e tiratori.",
+    "overview": "Sistema di gioco abituale, titolari e alternative, cambi di modulo.",
+    "costruzione": "Costruzione dal basso: dove finisce il primo passaggio, lato preferito.",
+    "ingressi_area": "Ingressi in area: da quali zone e in che modo (passaggio, conduzione, cross).",
+    "cross": "Cross: da dove partono e dove arrivano.",
+    "recuperi": "Recuperi alti: dove avvengono e quanti portano al tiro.",
+    "assetto": "Assetto medio in possesso e non possesso: altezza, lunghezza, ampiezza.",
+    "progressione_concessa": "Fase difensiva: da dove gli avversari progrediscono.",
+    "ingressi_concessi": "Ingressi in area concessi: zone e lato più attaccabile.",
+    "cross_concessi": "Cross concessi: da quale lato e dove arrivano.",
+    "formazioni": "Schieramento in possesso e non possesso nelle ultime partite, cambi e loro effetto.",
+    "inattive_favore": "Palle inattive a favore: corner, punizioni, battitori, saltatori.",
+    "inattive_contro": "Palle inattive contro: marcatura sui corner e sulle punizioni.",
 }
 
 SCHEMA = {
     "type": "object",
-    "properties": {
-        **{k: {"type": "string"} for k in SECTIONS},
-        "punti_forza": {"type": "array", "items": {"type": "string"}},
-        "punti_deboli": {"type": "array", "items": {"type": "string"}},
-        "indicazioni": {"type": "array", "items": {"type": "string"}},
-    },
-    "required": [*SECTIONS, "punti_forza", "punti_deboli", "indicazioni"],
+    "properties": {k: {"type": "string"} for k in SECTIONS},
+    "required": list(SECTIONS),
     "additionalProperties": False,
 }
 
-SYSTEM = """Sei l'assistente di un match analyst di calcio. Scrivi la parte testuale di un report sulla squadra indicata (può essere la squadra dell'analista o un avversario) per lo staff tecnico, in italiano, con il lessico dell'analisi tattica.
+SYSTEM = """Sei l'assistente di un match analyst di calcio. Scrivi i commenti brevi che accompagnano le mappe e le tabelle di un report di squadra per lo staff tecnico (la squadra può essere quella dell'analista o un avversario), in italiano, con il lessico e il tono dell'analista: frasi dirette e concrete, come «Sviluppo dal basso parte principalmente da sinistra, dove il braccetto è spesso coinvolto per giocare poi in verticale» o «La squadra appare più vulnerabile sul proprio lato sinistro difensivo, sia nella progressione che negli ingressi in area concessi».
 
-Usa solo i dati che ricevi: risultati e statistiche delle ultime partite (ESPN e fonti aperte: possesso, tiri, passaggi, cross, contrasti, xG e PPDA quando ci sono), moduli, formazioni e minuti dei giocatori, e, per le partite analizzate dall'analista, i conteggi e le durate dei momenti taggati (fasi di possesso e non possesso, transizioni, palle inattive) con i loro esiti. Cita i numeri che sostengono ogni affermazione. Puoi nominare giocatori e moduli solo se compaiono nei dati; non inventare episodi.
+Usa solo i dati che ricevi: conteggi per zona del campo (le zone sono viste dalla squadra del report che attacca verso l'alto: sinistra e destra sono le sue), percentuali, risultati, moduli, minuti, marcatori, altezze. Puoi nominare giocatori solo se compaiono nei dati, e non attribuire a un giocatore azioni che i dati non gli attribuiscono (le mappe sono di squadra: i giocatori non sono riconosciuti dal video). Non inventare episodi.
 
-Indica quando un'affermazione si basa su poche partite o su pochi episodi, e ricorda che i dati dei tag riguardano solo le partite analizzate. Se una sezione non ha dati sufficienti, scrivilo in una frase invece di riempirla.
-
-Il report intero sta in tre pagine: sii breve. Sintesi al massimo 90 parole; ciascuna sezione (fasi, transizioni, palle inattive) al massimo 70 parole; punti di forza, punti deboli e indicazioni al massimo 4 voci ciascuno, ogni voce al massimo 20 parole. Le indicazioni sono suggerimenti concreti per il lavoro dello staff (preparare la partita contro questa squadra, o correggere e valorizzare la propria). Testo asciutto, senza enfasi."""
+Ogni commento al massimo 50 parole, 1-3 frasi, senza elenchi né enfasi. Se un blocco ha pochi episodi dillo in poche parole («su 6 corner letti…»); se non ha dati scrivi una stringa vuota."""
 
 
 class ClaudeError(Exception):
@@ -87,7 +89,7 @@ def key_status(home: Path) -> dict[str, Any]:
 
 
 def summarize(home: Path, facts: dict[str, Any]) -> dict[str, Any]:
-    """The report's text sections, from the facts the interface collected."""
+    """One comment per block of the report (SECTIONS), from the facts the interface collected."""
     key = get_key(home)
     if not key:
         raise ClaudeError("Chiave API di Anthropic non impostata: aggiungila nella pagina Report.")
@@ -95,11 +97,10 @@ def summarize(home: Path, facts: dict[str, Any]) -> dict[str, Any]:
 
     client = anthropic.Anthropic(api_key=key)
     prompt = (
-        "Dati per il report sull'avversario (JSON):\n\n"
+        "Dati del report di squadra (JSON):\n\n"
         + json.dumps(facts, ensure_ascii=False, indent=1)
-        + "\n\nScrivi le sezioni richieste. "
+        + "\n\nScrivi un commento per ciascun blocco. "
         + " ".join(f"{k}: {v}" for k, v in SECTIONS.items())
-        + " punti_forza, punti_deboli, indicazioni: 3-5 voci brevi ciascuno."
     )
     try:
         with client.beta.messages.stream(

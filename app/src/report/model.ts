@@ -1,0 +1,81 @@
+/**
+ * The team report document (version 2, on the analyst's model): defaults, migration of older documents,
+ * the sections and their colours. Same rules as engine/matchmind/reports.py `normalize`.
+ */
+import type { ReportDoc, ReportSection, SquadRow } from "../api/types";
+
+export const REPORT_VERSION = 2;
+
+export const SECTIONS: { id: ReportSection; number: number; label: string; title: string; color: string }[] = [
+  { id: "rosa", number: 1, label: "Rosa e statistiche", title: "La Rosa", color: "#e8231f" },
+  { id: "overview", number: 2, label: "Team overview", title: "Team overview", color: "#e46c0a" },
+  { id: "dati", number: 3, label: "Analisi dati", title: "Analisi dati", color: "#d4ac0d" },
+  { id: "formazioni", number: 4, label: "Formazioni schierate", title: "Formazioni schierate", color: "#1fa04a" },
+  { id: "inattive", number: 5, label: "Palle inattive", title: "Palle inattive", color: "#2a9fd8" },
+];
+
+export function emptyRow(name = ""): SquadRow {
+  return {
+    name, number: null, position: "", role: "", birth: null, age: null, country: "", nationality: "", height: null, foot: "",
+    apps: 0, starts: 0, minutes: 0, goals: 0, assists: 0, shots: 0, on_target: 0, fouls_won: 0, yellow: 0, red: 0, injured: "",
+    edited: [],
+  };
+}
+
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+
+/** Every field of the current version; a version-1 summary becomes the comments of the blocks it spoke about. */
+export function normalizeDoc(raw: ReportDoc): ReportDoc {
+  const doc: ReportDoc = { ...raw };
+  doc.matches = Array.isArray(doc.matches) ? doc.matches : [];
+  doc.warnings = Array.isArray(doc.warnings) ? doc.warnings : [];
+  doc.sources = Array.isArray(doc.sources) ? doc.sources : [];
+  doc.notes = typeof doc.notes === "string" ? doc.notes : "";
+  doc.summary = doc.summary ?? null;
+  doc.summary_at = doc.summary_at ?? null;
+  doc.squad = Array.isArray(doc.squad) ? doc.squad.map((r) => ({ ...emptyRow(), ...r })) : [];
+  doc.squad_info = doc.squad_info ?? null;
+  doc.next = doc.next ?? null;
+  doc.cover = { season: "", coach: "", color: "", ...(isObj(doc.cover) ? doc.cover : {}) };
+  doc.overview = { formation: "", slots: null, injured: "", suspended: "", doubts: "", ...(isObj(doc.overview) ? doc.overview : {}) };
+  let comments: Record<string, string> = isObj(doc.comments) ? { ...(doc.comments as Record<string, string>) } : {};
+  if ((doc.version ?? 1) < REPORT_VERSION && doc.summary && !Object.keys(comments).length) {
+    const s = doc.summary;
+    comments = Object.fromEntries(
+      Object.entries({ costruzione: s.fase_possesso, recuperi: s.transizioni, progressione_concessa: s.fase_non_possesso, inattive_favore: s.palle_inattive })
+        .filter(([, v]) => typeof v === "string" && v),
+    ) as Record<string, string>;
+  }
+  doc.comments = comments;
+  doc.set_pieces = doc.set_pieces ?? null;
+  const sections = isObj(doc.sections) ? (doc.sections as Record<string, unknown>) : {};
+  doc.sections = Object.fromEntries(SECTIONS.map((s) => [s.id, sections[s.id] !== false])) as Record<ReportSection, boolean>;
+  doc.version = REPORT_VERSION;
+  return doc;
+}
+
+/** "2026-27" for a season starting in 2026 (from July), from an ISO date. */
+export function seasonOf(iso: string): string {
+  const [y, m] = iso.split("-").map(Number);
+  if (!y || !m) return "";
+  const start = m >= 7 ? y : y - 1;
+  return `${start}-${String((start + 1) % 100).padStart(2, "0")}`;
+}
+
+/**
+ * The squad from ESPN merged into the rows already in the report: a new player is added, a player gone
+ * from the roster stays only if the analyst added or changed him; edited cells are kept.
+ */
+export function mergeSquad(current: SquadRow[], fresh: SquadRow[]): SquadRow[] {
+  const key = (n: string) => n.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
+  const old = new Map(current.map((r) => [key(r.name), r]));
+  const out: SquadRow[] = fresh.map((f) => {
+    const prev = old.get(key(f.name));
+    if (!prev) return { ...emptyRow(), ...f, edited: [] };
+    old.delete(key(f.name));
+    const kept = Object.fromEntries((prev.edited ?? []).map((k) => [k, prev[k as keyof SquadRow]]));
+    return { ...emptyRow(), ...f, ...kept, edited: prev.edited ?? [], hidden: prev.hidden };
+  });
+  for (const r of old.values()) if (r.edited?.length) out.push(r);
+  return out;
+}

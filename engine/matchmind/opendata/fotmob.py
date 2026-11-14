@@ -210,3 +210,82 @@ def substitutions(doc: dict[str, Any]) -> list[dict[str, Any]]:
                     "side": "home" if e.get("isHome") else "away",
                     "text": "", "players": names})
     return out
+
+
+# -- team report: coach and the players' bio (preferred foot above all: ESPN does not give it) ---------
+
+FOOT_IT = {"right": "destro", "left": "sinistro", "both": "ambidestro"}
+PLAYER_MAX_AGE_S = 90 * 24 * 3600
+
+
+def people(doc: dict[str, Any], side: str) -> dict[str, Any]:
+    """Coach and players (FotMob id, name, number) of one side of a match, starters and bench."""
+    team = (doc.get("content", {}).get("lineup", {}) or {}).get("homeTeam" if side == "home" else "awayTeam") or {}
+    coach = team.get("coach") or {}
+    if isinstance(coach, list):
+        coach = coach[0] if coach else {}
+    players = []
+    for group in ("starters", "subs", "bench"):
+        for p in team.get(group) or []:
+            if not isinstance(p, dict) or not p.get("id"):
+                continue
+            number = str(p.get("shirtNumber") or "")
+            players.append({"id": str(p["id"]), "name": p.get("name", ""), "number": int(number) if number.isdigit() else None})
+    return {"coach": coach.get("name", "") if isinstance(coach, dict) else "", "team": team.get("name", ""), "players": players}
+
+
+def player(player_id: str, cache_dir: Path) -> dict[str, Any]:
+    if not player_id.isdigit():
+        raise SourceError("Giocatore FotMob non valido")
+    data, _ = fetch(f"{BASE}/playerData?id={player_id}", cache_dir / f"fotmob_player_{player_id}.json",
+                    max_age=PLAYER_MAX_AGE_S, timeout=20)
+    return _json(data, "giocatore")
+
+
+def player_bio(doc: dict[str, Any]) -> dict[str, Any]:
+    """Preferred foot, height (cm), birth date and country of a FotMob player page; what is missing is None."""
+    out: dict[str, Any] = {"foot": None, "height": None, "birth": None, "country": None}
+    for item in doc.get("playerInformation") or []:
+        if not isinstance(item, dict):
+            continue
+        key = str(item.get("translationKey") or item.get("title") or "").lower()
+        value = item.get("value") or {}
+        if not isinstance(value, dict):
+            value = {"fallback": value}
+        if "foot" in key:
+            raw = str(value.get("key") or value.get("fallback") or "").lower()
+            out["foot"] = FOOT_IT.get(raw, None)
+        elif "height" in key:
+            number = value.get("numberValue")
+            if number is None:
+                m = re.search(r"(\d{3})", str(value.get("fallback") or ""))
+                number = int(m.group(1)) if m else None
+            try:
+                out["height"] = int(number) if number and 140 <= float(number) <= 215 else None
+            except (TypeError, ValueError):
+                pass
+        elif "country" in key:
+            out["country"] = value.get("fallback") or None
+    birth = doc.get("birthDate") or {}
+    if isinstance(birth, dict) and birth.get("utcTime"):
+        out["birth"] = str(birth["utcTime"])[:10]
+    return out
+
+
+def team_people(home: str, away: str, day: str, side: str, cache_dir: Path) -> dict[str, Any] | None:
+    """Coach and players of the team on `side` ("home"/"away" as the caller names the teams) in a match, or None."""
+    found = find_match(home, away, day, cache_dir)
+    if not found:
+        return None
+    doc = details(found["id"], cache_dir)
+    fotmob_side = side if not found["swapped"] else ("away" if side == "home" else "home")
+    return people(doc, fotmob_side)
+
+
+def match_player(name: str, number: int | None, players: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The FotMob player of a roster name (shirt number first, then the name)."""
+    by_number = [p for p in players if number is not None and p.get("number") == number]
+    if len(by_number) == 1 and _same_player(by_number[0]["name"], name) >= 0.4:
+        return by_number[0]
+    ranked = sorted(players, key=lambda p: _same_player(p["name"], name), reverse=True)
+    return ranked[0] if ranked and _same_player(ranked[0]["name"], name) >= 0.75 else None
