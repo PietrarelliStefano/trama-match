@@ -1,0 +1,21 @@
+== Partite di verifica insieme (mai usate per tarare) · tracking pulito · propose 0.90 s
+   tipo               veri proposti giusti neutri precisione trovati richiamo
+   Tiri                 44       40     29      0        73%      29      66%
+   Cross                29       32     16     12        80%      16      55%
+   Ingressi in area    112      109     94      0        86%      94      84%
+   Gioco diretto        29       26     20      5        95%      20      69%
+   Transizioni         542      165    157      0        95%     173      32%
+   Gioco diretto: altre 1 palle lunghe vere sono dentro un contropiede proposto (non contate tra le trovate)
+   Gioco fermo: vero 36% della partita · trovato 37% · del fermo vero preso 97% · del trovato è davvero fermo 94% · primi 3 s dopo l'interruzione 95%
+   Clip tattiche: 109 min, di cui a gioco fermo 1% · consolidamento 144 · contropiede 21 · cross 32 · gioco_diretto 26 · ingresso_area 109 · possesso 222 · tiro 40
+
+== Partite di verifica insieme (mai usate per tarare) · come da video · propose 0.95 s
+   tipo               veri proposti giusti neutri precisione trovati richiamo
+   Tiri                 44     30.7     17      0        55%      17      39%
+   Cross                29     30.7   11.7   16.3        81%    11.7      40%
+   Ingressi in area    112       83   69.3      0        84%    69.3      62%
+   Gioco diretto        29     21.3   13.7    6.7        93%    13.7      47%
+   Transizioni         542    164.7    153      0        93%   168.7      31%
+   Gioco diretto: altre 2 palle lunghe vere sono dentro un contropiede proposto (non contate tra le trovate)
+   Gioco fermo: vero 36% della partita · trovato 36% · del fermo vero preso 93% · del trovato è davvero fermo 92% · primi 3 s dopo l'interruzione 88%
+   Clip tattiche: 109 min, di cui a gioco fermo 2% · consolidamento 142 · contropiede 22.7 · cross 30.7 · gioco_diretto 21.3 · ingresso_area 83 · possesso 225 · tiro 30.7

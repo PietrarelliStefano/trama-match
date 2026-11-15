@@ -3,7 +3,7 @@
 Il punto della situazione per chi riprende il progetto (una nuova sessione di Claude o l'analista).
 `CLAUDE.md` dice com'è fatto il programma, `PROGETTAZIONE.md` perché; qui: a che punto siamo,
 come si lavora con l'analista, cosa è stato tarato e con quali numeri, cosa resta aperto.
-Aggiornato al **14 novembre 2026**: tienilo aggiornato alla fine di ogni blocco di lavoro.
+Aggiornato al **15 novembre 2026**: tienilo aggiornato alla fine di ogni blocco di lavoro.
 
 ## Come si lavora
 
@@ -204,6 +204,10 @@ Le gare importate prima tengono nel DB le dimensioni dei video senza SAR: solo p
 L'analista ha mandato un suo report (Roma, 15 pagine) e ha deciso di sostituire il report da 3 pagine con quel modello. Ora: copertina, intestazione della prossima partita su ogni pagina, 1 Rosa e statistiche, 2 Team overview, 3 Analisi dati, 4 Formazioni schierate per gara, 5 Palle inattive; tutto modificabile nell'editor. Provato dall'interfaccia su Roma–Sassuolo (dati ESPN veri, 15 pagine) e sulla partita Metrica (9 pagine).
 Manca rispetto al modello, perché non è nei dati gratuiti o perché dal video i giocatori non si riconoscono: expected threat e classifiche per giocatore, uno-due, passaggi chiave, xA da palla inattiva, rete di passaggi, foto dell'allenatore; battitori «1 o 2» e barriera/schermo si scrivono a mano.
 **Da verificare**: FotMob da qui risponde 403, quindi piede e allenatore non sono provati dal vero (sul Mac dovrebbe funzionare; se no, si scrivono a mano); le posizioni FP/FNP della sezione 4 sono state provate solo su una pre-analisi sintetica e su Metrica (squadre anonime): vanno guardate su una gara vera con pre-analisi; alcune sigle di nazionalità ESPN sono strane (Serbia = «SBA»), si correggono nella cella.
+
+## Analisi di UI/UX e dell'algoritmo (15 novembre 2026)
+
+Revisione completa senza modifiche al programma: `docs/ANALISI_UX_ALGORITMO.md` (problemi dell'interfaccia con priorità, miglioramenti della visione e della logica a valle con i guadagni misurati sui dati Metrica, difetti con file e riga, ordine consigliato, cosa serve dal Mac). I prototipi delle misure sono in `scripts/eval/prototipi/` (non fanno parte dell'app). Niente è ancora stato applicato: si parte dal «Primo blocco» del documento quando l'analista decide.
 
 ## Lavori aperti
 
