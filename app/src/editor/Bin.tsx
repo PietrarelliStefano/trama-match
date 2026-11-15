@@ -4,6 +4,7 @@ import { formatTime } from "../lib/format";
 import { MOMENTO_INFO, type Codebook, type Momento, type Team } from "../analysis/codebook";
 import { autoOutcome, matchMinute, outcomeGroup } from "../analysis/derive";
 import { readEvent, valueName } from "../analysis/perspective";
+import { clickSelection, NO_SELECTION, selectedVisible, type BinSelection } from "./binSelection";
 
 export interface BinEntry {
   ev: TagEvent;
@@ -66,6 +67,8 @@ export function Bin({ entries, videos, onAdd, external, usedExternal, onAddExter
   const [videoId, setVideoId] = useState("");
   const [flagged, setFlagged] = useState(false);
   const [query, setQuery] = useState("");
+  const [selection, setSelection] = useState<BinSelection>(NO_SELECTION);
+  const [externalOpen, setExternalOpen] = useState(true);
 
   const codes = useMemo(() => {
     const seen = new Map<string, string>();
@@ -80,6 +83,12 @@ export function Bin({ entries, videos, onAdd, external, usedExternal, onAddExter
     const q = query.trim().toLowerCase();
     return !q || `${e.label} ${e.outcome} ${e.ev.note}`.toLowerCase().includes(q);
   });
+
+  const chosen = selectedVisible(selection, visible, (e) => e.ev.id);
+  const addChosen = () => {
+    onAdd(chosen);
+    setSelection(NO_SELECTION);
+  };
 
   return (
     <div className="bin">
@@ -108,27 +117,50 @@ export function Bin({ entries, videos, onAdd, external, usedExternal, onAddExter
         {entries.length === 0 && <li className="muted bin-empty">Nessun tag: le clip nascono dai tag della pagina Analisi.</li>}
         {entries.length > 0 && visible.length === 0 && <li className="muted bin-empty">Nessuna clip con questi filtri.</li>}
         {visible.map((e) => (
-          <li key={e.ev.id} className="bin-row" onDoubleClick={() => onAdd([e])}>
+          <li key={e.ev.id} className={`bin-row${selection.ids.has(e.ev.id) ? " selected" : ""}`} aria-selected={selection.ids.has(e.ev.id)}
+            onClick={(c) => setSelection((sel) => clickSelection(sel, visible.map((v) => v.ev.id), e.ev.id, { shift: c.shiftKey, toggle: c.metaKey || c.ctrlKey }))}
+            onDoubleClick={() => {
+              onAdd([e]);
+              setSelection(NO_SELECTION);
+            }}>
             <i className="bin-dot" style={{ background: e.color }} />
             <span className="bin-text">
-              <span className="bin-name">{e.label}</span>
+              <span className="bin-name" title={e.label}>{e.label}</span>
               <span className="muted bin-meta tabular">
                 {formatTime(e.ev.end - e.ev.start)}
                 {e.outcome && ` · ${e.outcome}`}
                 {e.flagged && " · ★"}
               </span>
             </span>
-            <button className="btn ghost sm icon" onClick={() => onAdd([e])} title="Aggiungi in fondo al montaggio" aria-label="Aggiungi">+</button>
+            <button className="btn ghost sm icon" onClick={(c) => { c.stopPropagation(); onAdd([e]); }} onDoubleClick={(c) => c.stopPropagation()} title="Aggiungi in fondo al montaggio" aria-label="Aggiungi">+</button>
           </li>
         ))}
       </ul>
-      <button className="btn sm" disabled={!visible.length} onClick={() => onAdd(visible)}>
-        Aggiungi tutte ({visible.length})
-      </button>
+      {chosen.length > 0 ? (
+        <div className="bin-add">
+          <button id="bin-add" className="btn sm primary" onClick={addChosen} title="In fondo al montaggio, nell'ordine dell'elenco">
+            {chosen.length === 1 ? "Aggiungi la selezionata" : `Aggiungi le ${chosen.length} selezionate`}
+          </button>
+          <button className="btn ghost sm" onClick={() => setSelection(NO_SELECTION)} title="Lascia la selezione">Nessuna</button>
+        </div>
+      ) : (
+        <button id="bin-add" className="btn sm" disabled={!visible.length} onClick={() => onAdd(visible)}
+          title="Clic su una clip per sceglierla, ⇧-clic per sceglierne un tratto, ⌘-clic per aggiungerne o toglierne una">
+          {visible.length === 1 ? "Aggiungi la filtrata" : `Aggiungi le ${visible.length} filtrate`}
+        </button>
+      )}
+      {/* With no clip from outside this is one line: the room goes to the tagged clips. */}
       <div className="bin-head bin-external">
-        <h2>Clip esterne</h2>
-        <span className="muted tabular">{external.length}</span>
+        {external.length > 0 ? (
+          <button id="bin-external-toggle" className="bin-fold" aria-expanded={externalOpen} onClick={() => setExternalOpen((on) => !on)}>
+            <span aria-hidden>{externalOpen ? "▾" : "▸"}</span>
+            <h2>Clip esterne</h2>
+            <span className="muted tabular">{external.length}</span>
+          </button>
+        ) : <h2>Clip esterne</h2>}
+        <button id="bin-import" className="btn ghost bordered sm" onClick={onImportExternal} title="Un video fuori dalla gara, da usare solo nel montaggio">Inserisci…</button>
       </div>
+      {external.length > 0 && externalOpen && (
       <ul className="bin-list bin-list-external">
         {external.map((v) => (
           <li key={v.id} className="bin-row" onDoubleClick={() => v.ready && onAddExternal(v)}>
@@ -142,12 +174,12 @@ export function Bin({ entries, videos, onAdd, external, usedExternal, onAddExter
             <span className="bin-actions">
               <button className="btn ghost sm icon" disabled={!v.ready} onClick={() => onAddExternal(v)} title="Aggiungi in fondo al montaggio" aria-label="Aggiungi">+</button>
               <button className="btn ghost sm icon" disabled={usedExternal.has(v.id)} onClick={() => onRemoveExternal(v)}
-                title={usedExternal.has(v.id) ? "È usata in un montaggio" : "Togli dall'elenco (il file resta dov'è)"} aria-label="Togli">✕</button>
+                title={usedExternal.has(v.id) ? "È usata in un montaggio" : "Elimina dall'elenco (il file resta dov'è)"} aria-label="Elimina dall'elenco">✕</button>
             </span>
           </li>
         ))}
       </ul>
-      <button id="bin-import" className="btn sm" onClick={onImportExternal}>Inserisci clip esterna…</button>
+      )}
     </div>
   );
 }

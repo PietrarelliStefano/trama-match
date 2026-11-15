@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AnalysisData, AnalysisObject, AnalysisSample, TagEvent } from "../api/types";
-import { ballEvents, possessions, propose, stoppages } from "./proposals";
+import { ballEvents, phaseEdges, playerSpeeds, possessions, propose, stoppages } from "./proposals";
 
 const names = { home: "Casa", away: "Ospiti" };
 const map = { "0": "home", "1": "away", home_attacks: "right" } as const;
@@ -173,6 +173,44 @@ describe("phases from the shape of the team", () => {
     expect(phase(low, { rules: { pressureM: 4, pressurePlayers: 1 } }).labels).toEqual({ pressione_avv: "libera" });
   });
 
+  it("says when the line is right on a threshold, and trusts the phase less", () => {
+    const edge = phase([76, 76, 76, 76, 60, 60, 60, 60]); // line 29 m: a metre above the low block
+    expect(edge.defense_phase).toBe("blocco_medio");
+    expect(edge.ai_reason).toContain("al limite tra blocco medio e blocco basso: linea a 29 m, soglia 28 m");
+    expect(phaseEdges(edge.ai_reason)).toEqual([{ what: "linea", between: ["blocco medio", "blocco basso"], measured: 29, threshold: 28 }]);
+    // The same picture well clear of the thresholds scores higher; the closer to the threshold, the lower.
+    const clear = phase(mid);
+    expect(phaseEdges(clear.ai_reason)).toEqual([]);
+    expect(edge.ai_score!).toBeLessThan(clear.ai_score!);
+    expect(phase([77, 77, 77, 77, 60, 60, 60, 60]).ai_score!).toBeLessThan(edge.ai_score!);
+    const below = phase([78.5, 78.5, 78.5, 78.5, 60, 60, 60, 60]); // 26.5 m: low block, but only just
+    expect(below.defense_phase).toBe("blocco_basso");
+    expect(below.ai_reason).toContain("al limite tra blocco basso e blocco medio: linea a 26,5 m, soglia 28 m");
+  });
+
+  it("the high threshold is a limit only where it splits pressing alto from blocco medio", () => {
+    // Line 46 m, a metre above the threshold: with four players forward it is a high press that could be a mid block…
+    const press = phase([59, 59, 59, 59, 30, 30, 30, 30]);
+    expect(press.defense_phase).toBe("pressing_alto");
+    expect(phaseEdges(press.ai_reason)).toEqual([{ what: "linea", between: ["pressing alto", "blocco medio"], measured: 46, threshold: 45 }]);
+    // …with nobody forward it is a mid block on both sides of the threshold: nothing to say.
+    expect(phaseEdges(phase([59, 59, 59, 59, 50, 50, 50, 50]).ai_reason)).toEqual([]);
+  });
+
+  it("the margin is a rule: wider, narrower, or off; the doubt never hides a proposal", () => {
+    const line29 = [76, 76, 76, 76, 60, 60, 60, 60];
+    const off = phase(line29, { rules: { edgeMarginM: 0 } });
+    expect(off.ai_reason).not.toContain("al limite");
+    expect(off.ai_score).toBe(phase(mid).ai_score);
+    expect(phase(line29, { rules: { edgeMarginM: 1 } }).ai_reason).not.toContain("al limite");
+    const line34 = [71, 71, 71, 71, 55, 55, 55, 55];
+    expect(phase(line34).ai_reason).not.toContain("al limite");
+    expect(phase(line34, { rules: { edgeMarginM: 8 } }).ai_reason).toContain("al limite tra blocco medio e blocco basso: linea a 34 m, soglia 28 m");
+    // A threshold of reliability just under the full score: the lowered score stops at it, the proposal stays.
+    const kept = phase(line29, { rules: { minScore: 0.95 } });
+    expect(kept.ai_score).toBe(0.95);
+  });
+
   it("does not fill in the pressure where the phase has no such descriptor", () => {
     // Ball at x 80: home's final third (sviluppo alto).
     expect(phase([95, 95, 95, 95, 90, 90, 90, 90], {}, 80).labels).toEqual({});
@@ -266,6 +304,37 @@ describe("events from the ball's path", () => {
     expect([e.owner, Math.round(e.at!)]).toEqual(["home", 3]);
     expect(e.ai_reason).toContain("rimessa dal fondo");
     expect(found(shot, "tiro", { shotOutS: 0 })).toHaveLength(0);
+  });
+
+  it("finds the ball entering the box across a stretch where it is not seen", () => {
+    // Carried towards the box at 3 m/s; lost from sight 0.7 m outside it and seen again, at the player's feet, 3 m inside.
+    const carry = play((t) => [80 + t * 3, 40]);
+    expect(found(carry, "ingresso_area").map((e) => Math.round(e.at!))).toEqual([3]);
+    const gap = hidden(carry, 2.6, 3.8);
+    const [e] = found(gap, "ingresso_area");
+    expect([e.owner, e.at]).toEqual(["home", 3.8]);
+    expect(e.ai_reason).toContain("non vista per 1,2 s prima");
+    // Less sure than the same entry seen all the way.
+    expect(e.ai_score!).toBeLessThan(found(carry, "ingresso_area")[0].ai_score!);
+    expect(found(gap, "ingresso_area", { entryGapS: 0 })).toHaveLength(0);
+    // Out of sight for longer than the rule allows: not read.
+    expect(found(gap, "ingresso_area", { entryGapS: 1 })).toHaveLength(0);
+    // Found in the box from the other half in a moment: no ball flies like that, a wrong detection.
+    const jump = hidden(play((t) => (t <= 2.6 ? [50 + t, 40] : [95, 40])), 2.6, 3.4);
+    expect(found(jump, "ingresso_area")).toHaveLength(0);
+  });
+
+  it("does not take a back-pass of the team that has the ball for a shot at its own goal", () => {
+    // The same picture as the shot above, but the ball is the defenders': away holds it for 3 s 25 m from the goal
+    // it defends and plays it back hard to the keeper.
+    const shot = play((t) => (t < 3 ? [65 + t * 5, 34] : [80 + (t - 3) * 25, 34]));
+    const back: AnalysisData = { ...shot, samples: shot.samples.map((s) => ({ ...s, objs: s.objs.map((o): AnalysisObject => [o[0], o[1], o[2] === 0 ? 1 : 0, o[3], o[4], o[5], o[6], o[7]]) })) };
+    expect(found(shot, "tiro")).toHaveLength(1);
+    expect(found(back, "tiro")).toHaveLength(0);
+    // Switched off, it is read as before: a shot of the team attacking that goal.
+    expect(found(back, "tiro", { shotHolderS: 0 }).map((e) => e.owner)).toEqual(["home"]);
+    // Only once the defenders have had it for as long as the rule says.
+    expect(found(back, "tiro", { shotHolderS: 5 })).toHaveLength(1);
   });
 
   it("finds a header or first-time finish from close in, slower than a shot", () => {
@@ -423,6 +492,39 @@ describe("play stopped", () => {
     expect(pause[1]).toBeCloseTo(20, 0);
     expect(stoppages(still, { stopStillS: 0 })).toHaveLength(0);
     expect(stoppages(still, { stopStillS: 12 })).toHaveLength(0);
+  });
+
+  it("measures each player's speed on a line fitted over two seconds, not on two positions", () => {
+    // 12 players walking at 1 m/s, each position off by up to a metre as in a video (the same wobble every time).
+    const wobble = (i: number, k: number) => {
+      const v = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453;
+      return (v - Math.floor(v)) * 2 - 1;
+    };
+    const samples: AnalysisSample[] = [];
+    for (let i = 0; i <= 100; i++) {
+      const t = i * 0.2;
+      const objs: AnalysisObject[] = Array.from({ length: 12 }, (_, k): AnalysisObject =>
+        [k + 1, 0, k % 2, 0, 0, 0, 0, [20 + t + wobble(i, k), 10 + k * 4 + wobble(i + 3, k)]]);
+      samples.push({ t, shot: "campo_largo", cut: i === 0, q: 0.9, H: [1, 0, 0, 0, 1, 0, 0, 0, 1], objs, ball: null });
+    }
+    const data: AnalysisData = { version: 1, fps: 5, pitch: [105, 68], teams: { colors_bgr: null }, samples };
+    const speeds = playerSpeeds(data).slice(10, 90) as number[];
+    expect(Math.max(...speeds)).toBeLessThan(1.5);
+    expect(Math.min(...speeds)).toBeGreaterThan(0.6);
+    // Two positions a second apart, a metre off each, would say up to 3 m/s: walking players read as running.
+    const twoPoints = samples.slice(10, 90).map((s, j) => {
+      const prev = samples[10 + j - 5];
+      const v = s.objs.map((o, k) => Math.hypot(o[7]![0] - prev.objs[k][7]![0], o[7]![1] - prev.objs[k][7]![1])).sort((a, b) => a - b);
+      return v[6];
+    });
+    expect(Math.max(...twoPoints)).toBeGreaterThan(1.5);
+    // Without the wobble the fit is exact; fewer than 6 players measured, or a track seen for a moment only: no speed.
+    const exact: AnalysisData = { ...data, samples: samples.map((s, i) => ({ ...s, objs: s.objs.map((o, k): AnalysisObject => [o[0], 0, o[2], 0, 0, 0, 0, [20 + s.t * 2, 10 + k * 4 + i * 0]]) })) };
+    expect(playerSpeeds(exact)[50]).toBeCloseTo(2, 6);
+    const few: AnalysisData = { ...data, samples: samples.map((s) => ({ ...s, objs: s.objs.slice(0, 5) })) };
+    expect(playerSpeeds(few)[50]).toBeNull();
+    const broken: AnalysisData = { ...data, samples: samples.map((s, i) => ({ ...s, objs: s.objs.map((o): AnalysisObject => [o[0] + i * 100, 0, o[2], 0, 0, 0, 0, o[7]]) })) };
+    expect(playerSpeeds(broken)[50]).toBeNull();
   });
 
   it("measures the players' pace with the club's own rules", () => {

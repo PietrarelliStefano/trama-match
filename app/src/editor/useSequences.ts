@@ -61,6 +61,8 @@ function rememberOpen(projectId: string, id: string) {
 export interface EditOptions {
   /** Changes with the same key within about a second are a single undo step (a slider, a field being typed in). */
   coalesce?: string;
+  /** What the step is, for the tooltips of undo and redo («Annulla: Fermo immagine»). */
+  label?: string;
 }
 
 /** Sequences of a project; the open one is edited with undo/redo and saved shortly after each change. */
@@ -143,7 +145,7 @@ export function useSequences(projectId: string) {
       const current = docRef.current;
       const next = fn(current);
       if (next === current) return;
-      history.current.record(current, options?.coalesce);
+      history.current.record(current, options?.coalesce, Date.now(), options?.label);
       commit(next);
     },
     [commit],
@@ -196,5 +198,6 @@ export function useSequences(projectId: string) {
   return {
     list, currentId, doc, edit, undo, redo, create, rename, remove, select, saving, error, retry: flush, flush,
     canUndo: history.current.past.length > 0, canRedo: history.current.future.length > 0,
+    undoLabel: history.current.undoLabel, redoLabel: history.current.redoLabel,
   };
 }

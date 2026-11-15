@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Dialog } from "../components/Dialog";
+import { Dialog, useCloseGuard } from "../components/Dialog";
 import {
   buildCodebook, EVENT_CODES, keyConflicts, MOMENT_CODES, MOMENTO_INFO, RESERVED_KEYS,
   type CodebookSettings, type CodeOverride, type EventCode,
@@ -52,6 +52,10 @@ export function CodebookEditor({ settings, onSave, onClose }: Props) {
     }
   };
 
+  // Esc and ✕ ask before throwing away what was changed («Annulla» is an explicit choice).
+  const changed = JSON.stringify(draft) !== JSON.stringify(settings);
+  const guard = useCloseGuard(changed && !busy, onClose, save, conflicts.size === 0);
+
   const keyInput = (id: string, value: string, onChange: (key: string) => void, digits = false) => (
     <input
       id={`key-${id}`}
@@ -70,7 +74,7 @@ export function CodebookEditor({ settings, onSave, onClose }: Props) {
     <Dialog
       title="Personalizza la pulsantiera"
       wide
-      onClose={onClose}
+      onClose={guard.requestClose}
       footer={
         <>
           <button className="btn danger" onClick={() => setDraft({})}>Ripristina predefinita</button>
@@ -84,6 +88,7 @@ export function CodebookEditor({ settings, onSave, onClose }: Props) {
         Le modifiche valgono per tutte le gare. I tag già fatti non cambiano: cambiano solo nomi e tasti.
         {conflicts.size > 0 && <span className="cbe-warn"> Tasti in conflitto o riservati (J, K, L): {[...conflicts.keys()].join(", ")}.</span>}
       </p>
+      {guard.prompt}
       {error && <div className="notice error">{error}</div>}
 
       <table className="cbe">

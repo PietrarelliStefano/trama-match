@@ -15,7 +15,11 @@
 select.lineups-formation { height: 20px; width: 106px; padding: 0 2px; background: var(--raise); border-color: var(--warn); cursor: pointer; }
 .lineups-half { flex: none; font-size: var(--fs-xs); }
 .lineups-empty { padding: 7px 10px; margin: 0; font-size: var(--fs-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.lineups.empty { grid-template-rows: auto; }
+.lineups.empty, .lineups.collapsed { grid-template-rows: auto; }
+.lineups.collapsed .lineups-head { border-bottom: 0; padding: 3px 10px 3px 4px; }
+.lineups-toggle { flex: none; height: 22px; padding: 0 6px; font-weight: 600; }
+.lineups-head:has(.lineups-team) { padding-left: 4px; }
+.lineups-summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* A muted pitch: the shirt colours and the names must stand out, whatever the colours (a green shirt too). */
 .lineups-pitch { position: relative; min-height: 0; margin: 8px 10px; container-type: inline-size; }

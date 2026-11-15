@@ -19,9 +19,10 @@ export type PreviewIn =
    * Ranking of the imported tags (patterns.ts) on the held analysis: tags to rank and the video's other tags.
    * `settings` is the weights file (rankingSettings.choiceToFile: weights and, when switched on, the learned model);
    * `others` are the clips of the team's other matches (matchClips.ts): they count for patterns, recurrence and
-   * effectiveness, and only the clips of this match are listed.
+   * effectiveness, and only the clips of this match are listed. `rules` are the match's own rules
+   * (ruleProfiles.effectiveRules), as for "propose": none = the defaults.
    */
-  | { type: "rank"; id: number; videoId: string; matchId: string; team: TeamSide; tags: TagEvent[]; context: TagEvent[]; settings?: unknown; others?: CodedClips[] }
+  | { type: "rank"; id: number; videoId: string; matchId: string; team: TeamSide; tags: TagEvent[]; context: TagEvent[]; settings?: unknown; others?: CodedClips[]; rules?: unknown }
   /** Team shape over time (teamMetrics.ts) on the held analysis; `secondHalf` splits a whole-match video. */
   | { type: "metrics"; id: number; secondHalf: number | null; rules?: unknown }
   /** Another match of the team: read here (the worker downloads its analyses), no held analysis needed. */
@@ -53,7 +54,7 @@ export function handle(held: Held | null, msg: Exclude<PreviewIn, { type: "data"
     }
     if (msg.type === "rank") {
       const settings = cleanRanking(msg.settings);
-      const mine = extractClips([{ id: msg.videoId, matchId: msg.matchId, data: held.data, map: held.map, team: msg.team, tags: msg.tags, context: msg.context }], settings);
+      const mine = extractClips([{ id: msg.videoId, matchId: msg.matchId, data: held.data, map: held.map, team: msg.team, tags: msg.tags, context: msg.context, rules: msg.rules === undefined ? undefined : mergeRules(msg.rules) }], settings);
       const others = msg.others ?? [];
       const ranking = rankClips(others.length ? mergeClips(mine, others) : mine, settings, { listMatch: others.length ? msg.matchId : undefined, learned: activeModel(msg.settings) });
       return { id: msg.id, ranking, ms: now() - started };

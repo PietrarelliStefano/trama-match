@@ -5,7 +5,7 @@ import type { LearnedModel } from "./learn";
 import { loadMatch, type MatchLoader } from "./matchClips";
 import {
   assignRoles, clipFeaturesOf, cluster, codeOf, corridor, corridors, deliveryZone, describeSetPiece, extractClips, featureKey, hungarian, mergeClips, mergeRanking,
-  outcomeKind, outcomeValue, RANKING_DEFAULTS, RANKING_LABELS, rankClips, rankedTag, rankTags, resample, sequenceDistance, setOutcome, xT, xtGain, XT_GRID,
+  outcomeKind, outcomeValue, parseImportanceReason, RANKING_DEFAULTS, RANKING_LABELS, rankClips, rankedTag, rankTags, resample, sequenceDistance, setOutcome, xT, xtGain, XT_GRID,
   type OutcomeEvidence,
 } from "./patterns";
 import { otherTeamMatches, othersMessage } from "./teamMatches";
@@ -300,6 +300,65 @@ describe("le due liste", () => {
   });
 });
 
+describe("motivo in tre parti (Situazione / Si ripete / Questa clip)", () => {
+  const [r] = rankTags([{ id: "v", matchId: "m1", data: planted.data, map, team: "home", tags: planted.tags }]);
+
+  it("ogni clip ordinata porta le parti, e il testo le mette in ordine fisso", () => {
+    const first = r.strengths[0];
+    expect(first.parts).toBeTruthy();
+    expect(first.parts!.title).toMatch(/^Costante /);
+    expect(first.parts!.pattern).toBe(r.patterns[first.pattern!].description);
+    expect(first.parts!.recurs).toMatch(/^5 volte; supera metà campo 5 volte su 5$/);
+    expect(first.parts!.clip).toMatch(/^la più tipica; questa: .+; efficacia \d+%/);
+    expect(first.reason).toBe(`${first.parts!.title} · Situazione: ${first.parts!.pattern} · Si ripete: ${first.parts!.recurs} · Questa clip: ${first.parts!.clip}`);
+    // Inside a part the pieces never use the separator of the parts.
+    for (const x of [...r.strengths, ...r.weaknesses]) for (const part of [x.parts!.pattern ?? "", x.parts!.recurs, x.parts!.clip]) expect(part).not.toContain(" · ");
+  });
+
+  it("dal tag accettato si rileggono lista, posto, parti ed efficacia", () => {
+    const x = r.strengths[3];
+    const t = rankedTag(planted.tags.find((e) => e.id === x.id)!, x, "strengths");
+    const back = parseImportanceReason(t.ai_reason)!;
+    expect(back).toEqual({
+      origin: "Da Sportscode (a.xml): CB", list: "forza", position: 4,
+      title: x.parts!.title, pattern: x.parts!.pattern, recurs: x.parts!.recurs, clip: x.parts!.clip,
+      effectiveness: Math.round(x.E! * 100) / 100, chosen: null,
+    });
+    const weak = parseImportanceReason(rankedTag(t, r.weaknesses[0], "weaknesses").ai_reason)!;
+    expect([weak.origin, weak.list, weak.position]).toEqual(["Da Sportscode (a.xml): CB", "deboli", 1]);
+    // Without an origin, and with the learned share at the end.
+    const bare = parseImportanceReason(`Punti di forza n. 2 · ${x.reason} · dalle tue scelte: 73% (era n. 5)`)!;
+    expect([bare.origin, bare.position, bare.chosen, bare.clip]).toEqual(["", 2, 0.73, x.parts!.clip]);
+  });
+
+  it("eccezioni senza «Situazione»; ciò che non è un ordine per importanza dà null", () => {
+    const { data, starts } = buildMatch([LEFT_GOOD, LEFT_GOOD, LEFT_GOOD, RIGHT_LOST], 5);
+    const tags = starts.map((s, i) => tag(`c${i}`, s));
+    const [x] = rankTags([{ id: "v", matchId: "m", data, map, team: "home", tags }]);
+    const last = x.strengths[x.strengths.length - 1];
+    expect(last.parts).toMatchObject({ title: "Eccezione", pattern: null, recurs: "situazione che non si ripete" });
+    const back = parseImportanceReason(rankedTag(tags[3], last, "strengths").ai_reason)!;
+    expect([back.title, back.pattern, back.recurs]).toEqual(["Eccezione", null, "situazione che non si ripete"]);
+    expect(parseImportanceReason("Da Sportscode (a.xml): CB")).toBeNull();
+    expect(parseImportanceReason("Palla a Casa (100% dei tocchi), nel terzo difensivo per 24 s")).toBeNull();
+    expect(parseImportanceReason("Punti di forza n. 1 · Costante efficace · uscita a sinistra · 5 volte")).toBeNull(); // the layout of before
+    expect(parseImportanceReason(undefined)).toBeNull();
+  });
+});
+
+describe("regole della gara nell'ordine per importanza", () => {
+  it("possessi, gioco fermo ed eventi AI si leggono con le regole date; il worker le passa", () => {
+    const rules = { stopStillS: 0, stopOutS: 0, stopMinS: 15, shotMs: 25, entryGapS: 0 };
+    const direct = rankTags([{ id: "v", matchId: "m1", data: planted.data, map, team: "home", tags: planted.tags, rules }]);
+    const held = { type: "data" as const, data: planted.data, map, names: { home: "A", away: "B" } };
+    const out = handle(held, { type: "rank", id: 1, videoId: "v", matchId: "m1", team: "home", tags: planted.tags, context: [], rules });
+    expect("ranking" in out && out.ranking).toEqual(JSON.parse(JSON.stringify(direct)));
+    // Without rules: the defaults, as before.
+    const plain = handle(held, { type: "rank", id: 2, videoId: "v", matchId: "m1", team: "home", tags: planted.tags, context: [] });
+    expect("ranking" in plain && plain.ranking).toEqual(JSON.parse(JSON.stringify(rankTags([{ id: "v", matchId: "m1", data: planted.data, map, team: "home", tags: planted.tags }]))));
+  });
+});
+
 describe("worker", () => {
   it("dà lo stesso ordine del calcolo sulla pagina, anche dopo la copia dei messaggi", () => {
     const held = structuredClone({ type: "data" as const, data: planted.data, map, names: { home: "A", away: "B" } });
@@ -588,6 +647,17 @@ describe("palle inattive", () => {
     const { data: left, kicks: lk } = buildCorners([{ ...FAR_CLEARED, right: false, target: [97, 40] }]);
     const [c] = clipFeaturesOf([{ id: "v", matchId: "m", data: left, map, team: "home", tags: [corner("l", lk[0])] }]).get("mo:palla_inattiva:corner:o")!;
     expect([c.setPlay!.side, c.setPlay!.zone]).toEqual([0, "secondo_palo"]);
+  });
+
+  it("conta i giocatori, non le tracce: con gli id che cambiano i numeri in area restano quelli", () => {
+    // As in a video pre-analysis: every track gets a new id every 1.8 s, not all at the same moment.
+    const broken: AnalysisData = { ...data, samples: data.samples.map((s, i) => ({ ...s, objs: s.objs.map((o): AnalysisObject => [o[0] + 1000 * Math.floor((i + (o[0] % 9)) / 9), o[1], o[2], o[3], o[4], o[5], o[6], o[7]]) })) };
+    const again = clipFeaturesOf([{ ...source, data: broken }]).get("mo:palla_inattiva:corner:o")!;
+    for (const i of [0, 1, 2, 4, 7]) {
+      const a = of(i).setPlay!;
+      const b = again.find((c) => c.id === `k${i}`)!.setPlay!;
+      expect([b.attBox, b.defBox, b.attEdge, b.defEdge, b.marking], `k${i}`).toEqual([a.attBox, a.defBox, a.attEdge, a.defEdge, a.marking]);
+    }
   });
 
   it("efficacia: tiro entro 8 s 1, primo contatto 0,6, seconda palla 0,4, respinta 0,1, contropiede subito 0", () => {

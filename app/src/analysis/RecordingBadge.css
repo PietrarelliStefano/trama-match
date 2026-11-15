@@ -1,0 +1,17 @@
+/* Over the picture, top left: no room taken from the layout, nothing over the middle of the video. */
+.rec { position: absolute; top: 10px; left: 10px; max-width: 46%; display: grid; gap: 6px; justify-items: start; pointer-events: none; z-index: 2; }
+.rec-open, .rec-flash {
+  display: flex; align-items: center; gap: 7px; max-width: 100%; padding: 3px 10px; border-radius: 999px;
+  background: color-mix(in srgb, var(--bg) 82%, transparent); border: 1px solid var(--line-strong);
+  font-size: var(--fs-sm); font-weight: 600; white-space: nowrap;
+}
+.rec-dot { color: var(--danger); font-size: var(--fs-xs); }
+.rec-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.rec-clock { color: var(--muted); font-weight: 500; }
+.rec-flash { border-color: var(--ok); color: var(--ok); }
+@media (prefers-reduced-motion: no-preference) {
+  .rec-dot { animation: rec-blink 1.2s steps(2, start) infinite; }
+  .rec-flash { animation: rec-pop 1s ease-out both; }
+  @keyframes rec-blink { to { visibility: hidden; } }
+  @keyframes rec-pop { 0% { transform: scale(1.12); opacity: 0.4; } 15% { transform: none; opacity: 1; } 80% { opacity: 1; } 100% { opacity: 0; } }
+}

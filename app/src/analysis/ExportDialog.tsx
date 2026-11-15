@@ -2,6 +2,7 @@ import { useState } from "react";
 import { PART_LABELS, type Player, type Project, type TagEvent } from "../api/types";
 import { Dialog } from "../components/Dialog";
 import type { Codebook, Team } from "./codebook";
+import { notify } from "../lib/notify";
 import { download, safeFileName, toCsv, toSportscodeXml } from "./exporters";
 
 interface Props {
@@ -21,13 +22,17 @@ export function ExportDialog({ project, events, team, book, players, currentVide
   const base = safeFileName(`${project.home_name}-${project.away_name}_${teamName}`);
 
   const run = () => {
+    let name = `${base}.csv`;
     if (format === "csv") {
-      download(`${base}.csv`, toCsv(project, events, team, book, players), "text/csv;charset=utf-8");
+      download(name, toCsv(project, events, team, book, players), "text/csv;charset=utf-8");
     } else {
       const video = project.videos.find((v) => v.id === videoId);
       if (!video) return;
-      download(`${base}_${video.part}.xml`, toSportscodeXml(project, video, events, team, book, players), "application/xml");
+      name = `${base}_${video.part}.xml`;
+      download(name, toSportscodeXml(project, video, events, team, book, players), "application/xml");
     }
+    // The file goes where the browser (or the app's window) saves downloads: say its name and where to look.
+    notify(`Tag esportati: «${name}» è nella cartella Download.`, { tone: "ok", ms: 8000 });
     onClose();
   };
 

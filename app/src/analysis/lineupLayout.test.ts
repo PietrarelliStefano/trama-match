@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Player } from "../api/types";
-import { applySubstitutions, drawnAttack, formationChoices, placesFit, inkOn, layoutLineup, matchClock, substitutionsDone, substitutionsOf, parseFormation, parsePos, shortName } from "./lineupLayout";
+import { applySubstitutions, drawnAttack, lineupsCollapsed, formationChoices, placesFit, inkOn, layoutLineup, matchClock, substitutionsDone, substitutionsOf, parseFormation, parsePos, shortName } from "./lineupLayout";
 
 const p = (id: string, number: number, name: string, role: string, pos: string, starter = true): Player => ({
   id, team: "home", number, name, role, starter, position: 0, pos,
@@ -267,5 +267,18 @@ describe("posti in campo da FotMob", () => {
     const differ = JSON.stringify({ away: { espn: "4-3-3", fotmob: "4-2-3-1" } });
     expect(placesFit(differ, "away", "4-2-3-1")).toBe(true);
     expect(placesFit(differ, "away", "4-3-3")).toBe(false);
+  });
+});
+
+describe("lineupsCollapsed", () => {
+  it("follows the analyst's last choice, whatever the window", () => {
+    expect(lineupsCollapsed("1", 1200)).toBe(true);
+    expect(lineupsCollapsed("0", 700)).toBe(false);
+  });
+  it("starts closed under 900 px of height when nothing was chosen", () => {
+    expect(lineupsCollapsed(null, 720)).toBe(true);
+    expect(lineupsCollapsed(null, 899)).toBe(true);
+    expect(lineupsCollapsed(null, 900)).toBe(false);
+    expect(lineupsCollapsed("altro", 1050)).toBe(false);
   });
 });

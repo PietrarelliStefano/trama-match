@@ -6,6 +6,7 @@ import { ConfirmDialog } from "../../components/Dialog";
 import { FileBrowser } from "../../components/FileBrowser";
 import { VideoPlayer, type PlayerHandle } from "../../components/VideoPlayer";
 import { formatBytes, formatDuration, formatTime, resolutionLabel } from "../../lib/format";
+import { notify } from "../../lib/notify";
 import "./GaraPage.css";
 import { ExternalDataPanel } from "./ExternalDataPanel";
 import { RosterPanel } from "./RosterPanel";
@@ -48,6 +49,23 @@ export function GaraPage({ project, onChange, reload }: Props) {
       setError((e as Error).message);
     }
     await reload();
+  };
+
+  // «Imposta qui» moves every minute of play and every ESPN event of the video: applied at once (the analyst is
+  // on the frame and wants to go on), with the old and the new time in a notice and ten seconds to take it back.
+  const setMark = (video: Video, field: "kickoff_offset" | "second_half", what: string) => {
+    const before = video[field];
+    const after = now();
+    if (before != null && Math.abs(before - after) < 0.001) return;
+    void run(() => api.updateVideo(project.id, video.id, { [field]: after }));
+    const text = before == null
+      ? `${what} impostato a ${formatTime(after, video.fps)}`
+      : `${what} spostato da ${formatTime(before, video.fps)} a ${formatTime(after, video.fps)}`;
+    notify(text, {
+      ms: 10000,
+      tone: before == null ? "ok" : "warn",
+      action: { label: "Annulla", run: () => void run(() => api.updateVideo(project.id, video.id, { [field]: before })) },
+    });
   };
 
   const addVideo = async (path: string) => {
@@ -128,7 +146,7 @@ export function GaraPage({ project, onChange, reload }: Props) {
             fps={selected.fps}
             help="Porta il video al fischio d'inizio e premi «Imposta qui»: il minuto di gioco sarà calcolato da questo punto."
             onGo={(t) => player.current?.seek(t)}
-            onSet={() => void run(() => api.updateVideo(project.id, selected.id, { kickoff_offset: now() }))}
+            onSet={() => setMark(selected, "kickoff_offset", "Calcio d'inizio")}
           />
         )}
         {selected?.ready && selected.part === "ALTRO" && (
@@ -138,7 +156,7 @@ export function GaraPage({ project, onChange, reload }: Props) {
             fps={selected.fps}
             help="Se il video contiene tutta la partita, porta il video al fischio d'inizio del secondo tempo e premi «Imposta qui»: le squadre cambiano campo e l'analisi AI ne tiene conto."
             onGo={(t) => player.current?.seek(t)}
-            onSet={() => void run(() => api.updateVideo(project.id, selected.id, { second_half: now() }))}
+            onSet={() => setMark(selected, "second_half", "Inizio del 2° tempo")}
           />
         )}
       </section>

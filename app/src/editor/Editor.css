@@ -30,11 +30,29 @@
 .editor-transport { display: flex; align-items: center; gap: 8px; }
 .editor-time { font-size: var(--fs-lg); }
 .editor-tools { display: flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel); }
-.tool-btn { display: grid; place-items: center; width: 30px; height: 28px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--muted); cursor: pointer; }
+.tool-btn { position: relative; display: grid; place-items: center; width: 30px; height: 28px; padding: 0; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--muted); font: inherit; cursor: pointer; }
+/* Name and key under the icon only where there is room for them (from 1440 px); below, they are in the tooltip. */
+.tool-name, .tool-key { display: none; }
+.tool-key { position: absolute; right: 2px; top: 1px; padding: 0; border: 0; background: none; font: 600 9px var(--mono); color: inherit; opacity: 0.75; }
+.tool-lock { position: absolute; left: 1px; top: 1px; display: grid; place-items: center; width: 13px; height: 13px; border-radius: 50%; background: var(--accent-ink); color: var(--accent); }
+.tool-btn.locked { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--accent); }
+@media (min-width: 1440px) {
+  .tool-btn { width: 46px; height: 42px; align-content: center; gap: 1px; }
+  .tool-name { display: block; font-size: 10px; line-height: 1.1; white-space: nowrap; }
+  .tool-key { display: block; }
+}
 .tool-btn:hover:not(:disabled) { background: var(--raise); color: var(--fg); }
 .tool-btn.on { background: var(--accent); color: var(--accent-ink); }
 .tool-btn:disabled { opacity: 0.35; cursor: default; }
 .editor-edit { margin-left: auto; display: flex; gap: 4px; flex-wrap: nowrap; }
+.editor-menu { position: relative; }
+.editor-menu-list {
+  position: absolute; right: 0; top: calc(100% + 4px); z-index: 1200; width: 300px; display: grid; gap: 2px; padding: 4px;
+  border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--panel); box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+}
+.editor-menu-list button { display: grid; gap: 2px; padding: 7px 9px; border: 0; border-radius: var(--r-sm); background: none; color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
+.editor-menu-list button:hover, .editor-menu-list button:focus-visible { background: var(--raise); }
+.editor-menu-list button span { font-size: var(--fs-xs); }
 .editor-edit .btn.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 
 .editor-seqbar { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
@@ -53,8 +71,14 @@
 .bin-check { display: flex; align-items: center; gap: 6px; font-size: var(--fs-sm); color: var(--muted); }
 .bin-list { list-style: none; margin: 0; padding: 0; flex: 1; min-height: 0; overflow: auto; display: grid; align-content: start; gap: 1px; }
 .bin-row { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 5px 4px 5px 6px; border-radius: var(--r-sm); }
+.bin-row { cursor: default; user-select: none; -webkit-user-select: none; }
 .bin-row:hover { background: var(--raise); }
-.bin-external { padding-top: 8px; border-top: 1px solid var(--line); }
+.bin-row.selected { background: color-mix(in srgb, var(--accent) 22%, var(--panel)); box-shadow: inset 2px 0 0 var(--accent); }
+.bin-add { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; }
+.bin-external { padding-top: 8px; border-top: 1px solid var(--line); align-items: center; }
+.bin-external > .btn { margin-left: auto; }
+.bin-fold { display: flex; align-items: baseline; gap: 6px; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.bin-fold:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-sm); }
 .bin-list-external { flex: 0 1 auto; max-height: 150px; }
 .bin-actions { display: flex; gap: 2px; }
 .bin-dot { width: 8px; height: 24px; border-radius: 2px; }
@@ -64,6 +88,15 @@
 .bin-empty { padding: 12px 4px; }
 .bin-empty-page { display: grid; gap: 10px; justify-items: start; padding: 14px; }
 .bin-empty-page p { margin: 0; }
+
+/* A low window: one line per clip, so that more than three of them show. */
+@media (max-height: 800px) {
+  .bin { gap: 6px; padding: 10px; }
+  .bin-row { padding: 3px 4px 3px 6px; }
+  .bin-row .bin-text { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: baseline; }
+  .bin-row .bin-dot { height: 16px; }
+  .bin-row .btn.icon { height: 22px; min-height: 0; }
+}
 
 /* Inspector */
 .ei { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }

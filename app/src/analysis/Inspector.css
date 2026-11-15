@@ -23,10 +23,16 @@
 
 .zone {
   position: relative; display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(5, 1fr);
-  width: 100%; max-width: 260px; aspect-ratio: 105 / 68; gap: 2px; padding: 2px;
+  width: 150px; max-width: 100%; aspect-ratio: 105 / 68; gap: 2px; padding: 2px;
   background: color-mix(in srgb, var(--ok) 18%, var(--bg)); border: 1px solid color-mix(in srgb, var(--fg) 30%, transparent); border-radius: 3px;
 }
 .zone-cell { border: 0; border-radius: 2px; background: color-mix(in srgb, var(--ok) 10%, transparent); cursor: pointer; }
 .zone-cell:hover { background: color-mix(in srgb, var(--fg) 18%, transparent); }
 .zone-cell.on { background: var(--accent); }
 .zone-arrow { position: absolute; right: -16px; top: 50%; transform: translateY(-50%); color: var(--muted); font-size: var(--fs-sm); }
+
+/* Zone (150 px) beside players and flags. */
+.insp-side { display: grid; gap: 10px; }
+.insp-side.with-zone { grid-template-columns: 182px minmax(0, 1fr); gap: 4px 14px; align-items: start; }
+.insp-side-rest { display: grid; gap: 6px; min-width: 0; }
+.insp-zone .insp-group-name { flex-wrap: wrap; }

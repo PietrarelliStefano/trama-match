@@ -104,22 +104,46 @@ export interface BenchmarkRow {
 }
 
 /**
+ * One-to-one matching of proposals and real events: each real event counts for one proposal only and the other way
+ * round, the closest pairs first. `distance` gives the seconds between the two, or null when they cannot be the same
+ * (other team, other video, too far). Counting every proposal near a real event (and every real event near a
+ * proposal) flattered both figures: two proposals around one shot were both "right".
+ */
+export function matchPairs<A, B>(mine: readonly A[], real: readonly B[], distance: (a: A, b: B) => number | null): [number, number][] {
+  const pairs: { i: number; j: number; d: number }[] = [];
+  mine.forEach((a, i) => real.forEach((b, j) => {
+    const d = distance(a, b);
+    if (d !== null) pairs.push({ i, j, d });
+  }));
+  pairs.sort((x, y) => x.d - y.d || x.i - y.i || x.j - y.j);
+  const usedA = new Set<number>();
+  const usedB = new Set<number>();
+  const out: [number, number][] = [];
+  for (const { i, j } of pairs) {
+    if (usedA.has(i) || usedB.has(j)) continue;
+    usedA.add(i);
+    usedB.add(j);
+    out.push([i, j]);
+  }
+  return out;
+}
+
+/**
  * The AI's events against an outside provider's, on the same match: how many
  * of its proposals are real (precision) and how many real ones it finds (recall).
+ * Matched one to one (matchPairs), so `right` and `caught` are the same number.
  */
 export function benchmark(found: TagEvent[], imported: TagEvent[], codes: string[], book: Codebook): BenchmarkRow[] {
-  const same = (a: TagEvent, b: TagEvent) => a.code === b.code && a.owner === b.owner && a.video_id === b.video_id &&
-    Math.abs((a.at ?? a.start) - (b.at ?? b.start)) <= MATCH_S;
+  const at = (e: TagEvent) => e.at ?? e.start;
+  const gap = (a: TagEvent, b: TagEvent) =>
+    a.owner === b.owner && a.video_id === b.video_id && Math.abs(at(a) - at(b)) <= MATCH_S ? Math.abs(at(a) - at(b)) : null;
   return codes
     .map((code) => {
       const real = imported.filter((e) => e.kind === "event" && e.code === code);
       const mine = found.filter((e) => e.code === code);
       const name = book.byId.get(code)?.name ?? code;
-      return {
-        code, name, real: real.length, found: mine.length,
-        right: mine.filter((m) => real.some((r) => same(m, r))).length,
-        caught: real.filter((r) => mine.some((m) => same(m, r))).length,
-      };
+      const pairs = matchPairs(mine, real, gap).length;
+      return { code, name, real: real.length, found: mine.length, right: pairs, caught: pairs };
     })
     .filter((r) => r.real > 0);
 }
@@ -128,15 +152,14 @@ export function benchmark(found: TagEvent[], imported: TagEvent[], codes: string
 export const ESPN_MATCH_S = 25;
 const ESPN_SHOTS = new Set(["tiro_porta", "tiro_fuori", "tiro_respinto", "gol"]);
 
-/** The AI's shots against ESPN's commentary of the same match (on this video). */
+/** The AI's shots against ESPN's commentary of the same match (on this video), one to one. */
 export function benchmarkEspn(found: TagEvent[], espn: { kind: string; side: string; t: number }[], videoId: string): BenchmarkRow | null {
   const real = espn.filter((e) => ESPN_SHOTS.has(e.kind) && e.side);
   if (!real.length) return null;
   const mine = found.filter((e) => e.code === "tiro" && e.video_id === videoId);
-  const same = (m: TagEvent, r: (typeof real)[number]) => m.owner === r.side && Math.abs((m.at ?? m.start) - r.t) <= ESPN_MATCH_S;
-  return {
-    code: "tiro_espn", name: "Tiri (cronaca ESPN, ±25 s)", real: real.length, found: mine.length,
-    right: mine.filter((m) => real.some((r) => same(m, r))).length,
-    caught: real.filter((r) => mine.some((m) => same(m, r))).length,
-  };
+  const pairs = matchPairs(mine, real, (m, r) => {
+    const d = Math.abs((m.at ?? m.start) - r.t);
+    return m.owner === r.side && d <= ESPN_MATCH_S ? d : null;
+  }).length;
+  return { code: "tiro_espn", name: "Tiri (cronaca ESPN, ±25 s)", real: real.length, found: mine.length, right: pairs, caught: pairs };
 }

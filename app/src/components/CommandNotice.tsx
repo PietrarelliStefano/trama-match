@@ -1,10 +1,47 @@
 import { useSyncExternalStore } from "react";
-import { noticeStore } from "../lib/commands";
+import { notices } from "../lib/notify";
 import "./CommandNotice.css";
 
-/** A short message at the bottom of the window, for a menu command that cannot run here. */
-export function CommandNotice() {
-  const text = useSyncExternalStore(noticeStore.subscribe, noticeStore.get);
-  if (!text) return null;
-  return <div className="cmd-notice" role="status">{text}</div>;
+/**
+ * The notices of the whole app (lib/notify.ts), stacked at the bottom of the window: mounted once in the shell.
+ * A notice with an action is a button reachable with Tab; pointer or focus on it keeps it on screen.
+ */
+export function NoticeHost() {
+  const list = useSyncExternalStore(notices.subscribe, notices.list);
+  return (
+    <div className="notices" role="region" aria-label="Avvisi">
+      {list.map((n) => (
+        <div
+          key={n.id}
+          className={`notice-toast ${n.tone}${n.subtle ? " subtle" : ""}`}
+          role={n.tone === "error" ? "alert" : "status"}
+          onMouseEnter={() => notices.hold(n.id)}
+          onMouseLeave={() => notices.release(n.id)}
+          onFocus={() => notices.hold(n.id)}
+          onBlur={() => notices.release(n.id)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.stopPropagation();
+              notices.dismiss(n.id);
+            }
+          }}
+        >
+          <span className="notice-text">{n.text}</span>
+          {n.action && (
+            <button className="btn sm notice-action" onClick={() => notices.act(n.id)}>
+              {n.action.label}
+            </button>
+          )}
+          {!n.subtle && (
+            <button className="btn ghost sm icon notice-close" onClick={() => notices.dismiss(n.id)} aria-label="Chiudi l'avviso" title="Chiudi">
+              ✕
+            </button>
+          )}
+        </div>
+      ))}
+    </div>
+  );
 }
+
+/** The name the shell mounts it with (it began as the message of the menu commands). */
+export const CommandNotice = NoticeHost;

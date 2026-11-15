@@ -145,7 +145,7 @@ function touches(ctx: ProposalContext): Touch[] {
 
 /**
  * Play stopped (foul, ball out, substitution, goal, injury): the players walk
- * (median speed under stopPlayerMs) and the ball stays put or is not seen,
+ * (median speed under stopPlayerMs, see playerSpeeds) and the ball stays put or is not seen,
  * for at least stopMinS. Tuned on a whole Serie A match against ESPN's
  * commentary: 54 of its 58 stoppages caught, 2 of its 35 shots inside a pause.
  * That finds the heart of each stoppage, not all of it (about a fifth of the match,
@@ -166,6 +166,109 @@ const OUT_M = 3;
 const OUT_AHEAD_S = 1.5;
 const stopCache = new WeakMap<AnalysisData, Map<string, [number, number][]>>();
 
+/**
+ * Median speed (m/s) of the outfield players at each sample; null where fewer than 6 can be measured.
+ * Each track's speed is the slope of the straight line fitted (least squares) to its positions within ±SPEED_HALF_S:
+ * positions from a video are off by about a metre from one sample to the next, and the difference of two of them a
+ * second apart made walking players look as if they ran (measured on open tracking made to look like a video:
+ * error 0.54 → 0.27 m/s, slow players recognised 45% → 81%; scripts/eval/speed_eval.ts).
+ */
+export const SPEED_HALF_S = 1;
+const SPEED_MIN_POINTS = 4;
+/** The points of a fit must span at least this long (s): a line through a bunch of them says nothing. */
+const SPEED_MIN_SPAN_S = 0.7;
+const SPEED_MIN_PLAYERS = 6;
+const speedCache = new WeakMap<AnalysisData, (number | null)[]>();
+
+export function playerSpeeds(data: AnalysisData, half = SPEED_HALF_S): (number | null)[] {
+  const cached = half === SPEED_HALF_S ? speedCache.get(data) : undefined;
+  if (cached) return cached;
+  const samples = data.samples;
+  // The points of each track side by side in flat arrays (a whole match is some 600,000 of them).
+  const slot = new Map<number, number>();
+  const counts: number[] = [];
+  let total = 0;
+  for (const s of samples) {
+    for (const o of s.objs) {
+      if (!o[7] || o[1] !== 0) continue;
+      const k = slot.get(o[0]);
+      if (k === undefined) {
+        slot.set(o[0], counts.length);
+        counts.push(1);
+      } else counts[k]++;
+      total++;
+    }
+  }
+  const first = new Int32Array(counts.length + 1);
+  for (let k = 0; k < counts.length; k++) first[k + 1] = first[k] + counts[k];
+  const fill = first.slice(0, counts.length);
+  const at = new Int32Array(total);
+  const T = new Float64Array(total);
+  const X = new Float64Array(total);
+  const Y = new Float64Array(total);
+  for (let i = 0; i < samples.length; i++) {
+    const s = samples[i];
+    for (const o of s.objs) {
+      if (!o[7] || o[1] !== 0) continue;
+      const p = fill[slot.get(o[0])!]++;
+      at[p] = i;
+      T[p] = s.t;
+      X[p] = o[7][0];
+      Y[p] = o[7][1];
+    }
+  }
+  const speed = new Float64Array(total).fill(-1);
+  const measured = new Int32Array(samples.length);
+  for (let k = 0; k < counts.length; k++) {
+    const end = first[k + 1];
+    let lo = first[k];
+    let hi = lo;
+    for (let p = first[k]; p < end; p++) {
+      const t = T[p];
+      while (T[lo] < t - half) lo++;
+      while (hi < end && T[hi] <= t + half) hi++;
+      const n = hi - lo;
+      if (n < SPEED_MIN_POINTS || T[hi - 1] - T[lo] < SPEED_MIN_SPAN_S) continue;
+      let mt = 0;
+      let mx = 0;
+      let my = 0;
+      for (let j = lo; j < hi; j++) {
+        mt += T[j];
+        mx += X[j];
+        my += Y[j];
+      }
+      mt /= n;
+      mx /= n;
+      my /= n;
+      let tt = 0;
+      let tx = 0;
+      let ty = 0;
+      for (let j = lo; j < hi; j++) {
+        const d = T[j] - mt;
+        tt += d * d;
+        tx += d * (X[j] - mx);
+        ty += d * (Y[j] - my);
+      }
+      if (tt <= 0) continue;
+      speed[p] = Math.hypot(tx / tt, ty / tt);
+      measured[at[p]]++;
+    }
+  }
+  // Per sample: the median of the speeds measured there.
+  const from = new Int32Array(samples.length + 1);
+  for (let i = 0; i < samples.length; i++) from[i + 1] = from[i] + measured[i];
+  const put = from.slice(0, samples.length);
+  const bySample = new Float64Array(from[samples.length]);
+  for (let p = 0; p < total; p++) if (speed[p] >= 0) bySample[put[at[p]]++] = speed[p];
+  const out: (number | null)[] = new Array(samples.length);
+  for (let i = 0; i < samples.length; i++) {
+    const n = measured[i];
+    out[i] = n >= SPEED_MIN_PLAYERS ? bySample.subarray(from[i], from[i + 1]).sort()[n >> 1] : null;
+  }
+  if (half === SPEED_HALF_S) speedCache.set(data, out);
+  return out;
+}
+
 export function stoppages(data: AnalysisData, rules?: Partial<PhaseRules>): [number, number][] {
   const R = mergeRules(rules);
   const key = `${R.stopPlayerMs}|${R.stopMinS}|${R.stopStillS}|${R.stopOutS}`;
@@ -174,21 +277,7 @@ export function stoppages(data: AnalysisData, rules?: Partial<PhaseRules>): [num
   const cached = cache.get(key);
   if (cached) return cached;
   const samples = data.samples;
-  // Median speed of the outfield players, from each track's position about 1 s earlier.
-  const speed: (number | null)[] = samples.map((s, i) => {
-    let j = i - 1;
-    while (j >= 0 && s.t - samples[j].t < 0.9) j--;
-    const prev = samples[j];
-    if (!prev || s.t - prev.t > 1.5) return null;
-    const before = new Map<number, [number, number]>();
-    for (const o of prev.objs) if (o[7] && o[1] === 0) before.set(o[0], o[7]);
-    const v: number[] = [];
-    for (const o of s.objs) {
-      const p = o[7] && o[1] === 0 ? before.get(o[0]) : undefined;
-      if (p) v.push(Math.hypot(o[7]![0] - p[0], o[7]![1] - p[1]) / (s.t - prev.t));
-    }
-    return v.length >= 6 ? median(v) : null;
-  });
+  const speed = playerSpeeds(data);
   const ball = plausible(samples.flatMap((s) => (s.ball?.[3] && PLAY.has(s.shot) ? [{ t: s.t, x: s.ball[3][0], y: s.ball[3][1] }] : [])));
   const dead: boolean[] = [];
   let bi = 0;
@@ -408,6 +497,12 @@ function score(w: Window, clarity: number): number {
   return Math.round(Math.min(1, Math.max(0, 0.4 * w.seen + 0.3 * Math.min(1, w.q) + 0.3 * clarity)) * 100) / 100;
 }
 
+/** A score lowered by a doubt, never below the threshold that would hide a proposal otherwise shown. */
+function lowered(value: number, doubt: number, floor: number): number {
+  if (doubt <= 0 || value < floor) return value;
+  return Math.round(Math.max(floor, value - doubt) * 100) / 100;
+}
+
 /** Players of `side` within `radius` m of the ball, averaged over the samples of [a, b]. */
 function playersNearBall(ctx: ProposalContext, side: TeamSide, a: number, b: number, radius: number): number {
   let total = 0;
@@ -566,6 +661,46 @@ function zoneRuns(z: { t: number; zone: number }[], a: number, b: number, R: Pha
 }
 
 const ATTACK = ["costruzione_bassa", "sviluppo_medio", "sviluppo_alto"];
+const BLOCK_NAMES: Record<string, string> = { blocco_basso: "blocco basso", blocco_medio: "blocco medio", pressing_alto: "pressing alto" };
+/** A phase right on a threshold loses this much of its score, and less the further it is, down to EDGE_MIN at the margin. */
+const EDGE_PENALTY = 0.15;
+const EDGE_MIN = 0.05;
+
+/** A phase that could as well be the one next to it: what was measured is within the rules' margin of a threshold. */
+export interface PhaseEdge {
+  /**
+   * What was measured: the height of the defending line. (The depth of the ball against the zone thresholds was
+   * tried too and dropped: on open tracking those phases changed hardly more often than the others.)
+   */
+  what: "linea";
+  /** The phase proposed and the one on the other side of the threshold, as written in the reason. */
+  between: [string, string];
+  measured: number;
+  threshold: number;
+}
+
+const metres = (v: number) => (Math.round(v * 10) / 10).toString().replace(".", ",");
+
+/** «al limite tra blocco medio e blocco basso: linea a 29 m, soglia 28 m»: the fixed wording phaseEdges reads back. */
+function edgeText(e: PhaseEdge): string {
+  return `al limite tra ${e.between[0]} e ${e.between[1]}: ${e.what} a ${metres(e.measured)} m, soglia ${metres(e.threshold)} m`;
+}
+
+const EDGE_RE = /al limite tra (.+?) e (.+?): (linea) a (\d+(?:,\d+)?) m, soglia (\d+(?:,\d+)?) m/g;
+
+/** The «al limite» notes of a proposal's ai_reason, as data (empty when the phase is clear of every threshold). */
+export function phaseEdges(reason: string | null | undefined): PhaseEdge[] {
+  const out: PhaseEdge[] = [];
+  for (const m of (reason ?? "").matchAll(EDGE_RE)) {
+    out.push({ what: m[3] as PhaseEdge["what"], between: [m[1], m[2]], measured: Number(m[4].replace(",", ".")), threshold: Number(m[5].replace(",", ".")) });
+  }
+  return out;
+}
+
+/** How much score a phase loses for a measure at `distance` m from a threshold (0 beyond the margin). */
+function edgePenalty(distance: number, margin: number): number {
+  return margin > 0 && distance < margin ? EDGE_MIN + (EDGE_PENALTY - EDGE_MIN) * (1 - distance / margin) : 0;
+}
 
 function covered(existing: TagEvent[], videoId: string, a: number, b: number): boolean {
   let overlap = 0;
@@ -660,6 +795,22 @@ export function propose(ctx: ProposalContext): TagEvent[] {
         defense = run.zone === 0 && high >= R.pressPlayers ? "pressing_alto" : ["blocco_medio", "blocco_medio", "blocco_basso"][run.zone];
         detail = "; linea difensiva non misurabile (pochi giocatori visti), fase dedotta dalla zona della palla";
       }
+      // On a threshold the phase could as well be the one next to it (a metre of calibration decides): said, and scored lower.
+      const edges: PhaseEdge[] = [];
+      if (R.edgeMarginM > 0) {
+        if (line !== null) {
+          // The high threshold only splits pressing alto from blocco medio when enough players are forward.
+          const steps: [number, string, string][] = [[R.lineLowM, "blocco_basso", "blocco_medio"]];
+          if (high >= R.pressPlayers) steps.push([R.lineHighM, "blocco_medio", "pressing_alto"]);
+          for (const [threshold, below, above] of steps) {
+            if (Math.abs(line - threshold) >= R.edgeMarginM) continue;
+            const [mine, next] = line >= threshold ? [above, below] : [below, above];
+            edges.push({ what: "linea", between: [BLOCK_NAMES[mine], BLOCK_NAMES[next]], measured: line, threshold });
+          }
+        }
+      }
+      const doubt = edges.reduce((m, e) => Math.max(m, edgePenalty(Math.abs(e.measured - e.threshold), R.edgeMarginM)), 0);
+      for (const e of edges) detail += `; ${edgeText(e)}`;
       const labels: LabelMap = {};
       if (R.fillLabels && run.zone < 2) {
         const near = playersNearBall(ctx, them, run.start, run.end, R.pressureM);
@@ -669,7 +820,7 @@ export function propose(ctx: ProposalContext): TagEvent[] {
       out.push(moment(ctx, {
         moment: "possesso", owner, start: run.start, end: run.end,
         attack_phase: ATTACK[run.zone], defense_phase: defense, labels,
-        ai_score: score(rw, clarity),
+        ai_score: lowered(score(rw, clarity), doubt, R.minScore),
         ai_reason: `Palla a ${ctx.names[owner]} (${Math.round(clarity * 100)}% dei tocchi), nel ${NAMES[run.zone]} per ${Math.round(run.end - run.start)} s; ` +
           `palla vista nel ${Math.round(rw.seen * 100)}% del tempo${detail}`,
       }));
@@ -953,6 +1104,25 @@ function longBalls(ctx: ProposalContext, dir: Record<TeamSide, "left" | "right">
   return out;
 }
 
+/** The possession running at t (up to half a second after its end), in a list in time order. */
+function possessionAt(list: Possession[], t: number): Possession | null {
+  let lo = 0;
+  let hi = list.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (list[mid].start <= t) lo = mid + 1;
+    else hi = mid;
+  }
+  // Possessions of different stretches of play never overlap: the last one started is the only candidate.
+  const p = list[lo - 1];
+  return p && t <= p.end + 0.5 ? p : null;
+}
+
+/** An entry into the box across a stretch without the ball: no faster than this (m/s), from this close to goal (m), found by a player (m). */
+const ENTRY_GAP_MS = 30;
+const ENTRY_FROM_M = 45;
+const ENTRY_NEAR_M = 3;
+
 export function ballEvents(ctx: ProposalContext, dir: Record<TeamSide, "left" | "right">, list: Possession[], rules?: Partial<PhaseRules>): TagEvent[] {
   const R = mergeRules(rules ?? ctx.rules);
   const path = ballPath(ctx);
@@ -1015,6 +1185,11 @@ export function ballEvents(ctx: ProposalContext, dir: Record<TeamSide, "left" | 
         const arrived = before && a.t - before.t <= 0.5 ? Math.hypot(a.x - before.x, a.y - before.y) / (a.t - before.t) : 0;
         firstTime = arrived >= FLIGHT_MS && (reaches || !seenWithin(path, i, 0.6) || gb <= 3);
       }
+      // The team defending that goal has had the ball for a while: a back-pass or a clearance, not a shot.
+      if (R.shotHolderS > 0) {
+        const has = possessionAt(list, a.t);
+        if (has && has.side !== side && a.t - has.start >= R.shotHolderS) continue;
+      }
       if (ga <= R.shotRangeM && gb < ga && !b.edge && ((speed >= R.shotMs && lands && reaches && kickedBefore(path, i - 1)) || firstTime)) {
         const k = gb / (ga - gb); // steps left to the goal line at this pace
         const yAtLine = b.y + (b.y - a.y) * k;
@@ -1060,12 +1235,20 @@ export function ballEvents(ctx: ProposalContext, dir: Record<TeamSide, "left" | 
       }
     }
     const prev = path[i - 1];
-    if (prev && a.t - prev.t <= 0.5 && !inBox(prev, d) && inBox(a, d)) {
+    // The ball lost from sight outside the box and found inside it: an entry too, when it got there at a pace a
+    // ball can have and somebody is on it (two samples in a row are often not there: the ball drops out).
+    const gap = prev ? a.t - prev.t : 0;
+    const across = R.entryGapS > 0 && !!prev && gap > 0.5 && gap <= R.entryGapS && !a.edge && toGoal(prev.x, d) <= ENTRY_FROM_M &&
+      Math.hypot(a.x - prev.x, a.y - prev.y) / gap <= ENTRY_GAP_MS;
+    if (prev && (gap <= 0.5 || across) && !inBox(prev, d) && inBox(a, d)) {
       // Stays in the box for a moment: not a ball flying through it.
       let inside = 0;
       for (let j = lowerBound(path, a.t, true); j < path.length && path[j].t <= a.t + 0.8; j++) if (inBox(path[j], d)) inside++;
-      const stays = inside >= 2;
-      if (stays) add(ballEvent(ctx, "ingresso_area", side, a.t, 0.45 + 0.55 * seenAround(ctx, path, a.t), `Palla di ${ctx.names[side]} entrata nell'area avversaria`));
+      const stays = inside >= 2 || (R.entryGapS > 0 && inside >= 1 && a.near <= ENTRY_NEAR_M);
+      if (stays) {
+        add(ballEvent(ctx, "ingresso_area", side, a.t, 0.45 + 0.55 * seenAround(ctx, path, a.t) - (across ? 0.1 : 0),
+          `Palla di ${ctx.names[side]} entrata nell'area avversaria` + (across ? ` (non vista per ${gap.toFixed(1).replace(".", ",")} s prima)` : "")));
+      }
     }
   }
   return out.sort((x, y) => x.at! - y.at!);

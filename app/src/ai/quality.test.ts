@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { TagEvent } from "../api/types";
 import { buildCodebook } from "../analysis/codebook";
 import { withOriginal } from "./proposals";
-import { precision, quality, verdict } from "./quality";
+import { benchmark, benchmarkEspn, matchPairs, precision, quality, verdict } from "./quality";
 
 const book = buildCodebook();
 const base = (over: Partial<TagEvent>): TagEvent => ({
@@ -37,5 +37,35 @@ describe("AI quality", () => {
     expect(precision(counter)).toBeCloseTo(0.5);
     expect(q.rows.some((r) => r.name.startsWith("Corner"))).toBe(false);
     expect(q.total.giusta).toBe(1);
+  });
+});
+
+describe("confronto con eventi esterni, uno a uno", () => {
+  const shot = (at: number, over: Partial<TagEvent> = {}) => base({ kind: "event", moment: "", attack_phase: "", code: "tiro", at, start: at - 8, end: at + 3, ...over });
+
+  it("abbina le coppie più vicine, ognuna una volta sola", () => {
+    const pairs = matchPairs([10, 11, 30], [10.5, 31, 50], (a, b) => (Math.abs(a - b) <= 3 ? Math.abs(a - b) : null));
+    expect(pairs).toEqual([[0, 0], [2, 1]]);
+    // The closest pair wins, not the first in the list.
+    expect(matchPairs([10, 12], [12.5], (a, b) => Math.abs(a - b))).toEqual([[1, 0]]);
+    expect(matchPairs([], [1], () => 0)).toEqual([]);
+  });
+
+  it("due proposte attorno a un tiro vero: una sola è giusta", () => {
+    const mine = [shot(100), shot(102.5), shot(200), shot(300, { owner: "away" })];
+    const real = [shot(101, { origin: "import" }), shot(201, { origin: "import" }), shot(202, { origin: "import" }), shot(300, { origin: "import" }), base({ kind: "event", code: "cross", at: 5, origin: "import" })];
+    const [row] = benchmark(mine, real, ["tiro", "cross", "ingresso_area"].slice(0, 1), book);
+    // Counted many to many this was 3 right of 4 and 3 caught of 4: one to one, 2 and 2 (the away shot is another team's).
+    expect(row).toMatchObject({ code: "tiro", real: 4, found: 4, right: 2, caught: 2 });
+    // A code with nothing real is left out; another video is another match.
+    expect(benchmark(mine, real, ["ingresso_area"], book)).toEqual([]);
+    expect(benchmark([shot(101, { video_id: "v2" })], real, ["tiro"], book)[0]).toMatchObject({ right: 0, caught: 0 });
+  });
+
+  it("cronaca ESPN: un tiro della cronaca vale per una sola proposta", () => {
+    const mine = [shot(100), shot(110), shot(118), shot(400)];
+    const espn = [{ kind: "tiro_porta", side: "home", t: 105 }, { kind: "gol", side: "home", t: 420 }, { kind: "tiro_fuori", side: "away", t: 110 }, { kind: "cambio", side: "home", t: 100 }];
+    expect(benchmarkEspn(mine, espn, "v1")).toMatchObject({ real: 3, found: 4, right: 2, caught: 2 });
+    expect(benchmarkEspn(mine, [{ kind: "cambio", side: "home", t: 1 }], "v1")).toBeNull();
   });
 });

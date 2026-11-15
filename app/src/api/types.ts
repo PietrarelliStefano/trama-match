@@ -6,7 +6,7 @@ export const PART_LABELS: Record<Part, string> = {
   "1TS": "1° supplementare",
   "2TS": "2° supplementare",
   RIG: "Rigori",
-  ALTRO: "Altro",
+  ALTRO: "Partita intera",
 };
 
 export type ProxyStatus = "none" | "pending" | "running" | "done" | "error";
@@ -563,8 +563,8 @@ export type ReportBlock =
   | { type: "title"; text: string; subtitle?: string; logo?: string }
   | { type: "heading" | "paragraph" | "note"; text: string }
   | { type: "bullets"; items: string[] }
-  | { type: "image"; src: string; caption?: string; width?: number }
-  | { type: "images"; items: { src: string; caption?: string }[] }
+  | { type: "image"; src: string; caption?: string; width?: number; max_height?: number }
+  | { type: "images"; items: { src: string; caption?: string }[]; width?: number; max_height?: number }
   | { type: "pagebreak" }
   | { type: "header"; home: string; away: string; home_logo?: string; away_logo?: string; home_color?: string; away_color?: string; lines: string[] }
   | { type: "cover"; title: string; matchday: string; season: string; competition: string; logo?: string; team: string; color: string; coach: string; when: string; stadium: string; sections: { label: string; color: string }[] }

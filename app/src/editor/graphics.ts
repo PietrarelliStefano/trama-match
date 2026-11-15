@@ -104,6 +104,19 @@ export function timingAt(local: number, length: number, fade: number, after: num
   return { start, duration, fadeIn: Math.min(fade, at), fadeOut: Math.min(fade, duration - at) };
 }
 
+/**
+ * When a graphic drawn at `local` of an item appears and disappears. On a clip it is a few seconds around the
+ * playhead (`timingAt`); a freeze frame or a card is one picture, so the graphic is there for all of it.
+ * Either way it is fully visible at `local`: the fade-in ends there.
+ */
+export function newTiming(kind: "clip" | "freeze" | "card", local: number, length: number, fade: number) {
+  if (kind === "clip") return timingAt(local, length, fade, 4);
+  const at = Math.max(0, Math.min(local, length));
+  return { start: 0, duration: length, fadeIn: ms(Math.min(fade, at)), fadeOut: ms(Math.max(0, Math.min(fade, length - at))) };
+}
+
+const ms = (t: number) => Math.round(t * 1000) / 1000;
+
 /** The first local time at which a graphic is as visible as it gets. */
 export function settledAt(g: Graphic): number {
   return g.fadeIn + g.fadeOut < g.duration ? g.start + g.fadeIn : g.start + (g.fadeIn * g.duration) / Math.max(0.001, g.fadeIn + g.fadeOut);

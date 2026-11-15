@@ -69,7 +69,8 @@ export function EditorInspector(props: Props) {
         <li>Aggiungi clip dal pannello a sinistra (+ o doppio clic), anche esterne al tagging.</li>
         <li>Trascina le clip nella timeline per riordinarle, tira i bordi per accorciarle.</li>
         <li><kbd>S</kbd> taglia alla testina · <kbd>F</kbd> fermo immagine di 3 s · <kbd>P</kbd> presenta.</li>
-        <li>Scegli uno strumento sopra il video e disegna sul fotogramma; scorri con due dita sul video per cercare il fotogramma.</li>
+        <li>Scegli uno strumento sopra il video (ognuno ha la sua lettera: <kbd>A</kbd> freccia, <kbd>C</kbd> cerchio, <kbd>T</kbd> testo…) e disegna sul fotogramma; scorri con due dita sul video per cercare il fotogramma.</li>
+        <li><kbd>⇧</kbd> + lettera, ⇧-clic o doppio clic tengono lo strumento attivo per più disegni di fila; <kbd>Esc</kbd> lo lascia.</li>
         <li>Clicca un disegno per spostarlo; il pallino bianco curva la freccia, la rotazione è qui a destra.</li>
         <li><kbd>Spazio</kbd> riproduci · <kbd>←</kbd> <kbd>→</kbd> ±1 s · <kbd>,</kbd> <kbd>.</kbd> fotogramma · <kbd>Canc</kbd> elimina · <kbd>⌘Z</kbd> annulla.</li>
       </ul>
@@ -197,7 +198,7 @@ function LineupRow({ card, player, starter, onLineup }: { card: LineupCard; play
       ) : card.starters.length < 11 ? (
         <button className="btn sm" onClick={() => onLineup(toEleven(card, player.id))} title="Metti tra i titolari, al centro del campo: poi trascinalo al suo posto" aria-label={`Metti ${playerName(player)} tra i titolari`}>↑</button>
       ) : (
-        <button className="btn sm" onClick={() => onLineup(removeFromBench(card, player.id))} title="Togli dalla panchina" aria-label={`Togli ${playerName(player)} dalla panchina`}>×</button>
+        <button className="btn sm" onClick={() => onLineup(removeFromBench(card, player.id))} title="Elimina dalla panchina" aria-label={`Elimina ${playerName(player)} dalla panchina`}>×</button>
       )}
     </div>
   );
@@ -342,7 +343,7 @@ function StudioLookFields({ look, theme, teams, onTheme }: Props) {
         <div className="ei-buttons">
           {theme?.logo && <button className="btn sm" onClick={() => onTheme({ logo: undefined, logoAccent: undefined })}>Logo della squadra</button>}
           {look.logo
-            ? <button className="btn sm" onClick={() => onTheme({ noLogo: true })}>Togli il logo</button>
+            ? <button className="btn sm" onClick={() => onTheme({ noLogo: true })}>Elimina il logo</button>
             : <button className="btn sm" onClick={() => onTheme({ noLogo: undefined })}>Rimetti il logo</button>}
         </div>
       </div>
@@ -468,7 +469,7 @@ function ItemPanel(props: Props & { item: Item }) {
         </label>
         <label className="field">
           <span>Durata (s)</span>
-          <input id="ei-trans-d" className="input" type="number" min={0.2} max={3} step={0.1} value={item.transition_duration}
+          <input id="ei-trans-d" className="input" type="number" min={0.2} max={3} step={0.1} value={num(item.transition_duration)}
             disabled={isFirst || item.transition !== "dissolve"} onChange={(e) => onItem({ transition_duration: Math.max(0.2, Number(e.target.value) || 0.2) })} />
         </label>
       </div>
@@ -491,11 +492,11 @@ export function parseDuration(text: string, min = 0.5, max = 60): number | null 
 
 /** Typed freely, applied on Enter or on leaving the field: while it is being typed in, a half-written value changes nothing. */
 function DurationField({ value, onCommit }: { value: number; onCommit: (seconds: number) => void }) {
-  const [text, setText] = useState(String(value));
-  useEffect(() => setText(String(value)), [value]);
+  const [text, setText] = useState(String(num(value)));
+  useEffect(() => setText(String(num(value))), [value]);
   const commit = () => {
     const next = parseDuration(text);
-    if (next === null || next === value) setText(String(value));
+    if (next === null || next === num(value)) setText(String(num(value)));
     else onCommit(next);
   };
   return (
@@ -504,7 +505,7 @@ function DurationField({ value, onCommit }: { value: number; onCommit: (seconds:
       onBlur={commit}
       onKeyDown={(e) => {
         if (e.key === "Enter") commit();
-        if (e.key === "Escape") setText(String(value));
+        if (e.key === "Escape") setText(String(num(value)));
       }} />
   );
 }
@@ -754,11 +755,11 @@ function GraphicPanel(props: Props & { graphic: Graphic; item: Item }) {
         <div className="ei-row">
           <label className="field">
             <span>Entrata (s)</span>
-            <input id="eg-fin" className="input" type="number" min={0} max={5} step={0.1} value={g.fadeIn} onChange={(e) => onGraphic({ fadeIn: Math.max(0, Number(e.target.value) || 0) })} />
+            <input id="eg-fin" className="input" type="number" min={0} max={5} step={0.1} value={num(g.fadeIn)} onChange={(e) => onGraphic({ fadeIn: Math.max(0, Number(e.target.value) || 0) })} />
           </label>
           <label className="field">
             <span>Uscita (s)</span>
-            <input id="eg-fout" className="input" type="number" min={0} max={5} step={0.1} value={g.fadeOut} onChange={(e) => onGraphic({ fadeOut: Math.max(0, Number(e.target.value) || 0) })} />
+            <input id="eg-fout" className="input" type="number" min={0} max={5} step={0.1} value={num(g.fadeOut)} onChange={(e) => onGraphic({ fadeOut: Math.max(0, Number(e.target.value) || 0) })} />
           </label>
         </div>
       </div>
@@ -771,7 +772,7 @@ function GraphicPanel(props: Props & { graphic: Graphic; item: Item }) {
           <>
             <div className="ei-buttons">
               <button className={`btn sm${tracking ? " primary" : ""}`} onClick={() => onTrackMode(tracking ? null : g.id)}>{tracking ? "Fine tracciamento" : "Segui il giocatore"}</button>
-              {keys > 0 && <button className="btn sm" onClick={() => onGraphic({ tracks: undefined })}>Rimuovi tracciamento</button>}
+              {keys > 0 && <button className="btn sm" onClick={() => onGraphic({ tracks: undefined })}>Elimina tracciamento</button>}
             </div>
             {tracking && (
               <>
@@ -843,7 +844,7 @@ function GroupPanel({ graphic: g, item, onSelectGraphic, onOther, onOthers, onDe
       {lines.map((l) => (
         <div key={l.id} className="ei-listrow">
           <span className="tabular">Linea {number(l.anchors?.[0])} ↔ {number(l.anchors?.[1])}</span>
-          <button className="btn sm" onClick={() => onDeleteOne(l.id)} title="Togli questo collegamento">✕</button>
+          <button className="btn sm" onClick={() => onDeleteOne(l.id)} title="Elimina questo collegamento" aria-label="Elimina questo collegamento">✕</button>
         </div>
       ))}
       {markers.length > 1 && (

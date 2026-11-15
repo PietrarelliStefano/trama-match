@@ -1,14 +1,20 @@
-.cw { display: grid; gap: 12px; }
-.cw-section { display: grid; gap: 6px; }
-.cw-title { display: flex; align-items: baseline; gap: 6px; font-size: var(--fs-xs); font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
-.cw-title b { color: var(--c, var(--fg)); letter-spacing: 0.04em; }
-.cw-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 4px; }
-.cw-grid.marker { margin-top: 4px; }
-.cw-two { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
-.cw-col-head { font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The code window: every group in view, the section tag on the left, the buttons in columns beside it. */
+.cw { display: grid; gap: 8px; container-type: inline-size; --cw-h: 28px; }
+.cw-section { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 4px; align-items: start; }
+.cw-title { display: flex; align-items: center; min-height: var(--cw-h); font-size: var(--fs-xs); font-weight: 600; color: var(--muted); letter-spacing: 0.04em; }
+.cw-title b { color: var(--c, var(--fg)); }
+/* The long name is for screen readers and the tooltip: FP, FNP… are the analyst's own words. */
+.cw-long { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.cw-body { display: grid; gap: 3px; min-width: 0; }
+.cw-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px; min-width: 0; }
+.cw-pairs { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; min-width: 0; }
+.cw-pair { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px; min-width: 0; }
+.cw-legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: var(--fs-xs); line-height: 14px; min-width: 0; }
+.cw-legend span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cw-legend kbd { font: var(--fs-xs) var(--mono); color: var(--fg); }
 .cw-btn {
-  display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0;
-  height: 32px; padding: 0 6px 0 9px;
+  display: flex; align-items: center; justify-content: space-between; gap: 5px; min-width: 0;
+  height: var(--cw-h); padding: 0 5px 0 8px;
   background: var(--raise); border: 1px solid var(--line); border-left: 3px solid var(--c, var(--line-strong));
   border-radius: var(--r-md); cursor: pointer; text-align: left; font-size: var(--fs-sm);
 }
@@ -17,9 +23,25 @@
 .cw-btn:active { transform: translateY(1px); }
 .cw-btn.active { background: color-mix(in srgb, var(--c) 26%, var(--raise)); border-color: var(--c); box-shadow: inset 0 0 0 1px var(--c); }
 .cw-btn.flash { background: var(--c); color: var(--accent-ink); }
+/* The opponent's half of a pair: only the key, the name in the tooltip (and «contro» where there is room). */
+.cw-btn.opp { border-left-width: 1px; border-left-style: dashed; padding: 0 4px; gap: 4px; color: var(--muted); }
+.cw-opp-name { display: none; font-size: var(--fs-xs); }
 .cw-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cw-btn kbd {
   flex: none; font: var(--fs-xs) var(--mono); padding: 0 4px; border-radius: 3px;
   border: 1px solid var(--line-strong); color: var(--muted); background: var(--bg);
 }
-.cw-touch { font-size: var(--fs-xs); line-height: 1; color: var(--muted); margin-left: 2px; cursor: help; }
+.cw-touch { font-size: 8px; line-height: 1; color: var(--muted); cursor: help; margin-left: auto; }
+
+@container (min-width: 380px) {
+  .cw-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .cw-pairs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container (min-width: 540px) {
+  .cw-opp-name { display: inline; }
+  .cw-btn.opp { padding: 0 5px 0 7px; }
+}
+@container (min-width: 760px) {
+  .cw-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .cw-pairs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}

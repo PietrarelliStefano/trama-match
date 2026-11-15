@@ -278,3 +278,13 @@ export function applySubstitutions(spots: Spot[], roster: Player[], subs: Substi
   }
   return out;
 }
+
+/** Below this window height the lineups start closed: the code window needs the room. */
+export const LINEUPS_MIN_HEIGHT = 900;
+
+/** Whether the lineups box starts closed: the analyst's last choice ("1" / "0"), else by the height of the window. */
+export function lineupsCollapsed(stored: string | null, windowHeight: number): boolean {
+  if (stored === "1") return true;
+  if (stored === "0") return false;
+  return windowHeight < LINEUPS_MIN_HEIGHT;
+}

@@ -27,6 +27,8 @@ export interface RankRequest {
   settings?: unknown;
   /** Clips of the team's other matches: they inform patterns and effectiveness, only this match is listed. */
   others?: CodedClips[];
+  /** The match's own rules (ruleProfiles.effectiveRules), as for the proposals; none = the defaults. */
+  rules?: PhaseRules;
 }
 
 export type Ranker = (req: RankRequest) => Promise<CodeRanking[]>;

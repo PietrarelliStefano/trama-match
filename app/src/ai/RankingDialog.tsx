@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Dialog } from "../components/Dialog";
+import { Dialog, useCloseGuard } from "../components/Dialog";
 import { describeModel, MIN_POSITIVES, SIGNAL_LABELS, SIGNALS, type LearnResult } from "./learn";
 import { RANKING_DEFAULTS, type RankingSettings } from "./patterns";
 import { cleanRanking, isDefaultRanking, RANKING_GROUPS, rankingProblems, type RankingChoice } from "./rankingSettings";
@@ -54,6 +54,9 @@ export function RankingDialog({ choice, onSave, onLearn, onClose }: Props) {
     }
   };
 
+  // Esc and ✕ ask before throwing away what was changed («Annulla» is an explicit choice).
+  const guard = useCloseGuard(changed && !busy, onClose, save, problems.length === 0 && !learning);
+
   const reset = () => {
     setDraft({ ...RANKING_DEFAULTS });
     setUseLearned(false);
@@ -63,7 +66,7 @@ export function RankingDialog({ choice, onSave, onLearn, onClose }: Props) {
     <Dialog
       title="Pesi dell'importanza"
       wide
-      onClose={onClose}
+      onClose={guard.requestClose}
       footer={
         <>
           <button className="btn danger" onClick={reset} disabled={isDefaultRanking(draft) && !useLearned}>Ripristina predefiniti</button>
@@ -77,6 +80,7 @@ export function RankingDialog({ choice, onSave, onLearn, onClose }: Props) {
         Con questi numeri MatchMind ordina i tag importati di ogni codice: importanza = quanto una situazione si ripete × quanto funziona.
         Valgono per tutte le gare di questo programma; l'ordine si ricalcola subito, i tag già accettati tengono il loro.
       </p>
+      {guard.prompt}
       {error && <div className="notice error">{error}</div>}
       {problems.map((p) => <div key={p} className="notice error">{p}</div>)}
 

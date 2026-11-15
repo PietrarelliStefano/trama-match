@@ -6,17 +6,21 @@ import { buildCodebook, type CodebookSettings } from "../../analysis/codebook";
 import { newId } from "../../analysis/tagging";
 import { Bin, binEntries, type BinEntry } from "../../editor/Bin";
 import { EditorInspector, rememberedCredits } from "../../editor/EditorInspector";
-import { bannerFonts, lineupAssets, titleAssets, GRAPHIC_LABELS, pointsAt, rebase, sceneOf, settledAt, trackHandles } from "../../editor/graphics";
+import { bannerFonts, lineupAssets, titleAssets, pointsAt, rebase, sceneOf, settledAt, trackHandles } from "../../editor/graphics";
 import { studioLook } from "../../editor/theme";
 import { lineupFromRoster, movePlayer } from "../../editor/lineupCard";
 import { shouldLoad, useGroundViews } from "../../editor/useGroundViews";
 import {
-  addGraphic, addGraphics, addItems, applyTheme, bannerInfos, newTitleCard, setBanner, clipFromEvent, clipFromVideo, connectMarkers, findGraphic, insertFreeze, isStale, layout, mergeTrack, moveGraphic, moveItem, newCard, newLineupCard, setLineup,
+  addGraphic, addGraphics, addItems, applyTheme, bannerInfos, cardIndex, playheadFor, newTitleCard, setBanner, clipFromEvent, clipFromVideo, connectMarkers, findGraphic, insertFreeze, isStale, layout, mergeTrack, moveGraphic, moveItem, newCard, newLineupCard, setLineup,
   patchGraphic, removeGraphic, removeItem, removeWithGroup, setDuration, setGroupFill, splitAt, totalLength, trackClock, trimItem, updateGraphic, updateGraphics, updateItem, normalizeDoc, videoTime, type Graphic, type Item,
 } from "../../editor/model";
 import { SequenceTimeline } from "../../editor/SequenceTimeline";
 import { useSequences, type EditOptions } from "../../editor/useSequences";
-import { Viewer, type Tool, type ViewerHandle } from "../../editor/Viewer";
+import { Viewer, type ViewerHandle } from "../../editor/Viewer";
+import { TOOLS, TOOL_KEYS, TOOL_NAMES, toolOfCode, toolTitle, type Tool } from "../../editor/shortcuts";
+import { ToolIcon } from "../../editor/ToolIcon";
+import { barLabel } from "../../editor/SequenceTimeline";
+import { notify } from "../../lib/notify";
 import type { BoxSample } from "../../editor/playerMask";
 import { ConfirmDialog } from "../../components/Dialog";
 import { FileBrowser } from "../../components/FileBrowser";
@@ -24,8 +28,6 @@ import { formatTime } from "../../lib/format";
 import { isTyping } from "../../lib/keys";
 import "../../editor/Editor.css";
 
-const TOOLS: Tool[] = ["arrow", "curve", "line", "disc", "rect", "circle", "zone", "link", "spotlight", "lens", "freehand", "text", "timer"];
-const toolLabel = (t: Tool) => (t === "link" ? "Zona collegata" : GRAPHIC_LABELS[t]);
 
 /** Arrow keys on a slider or a list move that control, not the playhead. */
 function ownsArrows(target: EventTarget | null): boolean {
@@ -34,7 +36,7 @@ function ownsArrows(target: EventTarget | null): boolean {
 }
 
 /** One undo step for repeated changes of the same properties of the same thing. */
-const coalesce = (what: string, patch: object): EditOptions => ({ coalesce: `${what}:${Object.keys(patch).sort().join(",")}` });
+const coalesce = (what: string, patch: object, label?: string): EditOptions => ({ coalesce: `${what}:${Object.keys(patch).sort().join(",")}`, label });
 
 export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "analisi" | "export") => void }) {
   const seq = useSequences(project.id);
@@ -42,6 +44,11 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
   const [events, setEvents] = useState<TagEvent[]>([]);
   const [settings, setSettings] = useState<CodebookSettings>({});
   const [tool, setTool] = useState<Tool | null>(null);
+  // The tool stays on after each drawing (⇧-click, double click or ⇧ + its key), until Esc.
+  const [toolLocked, setToolLocked] = useState(false);
+  const [cardMenu, setCardMenu] = useState(false);
+  // The item just inserted: the playhead goes onto it once the viewer knows the new montage.
+  const [landOn, setLandOn] = useState<string | null>(null);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [selectedGraphicId, setSelectedGraphicId] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -137,6 +144,30 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
 
   const getTime = useCallback(() => viewer.current?.time() ?? 0, []);
 
+  useEffect(() => {
+    if (!landOn) return;
+    const t = playheadFor(placed, landOn);
+    if (t === null) return;
+    viewer.current?.pause();
+    viewer.current?.seek(t);
+    setLandOn(null);
+  }, [landOn, placed]);
+
+  /** Chooses a drawing tool (or leaves it, chosen again); `lock` keeps it on for several drawings. */
+  const pickTool = useCallback((t: Tool, lock: boolean) => {
+    setTrackingId(null);
+    const leave = !lock && tool === t;
+    setTool(leave ? null : t);
+    setToolLocked(lock);
+    // Ready for what is about to be drawn on this clip.
+    const here = placed.find((p) => getTime() >= p.start && getTime() < p.end);
+    if (here && !leave) void ground.load(here.item);
+  }, [tool, placed, getTime, ground]);
+  const leaveTool = useCallback(() => {
+    setTool(null);
+    setToolLocked(false);
+  }, []);
+
   const look = useMemo(() => studioLook(seq.doc.theme, project), [seq.doc.theme, project]);
   const banners = useMemo(() => bannerInfos(seq.doc, look), [seq.doc, look]);
   useEffect(() => {
@@ -153,13 +184,24 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
   const bannerOf = useCallback((itemId: string) => banners.get(itemId) ?? null, [banners]);
   const toggleBanner = () => {
     const team = look.side === "home" ? project.home_name : project.away_name;
-    seq.edit((doc) => setBanner(doc, !doc.banner?.on, team, (id) => eventsById.get(id)?.note ?? ""));
+    seq.edit((doc) => setBanner(doc, !doc.banner?.on, team, (id) => eventsById.get(id)?.note ?? ""), { label: "Banner" });
   };
 
   const add = (list: BinEntry[]) => {
     const clips = list.map((e) => clipFromEvent(e.ev, e.label));
-    seq.edit((doc) => addItems(doc, clips));
+    seq.edit((doc) => addItems(doc, clips), { label: clips.length === 1 ? "Aggiungi clip" : `Aggiungi ${clips.length} clip` });
+    if (clips.length > 1) notify(`${clips.length} clip aggiunte in fondo al montaggio`, { subtle: true, action: { label: "Annulla", run: seq.undo } });
   };
+
+  /** A new card goes into the montage and under the playhead, selected: the viewer shows it while it is written. */
+  const insertCard = useCallback((card: Item, kind: "title" | "card" | "lineup", label: string) => {
+    const at = cardIndex(docRef.current, kind, getTime(), selectedItemId);
+    seq.edit((doc) => addItems(doc, [card], at), { label });
+    setCardMenu(false);
+    setSelectedGraphicId(null);
+    setSelectedItemId(card.id);
+    setLandOn(card.id);
+  }, [seq, getTime, selectedItemId]);
 
   const addTitle = useCallback(() => {
     const side = look.side;
@@ -167,11 +209,8 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
       team: (side === "home" ? project.home_name : project.away_name) ?? "",
       competition: project.competition, matchDate: project.match_date, credits: rememberedCredits(),
     });
-    const at = placed.find((p) => getTime() >= p.start && getTime() < p.end)?.index ?? seq.doc.items.length;
-    seq.edit((doc) => addItems(doc, [card], at));
-    setSelectedGraphicId(null);
-    setSelectedItemId(card.id);
-  }, [seq, placed, getTime, project, look.side]);
+    insertCard(card, "title", "Titolo");
+  }, [insertCard, project, look.side]);
 
   /** The line-up of the sequence's team as the roster has it now (an empty eleven without a roster). */
   const lineupOf = useCallback((roster: Player[], keep?: { label: string; coach: string; showBench: boolean }) => {
@@ -185,11 +224,8 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
 
   const addLineup = useCallback(() => {
     const card = newLineupCard(lineupOf(players));
-    const at = placed.find((p) => getTime() >= p.start && getTime() < p.end)?.index ?? seq.doc.items.length;
-    seq.edit((doc) => addItems(doc, [card], at));
-    setSelectedGraphicId(null);
-    setSelectedItemId(card.id);
-  }, [seq, placed, getTime, players, lineupOf]);
+    insertCard(card, "lineup", "Formazione");
+  }, [insertCard, players, lineupOf]);
 
   /** «Rileggi dalla rosa»: the roster may have been changed in Gara since this page was opened. */
   const resetLineup = useCallback(async (itemId: string) => {
@@ -204,7 +240,7 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
 
   const split = useCallback(() => {
     const t = getTime();
-    seq.edit((doc) => splitAt(doc, t).doc);
+    seq.edit((doc) => splitAt(doc, t).doc, { label: "Taglia" });
   }, [seq, getTime]);
 
   const freeze = useCallback(() => {
@@ -214,20 +250,18 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
       const res = insertFreeze(doc, t, 3);
       id = res.freeze;
       return res.doc;
-    });
+    }, { label: "Fermo immagine" });
     if (id) {
       setSelectedItemId(id);
       setSelectedGraphicId(null);
+      // Inside the freeze: what is drawn next is drawn on it, not on the clip before.
+      setLandOn(id);
     }
   }, [seq, getTime]);
 
   const addCard = useCallback(() => {
-    const card = newCard();
-    const at = placed.find((p) => getTime() >= p.start && getTime() < p.end)?.index ?? seq.doc.items.length;
-    seq.edit((doc) => addItems(doc, [card], at));
-    setSelectedGraphicId(null);
-    setSelectedItemId(card.id);
-  }, [seq, placed, getTime]);
+    insertCard(newCard(), "card", "Cartello");
+  }, [insertCard]);
 
   /** Follow players automatically, in the background: editing can go on meanwhile. */
   const autoTrack = useCallback(async (ids: string[], fromStart: boolean) => {
@@ -303,7 +337,7 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
     try {
       const video = await api.addExternalClip(project.id, path);
       await refreshExternal();
-      if (video.ready) seq.edit((doc) => addItems(doc, [clipFromVideo(video)]));
+      if (video.ready) seq.edit((doc) => addItems(doc, [clipFromVideo(video)]), { label: "Aggiungi clip esterna" });
     } catch (e) {
       setNotice((e as Error).message);
     }
@@ -317,13 +351,18 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
   }, [seq.doc.items, seq.list]);
 
   const deleteSelected = useCallback(() => {
+    const undo = { label: "Annulla", run: seq.undo };
     if (selectedGraphicId) {
-      seq.edit((doc) => removeWithGroup(doc, selectedGraphicId));
+      const gone = findGraphic(docRef.current, selectedGraphicId);
+      seq.edit((doc) => removeWithGroup(doc, selectedGraphicId), { label: "Elimina grafica" });
       setSelectedGraphicId(null);
       setTrackingId(null);
+      if (gone) notify(`Eliminata: ${barLabel(gone.graphic)}`, { subtle: true, action: undo });
     } else if (selectedItemId) {
-      seq.edit((doc) => removeItem(doc, selectedItemId));
+      const gone = docRef.current.items.find((it) => it.id === selectedItemId);
+      seq.edit((doc) => removeItem(doc, selectedItemId), { label: "Elimina dal montaggio" });
       setSelectedItemId(null);
+      if (gone) notify(`Eliminato dal montaggio: ${gone.label || "elemento"}`, { subtle: true, action: undo });
     }
   }, [seq, selectedGraphicId, selectedItemId]);
 
@@ -339,6 +378,13 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
         return;
       }
       if (e.metaKey || e.ctrlKey || e.altKey || !v) return;
+      const letter = toolOfCode(e.code);
+      if (letter && !e.repeat) {
+        if (!docRef.current.items.length || presenting) return;
+        e.preventDefault();
+        pickTool(letter, e.shiftKey);
+        return;
+      }
       const step = (d: number) => {
         e.preventDefault();
         v.pause();
@@ -357,8 +403,9 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
         case "Backspace": e.preventDefault(); deleteSelected(); break;
         case "Escape":
           if (presenting) setPresenting(false);
+          else if (cardMenu) setCardMenu(false);
           else if (trackingId) setTrackingId(null);
-          else if (tool) setTool(null);
+          else if (tool) leaveTool();
           else {
             setSelectedGraphicId(null);
             setSelectedItemId(null);
@@ -368,7 +415,16 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [seq, split, freeze, deleteSelected, tool, presenting, trackingId]);
+  }, [seq, split, freeze, deleteSelected, tool, presenting, trackingId, pickTool, leaveTool, cardMenu]);
+
+  useEffect(() => {
+    if (!cardMenu) return;
+    const close = (e: PointerEvent) => {
+      if (!(e.target as HTMLElement).closest?.(".editor-menu")) setCardMenu(false);
+    };
+    window.addEventListener("pointerdown", close);
+    return () => window.removeEventListener("pointerdown", close);
+  }, [cardMenu]);
 
   useEffect(() => {
     if (trackingId && !findGraphic(seq.doc, trackingId)) setTrackingId(null);
@@ -394,7 +450,7 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
           onAdd={add}
           external={external}
           usedExternal={usedExternal}
-          onAddExternal={(video) => seq.edit((doc) => addItems(doc, [clipFromVideo(video)]))}
+          onAddExternal={(video) => seq.edit((doc) => addItems(doc, [clipFromVideo(video)]), { label: "Aggiungi clip esterna" })}
           onImportExternal={() => setPicking(true)}
           onRemoveExternal={(video) => {
             void api.deleteVideo(project.id, video.id).then(refreshExternal).catch((e: Error) => setNotice(e.message));
@@ -412,28 +468,48 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
             <LiveTime getTime={getTime} total={total} />
           </div>
           <div className="editor-tools" role="toolbar" aria-label="Grafiche">
-            {TOOLS.map((t) => (
-              <button key={t} className={`tool-btn${tool === t ? " on" : ""}`} aria-pressed={tool === t} aria-label={toolLabel(t)} onClick={() => {
-                setTrackingId(null);
-                setTool(tool === t ? null : t);
-                // Ready for what is about to be drawn on this clip.
-                const here = placed.find((p) => getTime() >= p.start && getTime() < p.end);
-                if (here) void ground.load(here.item);
-              }} title={toolLabel(t)} disabled={!total}>
-                <ToolIcon type={t} />
-              </button>
-            ))}
+            {TOOLS.map((t) => {
+              const locked = tool === t && toolLocked;
+              return (
+                <button key={t} id={`tool-${t}`} className={`tool-btn${tool === t ? " on" : ""}${locked ? " locked" : ""}`} aria-pressed={tool === t}
+                  aria-label={`${TOOL_NAMES[t].full} (${TOOL_KEYS[t]})${locked ? ", bloccato" : ""}`} aria-keyshortcuts={TOOL_KEYS[t]}
+                  // The second click of a double click, or ⇧: the tool stays on.
+                  onClick={(e) => pickTool(t, e.shiftKey || e.detail >= 2)}
+                  title={locked ? `${TOOL_NAMES[t].full}: resta attivo, Esc per lasciarlo` : toolTitle(t)} disabled={!total}>
+                  <ToolIcon type={t} />
+                  <span className="tool-name">{TOOL_NAMES[t].short}</span>
+                  <kbd className="tool-key" aria-hidden>{TOOL_KEYS[t]}</kbd>
+                  {locked && <span className="tool-lock" aria-hidden><LockIcon /></span>}
+                </button>
+              );
+            })}
           </div>
           {!total && <span className="muted editor-hint">Aggiungi una clip per disegnare</span>}
           <div className="editor-edit">
             <button className="btn sm" onClick={split} disabled={!total} title="Taglia la clip alla testina (S)">Taglia</button>
             <button className="btn sm" onClick={freeze} disabled={!total} title="Fermo immagine di 3 s alla testina (F)">Fermo immagine</button>
-            <button className="btn sm" onClick={addCard} title="Cartello con un titolo prima della clip alla testina">Cartello</button>
-            <button id="editor-title" className="btn sm" onClick={addTitle} title="Cartello d'apertura: squadra, fase, stemma e autori, prima della clip alla testina">Titolo</button>
-            <button id="editor-lineup" className="btn sm" onClick={addLineup}
-              title={hasRoster
-                ? "Cartello con la formazione: gli undici sul campo, panchina e allenatore, prima della clip alla testina. Si può modificare tutto."
-                : "Cartello con la formazione. Questa squadra non ha ancora una rosa (importa le rose nella pagina Gara): si apre un undici vuoto da scrivere a mano."}>Formazione</button>
+            <div className="editor-menu">
+              <button id="editor-cards" className={`btn sm${cardMenu ? " on" : ""}`} aria-haspopup="menu" aria-expanded={cardMenu} onClick={() => setCardMenu((on) => !on)}
+                title="Titolo d'apertura, cartello vuoto o formazione">Cartello ▾</button>
+              {cardMenu && (
+                <div className="editor-menu-list" role="menu">
+                  <button id="editor-title" role="menuitem" autoFocus onClick={addTitle}>
+                    <b>Titolo</b>
+                    <span className="muted">Squadra, fase, stemma e autori: in testa al montaggio, o prima della clip selezionata</span>
+                  </button>
+                  <button id="editor-card" role="menuitem" onClick={addCard}>
+                    <b>Cartello vuoto</b>
+                    <span className="muted">Una scritta su fondo scuro, prima della clip alla testina</span>
+                  </button>
+                  <button id="editor-lineup" role="menuitem" onClick={addLineup}>
+                    <b>Formazione</b>
+                    <span className="muted">{hasRoster
+                      ? "Gli undici sul campo, panchina e allenatore, prima della clip alla testina"
+                      : "Questa squadra non ha ancora una rosa (si importa nella pagina Gara): undici vuoto da scrivere a mano"}</span>
+                  </button>
+                </div>
+              )}
+            </div>
             <button id="editor-banner" className={`btn sm${seq.doc.banner?.on ? " on" : ""}`} aria-pressed={!!seq.doc.banner?.on} onClick={toggleBanner} title="Fascia in basso su ogni clip: numero, titolo, descrizione e squadra">Banner</button>
             <button className="btn sm" onClick={() => setPresenting(true)} disabled={!total} title="A tutta finestra, senza maniglie (P)">Presenta</button>
           </div>
@@ -459,20 +535,23 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
             frontMaskUrl={frontMaskUrl}
             viewOf={viewOfItem}
             tool={tool}
+            toolLocked={toolLocked}
             selectedGraphicId={selectedGraphicId}
             trackingId={trackingId}
             presenting={presenting}
-            onToolDone={() => setTool(null)}
+            onToolDone={() => {
+              if (!toolLocked) setTool(null);
+            }}
             onSelectGraphic={(id) => {
               setSelectedGraphicId(id);
               if (id) setSelectedItemId(null);
               setTrackStatus("");
             }}
-            onCreateGraphics={(itemId, list) => seq.edit((doc) => addGraphics(doc, itemId, list))}
-            onUpdateGraphic={(id, patch) => seq.edit((doc) => updateGraphic(doc, id, patch))}
-            onMoveGraphic={(id, dx, dy, base) => seq.edit((doc) => moveGraphic(doc, id, dx, dy, base))}
+            onCreateGraphics={(itemId, list) => seq.edit((doc) => addGraphics(doc, itemId, list), { label: `Disegna ${toolLabelOf(list)}` })}
+            onUpdateGraphic={(id, patch) => seq.edit((doc) => updateGraphic(doc, id, patch), { label: "Modifica grafica" })}
+            onMoveGraphic={(id, dx, dy, base) => seq.edit((doc) => moveGraphic(doc, id, dx, dy, base), { label: "Sposta grafica" })}
             onDeleteGraphic={(id) => {
-              seq.edit((doc) => removeGraphic(doc, id));
+              seq.edit((doc) => removeGraphic(doc, id), { label: "Elimina grafica" });
               setSelectedGraphicId(null);
             }}
             onPlayingChange={setPlaying}
@@ -499,9 +578,9 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
           look={look}
           theme={seq.doc.theme}
           teams={{ home: project.home_name, away: project.away_name }}
-          onTheme={(patch) => seq.edit((doc) => applyTheme(doc, patch, (side) => (side === "home" ? project.home_name : project.away_name), look.side), coalesce("theme", patch))}
+          onTheme={(patch) => seq.edit((doc) => applyTheme(doc, patch, (side) => (side === "home" ? project.home_name : project.away_name), look.side), coalesce("theme", patch, "Logo e colori"))}
           hasRoster={hasRoster}
-          onLineup={(lineup, what) => selectedItem && seq.edit((doc) => setLineup(doc, selectedItem.id, lineup), what ? { coalesce: `lineup:${selectedItem.id}:${what}` } : undefined)}
+          onLineup={(lineup, what) => selectedItem && seq.edit((doc) => setLineup(doc, selectedItem.id, lineup), { label: "Modifica formazione", ...(what ? { coalesce: `lineup:${selectedItem.id}:${what}` } : {}) })}
           onLineupReset={() => selectedItem && void resetLineup(selectedItem.id)}
           item={selectedItem}
           graphic={found?.graphic ?? null}
@@ -514,12 +593,12 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
             const p = placed.find((x) => x.item.id === found.item.id);
             return p ? getTime() - p.start : null;
           }}
-          onItem={(patch) => selectedItem && seq.edit((doc) => updateItem(doc, selectedItem.id, patch), coalesce(`item:${selectedItem.id}`, patch))}
-          onDuration={(seconds) => selectedItem && seq.edit((doc) => setDuration(doc, selectedItem.id, seconds))}
+          onItem={(patch) => selectedItem && seq.edit((doc) => updateItem(doc, selectedItem.id, patch), coalesce(`item:${selectedItem.id}`, patch, selectedItem.kind === "card" ? "Modifica cartello" : selectedItem.kind === "freeze" ? "Modifica fermo immagine" : "Modifica clip"))}
+          onDuration={(seconds) => selectedItem && seq.edit((doc) => setDuration(doc, selectedItem.id, seconds), { label: "Durata" })}
           onSelectGraphic={setSelectedGraphicId}
-          onOther={(id, patch) => seq.edit((doc) => updateGraphic(doc, id, patch), coalesce(`g:${id}`, patch))}
-          onOthers={(changes) => seq.edit((doc) => updateGraphics(doc, changes), coalesce(`gs:${changes.map(([id]) => id).join(",")}`, changes[0]?.[1] ?? {}))}
-          onDeleteOne={(id) => seq.edit((doc) => removeGraphic(doc, id))}
+          onOther={(id, patch) => seq.edit((doc) => updateGraphic(doc, id, patch), coalesce(`g:${id}`, patch, "Modifica grafica"))}
+          onOthers={(changes) => seq.edit((doc) => updateGraphics(doc, changes), coalesce(`gs:${changes.map(([id]) => id).join(",")}`, changes[0]?.[1] ?? {}, "Modifica grafiche"))}
+          onDeleteOne={(id) => seq.edit((doc) => removeGraphic(doc, id), { label: "Elimina collegamento" })}
           onConnect={(a, b) => seq.edit((doc) => connectMarkers(doc, a, b))}
           onGroupFill={(group, on) => seq.edit((doc) => setGroupFill(doc, group, on))}
           playersKnown={(() => {
@@ -551,12 +630,12 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
           trackStatus={trackStatus}
           trackBusy={trackBusy}
           onTrackMode={(id) => {
-            setTool(null);
+            leaveTool();
             setTrackingId(id);
           }}
           onAutoTrack={(ids, fromStart) => void autoTrack(ids, fromStart)}
           onTrimTo={(edge, delta) => selectedItem && seq.edit((doc) => trimItem(doc, selectedItem.id, edge, delta, durations.get(selectedItem.video_id) ?? 0))}
-          onGraphic={(patch) => selectedGraphicId && seq.edit((doc) => patchGraphic(doc, selectedGraphicId, patch), coalesce(`g:${selectedGraphicId}`, patch))}
+          onGraphic={(patch) => selectedGraphicId && seq.edit((doc) => patchGraphic(doc, selectedGraphicId, patch), coalesce(`g:${selectedGraphicId}`, patch, "Modifica grafica"))}
           onDuplicateGraphic={() => {
             if (!found) return;
             // Next to where it is on screen now: it follows no player and no marker, so its points are those of this frame.
@@ -569,7 +648,7 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
               ground: found.graphic.ground !== undefined ? scene.time : undefined,
               points: (found.graphic.type === "lens" ? shown : shown.slice(0, found.graphic.points.length)).map((p) => ({ x: p.x + 0.02, y: p.y + 0.02 })),
             };
-            seq.edit((doc) => addGraphic(doc, found.item.id, copy));
+            seq.edit((doc) => addGraphic(doc, found.item.id, copy), { label: "Duplica grafica" });
             setSelectedGraphicId(copy.id);
           }}
           onDeleteItem={deleteSelected}
@@ -579,7 +658,7 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
 
       <section className="editor-timeline panel">
         <div className="editor-seqbar">
-          <select id="seq-select" className="select seq-select" value={seq.currentId ?? ""} onChange={(e) => seq.select(e.target.value)} aria-label="Sequenza">
+          <select id="seq-select" className="select seq-select" value={seq.currentId ?? ""} onChange={(e) => seq.select(e.target.value)} aria-label="Montaggio">
             {seq.list.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
           </select>
           {renaming !== null ? (
@@ -589,18 +668,18 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
           ) : (
             <button className="btn ghost bordered sm" onClick={() => setRenaming(current?.name ?? "")}>Rinomina</button>
           )}
-          <button className="btn ghost bordered sm" onClick={() => void seq.create(`Montaggio ${seq.list!.length + 1}`)}>Nuova sequenza</button>
+          <button className="btn ghost bordered sm" onClick={() => void seq.create(`Montaggio ${seq.list!.length + 1}`)}>Nuovo montaggio</button>
           <span className="seq-spacer" />
           <span className="muted seq-save">{seq.error ? <button className="btn ghost sm danger" onClick={() => void seq.retry()}>Non salvato · Riprova</button> : seq.saving ? "Salvataggio…" : "Salvato"}</span>
-          <button className="btn ghost bordered sm" onClick={seq.undo} disabled={!seq.canUndo} title="Annulla (⌘Z)" aria-label="Annulla (⌘Z)">↶</button>
-          <button className="btn ghost bordered sm" onClick={seq.redo} disabled={!seq.canRedo} title="Ripeti (⇧⌘Z)" aria-label="Ripeti (⇧⌘Z)">↷</button>
+          <button className="btn ghost bordered sm" onClick={seq.undo} disabled={!seq.canUndo} title={`Annulla${seq.undoLabel ? `: ${seq.undoLabel}` : ""} (⌘Z)`} aria-label={`Annulla${seq.undoLabel ? `: ${seq.undoLabel}` : ""} (⌘Z)`}>↶</button>
+          <button className="btn ghost bordered sm" onClick={seq.redo} disabled={!seq.canRedo} title={`Ripeti${seq.redoLabel ? `: ${seq.redoLabel}` : ""} (⇧⌘Z)`} aria-label={`Ripeti${seq.redoLabel ? `: ${seq.redoLabel}` : ""} (⇧⌘Z)`}>↷</button>
           <button className="btn sm primary" onClick={async () => {
-            // Export reads the sequence from the engine: the last change must be there first.
+            // Export reads the montage from the engine: the last change must be there first.
             await seq.flush();
             goTo("export");
           }} disabled={!total}>Esporta…</button>
           <span className="seq-divider" aria-hidden />
-          <button className="btn ghost bordered sm danger" onClick={() => setConfirmDelete(true)}>Elimina sequenza</button>
+          <button className="btn ghost bordered sm danger" onClick={() => setConfirmDelete(true)}>Elimina montaggio</button>
         </div>
         <SequenceTimeline
           placed={placed}
@@ -622,11 +701,11 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
             setSelectedGraphicId(id);
             setSelectedItemId(null);
           }}
-          onMove={(from, to) => seq.edit((doc) => moveItem(doc, from, to))}
-          onGraphicTime={(id, start, duration) => seq.edit((doc) => patchGraphic(doc, id, { start, duration }))}
+          onMove={(from, to) => seq.edit((doc) => moveItem(doc, from, to), { label: "Sposta nel montaggio" })}
+          onGraphicTime={(id, start, duration) => seq.edit((doc) => patchGraphic(doc, id, { start, duration }), { label: "Tempi della grafica" })}
           onTrim={(id, edge, delta) => {
             const it = seq.doc.items.find((x) => x.id === id);
-            if (it) seq.edit((doc) => trimItem(doc, id, edge, delta, durations.get(it.video_id) ?? 0));
+            if (it) seq.edit((doc) => trimItem(doc, id, edge, delta, durations.get(it.video_id) ?? 0), { label: "Accorcia o allunga" });
           }}
         />
       </section>
@@ -635,9 +714,9 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
 
       {confirmDelete && (
         <ConfirmDialog
-          title="Elimina sequenza"
-          message={<>Eliminare la sequenza <b>{current?.name}</b>? I tag e i video non vengono toccati.</>}
-          confirmLabel="Elimina sequenza"
+          title="Elimina montaggio"
+          message={<>Eliminare il montaggio <b>{current?.name}</b>? I tag e i video non vengono toccati.</>}
+          confirmLabel="Elimina montaggio"
           onCancel={() => setConfirmDelete(false)}
           onConfirm={() => {
             setConfirmDelete(false);
@@ -672,22 +751,16 @@ function LiveTime({ getTime, total }: { getTime: () => number; total: number }) 
   );
 }
 
-/** Small pictograms for the drawing tools. */
-function ToolIcon({ type }: { type: Tool }) {
-  const p = { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round" as const, strokeLinejoin: "round" as const, "aria-hidden": true };
-  switch (type) {
-    case "arrow": return <svg {...p}><path d="M5 19 19 5" /><path d="M11 5h8v8" /></svg>;
-    case "curve": return <svg {...p}><path d="M4 18C6 8 14 6 19 8" /><path d="m15 5 4 3-3 4" /></svg>;
-    case "line": return <svg {...p}><path d="M4 20 20 4" /></svg>;
-    case "disc": return <svg {...p}><circle cx="12" cy="12" r="7.5" /></svg>;
-    case "circle": return <svg {...p}><ellipse cx="12" cy="13" rx="8.5" ry="5" fill="currentColor" fillOpacity=".25" /></svg>;
-    case "lens": return <svg {...p}><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 5 5M8 10.5h5M10.5 8v5" /></svg>;
-    case "link": return <svg {...p}><ellipse cx="6" cy="16" rx="3.5" ry="2" /><ellipse cx="18" cy="8" rx="3.5" ry="2" /><path d="M9 14.5 15 9.5" /></svg>;
-    case "spotlight": return <svg {...p}><ellipse cx="12" cy="17" rx="7" ry="3" /><path d="M9 4h6l2 10H7z" opacity=".55" /></svg>;
-    case "rect": return <svg {...p}><rect x="4" y="6" width="16" height="12" rx="1" /></svg>;
-    case "zone": return <svg {...p}><path d="M4 17 8 6l9 2 3 10z" fill="currentColor" fillOpacity=".25" /></svg>;
-    case "freehand": return <svg {...p}><path d="M4 15c3-5 5 3 8-2s4-6 8-1" /></svg>;
-    case "text": return <svg {...p}><path d="M5 6h14M12 6v13" /></svg>;
-    case "timer": return <svg {...p}><circle cx="12" cy="13" r="7" /><path d="M12 13V9M10 3h4" /></svg>;
-  }
+/** What a drawing made, for the tooltip of undo. */
+function toolLabelOf(list: Graphic[]): string {
+  const last = list[list.length - 1];
+  return (last.group ? TOOL_NAMES.link.full : TOOL_NAMES[last.type].full).toLowerCase();
+}
+
+function LockIcon() {
+  return (
+    <svg width="9" height="9" viewBox="0 0 12 12" fill="currentColor" aria-hidden>
+      <path d="M3.5 5V3.5a2.5 2.5 0 0 1 5 0V5H9a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm1.2 0h2.6V3.5a1.3 1.3 0 0 0-2.6 0z" />
+    </svg>
+  );
 }

@@ -54,15 +54,41 @@ export function CodeWindow({ book, open, team, teamName, opponentName, onMoment,
     </button>
   );
 
+  /** A code both teams can do: the key for the analysed team, ⇧ + key (the narrow button) for the opponent. */
+  const pair = (key: string, main: JSX.Element, opp: JSX.Element) => (
+    <div key={key} className="cw-pair">
+      {main}
+      {opp}
+    </div>
+  );
+  const oppButton = (c: MomentCode) => (
+    <button
+      key={`${c.id}-opp`}
+      className={`cw-btn opp${isActive(open, c, true, opponentOwns) ? " active" : ""}`}
+      onClick={() => onMoment(c, true)}
+      title={`${c.nameOpp} (⇧${c.key}) · ${opponentName}`}
+      aria-label={c.nameOpp}
+    >
+      <span className="cw-name cw-opp-name">contro</span>
+      <kbd>⇧{c.key}</kbd>
+    </button>
+  );
+  const legend = (
+    <div className="cw-legend muted">
+      <span><kbd>tasto</kbd> {teamName}</span>
+      <span><kbd>⇧ tasto</kbd> {opponentName}</span>
+    </div>
+  );
+
   return (
     <div className="cw">
       {SECTIONS.map((s) => {
         const codes = visible.filter(s.test);
         if (!codes.length) return null;
         return (
-          <section key={s.momento} className="cw-section" style={{ "--c": MOMENTO_INFO[s.momento].color } as CSSProperties}>
-            <h3 className="cw-title">
-              <b>{s.momento}</b> {s.title}
+          <section key={s.momento} className="cw-section" style={{ "--c": MOMENTO_INFO[s.momento].color } as CSSProperties} aria-label={s.title}>
+            <h3 className="cw-title" title={s.title}>
+              <b>{s.momento}</b> <span className="cw-long">{s.title}</span>
             </h3>
             <div className="cw-grid">{codes.map((c) => momentButton(c))}</div>
           </section>
@@ -70,51 +96,64 @@ export function CodeWindow({ book, open, team, teamName, opponentName, onMoment,
       })}
 
       {setPieces.length > 0 && (
-        <section className="cw-section" style={{ "--c": MOMENTO_INFO.PI.color } as CSSProperties}>
-          <h3 className="cw-title">
-            <b>PI</b> Palle inattive
+        <section className="cw-section" style={{ "--c": MOMENTO_INFO.PI.color } as CSSProperties} aria-label="Palle inattive">
+          <h3 className="cw-title" title="Palle inattive">
+            <b>PI</b> <span className="cw-long">Palle inattive</span>
           </h3>
-          <div className="cw-two">
-            <div className="cw-col-head muted">A favore · {teamName}</div>
-            <div className="cw-col-head muted">Contro · {opponentName}</div>
-            {setPieces.map((c) => [momentButton(c, false, c.name), momentButton(c, true, c.nameOpp)])}
+          <div className="cw-body">
+            {legend}
+            <div className="cw-pairs">
+              {setPieces.map((c) => (c.shiftOpp ? pair(c.id, momentButton(c, false, shortSetPiece(c.name)), oppButton(c)) : momentButton(c)))}
+            </div>
           </div>
         </section>
       )}
 
-      {stop && (
-        <section className="cw-section" style={{ "--c": MOMENTO_INFO.GF.color } as CSSProperties}>
-          <div className="cw-grid">{momentButton(stop)}</div>
-        </section>
-      )}
-
-      <section className="cw-section events">
-        <h3 className="cw-title">
-          <b>EV</b> Eventi
+      <section className="cw-section events" aria-label="Eventi">
+        <h3 className="cw-title" title="Eventi">
+          <b>EV</b> <span className="cw-long">Eventi</span>
         </h3>
-        <div className="cw-two">
-          <div className="cw-col-head muted">{teamName}</div>
-          <div className="cw-col-head muted">{opponentName} (⇧)</div>
-          {events.map((c) => [
-            <button key={c.id} className="cw-btn ev" style={{ "--c": c.color } as CSSProperties} onClick={() => onEvent(c, false)} title={`${c.name} (${c.key})`}>
-              <span className="cw-name">{c.name}</span>
-              <kbd>{c.key}</kbd>
-            </button>,
-            <button key={`${c.id}-opp`} className="cw-btn ev" style={{ "--c": c.color } as CSSProperties} onClick={() => onEvent(c, true)} title={`${c.nameOpp} (⇧${c.key})`}>
-              <span className="cw-name">{c.nameOpp}</span>
-              <kbd>⇧{c.key}</kbd>
-            </button>,
-          ])}
-        </div>
-        {marker && (
-          <div className="cw-grid marker">
-            <button className="cw-btn ev" style={{ "--c": marker.color } as CSSProperties} onClick={() => onEvent(marker, false)}>
-              <span className="cw-name">{marker.name}</span>
-              <kbd>{marker.key}</kbd>
-            </button>
+        <div className="cw-body">
+          {setPieces.length === 0 && legend}
+          <div className="cw-pairs">
+            {events.map((c) =>
+              pair(
+                c.id,
+                <button className="cw-btn ev" style={{ "--c": c.color } as CSSProperties} onClick={() => onEvent(c, false)} title={`${c.name} (${c.key}) · ${teamName}`}>
+                  <span className="cw-name">{c.name}</span>
+                  <kbd>{c.key}</kbd>
+                </button>,
+                <button className="cw-btn ev opp" style={{ "--c": c.color } as CSSProperties} onClick={() => onEvent(c, true)} title={`${c.nameOpp} (⇧${c.key}) · ${opponentName}`} aria-label={c.nameOpp}>
+                  <span className="cw-name cw-opp-name">contro</span>
+                  <kbd>⇧{c.key}</kbd>
+                </button>,
+              ),
+            )}
           </div>
-        )}
+        </div>
       </section>
+
+      {(stop || marker) && (
+        <section className="cw-section" style={{ "--c": MOMENTO_INFO.GF.color } as CSSProperties} aria-label="Gioco fermo e segnaposto">
+          <h3 className="cw-title" title="Gioco fermo e segnaposto">
+            <b>GF</b> <span className="cw-long">Gioco fermo</span>
+          </h3>
+          <div className="cw-grid">
+            {stop && momentButton(stop)}
+            {marker && (
+              <button className="cw-btn ev" style={{ "--c": marker.color } as CSSProperties} onClick={() => onEvent(marker, false)} title={`${marker.name} (${marker.key})`}>
+                <span className="cw-name">{marker.name}</span>
+                <kbd>{marker.key}</kbd>
+              </button>
+            )}
+          </div>
+        </section>
+      )}
     </div>
   );
+}
+
+/** Beside its «contro» button a set piece does not need «a favore» (the full name stays in the tooltip). */
+function shortSetPiece(name: string): string {
+  return name.replace(/ a favore$/i, "");
 }

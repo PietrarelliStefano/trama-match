@@ -3,8 +3,11 @@
  * tracking as it is and made to look like a video pre-analysis (scripts/eval/degrade.ts).
  *
  *   engine/.venv/bin/python scripts/eval/metrica_matches.py /tmp/metrica
- *   cd app && npx vite-node ../scripts/eval/metrica_rules.ts -- /tmp/metrica [partite=1,2,3] [modo=pulito,video] [semi=3] [v=cross] [regola=valore ...]
+ *   cd app && npx vite-node ../scripts/eval/metrica_rules.ts -- /tmp/metrica [partite=1,2,3] [modo=pulito,video] [semi=3] [abbina=uno] [v=cross] [regola=valore ...]
  *
+ * - abbina=uno: proposals and real events matched one to one (quality.matchPairs, as the app's «Qualità AI» does
+ *   since 15 November 2026), the closest first; by default every proposal near a real event is right and every
+ *   real event near a proposal is found, as in the tables of docs/STATO.md up to then (4-5 points more);
  * - partite: which matches (default all three). The rule of the house: tune on ONE (match 1), check on the others;
  * - modo: "pulito" = the tracking as Metrica gives it, "video" = degraded (default both);
  * - semi: how many different degradations are added up in "video" (default 3);
@@ -32,7 +35,7 @@
  *   (within 3 s before the clip and 6 s into it). Only the precision counts: most recoveries are not proposed by design;
  * - ingresso in area: read on the clean ball path with the team of Metrica's last event (so on clean tracking it
  *   only checks who had the ball; it is there to see what the degraded tracking loses).
- * A proposal is right within ±3 s of a real event of the same team (as quality.benchmark).
+ * A proposal is right within ±3 s of a real event of the same team (the window of quality.benchmark).
  */
 import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
@@ -43,7 +46,7 @@ import * as current from "../../app/src/ai/proposals";
 const mod = (process.env.PROPOSALS ? await import(/* @vite-ignore */ process.env.PROPOSALS) : current) as typeof current;
 const { propose, stoppages } = mod;
 import { mergeRules } from "../../app/src/ai/rules";
-import { MATCH_S } from "../../app/src/ai/quality";
+import { MATCH_S, matchPairs } from "../../app/src/ai/quality";
 import { degrade, nullRuns, VIDEO_LIKE } from "./degrade";
 
 const args = process.argv.slice(2).filter((a) => a !== "--");
@@ -56,7 +59,7 @@ const opt: Record<string, string> = {};
 const given: Record<string, number | boolean> = {};
 for (const kv of args.slice(1)) {
   const [k, v] = kv.split("=");
-  if (["partite", "modo", "semi", "v", "fermo"].includes(k)) opt[k] = v;
+  if (["partite", "modo", "semi", "v", "fermo", "abbina"].includes(k)) opt[k] = v;
   else if (k.startsWith("d.")) (VIDEO_LIKE as unknown as Record<string, number>)[k.slice(2)] = Number(v);
   else given[k] = v === "true" ? true : v === "false" ? false : Number(v);
 }
@@ -225,9 +228,14 @@ function run(data: AnalysisData, map: AnalysisInfo["team_map"], truth: Record<Ty
   for (const type of TYPES) {
     const mine = pick(type, all);
     const { real, neutral } = truth[type];
-    const right = mine.filter((m) => real.some((r) => matchesReal(type, m, r)));
+    let right = mine.filter((m) => real.some((r) => matchesReal(type, m, r)));
+    let caught = real.filter((r) => mine.some((m) => matchesReal(type, m, r)));
+    if (opt.abbina === "uno") {
+      const pairs = matchPairs(mine, real, (m, r) => (matchesReal(type, m, r) ? Math.abs(when(type, m) - r.t) : null));
+      right = pairs.map(([i]) => mine[i]);
+      caught = pairs.map(([, j]) => real[j]);
+    }
     const grey = mine.filter((m) => !right.includes(m) && neutral.some((r) => matchesReal(type, m, r)));
-    const caught = real.filter((r) => mine.some((m) => matchesReal(type, m, r)));
     rows[type] = { real: real.length, found: mine.length, right: right.length, neutral: grey.length, caught: caught.length };
     // A real long ball inside a proposed counter-attack of the same team is not missed: it is proposed as that.
     if (type === "gioco_diretto") inCounter = real.filter((r) => !caught.includes(r) && all.some((e) => e.attack_phase === "contropiede" && e.owner === r.side && r.t >= e.start && r.t <= e.end)).length;
@@ -307,7 +315,7 @@ function print(title: string, r: Result): void {
 }
 
 const changed = Object.entries(rules).filter(([k, v]) => v !== mergeRules()[k as keyof typeof rules]).map(([k, v]) => `${k}=${v}`);
-console.log(`Regole: ${changed.join(" ") || "predefinite"}`);
+console.log(`Regole: ${changed.join(" ") || "predefinite"}${opt.abbina === "uno" ? " · abbinamento uno a uno" : ""}`);
 const sums: Record<string, Result | null> = {};
 for (const n of matches) {
   const { dump, raw } = load(n);

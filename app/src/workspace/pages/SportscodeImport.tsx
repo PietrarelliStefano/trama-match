@@ -1,14 +1,16 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, ApiError } from "../../api/client";
+import type { TagEvent } from "../../api/types";
 import { PART_LABELS, type MatchEvent, type Player, type Project, type SportscodeFile, type SportscodeSettings, type SportscodeTeam, type TeamSide } from "../../api/types";
 import { buildCodebook, type CodebookSettings } from "../../analysis/codebook";
 import { placeMatchEvents } from "../../analysis/derive";
 import { other } from "../../analysis/perspective";
 import {
-  codeOptions, codeRows, findOffset, importOps, instanceTags, savedMapping, shotMarks, targetName, type CodeRow, type OffsetResult,
+  codeOptions, codeRows, coincidentTags, findOffset, importOps, instanceTags, savedMapping, shotMarks, targetName, type CodeRow, type OffsetResult,
 } from "../../analysis/sportscode";
 import { Dialog } from "../../components/Dialog";
 import { FileBrowser } from "../../components/FileBrowser";
+import { notify } from "../../lib/notify";
 import { navigate } from "../../lib/router";
 import "./SportscodeImport.css";
 
@@ -17,6 +19,8 @@ interface Props {
 }
 
 interface Done {
+  /** Clips left out because a confirmed tag already says the same. */
+  skipped: number;
   tags: number;
   kept: number;
   replaced: number;
@@ -65,7 +69,8 @@ export function SportscodeImport({ project }: Props) {
           <span>
             {done.tags} tag da Sportscode nella coda Proposte ({done.video})
             {done.replaced ? `; sostituite le ${done.replaced} proposte ancora da rivedere della volta precedente` : ""}
-            {done.kept ? `; ${done.kept} già accettati o scartati non riproposti` : ""}.
+            {done.kept ? `; ${done.kept} già accettati o scartati non riproposti` : ""}
+            {done.skipped ? `; ${done.skipped} uguali a tag già confermati non importate` : ""}.
           </span>
           <button className="btn sm" onClick={() => navigate({ screen: "project", projectId: project.id, page: "analisi" })}>
             Apri Analisi
@@ -73,7 +78,16 @@ export function SportscodeImport({ project }: Props) {
         </div>
       )}
       {picking && <FileBrowser title="Timeline di Sportscode (.xml)" kind="data" onPick={(p) => void open(p)} onClose={() => setPicking(false)} />}
-      {file && <MappingDialog project={project} file={file} onClose={() => setFile(null)} onDone={(d) => { setFile(null); setDone(d); }} />}
+      {file && <MappingDialog project={project} file={file} onClose={() => setFile(null)} onDone={(d) => {
+        setFile(null);
+        setDone(d);
+        // The panel is far down the page: the outcome also where it is seen, with the way to the queue.
+        notify(`${d.tags} tag da Sportscode nella coda Proposte${d.skipped ? ` (${d.skipped} uguali a tag già confermati non importate)` : ""}.`, {
+          tone: "ok",
+          ms: 10000,
+          action: { label: "Apri Analisi", run: () => navigate({ screen: "project", projectId: project.id, page: "analisi" }) },
+        });
+      }} />}
     </div>
   );
 }
@@ -96,6 +110,16 @@ function MappingDialog({ project, file, onClose, onDone }: DialogProps) {
   const [found, setFound] = useState<OffsetResult | null | "none">(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // The tags of the match, to warn about clips that would double confirmed tags (read again at the import).
+  const [existing, setExisting] = useState<TagEvent[]>([]);
+  const [skipSame, setSkipSame] = useState(true);
+  useEffect(() => {
+    let cancelled = false;
+    api.listEvents(project.id).then((list) => !cancelled && setExisting(list)).catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [project.id]);
 
   const analysed: TeamSide = project.analysis_team || "home";
   const names = useMemo(() => ({ home: project.home_name, away: project.away_name }), [project.home_name, project.away_name]);
@@ -151,9 +175,10 @@ function MappingDialog({ project, file, onClose, onDone }: DialogProps) {
     try {
       await api.saveSportscodeMap(savedMapping(saved, rows));
       const events = await api.listEvents(project.id);
-      const ops = importOps(events, video.id, preview.tags, file.file);
+      const same = skipSame ? new Set(coincidentTags(events, video.id, preview.tags).map((t) => t.id)) : new Set<string>();
+      const ops = importOps(events, video.id, preview.tags.filter((t) => !same.has(t.id)), file.file);
       await api.applyEvents(project.id, { upsert: ops.upsert, delete: ops.delete });
-      onDone({ tags: ops.upsert.length, kept: ops.kept, replaced: ops.replaced, video: `${PART_LABELS[video.part]} · ${video.file_name}` });
+      onDone({ skipped: same.size, tags: ops.upsert.length, kept: ops.kept, replaced: ops.replaced, video: `${PART_LABELS[video.part]} · ${video.file_name}` });
     } catch (e) {
       setError(e instanceof ApiError ? e.message : String(e));
       setBusy(false);
@@ -161,10 +186,13 @@ function MappingDialog({ project, file, onClose, onDone }: DialogProps) {
   };
 
   const toMap = rows.filter((r) => !r.target).length;
+  const same = useMemo(() => (preview ? coincidentTags(existing, videoId, preview.tags).length : 0), [existing, videoId, preview]);
+  const toImport = preview ? preview.tags.length - (skipSame ? same : 0) : 0;
   const footer = (
     <>
       <span className="muted sc-summary">
-        {preview ? `${preview.tags.length} clip diventano proposte` : "Spostamento non valido"}
+        {preview ? `${toImport} clip diventano proposte` : "Spostamento non valido"}
+        {preview && same && skipSame ? ` · ${same} uguali a tag già confermati, non importate` : ""}
         {preview?.unmapped ? ` · ${preview.unmapped} da abbinare, non importate` : ""}
         {preview?.ignored ? ` · ${preview.ignored} ignorate` : ""}
         {preview?.dropped ? ` · ${preview.dropped} fuori dal video o troppo brevi` : ""}
@@ -172,7 +200,7 @@ function MappingDialog({ project, file, onClose, onDone }: DialogProps) {
       <button className="btn" onClick={onClose}>
         Annulla
       </button>
-      <button className="btn primary" onClick={() => void run()} disabled={busy || !preview?.tags.length || !saved}>
+      <button className="btn primary" onClick={() => void run()} disabled={busy || !toImport || !saved}>
         {busy ? "Importazione…" : "Importa come proposte"}
       </button>
     </>
@@ -223,6 +251,18 @@ function MappingDialog({ project, file, onClose, onDone }: DialogProps) {
           <button className="btn sm" onClick={() => setOffset(String(found.offset))}>
             Usa
           </button>
+        </div>
+      )}
+      {same > 0 && (
+        <div className="notice sc-same" role="status">
+          <span>
+            <b>{same} clip coincidono con tag già confermati</b> su questo video (stesso codice, stessa squadra, stessi tempi): importandole
+            avresti dei doppioni nella coda Proposte.
+          </span>
+          <label className="sc-same-check">
+            <input type="checkbox" checked={skipSame} onChange={(e) => setSkipSame(e.target.checked)} />
+            Non importare quelle che coincidono
+          </label>
         </div>
       )}
       {toMap > 0 && <div className="notice">{toMap} codici da abbinare: le loro clip non vengono importate finché non scegli un codice (o Ignora).</div>}

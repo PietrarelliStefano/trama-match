@@ -9,6 +9,7 @@ import { prepareAnalysis } from "./ai";
 import { examplesOf, tagsInSequences, type Example } from "./learn";
 import { extractClips, rankClips, type CodedClips } from "./patterns";
 import { cleanRanking } from "./rankingSettings";
+import { effectiveRules, readRulesSettings } from "./ruleProfiles";
 
 /** What is needed of the API (api/client.ts), so tests can stand in for it. */
 export interface MatchLoader {
@@ -24,6 +25,11 @@ export interface MatchRequest {
   /** The analysed team's side in that match. */
   team: TeamSide;
   settings?: unknown;
+  /**
+   * The rules file (`Dati/fasi.json`, as the API gives it): each match is read with its own rules, from its
+   * profile and its own changes (ruleProfiles.effectiveRules). None = the defaults.
+   */
+  ruleSettings?: unknown;
   /** Also the examples for learn.ts: accepted imported tags, chosen or not. */
   examples?: boolean;
 }
@@ -40,6 +46,7 @@ export interface MatchClips {
 export async function loadMatch(loader: MatchLoader, req: MatchRequest): Promise<MatchClips> {
   const settings = cleanRanking(req.settings);
   const [project, events] = await Promise.all([loader.getProject(req.projectId), loader.listEvents(req.projectId)]);
+  const rules = req.ruleSettings === undefined ? undefined : effectiveRules(readRulesSettings(req.ruleSettings), project).rules;
   const byKey = new Map<string, CodedClips>();
   let videos = 0;
   let tags = 0;
@@ -52,7 +59,7 @@ export async function loadMatch(loader: MatchLoader, req: MatchRequest): Promise
     if (!raw) continue;
     const context = events.filter((e) => e.video_id === v.id && e.kind === "event" && e.status !== "rejected");
     // The document lives only inside this step: after it, the features are all that is left of the video.
-    const groups = extractClips([{ id: v.id, matchId: project.id, data: prepareAnalysis(raw, v.second_half), map: info.team_map, team: req.team, tags: mine, context }], settings);
+    const groups = extractClips([{ id: v.id, matchId: project.id, data: prepareAnalysis(raw, v.second_half), map: info.team_map, team: req.team, tags: mine, context, rules }], settings);
     videos++;
     tags += mine.length;
     for (const g of groups) {

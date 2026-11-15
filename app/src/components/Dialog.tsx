@@ -107,11 +107,13 @@ interface ConfirmProps {
   title: string;
   message: ReactNode;
   confirmLabel: string;
+  /** "danger" (default) for what removes something, "primary" for a plain confirmation. */
+  confirmTone?: "danger" | "primary";
   onConfirm: () => void;
   onCancel: () => void;
 }
 
-export function ConfirmDialog({ title, message, confirmLabel, onConfirm, onCancel }: ConfirmProps) {
+export function ConfirmDialog({ title, message, confirmLabel, confirmTone = "danger", onConfirm, onCancel }: ConfirmProps) {
   return (
     <Dialog
       title={title}
@@ -121,7 +123,7 @@ export function ConfirmDialog({ title, message, confirmLabel, onConfirm, onCance
           <button className="btn" onClick={onCancel}>
             Annulla
           </button>
-          <button className="btn danger solid" onClick={onConfirm} autoFocus>
+          <button className={confirmTone === "danger" ? "btn danger solid" : "btn primary"} onClick={onConfirm} autoFocus>
             {confirmLabel}
           </button>
         </>
@@ -130,4 +132,48 @@ export function ConfirmDialog({ title, message, confirmLabel, onConfirm, onCance
       <div>{message}</div>
     </Dialog>
   );
+}
+
+interface CloseGuard {
+  /** Use it for Esc, ✕ and «Annulla»: closes at once when nothing changed, asks otherwise. */
+  requestClose: () => void;
+  /** Render it beside the dialog: the question, while it is being asked. */
+  prompt: ReactNode;
+}
+
+/**
+ * A window with changes to save must not lose them to Esc or ✕: «Hai modifiche non salvate»
+ * with Salva / Scarta / Continua a modificare. `save` saves and closes by itself (as the window's own «Salva»).
+ */
+export function useCloseGuard(dirty: boolean, close: () => void, save: () => void | Promise<void>, canSave = true): CloseGuard {
+  const [asking, setAsking] = useState(false);
+  const requestClose = () => {
+    if (dirty) setAsking(true);
+    else close();
+  };
+  const prompt = asking ? (
+    <Dialog
+      title="Hai modifiche non salvate"
+      onClose={() => setAsking(false)}
+      footer={
+        <>
+          <button className="btn" onClick={() => setAsking(false)}>
+            Continua a modificare
+          </button>
+          <button className="btn danger" onClick={() => { setAsking(false); close(); }}>
+            Scarta
+          </button>
+          <button className="btn primary" disabled={!canSave} onClick={() => { setAsking(false); void save(); }} autoFocus>
+            Salva
+          </button>
+        </>
+      }
+    >
+      <div>
+        Chiudendo adesso le modifiche fatte in questa finestra vanno perse.
+        {!canSave && <> Così come sono non si possono salvare: correggi i valori segnalati, oppure scartale.</>}
+      </div>
+    </Dialog>
+  ) : null;
+  return { requestClose, prompt };
 }

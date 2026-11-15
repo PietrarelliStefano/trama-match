@@ -1,7 +1,7 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import {
-  alphaAt, basePoint, bounds, canGoUnder, LENS_RADIUS, lensAt, tracePlate, canLabel, defaultFade, defaults, drawCard, drawGraphic, hitTest, markerNear, MARKER_RX, MARKER_RY, pointsAt, rebase,
-  reshapePoints, sceneOf, timingAt, trackHandles, translate, type Scene,
+  alphaAt, basePoint, bounds, canGoUnder, LENS_RADIUS, lensAt, tracePlate, canLabel, defaultFade, defaults, drawCard, drawGraphic, hitTest, markerNear, MARKER_RX, MARKER_RY, newTiming, pointsAt, rebase,
+  reshapePoints, sceneOf, trackHandles, translate, type Scene,
   drawBanner, lineupHit, lineupPlace, lineupPoint,
 } from "./graphics";
 import { movePlayer } from "./lineupCard";
@@ -10,6 +10,7 @@ import { activeAt, bendArrow, drawnGraphics, itemAt, setKeyframe, sourceTime, tr
 import { PlayerMasker, type BoxSample } from "./playerMask";
 import { clockFromVideo, holdClock, presentedTimeOf } from "./videoFrames";
 import type { StudioLook } from "./theme";
+import type { Tool } from "./shortcuts";
 import { newId } from "../analysis/tagging";
 import "./Viewer.css";
 
@@ -22,8 +23,7 @@ export interface ViewerHandle {
   isPlaying: () => boolean;
 }
 
-/** A drawing tool: a kind of graphic, or linked markers (several graphics from one gesture). */
-export type Tool = GraphicType | "link";
+export type { Tool };
 
 interface Props {
   placed: Placed[];
@@ -38,6 +38,8 @@ interface Props {
   bannerOf: (itemId: string) => BannerInfo | null;
   look?: StudioLook;
   tool: Tool | null;
+  /** The tool stays on after each drawing, until Esc: nothing asks for a label in between. */
+  toolLocked?: boolean;
   selectedGraphicId: string | null;
   /** The graphic whose points are being moved over time. */
   trackingId: string | null;
@@ -83,6 +85,9 @@ interface LineupDrag {
 }
 
 const HANDLE = 0.012;
+/** Half the side of the area that grabs a handle, in pixels on screen: a handle is 12 px, what grabs it 22. */
+const HANDLE_GRAB_PX = 11;
+const HANDLE_HALF_PX = 6;
 const CLOSE_TOLERANCE = 0.02;
 const WHEEL_SENSITIVITY = 0.0035;
 const MARKER_FADE = 0.5;
@@ -335,13 +340,71 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
     return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height };
   };
 
+  /** How near the pointer must be to a handle, in shares of the frame's width: never less than `HANDLE_GRAB_PX` on screen. */
+  const grabRadius = () => Math.max(HANDLE, HANDLE_GRAB_PX / Math.max(1, sizeRef.current.w));
+
+  /** The graphics on screen at the playhead, bottom to top, each with the scene of its item. */
+  const candidatesAt = () => {
+    const t = clock.current.t;
+    return activeAt(placed, t >= total ? total - 0.01 : t).flatMap((p) => {
+      const local = t - p.start;
+      const scene = sceneAt(p, p.item.graphics);
+      return p.item.graphics.filter((g) => local >= g.start && local <= g.start + g.duration).map((g) => ({ g, itemId: p.item.id, scene }));
+    });
+  };
+
+  /** What of the selected graphic (already rebased) is under the pointer: the rim of a lens, the bend dot, a handle. */
+  const gripAt = (g: Graphic, scene: Scene, pt: Point): { mode: "lensSize" | "bend" | "point"; index: number } | null => {
+    const r = grabRadius();
+    if (g.type === "lens") {
+      const [, center] = pointsAt(g, scene);
+      const away = Math.hypot(pt.x - center.x, (pt.y - center.y) * (9 / 16));
+      if (Math.abs(away - (g.radius ?? LENS_RADIUS)) < r * 0.8) return { mode: "lensSize", index: -1 };
+    }
+    const pts = pointsAt(g, scene);
+    // The nearest one: on a short arrow the areas of the ends and of the bend dot overlap.
+    let best: { mode: "bend" | "point"; index: number } | null = null;
+    let bestD = r;
+    if (g.type === "arrow" && !g.tracks) {
+      const d = dist({ x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 }, pt);
+      if (d < bestD) [best, bestD] = [{ mode: "bend", index: -1 }, d];
+    }
+    for (const i of reshapePoints(g)) {
+      const d = dist(pts[i], pt);
+      if (d < bestD) [best, bestD] = [{ mode: "point", index: i }, d];
+    }
+    return best;
+  };
+
+  /** The pointer over the picture says what a press would do there. */
+  const cursorAt = (pt: Point): string => {
+    if (props.presenting) return "";
+    if (trackingId) {
+      const followed = candidatesAt().find((c) => c.g.id === trackingId);
+      return followed && trackHandles(followed.g, followed.scene).some((h) => dist(h.point, pt) < grabRadius() * 1.3) ? "grab" : "crosshair";
+    }
+    if (tool) return "crosshair";
+    const candidates = candidatesAt();
+    const selected = candidates.find((c) => c.g.id === selectedGraphicId);
+    const grip = selected ? gripAt(rebase(selected.g, selected.scene), selected.scene, pt) : null;
+    if (grip) return grip.mode === "bend" ? "grab" : "nwse-resize";
+    if ([...candidates].reverse().some((c) => hitTest(c.g, pt, 0.015, c.scene))) return "move";
+    const t = clock.current.t;
+    const card = activeAt(placed, t >= total ? total - 0.01 : t).find((p) => p.item.kind === "card" && p.item.lineup);
+    if (card?.item.kind === "card" && card.item.lineup && lineupHit(card.item.lineup, pt)) return "grab";
+    return "";
+  };
+  const showCursor = (pt: Point | null) => {
+    if (canvas.current) canvas.current.style.cursor = drag.current && drag.current.mode !== "create" ? "grabbing" : pt ? cursorAt(pt) : "";
+  };
+
   /** New graphic on the item under the playhead. */
   const newGraphic = (type: GraphicType, points: Point[], fade = defaultFade(type)): { itemId: string; place: Placed; g: Graphic } | null => {
     const p = itemAt(placed, Math.min(clock.current.t, total - 0.01));
     if (!p) return null;
     const length = p.end - p.start;
     const local = Math.max(0, clock.current.t - p.start);
-    const timing = timingAt(local, length, fade, p.item.kind === "clip" ? 4 : Infinity);
+    const timing = newTiming(p.item.kind, local, length, fade);
     const base = defaults(type);
     return { itemId: p.item.id, place: p, g: {
         id: newId(), type, ...timing, points, ...base, under: canGoUnder(type) && p.item.kind !== "card",
@@ -429,7 +492,7 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
         const g = p.item.graphics.find((x) => x.id === trackingId);
         if (!g) continue;
         const scene = sceneAt(p, p.item.graphics);
-        const handle = trackHandles(g, scene).find((h) => dist(h.point, pt) < HANDLE * 1.6);
+        const handle = trackHandles(g, scene).find((h) => dist(h.point, pt) < Math.max(HANDLE * 1.6, grabRadius() * 1.3));
         if (handle) {
           drag.current = { graphic: g, itemId: p.item.id, mode: "track", pointIndex: handle.index, origin: pt, original: g, scene };
           capture();
@@ -464,33 +527,17 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
       return;
     }
     // Select / move / reshape.
-    const candidates = here.flatMap((p) => {
-      const local = t - p.start;
-      const scene = sceneAt(p, p.item.graphics);
-      return p.item.graphics.filter((g) => local >= g.start && local <= g.start + g.duration).map((g) => ({ g, itemId: p.item.id, scene }));
-    });
+    const candidates = candidatesAt();
     const selected = candidates.find((c) => c.g.id === selectedGraphicId);
     if (selected) {
       const { scene, itemId } = selected;
       const g = rebase(selected.g, scene);
-      if (g.type === "lens") {
-        const [, center] = pointsAt(g, scene);
-        const r = g.radius ?? LENS_RADIUS;
-        const away = Math.hypot(pt.x - center.x, (pt.y - center.y) * (9 / 16));
-        if (Math.abs(away - r) < HANDLE * 0.8) {
-          drag.current = { graphic: g, itemId, mode: "lensSize", pointIndex: -1, origin: pt, original: g, scene };
-          capture();
-          return;
-        }
-      }
-      const begin = (mode: Drag["mode"], pointIndex = -1) => {
-        drag.current = { graphic: g, itemId, mode, pointIndex, origin: pt, original: g, scene };
+      const grip = gripAt(g, scene, pt);
+      if (grip) {
+        drag.current = { graphic: g, itemId, mode: grip.mode, pointIndex: grip.index, origin: pt, original: g, scene };
         capture();
-      };
-      const pts = pointsAt(g, scene);
-      if (g.type === "arrow" && !g.tracks && dist({ x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 }, pt) < HANDLE) return begin("bend");
-      const index = reshapePoints(g).find((i) => dist(pts[i], pt) < HANDLE);
-      if (index !== undefined) return begin("point", index);
+        return;
+      }
     }
     const hit = [...candidates].reverse().find((c) => hitTest(c.g, pt, 0.015, c.scene));
     props.onSelectGraphic(hit?.g.id ?? null);
@@ -518,6 +565,7 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
   const onPointerMove = (e: React.PointerEvent) => {
     const pt = toPoint(e);
     hover.current = pt;
+    showCursor(pt);
     const dr = draftRef.current;
     if (dr?.kind === "zone" && dr.down) {
       const last = dr.points[dr.points.length - 1];
@@ -590,6 +638,7 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
     if (ld?.moved) props.onLineupMove?.(ld.itemId, ld.playerId, ld.x, ld.y);
     const d = drag.current;
     drag.current = null;
+    showCursor(hover.current);
     if (!d) return;
     if (d.mode === "create") {
       let g = d.graphic;
@@ -606,7 +655,7 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
       if (!place) return;
       g = withAnchors(g, place);
       finish(d.itemId, [g]);
-      if (canLabel(g)) {
+      if (canLabel(g) && !props.toolLocked) {
         const c = g.type === "circle" ? g.points[0] : { x: (g.points[0].x + g.points[1].x) / 2, y: (g.points[0].y + g.points[1].y) / 2 };
         setLabelEdit({ id: g.id, field: "label", at: c, value: "" });
       }
@@ -640,6 +689,11 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
     if (tool !== "zone" && tool !== "link") setDraft(null);
   }, [tool]);
 
+  // A tool chosen or left by its key, with the pointer still over the picture.
+  useEffect(() => {
+    showCursor(hover.current);
+  }); // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => {
     if (!draft) return;
     const onKey = (e: KeyboardEvent) => {
@@ -661,6 +715,9 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
+          onPointerLeave={() => {
+            hover.current = null;
+          }}
           onClick={onClick}
           onDoubleClick={() => finishDraft()}
         />
@@ -763,7 +820,12 @@ function drawSelection(ctx: CanvasRenderingContext2D, g: Graphic, W: number, H: 
     ctx.setLineDash([]);
   }
   ctx.fillStyle = "#e6ad46";
-  for (const i of reshapePoints(g)) square(ctx, pts[i], W, H, 4 * dpr);
+  ctx.strokeStyle = "#111";
+  for (const i of reshapePoints(g)) {
+    square(ctx, pts[i], W, H, HANDLE_HALF_PX * dpr);
+    ctx.strokeRect(pts[i].x * W - HANDLE_HALF_PX * dpr, pts[i].y * H - HANDLE_HALF_PX * dpr, HANDLE_HALF_PX * 2 * dpr, HANDLE_HALF_PX * 2 * dpr);
+  }
+  ctx.strokeStyle = "#e6ad46";
   ctx.fillStyle = "#ffffff";
   if (g.type === "arrow" && !g.tracks) dot(ctx, { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 }, W, H, 6 * dpr);
   if (g.type === "curve") {

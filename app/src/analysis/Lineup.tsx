@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import type { MatchEvent, Player, Project, TeamSide, Video } from "../api/types";
-import { applySubstitutions, drawnAttack, formationChoices, inkOn, layoutLineup, matchClock, placesFit, shortName, substitutionsDone, substitutionsOf, type Spot } from "./lineupLayout";
+import { applySubstitutions, drawnAttack, lineupsCollapsed, formationChoices, inkOn, layoutLineup, matchClock, placesFit, shortName, substitutionsDone, substitutionsOf, type Spot } from "./lineupLayout";
 import "./Lineup.css";
 
 interface Props {
@@ -41,6 +41,19 @@ export function MatchLineups({ players, project, team, video, events, onFormatio
     return () => window.clearInterval(id);
   }, [secondHalf, getTime, subs, video]);
   const [hover, setHover] = useState<{ id: string; rect: DOMRect } | null>(null);
+  // Closed, the room goes to the buttons above: remembered, and closed by itself the first time in a short window.
+  const [collapsed, setCollapsed] = useState(() => lineupsCollapsed(readStored(), window.innerHeight));
+  const toggle = () => {
+    setCollapsed((c) => {
+      try {
+        window.localStorage.setItem(COLLAPSED_KEY, c ? "0" : "1");
+      } catch {
+        // No storage (private window): the choice lasts until the page goes.
+      }
+      return !c;
+    });
+    setHover(null);
+  };
 
   const analysedRight = drawnAttack(direction, flipped, teamRight);
   const homeRight = team === "home" ? analysedRight : !analysedRight;
@@ -67,9 +80,28 @@ export function MatchLineups({ players, project, team, video, events, onFormatio
     );
   }
 
+  const toggleButton = (
+    <button className="btn ghost sm lineups-toggle" onClick={toggle} aria-expanded={!collapsed} title={collapsed ? "Mostra le formazioni" : "Nascondi le formazioni: più spazio alla pulsantiera"}>
+      <span aria-hidden="true">{collapsed ? "▸" : "▾"}</span> Formazioni
+    </button>
+  );
+  if (collapsed) {
+    return (
+      <section className="lineups collapsed" aria-label="Formazioni">
+        <header className="lineups-head">
+          {toggleButton}
+          <span className="lineups-summary muted">
+            {[left, right].map((s) => `${s.name}${s.lineup.formation ? ` ${s.lineup.formation}` : ""}`).join(" · ")}
+          </span>
+        </header>
+      </section>
+    );
+  }
+
   return (
     <section className="lineups" aria-label="Formazioni">
       <header className="lineups-head">
+        {toggleButton}
         <div className="lineups-team">
           <i className="lineups-swatch" style={{ background: left.color }} />
           <b className={left.side === team ? "" : "lineups-other"}>{left.name}</b>
@@ -118,6 +150,16 @@ export function MatchLineups({ players, project, team, video, events, onFormatio
       {hover && <SubDetails spot={[...home.spots, ...away.spots].find((s) => s.player.id === hover.id)} rect={hover.rect} />}
     </section>
   );
+}
+
+const COLLAPSED_KEY = "matchmind.formazioni.chiuse";
+
+function readStored(): string | null {
+  try {
+    return window.localStorage.getItem(COLLAPSED_KEY);
+  } catch {
+    return null;
+  }
 }
 
 /** The starting formation; when the sources disagree, a warning and the choice between them. */

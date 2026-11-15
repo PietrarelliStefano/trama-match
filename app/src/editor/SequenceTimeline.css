@@ -39,12 +39,14 @@
 
 .st-graphics { min-height: 30px; }
 .st-gbar {
-  position: absolute; height: 18px; padding: 0 6px; border-radius: 3px; border: 1px solid var(--c);
-  background: color-mix(in srgb, var(--c) 22%, var(--panel)); color: var(--fg); font-size: 10px; text-align: left;
-  overflow: hidden; white-space: nowrap; text-overflow: ellipsis; cursor: pointer; line-height: 16px;
+  position: absolute; display: flex; align-items: center; gap: 4px; padding: 0 6px; border-radius: 4px; border: 1px solid var(--c);
+  background: color-mix(in srgb, var(--c) 22%, var(--panel)); color: var(--fg); font-size: var(--fs-xs); text-align: left;
+  overflow: hidden; white-space: nowrap; cursor: pointer;
 }
+.st-gbar svg { flex: 0 0 auto; }
+.st-gbar-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .st-gbar.selected { outline: 2px solid var(--accent); z-index: 2; cursor: grab; }
-.st-gedge { position: absolute; top: 0; bottom: 0; left: 0; width: 6px; background: #fff; cursor: ew-resize; }
+.st-gedge { position: absolute; top: 0; bottom: 0; left: 0; width: 7px; background: var(--fg); cursor: ew-resize; }
 .st-gedge.end { left: auto; right: 0; }
 .st-item.card { background: color-mix(in srgb, #fff 8%, var(--raise)); border-style: dashed; }
 .st-playhead { position: absolute; top: 0; bottom: 0; left: var(--label-w); width: 2px; margin-left: -1px; background: var(--accent); pointer-events: none; z-index: 5; }

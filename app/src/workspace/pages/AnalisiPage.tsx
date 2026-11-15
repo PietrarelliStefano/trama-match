@@ -37,9 +37,10 @@ import { effectiveRules, emptySettings, readRulesSettings, type RulesSettings } 
 import { acceptOps, rejectOps, replaceProposalsOps } from "../../ai/review";
 import { formatTime } from "../../lib/format";
 import { isTyping } from "../../lib/keys";
-import { notify } from "../../lib/commands";
+import { notify } from "../../lib/notify";
 import { useCommands } from "../../lib/useCommands";
 import { MatchLineups } from "../../analysis/Lineup";
+import { RecordingBadge, type RecordingHandle } from "../../analysis/RecordingBadge";
 import "../../analysis/Analysis.css";
 import "./AnalisiPage.css";
 
@@ -117,6 +118,7 @@ interface TaggerProps {
 
 function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps) {
   const player = useRef<PlayerHandle>(null);
+  const badge = useRef<RecordingHandle>(null);
   const { store, state } = useAnalysisStore(project.id);
   const [settings, setSettings] = useState<CodebookSettings>({});
   const [players, setPlayers] = useState<Player[]>([]);
@@ -250,14 +252,18 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
     (code: MomentCode, shift: boolean) => {
       const res = pressMoment(ctx(), code, shift);
       store.apply(res.ops);
+      // A one-touch code leaves nothing open to look at: say on the picture that the key was taken.
+      const made = code.oneTouch ? res.ops.upsert.find((e) => e.id === res.select) : null;
+      if (made) badge.current?.flash(readEvent(made, team, book).name);
     },
-    [ctx, store],
+    [ctx, store, team, book],
   );
 
   const tagEvent = useCallback(
     (code: EventCode, shift: boolean) => {
       const res = pressEvent(ctx(), code, shift);
       store.apply(res.ops);
+      badge.current?.flash(code.kind === "marker" || !shift ? code.name : code.nameOpp);
     },
     [ctx, store],
   );
@@ -274,6 +280,7 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
     if (!selectedId) return;
     store.apply({ upsert: [], delete: [selectedId] });
     select(null);
+    notify("Tag eliminato", { action: { label: "Annulla", run: () => store.undo() } });
   }, [store, selectedId, select]);
 
   const play = useCallback((items: TagEvent[]) => {
@@ -317,6 +324,7 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (isTyping(e.target) || document.querySelector(".scrim")) return;
+      if (e.key === "?") return; // the shortcuts window (App)
       // In the review queue these keys belong to the queue (it captures them too).
       if (tab === "queue" && QUEUE_KEYS.has(e.code)) return;
       const meta = e.metaKey || e.ctrlKey;
@@ -410,9 +418,9 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
   }, [state.events, video.id, team]);
   // «Ultime gare della squadra»: the other matches only inform patterns and effectiveness; read in the worker, one at a time.
   const rankFile = useMemo(() => choiceToFile(rankChoice), [rankChoice]);
-  const others = useOtherMatches(rankScope === "team" && !!rankInput, project, team, rankFile, readMatch, proposalInput);
+  const others = useOtherMatches(rankScope === "team" && !!rankInput, project, team, rankFile, readMatch, proposalInput, ruleSettings);
   const othersLoading = others.state.status === "loading";
-  const rankKey = rankInput ? `${rankInput.key}|${JSON.stringify(rankFile)}|${rankScope}|${others.key}` : null;
+  const rankKey = rankInput ? `${rankInput.key}|${JSON.stringify(rankFile)}|${rankScope}|${others.key}|${JSON.stringify(rules)}` : null;
   const [rankings, setRankings] = useState<{ key: string; list: CodeRanking[] } | null>(null);
   const [rankingNow, setRankingNow] = useState(false);
   const rankRef = useRef(rankInput);
@@ -423,7 +431,7 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
     if (!req || !rankKey || !proposalInput || othersLoading) return;
     let live = true;
     setRankingNow(true);
-    rankAway({ videoId: video.id, matchId: project.id, team, tags: req.tags, context: req.context, settings: rankFile, others: others.clips })
+    rankAway({ videoId: video.id, matchId: project.id, team, tags: req.tags, context: req.context, settings: rankFile, others: others.clips, rules })
       .then((list) => live && setRankings({ key: rankKey, list }))
       .catch(() => live && setRankings(null))
       .finally(() => live && setRankingNow(false));
@@ -465,13 +473,25 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
     return espnRow ? [...rows, espnRow] : rows;
   };
   const acceptProposals = (items: TagEvent[], editAfter = false) => {
+    if (!items.length) return;
     store.apply(acceptOps(store.events.filter((e) => e.video_id === video.id), items));
+    reviewed(items.length, "accettata", "accettate");
     if (editAfter && items[0]) {
       setProposalId(null);
       select(items[0].id);
     }
   };
-  const rejectProposals = (items: TagEvent[]) => store.apply(rejectOps(items));
+  const rejectProposals = (items: TagEvent[]) => {
+    if (!items.length) return;
+    store.apply(rejectOps(items));
+    reviewed(items.length, "scartata", "scartate");
+  };
+  // One proposal: a small confirmation. Many at once: how many, with the way back.
+  const reviewed = (n: number, one: string, many: string) => {
+    const undo = { label: "Annulla", run: () => store.undo() };
+    if (n === 1) notify(`Proposta ${one}`, { subtle: true });
+    else notify(`${n} proposte ${many}`, { action: undo, tone: "ok" });
+  };
   const showProposal = (p: TagEvent | null) => {
     setProposalId(p?.id ?? null);
     if (p) {
@@ -572,6 +592,11 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
                     getTime={getTime}
                   />
                 )}
+                <RecordingBadge
+                  ref={badge}
+                  open={open ? { name: readEvent(open, team, book).name, color: readEvent(open, team, book).color, start: open.start } : null}
+                  getTime={getTime}
+                />
                 {clip && (
                   <div className="clip-banner" onClick={(e) => e.stopPropagation()}>
                     <span>
@@ -655,6 +680,7 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
               onScope={setRankScope}
               scopeNote={othersMessage(others.state, team === "home" ? project.home_name : project.away_name)}
               scopeLoading={othersLoading}
+              video={video}
             />
           ) : tab === "ai" ? (
             <AiViews
@@ -815,7 +841,7 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
             await api.saveRankingSettings(choiceToFile(next));
             setRankChoice(next);
           }}
-          onLearn={(settings, onProgress) => learnFromChoices(readMatch, choiceToFile({ ...rankChoice, settings, useLearned: false }), onProgress)}
+          onLearn={(settings, onProgress) => learnFromChoices(readMatch, choiceToFile({ ...rankChoice, settings, useLearned: false }), onProgress, ruleSettings)}
           onClose={() => setDialog("")}
         />
       )}

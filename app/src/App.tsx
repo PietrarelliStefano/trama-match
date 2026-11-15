@@ -3,6 +3,7 @@ import { api } from "./api/client";
 import type { Health } from "./api/types";
 import { CommandNotice } from "./components/CommandNotice";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
+import { isTyping } from "./lib/keys";
 import { useCommands } from "./lib/useCommands";
 import { navigate, useRoute } from "./lib/router";
 import { ProjectsScreen } from "./screens/ProjectsScreen";
@@ -14,6 +15,18 @@ export function App() {
   const [offline, setOffline] = useState(false);
   const [shortcuts, setShortcuts] = useState(false);
   useCommands({ "help:shortcuts": () => setShortcuts(true), "projects:list": () => navigate({ screen: "projects" }) });
+
+  // «?» opens the shortcuts anywhere (in the browser there is no menu bar to open them from).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "?" || e.metaKey || e.ctrlKey || e.altKey || isTyping(e.target) || document.querySelector(".scrim")) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      setShortcuts(true);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
 
   useEffect(() => {
     let timer = 0;

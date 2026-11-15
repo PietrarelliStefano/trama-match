@@ -1,6 +1,8 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { TagEvent, Video } from "../api/types";
+import { rankFigures } from "../ai/reasonParts";
 import { formatTime } from "../lib/format";
+import { isTyping } from "../lib/keys";
 import { FLAGS, MOMENTO_INFO, type Codebook, type Momento, type Team } from "./codebook";
 import { autoOutcome, matchMinute, outcomeGroup } from "./derive";
 import { readEvent, valueName, zoneName } from "./perspective";
@@ -16,6 +18,14 @@ interface Props {
 }
 
 type Filter = "" | Momento | "EV" | "FLAG";
+
+/** The index to select moving `dir` from the selected id: the first (or last) with nothing selected, never past the ends. */
+export function stepSelection(ids: string[], selectedId: string | null, dir: 1 | -1): number | null {
+  if (!ids.length) return null;
+  const i = selectedId ? ids.indexOf(selectedId) : -1;
+  if (i < 0) return dir === 1 ? 0 : ids.length - 1;
+  return Math.min(ids.length - 1, Math.max(0, i + dir));
+}
 
 export function EventList({ events, video, team, book, selectedId, onSelect, onPlay }: Props) {
   const [filter, setFilter] = useState<Filter>("");
@@ -52,6 +62,32 @@ export function EventList({ events, video, team, book, selectedId, onSelect, onP
     return out;
   }, [events, team, book, filter, query, sort]);
 
+  // ↑ ↓ move through the tags as listed (filters and order included) and bring the video there, like a click.
+  const listRef = useRef<HTMLUListElement>(null);
+  const latest = useRef({ rows, selectedId, onSelect });
+  latest.current = { rows, selectedId, onSelect };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code !== "ArrowUp" && e.code !== "ArrowDown") return;
+      if (isTyping(e.target) || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || document.querySelector(".scrim")) return;
+      // Arrows on a list of choices or a slider move that control.
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === "SELECT" || (el as HTMLInputElement).type === "range")) return;
+      const { rows, selectedId, onSelect } = latest.current;
+      if (!rows.length) return;
+      // Before the player's ↑ ↓ (speed), which keep working in the other tabs.
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const step = stepSelection(rows.map((x) => x.ev.id), selectedId, e.code === "ArrowDown" ? 1 : -1);
+      if (step !== null && rows[step].ev.id !== selectedId) onSelect(rows[step].ev);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
+  useEffect(() => {
+    listRef.current?.querySelector(".el-row.selected")?.scrollIntoView({ block: "nearest" });
+  }, [selectedId]);
+
   return (
     <div className="el">
       <div className="el-filters" style={{ gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr) auto" }}>
@@ -63,18 +99,21 @@ export function EventList({ events, video, team, book, selectedId, onSelect, onP
           <option value="EV">Solo eventi</option>
           <option value="FLAG">Segnalati</option>
         </select>
-        <select className="select" value={sort} onChange={(e) => setSort(e.target.value as "time" | "importance")} aria-label="Ordina" title="Per importanza: i tag importati ordinati da Proposte (punti di forza o deboli)">
+        <select className="select" value={sort} onChange={(e) => setSort(e.target.value as "time" | "importance")} aria-label="Ordina" title="Per importanza: i tag importati nell'ordine della coda Proposte (punti di forza o deboli), con posto ed efficacia; gli altri dopo, per tempo">
           <option value="time">Per tempo</option>
-          <option value="importance">Ordina per importanza</option>
+          <option value="importance">Per importanza</option>
         </select>
         <input id="el-search" className="input" style={{ gridColumn: "1 / -1", order: 9 }} placeholder="Cerca" value={query} onChange={(e) => setQuery(e.target.value)} />
         <button className="btn sm" onClick={() => onPlay(rows.map((x) => x.ev))} disabled={!rows.length} title="Riproduci in sequenza le clip filtrate">
           ▶ Riproduci {rows.length}
         </button>
       </div>
-      <ul className="el-list">
+      <ul className="el-list" ref={listRef}>
         {rows.length === 0 && <li className="muted el-empty">Nessun tag con questi filtri.</li>}
-        {rows.map(({ ev, r, outcome, flags }) => (
+        {rows.map(({ ev, r, outcome, flags }) => {
+          // By importance: the place in its list and how well the clip went, or the order looks random.
+          const rank = sort === "importance" && ev.origin === "import" && ev.ai_score != null ? rankFigures(ev.ai_reason) : null;
+          return (
           <li key={ev.id}>
             <button className={`el-row${ev.id === selectedId ? " selected" : ""}`} onClick={() => onSelect(ev)} onDoubleClick={() => onPlay([ev])}>
               <span className="el-time mono">{matchMinute(video, ev.at ?? ev.start) ?? formatTime(ev.at ?? ev.start)}</span>
@@ -84,11 +123,19 @@ export function EventList({ events, video, team, book, selectedId, onSelect, onP
                 {outcome && <span className="muted"> · {outcome}</span>}
                 {typeof ev.labels.zona === "string" && <span className="muted"> · {zoneName(ev.labels.zona, ev.owner, team)}</span>}
               </span>
+              {rank && (
+                <span className="el-rank tabular" title={`${rank.position}ª tra i ${rank.list === "forza" ? "punti di forza" : "punti deboli"} di questo codice${rank.effectiveness !== null ? ` · efficacia della clip ${Math.round(rank.effectiveness * 100)}%` : ""}`}>
+                  <b>{rank.list === "forza" ? "▲" : "▼"} {rank.position}ª</b>
+                  {rank.effectiveness !== null && <span className="muted"> {Math.round(rank.effectiveness * 100)}%</span>}
+                </span>
+              )}
               {flags.length > 0 && <span className="el-flag" title={flags.map((f) => FLAGS.find((x) => x.id === f)?.name).join(", ")}>★</span>}
             </button>
           </li>
-        ))}
+          );
+        })}
       </ul>
+      {rows.length > 0 && <p className="muted el-keys">↑ ↓ scorri · Invio riproduci · Canc elimina</p>}
     </div>
   );
 }

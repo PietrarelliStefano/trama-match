@@ -6,6 +6,7 @@
  * (`useCommands`); a command whose page is not open yet navigates there and runs as soon as the page registers.
  * Keep the ids in step with `COMMANDS` in menus.py: a test compares them.
  */
+import { notify as showNotice } from "./notify";
 import { navigate, parseRoute, type Route } from "./router";
 
 export const COMMANDS = [
@@ -127,29 +128,12 @@ export class CommandBus {
   }
 }
 
-// -- the message shown at the bottom of the window ------------------------------------------------------------
+// -- the message shown at the bottom of the window: the app-wide notice (lib/notify.ts) -----------------------
 
-let message = "";
-let clearTimer = 0;
-const listeners = new Set<() => void>();
-
+/** A plain message for `ms`; for an action («Annulla») or a tone use `notify` of lib/notify.ts. */
 export function notify(text: string, ms = 3500): void {
-  message = text;
-  listeners.forEach((l) => l());
-  window.clearTimeout(clearTimer);
-  clearTimer = window.setTimeout(() => {
-    message = "";
-    listeners.forEach((l) => l());
-  }, ms);
+  showNotice(text, { ms });
 }
-
-export const noticeStore = {
-  subscribe: (l: () => void) => {
-    listeners.add(l);
-    return () => void listeners.delete(l);
-  },
-  get: () => message,
-};
 
 export const commands = new CommandBus({
   route: () => parseRoute(window.location.hash),

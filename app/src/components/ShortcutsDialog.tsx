@@ -1,14 +1,22 @@
+import { EDITOR_SHORTCUTS } from "../editor/shortcuts";
 import { Dialog } from "./Dialog";
 import "./ShortcutsDialog.css";
 
+/** What the keys really do: keep it in step with VideoPlayer, AnalisiPage, EventList, ReviewQueue and editor/shortcuts.ts. */
 const SECTIONS: { title: string; rows: [string, string][] }[] = [
   {
     title: "Ovunque",
-    rows: [["⌘1 … ⌘5", "Gara, Analisi, Editor, Export, Report"], ["⌘N", "Nuova gara"], ["⌘Z · ⇧⌘Z", "Annulla · ripeti"]],
+    rows: [["⌘1 … ⌘5", "Gara, Analisi, Editor, Export, Report"], ["⌘N", "Nuova gara"], ["⌘Z · ⇧⌘Z", "Annulla · ripeti"], ["?", "Questa finestra"], ["Esc", "Chiude la finestra aperta"]],
   },
   {
-    title: "Player",
-    rows: [["Spazio", "Riproduci / pausa"], ["← →", "Un fotogramma indietro / avanti"], [", .", "Fotogramma"], ["J K L", "Indietro, ferma, avanti"]],
+    title: "Player (Gara, Analisi)",
+    rows: [
+      ["Spazio", "Riproduci / pausa"],
+      ["← →", "2 secondi indietro / avanti (⇧ = 10 secondi)"],
+      [", .", "Un fotogramma indietro / avanti"],
+      ["J K L", "5 secondi indietro · ferma · riproduci (di nuovo L: più veloce)"],
+      ["↑ ↓", "Velocità più alta / più bassa"],
+    ],
   },
   {
     title: "Analisi, pulsantiera",
@@ -16,29 +24,41 @@ const SECTIONS: { title: string; rows: [string, string][] }[] = [
       ["Lettere", "Momenti: costruzione, sviluppo, pressing, blocco…"],
       ["⇧ + lettera", "Palle inattive contro"],
       ["Cifre", "Eventi (⇧ = avversario)"],
-      ["⌥ + cifra", "Descrittori"],
-      ["Tab", "Gruppo di descrittori successivo"],
-      ["/", "Giocatori"],
-      ["[  ]", "Inizio / fine del momento"],
-      ["Invio", "Riproduci"],
-      ["Canc", "Elimina"],
+      ["M", "Segnaposto"],
     ],
   },
   {
-    title: "Analisi, coda delle proposte",
-    rows: [["← →", "Scorri"], ["A", "Accetta"], ["E", "Accetta e modifica"], ["X", "Scarta"], ["Invio", "Riproduci"]],
+    title: "Analisi, tag selezionato",
+    rows: [
+      ["⌥ + cifra", "Descrittori del gruppo attivo (⌥9, ⌥0: segnala)"],
+      ["Tab", "Gruppo di descrittori successivo"],
+      ["/", "Giocatori"],
+      ["[  ]", "Inizio / fine del tag alla testina"],
+      ["Invio", "Riproduci il tag"],
+      ["Canc", "Elimina il tag"],
+      ["Esc", "Chiude il tag, o esce dalle clip in riproduzione"],
+    ],
   },
+  {
+    title: "Analisi, scheda Eventi",
+    rows: [["↑ ↓", "Tag precedente / successivo (il video lo segue)"], ["Doppio clic", "Riproduci il tag"]],
+  },
+  {
+    title: "Analisi, coda delle proposte",
+    rows: [["← →", "Proposta precedente / successiva"], ["A", "Accetta"], ["E", "Accetta e modifica"], ["X", "Scarta"], ["Invio", "Riproduci"]],
+  },
+  EDITOR_SHORTCUTS,
 ];
 
 export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
   return (
     <Dialog title="Scorciatoie da tastiera" wide onClose={onClose}>
-      <div className="sc-grid">
+      <div className="keys-grid">
         {SECTIONS.map((s) => (
-          <section key={s.title} className="sc-section">
+          <section key={s.title} className="keys-section">
             <h3>{s.title}</h3>
             {s.rows.map(([keys, what]) => (
-              <div key={keys} className="sc-row">
+              <div key={keys} className="keys-row">
                 <kbd>{keys}</kbd>
                 <span>{what}</span>
               </div>

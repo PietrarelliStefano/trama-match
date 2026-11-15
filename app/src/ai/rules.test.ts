@@ -39,6 +39,18 @@ describe("regole delle fasi", () => {
     expect([wild.stopOutS, wild.crossS, wild.directM, wild.shotOutS]).toEqual([15, 0.8, 15, 35]);
   });
 
+  it("le regole del 15 novembre 2026: ingresso in area col buco, niente tiro di chi difende, fase al limite", () => {
+    const { entryGapS, shotHolderS, edgeMarginM } = DEFAULT_RULES;
+    expect({ entryGapS, shotHolderS, edgeMarginM }).toEqual({ entryGapS: 2.5, shotHolderS: 3, edgeMarginM: 3 });
+    const off = mergeRules({ entryGapS: 0, shotHolderS: 0, edgeMarginM: 0 });
+    expect(changedRules(off)).toEqual({ entryGapS: 0, shotHolderS: 0, edgeMarginM: 0 });
+    const wild = mergeRules({ entryGapS: 9, shotHolderS: 3.3, edgeMarginM: 20 });
+    expect([wild.entryGapS, wild.shotHolderS, wild.edgeMarginM]).toEqual([5, 3.5, 8]);
+    // Each is in the window of the rules, with its hint.
+    const fields = RULE_GROUPS.flatMap((g) => g.fields);
+    for (const key of ["entryGapS", "shotHolderS", "edgeMarginM"]) expect(fields.find((f) => f.key === key)?.hint, key).toContain("0 = ");
+  });
+
   it("i predefiniti concordati: blocco basso sotto 28 m, alto da 45", () => {
     expect([DEFAULT_RULES.lineLowM, DEFAULT_RULES.lineHighM]).toEqual([28, 45]);
   });

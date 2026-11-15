@@ -469,6 +469,17 @@ export function importOps(events: TagEvent[], videoId: string, tags: TagEvent[],
   return { upsert: fresh, delete: stale, kept: tags.length - fresh.length, replaced: stale.length };
 }
 
+/**
+ * Clips of an import that coincide (same code, same team, same cuts) with a tag already confirmed on the video and
+ * that `importOps` would still propose: the tag did not come from Sportscode (tagged here, or other imported data),
+ * so accepting the clip would leave two tags for one action. Importing a file exported from MatchMind does this.
+ */
+export function coincidentTags(events: TagEvent[], videoId: string, tags: TagEvent[]): TagEvent[] {
+  const confirmed = events.filter((e) => e.video_id === videoId && e.status === "confirmed" && !fromSportscode(e));
+  if (!confirmed.length) return [];
+  return tags.filter((t) => confirmed.some((c) => sameTag(c, t)));
+}
+
 /** Kinds of ESPN events a shot or a goal of the file can be matched with. */
 const SHOT_KINDS = new Set<MatchEvent["kind"]>(["tiro_porta", "tiro_fuori", "tiro_respinto", "gol"]);
 

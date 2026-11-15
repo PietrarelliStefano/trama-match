@@ -6,8 +6,11 @@
  *   cd app && npx vite-node ../scripts/eval/patterns.ts -- <dir> [quota] [rumore] [v]
  *
  * - quota: clusterQuantile (default from RANKING_DEFAULTS); "-" keeps the default;
- * - rumore: makes the tracking look like a video pre-analysis (ball missing in stretches for ~24% of the samples,
- *   10% of the players not seen, positions off by ~1 m), to see what the ranking keeps with AI-quality data;
+ * - rumore: makes the tracking look like a video pre-analysis with scripts/eval/degrade.ts, the same degradation
+ *   the proposal rules are measured with (ball lost in flight and in stretches, 10% of the players not seen,
+ *   positions off by ~1 m, and track ids that change every few seconds), to see what the ranking keeps with
+ *   AI-quality data. It also prints what the broken tracks do to the counts of players (in the box at a set piece,
+ *   pressing at a build-up) against the same clips on the clean tracking;
  * - v: also the first 10 of «Punti di forza» and «Punti deboli» of each code, with times.
  *
  * Tags are made from Metrica's events as the Sportscode import makes them (origin "import", status "proposed"):
@@ -25,16 +28,22 @@
  * patterns found on all the clips together, how many recur in 2 matches or more, what «Ultime gare della
  * squadra» changes for the last match, stability when weights and threshold change by ±20% (adjusted Rand
  * index), set pieces (delivery, box, first contact against the events), and a technical check of learn.ts.
+ *
+ * To compare with another version of patterns.ts (the "before" of a change), save it next to the current one and
+ * name it in PATTERNS (as PROPOSALS in metrica_rules.ts):
+ *   git show <commit>:app/src/ai/patterns.ts > app/src/ai/patterns.prima.ts
+ *   cd app && PATTERNS=$PWD/src/ai/patterns.prima.ts npx vite-node ../scripts/eval/patterns.ts -- <dir> - rumore
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import type { AnalysisData, AnalysisInfo, TagEvent } from "../../app/src/api/types";
 import { prepareAnalysis } from "../../app/src/ai/ai";
 import { learn, type Example } from "../../app/src/ai/learn";
-import {
-  clipDistance, describe, extractClips, fitRoles, mergeClips, mergeRanking, RANKING_DEFAULTS, rankClips,
-  type ClipFeatures, type CodedClips, type CodeRanking, type RankingSettings, type RankingSource,
-} from "../../app/src/ai/patterns";
+import * as current from "../../app/src/ai/patterns";
+import type { ClipFeatures, CodedClips, CodeRanking, RankingSettings, RankingSource } from "../../app/src/ai/patterns";
+import { degrade, VIDEO_LIKE } from "./degrade";
+const mod = (process.env.PATTERNS ? await import(/* @vite-ignore */ process.env.PATTERNS) : current) as typeof current;
+const { clipDistance, describe, extractClips, fitRoles, mergeClips, mergeRanking, RANKING_DEFAULTS, rankClips } = mod;
 
 const args = process.argv.slice(2).filter((a) => a !== "--");
 const [dir, thresholdArg] = args;
@@ -103,11 +112,12 @@ interface Match {
 const inBox = (x: number | null, y: number | null) => x !== null && y !== null && x >= 105 - 16.5 && Math.abs(y - 34) <= 20.16;
 const SET_CODE: Record<string, string> = { CORNER_KICK: "corner", FREE_KICK: "punizione", THROW_IN: "rimessa_laterale" };
 
-function loadMatch(folder: string, id: string): Match {
+function loadMatch(folder: string, id: string, noisy = noise): Match {
   const dump = JSON.parse(readFileSync(`${folder}/events.json`, "utf8")) as { second_half: number; team_map: AnalysisInfo["team_map"]; events: RawEvent[] };
-  const raw = JSON.parse(gunzipSync(readFileSync(`${folder}/analysis.json.gz`)).toString()) as AnalysisData;
+  const clean = JSON.parse(gunzipSync(readFileSync(`${folder}/analysis.json.gz`)).toString()) as AnalysisData;
   const second = dump.second_half;
-  if (noise) addNoise(raw);
+  // As a video pre-analysis: the same degradation as metrica_rules.ts (track ids broken too), one seed per match.
+  const raw = noisy ? degrade(clean, 99 + (Number(id.replace(/\D/g, "")) || 0), { ...VIDEO_LIKE }) : clean;
   const data = prepareAnalysis(raw, second);
   const events = normalise(dump.events, second);
 
@@ -349,6 +359,51 @@ for (const kind of ["corner", "punizione", "rimessa_laterale"]) {
   }
 }
 
+// Broken tracks: players counted on the degraded tracking against the same clips on the clean one.
+if (noise) {
+  console.log("\n==== Giocatori contati col tracking come da video contro il tracking pulito (stesse clip)");
+  const cleanClips = new Map<string, ClipFeatures>();
+  for (const [f, id] of folders.length ? folders : [[dir, "metrica3"] as const]) {
+    const m = loadMatch(f, id, false);
+    for (const g of extractClips([m.source], settings)) for (const c of g.clips) cleanClips.set(c.id, c);
+  }
+  const noisy = perMatch.flat().flatMap((g) => g.clips);
+  const row = (name: string, get: (c: ClipFeatures) => number | null | undefined) => {
+    let n = 0;
+    let bias = 0;
+    let abs = 0;
+    let same = 0;
+    for (const c of noisy) {
+      const a = get(c);
+      const b = cleanClips.get(c.id) ? get(cleanClips.get(c.id)!) : null;
+      if (a == null || b == null) continue;
+      n++;
+      bias += a - b;
+      abs += Math.abs(a - b);
+      if (a === b) same++;
+    }
+    console.log(`   ${name.padEnd(34)} clip ${String(n).padStart(4)} · in media ${n ? (bias / n >= 0 ? "+" : "") + (bias / n).toFixed(2) : "–"} · errore medio ${n ? (abs / n).toFixed(2) : "–"} · uguale ${n ? pct(same / n) : "–"}`);
+  };
+  row("attaccanti in area", (c) => c.setPlay?.attBox);
+  row("difensori in area", (c) => c.setPlay?.defBox);
+  row("attaccanti al limite", (c) => c.setPlay?.attEdge);
+  row("difensori al limite", (c) => c.setPlay?.defEdge);
+  row("avversari in pressione (costruzione)", (c) => (c.setPlay ? null : c.pressure));
+  row("giocatori per la struttura", (c) => (c.setPlay ? null : c.players?.length));
+  let mk = 0;
+  let mkSame = 0;
+  let mkClean = 0;
+  for (const c of noisy) {
+    const b = cleanClips.get(c.id)?.setPlay?.marking;
+    if (!b) continue;
+    mkClean++;
+    if (!c.setPlay?.marking) continue;
+    mk++;
+    if (c.setPlay.marking === b) mkSame++;
+  }
+  console.log(`   marcatura: letta sul pulito ${mkClean}, anche da video ${mk}, uguale ${mkSame}`);
+}
+
 // Distances between the clips of a code, per component (quantiles 5/10/25/50%): the threshold is read against them.
 if (verbose) {
   console.log("\n==== Distanze tra clip, tutte le partite (quantili 5, 10, 25, 50%)");
@@ -455,21 +510,4 @@ function auc(score: number[], pos: boolean[]): number {
 
 function pct(v: number): string {
   return `${Math.round(v * 100)}%`;
-}
-
-/** Video-like noise, deterministic: ball missing in stretches (~24%), 10% of players unseen, ~1 m error. */
-function addNoise(d: AnalysisData): void {
-  let seed = 99;
-  const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
-  let hidden = 0;
-  for (const s of d.samples) {
-    if (hidden <= 0 && rnd() < 0.024) hidden = 5 + Math.floor(rnd() * 10);
-    if (hidden > 0) {
-      hidden--;
-      s.ball = null;
-    }
-    s.objs = s.objs
-      .filter(() => rnd() >= 0.1)
-      .map((o) => (o[7] ? [o[0], o[1], o[2], o[3], o[4], o[5], o[6], [o[7][0] + (rnd() - 0.5) * 2, o[7][1] + (rnd() - 0.5) * 2]] : o) as typeof o);
-  }
 }

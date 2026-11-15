@@ -13,13 +13,13 @@ import type { MatchReader } from "./useProposer";
  */
 const kept = new Map<string, MatchClips>();
 
-async function readMatch(read: MatchReader, projectId: string, side: TeamSide, stamp: string, settings: unknown, examples = false): Promise<MatchClips> {
+async function readMatch(read: MatchReader, projectId: string, side: TeamSide, stamp: string, settings: unknown, examples = false, ruleSettings?: unknown): Promise<MatchClips> {
   // The examples are the analyst's flags and montages of the moment: always read again.
-  if (examples) return read({ projectId, team: side, settings, examples });
-  const key = `${projectId}|${stamp}|${side}|${featureKey(settings)}`;
+  if (examples) return read({ projectId, team: side, settings, examples, ruleSettings });
+  const key = `${projectId}|${stamp}|${side}|${featureKey(settings)}|${ruleSettings === undefined ? "" : JSON.stringify(ruleSettings)}`;
   const hit = kept.get(key);
   if (hit) return hit;
-  const out = await read({ projectId, team: side, settings });
+  const out = await read({ projectId, team: side, settings, ruleSettings });
   kept.set(key, out);
   return out;
 }
@@ -37,10 +37,11 @@ const OFF: OtherMatches = { state: { status: "off" }, clips: [], key: "" };
 /**
  * The team's other matches for the order of importance, read one at a time in the worker when `enabled`.
  * `restart` changes when the worker does (a new analysis on screen): what was being read is asked again.
+ * `ruleSettings` is the rules file (fasi.json): each match is read with its own rules (matchClips.ts).
  */
-export function useOtherMatches(enabled: boolean, project: Project, team: TeamSide, settings: unknown, read: MatchReader, restart: unknown): OtherMatches {
+export function useOtherMatches(enabled: boolean, project: Project, team: TeamSide, settings: unknown, read: MatchReader, restart: unknown, ruleSettings?: unknown): OtherMatches {
   const [result, setResult] = useState<OtherMatches>(OFF);
-  const features = featureKey(settings);
+  const features = `${featureKey(settings)}|${ruleSettings === undefined ? "" : JSON.stringify(ruleSettings)}`;
   useEffect(() => {
     if (!enabled) {
       setResult(OFF);
@@ -55,7 +56,7 @@ export function useOtherMatches(enabled: boolean, project: Project, team: TeamSi
         setResult({ state: { status: "loading", done: i, total: matches.length }, clips: [], key: "" });
         const m = matches[i];
         // One match that cannot be read does not stop the others.
-        const match = await readMatch(read, m.projectId, m.side, m.stamp, settings).catch(() => null);
+        const match = await readMatch(read, m.projectId, m.side, m.stamp, settings, false, ruleSettings).catch(() => null);
         if (match?.groups.length) used.push({ label: m.label, match });
       }
       if (!live) return;
@@ -81,7 +82,7 @@ const LEARN_PROJECTS = 40;
  * «Usa le mie scelte»: the analyst's choices in every match (accepted imported tags, flagged or used in a montage,
  * against the other accepted ones), read match by match in the worker, then the model (learn.ts).
  */
-export async function learnFromChoices(read: MatchReader, settings: unknown, onProgress: (done: number, total: number) => void): Promise<LearnResult> {
+export async function learnFromChoices(read: MatchReader, settings: unknown, onProgress: (done: number, total: number) => void, ruleSettings?: unknown): Promise<LearnResult> {
   const projects = (await api.listProjects())
     .sort((a, b) => (b.match_date || b.created_at).localeCompare(a.match_date || a.created_at))
     .slice(0, LEARN_PROJECTS);
@@ -89,7 +90,7 @@ export async function learnFromChoices(read: MatchReader, settings: unknown, onP
   for (let i = 0; i < projects.length; i++) {
     onProgress(i, projects.length);
     const p = projects[i];
-    const match = await readMatch(read, p.id, p.analysis_team === "away" ? "away" : "home", p.updated_at, settings, true).catch(() => null);
+    const match = await readMatch(read, p.id, p.analysis_team === "away" ? "away" : "home", p.updated_at, settings, true, ruleSettings).catch(() => null);
     if (match?.examples) examples.push(...match.examples);
   }
   onProgress(projects.length, projects.length);

@@ -142,44 +142,48 @@ export function Inspector(props: Props) {
         );
       })}
 
-      {canZone && (
-        <div className="insp-group">
-          <div className="insp-group-name">
-            Zona {zone && <span className="muted">· {zoneName(zone, ev.owner, team)}</span>}
+      {/* The zone grid is small and sits beside players and flags: note and «Elimina» stay in view. */}
+      <div className={`insp-side${canZone ? " with-zone" : ""}`}>
+        {canZone && (
+          <div className="insp-group insp-zone">
+            <div className="insp-group-name">
+              Zona {zone && <span className="muted">· {zoneName(zone, ev.owner, team)}</span>}
+            </div>
+            <ZonePicker
+              value={zone ? zoneToCell(zone, ev.owner, team) : null}
+              onPick={(cell) => props.onZone(cell ? cellToZone(cell, ev.owner, team) : null)}
+            />
           </div>
-          <ZonePicker
-            value={zone ? zoneToCell(zone, ev.owner, team) : null}
-            onPick={(cell) => props.onZone(cell ? cellToZone(cell, ev.owner, team) : null)}
-          />
-        </div>
-      )}
-
-      <div className="insp-group">
-        <div className="insp-group-name">Giocatori</div>
-        <div className="insp-values">
-          {ev.players.map((id) => {
-            const p = byId.get(id);
-            return (
-              <button key={id} className="insp-value on" onClick={() => props.onRemovePlayer(id)} title="Togli">
-                {p ? `${p.number ?? ""} ${p.name}`.trim() : "Giocatore rimosso"} ✕
+        )}
+        <div className="insp-side-rest">
+          <div className="insp-group">
+            <div className="insp-group-name">Giocatori</div>
+            <div className="insp-values">
+              {ev.players.map((id) => {
+                const p = byId.get(id);
+                return (
+                  <button key={id} className="insp-value on" onClick={() => props.onRemovePlayer(id)} title="Togli">
+                    {p ? `${p.number ?? ""} ${p.name}`.trim() : "Giocatore rimosso"} ✕
+                  </button>
+                );
+              })}
+              <button className="insp-value" onClick={props.onPickPlayers}>
+                <kbd>/</kbd> Aggiungi
               </button>
-            );
-          })}
-          <button className="insp-value" onClick={props.onPickPlayers}>
-            <kbd>/</kbd> Aggiungi
-          </button>
-        </div>
-      </div>
+            </div>
+          </div>
 
-      <div className="insp-group">
-        <div className="insp-group-name">Segnala</div>
-        <div className="insp-values">
-          {FLAGS.map((f, i) => (
-            <button key={f.id} className={`insp-value${hasLabel(ev, "flag", f.id) ? " on" : ""}`} onClick={() => props.onLabel("flag", f.id, false)}>
-              <kbd>⌥{i === 0 ? 9 : 0}</kbd>
-              {f.name}
-            </button>
-          ))}
+          <div className="insp-group">
+            <div className="insp-group-name">Segnala</div>
+            <div className="insp-values">
+              {FLAGS.map((f, i) => (
+                <button key={f.id} className={`insp-value${hasLabel(ev, "flag", f.id) ? " on" : ""}`} onClick={() => props.onLabel("flag", f.id, false)}>
+                  <kbd>⌥{i === 0 ? 9 : 0}</kbd>
+                  {f.name}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
       </div>
 

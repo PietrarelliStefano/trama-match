@@ -32,6 +32,11 @@ export interface PhaseRules {
   minClipS: number;
   /** Proposals less sure than this are not shown. */
   minScore: number;
+  /**
+   * A phase whose measure (height of the line, depth of the ball) is within this distance of a threshold could as
+   * well be the one next to it: its score is lowered and the reason says so (0 = not used).
+   */
+  edgeMarginM: number;
 
   // After a recovery.
   /** A counter-attack: the ball advances this far... */
@@ -76,6 +81,8 @@ export interface PhaseRules {
   shotOutS: number;
   /** A header or first-time finish (a ball that comes flying and leaves the attacker towards goal) counts from this close (0 = not used). */
   shotCloseM: number;
+  /** No shot when the team defending that goal has had the ball for this long: a back-pass or a clearance (0 = not used). */
+  shotHolderS: number;
   /** A cross starts in the last metres of the pitch... */
   crossDepthM: number;
   /** ...at least this far from the middle of it... */
@@ -84,6 +91,8 @@ export interface PhaseRules {
   crossS: number;
   /** A cross whose flight is not seen: from the wing to the box within this time (0 = not used). */
   crossGapS: number;
+  /** An entry into the box across a stretch where the ball is not seen, no longer than this (0 = only with the ball seen all the way). */
+  entryGapS: number;
 
   // Direct play (gioco diretto) and its mirror for the team defending (difesa palla lunga).
   /** A long ball: from the first metres of the pitch of the team that plays it... */
@@ -108,6 +117,7 @@ export const DEFAULT_RULES: PhaseRules = {
   minPhaseS: 10,
   minClipS: 8,
   minScore: 0.5,
+  edgeMarginM: 3,
   counterM: 20,
   counterS: 9,
   transitionS: 10,
@@ -126,10 +136,12 @@ export const DEFAULT_RULES: PhaseRules = {
   shotGapS: 1.5,
   shotOutS: 40,
   shotCloseM: 12,
+  shotHolderS: 3,
   crossDepthM: 30,
   crossWideM: 20,
   crossS: 1.6,
   crossGapS: 2.5,
+  entryGapS: 2.5,
   directFromM: 45,
   directM: 30,
   directToM: 60,
@@ -193,6 +205,7 @@ export const RULE_GROUPS: RuleGroup[] = [
       { key: "minPhaseS", label: "Una fase più corta di", unit: "s", min: 3, max: 60, step: 1, hint: "Si unisce alla precedente." },
       { key: "minClipS", label: "Clip più corta di", unit: "s", min: 3, max: 30, step: 1, hint: "Non viene proposta." },
       { key: "minScore", label: "Affidabilità minima", unit: "%", min: 0.1, max: 0.95, step: 0.05, scale: 100, hint: "Palla vista poco, calibrazione scarsa o palla contesa abbassano l'affidabilità." },
+      { key: "edgeMarginM", label: "Fase «al limite» entro", unit: "m da una soglia", min: 0, max: 8, step: 0.5, hint: "Linea difensiva o palla così vicine a una soglia: la fase potrebbe essere quella accanto. L'affidabilità scende e la motivazione lo dice. 0 = non usare." },
     ],
   },
   {
@@ -206,7 +219,7 @@ export const RULE_GROUPS: RuleGroup[] = [
     ],
   },
   {
-    title: "Tiri e cross",
+    title: "Tiri, cross e ingressi in area",
     note: "Letti sul percorso della palla, da quando lascia i piedi di un giocatore.",
     fields: [
       { key: "shotMs", label: "Tiro: palla verso la porta più veloce di", unit: "m/s", min: 6, max: 25, step: 1 },
@@ -214,10 +227,12 @@ export const RULE_GROUPS: RuleGroup[] = [
       { key: "shotGapS", label: "Tiro col volo non visto: in porta entro", unit: "s", min: 0, max: 5, step: 0.5, hint: "Palla dai piedi di chi attacca, non vista, poi davanti alla porta. 0 = non usare." },
       { key: "shotOutS", label: "Tiro non visto, poi rimessa dal fondo entro", unit: "s", min: 0, max: 90, step: 5, hint: "Palla dai piedi di chi attacca, sparita, e ritrovata ferma davanti alla porta. 0 = non usare." },
       { key: "shotCloseM", label: "Tiro di prima o di testa: da non più di", unit: "m dalla porta", min: 0, max: 20, step: 1, hint: "Palla che arriva in volo a chi attacca e riparte verso la porta, anche piano. 0 = non usare." },
+      { key: "shotHolderS", label: "Niente tiro se chi difende ha la palla da", unit: "s", min: 0, max: 10, step: 0.5, hint: "Una palla veloce verso la propria porta da chi è in possesso da un po' è un retropassaggio o un rinvio. 0 = non usare." },
       { key: "crossDepthM", label: "Cross: dagli ultimi", unit: "m di campo", min: 15, max: 50, step: 1 },
       { key: "crossWideM", label: "ad almeno", unit: "m dal centro", min: 10, max: 30, step: 1, hint: "20 m dal centro è il lato dell'area di rigore." },
       { key: "crossS", label: "in area entro", unit: "s", min: 0.8, max: 4, step: 0.2 },
       { key: "crossGapS", label: "Cross col volo non visto: in area entro", unit: "s", min: 0, max: 5, step: 0.5, hint: "Palla dai piedi sulla fascia, non vista, poi in area. 0 = non usare." },
+      { key: "entryGapS", label: "Ingresso in area con la palla non vista per al massimo", unit: "s", min: 0, max: 5, step: 0.5, hint: "Palla fuori area, non vista, poi ritrovata in area vicino a un giocatore. 0 = solo con la palla vista di continuo." },
     ],
   },
   {

@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { TeamMark } from "../components/TeamMark";
 import { formatDate } from "../lib/format";
+import { commands } from "../lib/commands";
 import { navigate, PAGES, type Page } from "../lib/router";
 import { useCommands } from "../lib/useCommands";
 import { PitchMark } from "../screens/ProjectsScreen";
@@ -69,6 +70,9 @@ export function Workspace({ projectId, page }: Props) {
             </span>
           </div>
         )}
+        <button className="btn ghost sm ws-keys" onClick={() => commands.run("help:shortcuts")} title="Scorciatoie da tastiera (?)" aria-label="Scorciatoie da tastiera">
+          <span aria-hidden="true">⌨</span>
+        </button>
       </header>
 
       <main className="ws-page">

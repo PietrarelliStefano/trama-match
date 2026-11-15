@@ -6,6 +6,7 @@
 }
 .ws-title { display: flex; align-items: center; gap: 8px; min-width: 0; font-weight: 600; flex-wrap: wrap; }
 .ws-sub { font-weight: 400; font-size: var(--fs-sm); margin-left: 6px; }
+.ws-keys { margin-left: auto; flex: none; font-size: var(--fs-lg); color: var(--muted); }
 .ws-page { min-height: 0; overflow: hidden; }
 .ws-center { height: 100%; display: grid; place-content: center; justify-items: center; gap: 12px; }
 

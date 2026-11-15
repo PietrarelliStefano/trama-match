@@ -31,6 +31,7 @@ import type { AnalysisData, AnalysisInfo, TagEvent, TeamSide } from "../api/type
 import { attackDirection, PITCH_LENGTH, PITCH_WIDTH, sideOf } from "./ai";
 import { probability, type ClipSignals, type LearnedModel } from "./learn";
 import { ballEvents, plausible, possessions, span, stoppages, type Possession } from "./proposals";
+import type { PhaseRules } from "./rules";
 
 type Dir = "left" | "right";
 type TeamMap = AnalysisInfo["team_map"];
@@ -565,6 +566,11 @@ export interface RankingSource {
   tags: TagEvent[];
   /** Other tags of the same video (the analyst's, imported ones): outcome evidence (tiro, gol, ingresso_area, fallo…). */
   context?: TagEvent[];
+  /**
+   * The rules of this match (ruleProfiles.effectiveRules): possessions, stoppages and the AI's shots and entries
+   * into the box are read with them, as the proposals of the same match are. None = the defaults.
+   */
+  rules?: Partial<PhaseRules>;
 }
 
 interface SourceCtx {
@@ -597,12 +603,12 @@ function sourceCtx(src: RankingSource): SourceCtx {
   const { data, map } = src;
   const dir = { home: attackDirection(data, map, "home"), away: attackDirection(data, map, "away") };
   const ball = plausible(data.samples.flatMap((s) => (s.ball?.[3] && PLAY.has(s.shot) ? [{ t: s.t, x: s.ball[3][0], y: s.ball[3][1] }] : [])));
-  const ctx = { data, map, videoId: src.id, names: { home: "", away: "" } };
+  const ctx = { data, map, videoId: src.id, names: { home: "", away: "" }, rules: src.rules };
   const poss = possessions(ctx);
   const evidence = (src.context ?? []).filter((e) => e.status !== "rejected" && e.kind === "event");
   const analystEvents = evidence.some((e) => e.code === "tiro" || e.code === "gol" || e.code === "ingresso_area");
   const aiEvents = analystEvents ? null : ballEvents(ctx, dir, poss).filter((e) => e.code === "tiro" || e.code === "ingresso_area");
-  const sc: SourceCtx = { src, dir, ball, poss, stops: stoppages(data), aiEvents, backline: { home: null, away: null }, evidence };
+  const sc: SourceCtx = { src, dir, ball, poss, stops: stoppages(data, src.rules), aiEvents, backline: { home: null, away: null }, evidence };
   sc.backline = { home: baseline(sc, "home"), away: baseline(sc, "away") };
   return sc;
 }
@@ -631,26 +637,91 @@ function firstLine(pts: readonly Pt[]): Pt[] {
   return pts.filter((p) => p[0] <= x0 + LINE_M);
 }
 
-/** Outfield players of `side` averaged over [a, b], the 10 seen most, in the frame of `dir` (that team attacking left → right). */
-function playersAt(sc: SourceCtx, side: TeamSide, a: number, b: number, dir: Dir = sc.dir[side]): Pt[] {
-  const acc = new Map<number, [number, number, number]>();
+/**
+ * A track that ends and one of the same team that starts within MERGE_GAP_S, no further than MERGE_M from where the
+ * first was last seen: the same player with a new id (in a video pre-analysis a track lasts a few seconds).
+ */
+const MERGE_M = 3;
+const MERGE_GAP_S = 0.7;
+
+interface SeenPlayer {
+  /** Every track id he had in the window. */
+  ids: number[];
+  /** Mean position (pitch coordinates as in the analysis) and samples seen. */
+  x: number;
+  y: number;
+  n: number;
+}
+
+/**
+ * The outfield players of `side` seen in [a, b]: one entry per player, not per track. Counting tracks gave a player
+ * whose id changed in the window twice (measured on open tracking with ids broken as in a video: about one
+ * attacker and two defenders too many in the box at a corner).
+ */
+function seenPlayers(sc: SourceCtx, side: TeamSide, a: number, b: number): SeenPlayer[] {
+  interface Track { id: number; sx: number; sy: number; n: number; firstT: number; first: Pt; lastT: number; last: Pt; into: Track | null }
+  const tracks = new Map<number, Track>();
   const [i0, i1] = span(sc.src.data.samples, a, b);
   for (let i = i0; i < i1; i++) {
     const s = sc.src.data.samples[i];
     if (!PLAY.has(s.shot)) continue;
     for (const o of s.objs) {
       if (o[1] !== 0 || !o[7] || sideOf(o, sc.src.map) !== side) continue;
-      const cur = acc.get(o[0]) ?? [0, 0, 0];
-      cur[0] += o[7][0];
-      cur[1] += o[7][1];
-      cur[2] += 1;
-      acc.set(o[0], cur);
+      const cur = tracks.get(o[0]);
+      if (!cur) tracks.set(o[0], { id: o[0], sx: o[7][0], sy: o[7][1], n: 1, firstT: s.t, first: o[7], lastT: s.t, last: o[7], into: null });
+      else {
+        cur.sx += o[7][0];
+        cur.sy += o[7][1];
+        cur.n++;
+        cur.lastT = s.t;
+        cur.last = o[7];
+      }
     }
   }
-  return [...acc.entries()]
-    .sort((x, y) => y[1][2] - x[1][2] || x[0] - y[0])
+  // In the order they start, each new track continues the closest one that has just ended (and that nobody continued).
+  const list = [...tracks.values()].sort((p, q) => p.firstT - q.firstT || p.id - q.id);
+  const taken = new Set<Track>();
+  const continues = new Set<Track>();
+  for (const t of list) {
+    let best: Track | null = null;
+    let bestD = MERGE_M;
+    for (const e of list) {
+      if (e === t || taken.has(e) || e.lastT >= t.firstT || t.firstT - e.lastT > MERGE_GAP_S) continue;
+      const d = Math.hypot(e.last[0] - t.first[0], e.last[1] - t.first[1]);
+      if (d <= bestD) {
+        best = e;
+        bestD = d;
+      }
+    }
+    if (best) {
+      taken.add(best);
+      continues.add(t);
+      best.into = t;
+    }
+  }
+  const out: SeenPlayer[] = [];
+  for (const t of list) {
+    if (continues.has(t)) continue; // not the start of a chain
+    const p: SeenPlayer = { ids: [], x: 0, y: 0, n: 0 };
+    for (let c: Track | null = t; c; c = c.into) {
+      p.ids.push(c.id);
+      p.x += c.sx;
+      p.y += c.sy;
+      p.n += c.n;
+    }
+    p.x /= p.n;
+    p.y /= p.n;
+    out.push(p);
+  }
+  return out;
+}
+
+/** Outfield players of `side` averaged over [a, b], the 10 seen most, in the frame of `dir` (that team attacking left → right). */
+function playersAt(sc: SourceCtx, side: TeamSide, a: number, b: number, dir: Dir = sc.dir[side]): Pt[] {
+  return seenPlayers(sc, side, a, b)
+    .sort((p, q) => q.n - p.n || p.ids[0] - q.ids[0])
     .slice(0, 10)
-    .map(([, [x, y, n]]) => turn(x / n, y / n, dir));
+    .map((p) => turn(p.x, p.y, dir));
 }
 
 function ballNear(sc: SourceCtx, t: number, within = 1): { t: number; x: number; y: number } | null {
@@ -872,23 +943,30 @@ const GOAL_MOUTH_M = 6;
 const inBox = (p: Pt) => p[0] >= PITCH_LENGTH - BOX_DEPTH && Math.abs(p[1] - MID_Y) <= BOX_HALF;
 const atEdge = (p: Pt) => !inBox(p) && p[0] >= PITCH_LENGTH - BOX_DEPTH - EDGE_M && Math.abs(p[1] - MID_Y) <= BOX_HALF + EDGE_M;
 
-/** Outfield players of `side` by track, averaged over [a, b], in the frame of `dir`. */
-function tracksAt(sc: SourceCtx, side: TeamSide, a: number, b: number, dir: Dir): Map<number, Pt> {
-  const acc = new Map<number, [number, number, number]>();
-  const [i0, i1] = span(sc.src.data.samples, a, b);
-  for (let i = i0; i < i1; i++) {
-    const s = sc.src.data.samples[i];
-    if (!PLAY.has(s.shot)) continue;
-    for (const o of s.objs) {
-      if (o[1] !== 0 || !o[7] || sideOf(o, sc.src.map) !== side) continue;
-      const cur = acc.get(o[0]) ?? [0, 0, 0];
-      cur[0] += o[7][0];
-      cur[1] += o[7][1];
-      cur[2] += 1;
-      acc.set(o[0], cur);
+interface Placed { ids: number[]; at: Pt }
+
+/** The outfield players of `side` over [a, b] (one per player: seenPlayers), in the frame of `dir`. */
+function placedAt(sc: SourceCtx, side: TeamSide, a: number, b: number, dir: Dir): Placed[] {
+  return seenPlayers(sc, side, a, b).map((p) => ({ ids: p.ids, at: turn(p.x, p.y, dir) }));
+}
+
+/** A player of `now` a moment earlier: by his track when it is the same, else whoever of `before` was closest to him (within FOLLOW_MAX_M). */
+const FOLLOW_MAX_M = 8;
+function earlier(p: Placed, before: Placed[], now: Placed[]): Pt | null {
+  const same = before.find((q) => q.ids.some((id) => p.ids.includes(id)));
+  if (same) return same.at;
+  // His track is new: among those of before that nobody of now continues.
+  let best: Pt | null = null;
+  let bestD = FOLLOW_MAX_M;
+  for (const q of before) {
+    if (now.some((r) => r !== p && r.ids.some((id) => q.ids.includes(id)))) continue;
+    const d = Math.hypot(q.at[0] - p.at[0], q.at[1] - p.at[1]);
+    if (d <= bestD) {
+      best = q.at;
+      bestD = d;
     }
   }
-  return new Map([...acc.entries()].map(([id, [x, y, n]]) => [id, turn(x / n, y / n, dir)]));
+  return best;
 }
 
 interface Touched { t: number; side: TeamSide; track: number; x: number; y: number }
@@ -1005,27 +1083,29 @@ function setPieceFeatures(sc: SourceCtx, ev: TagEvent, code: CodeOf, S: RankingS
   const battuta = String(ev.labels.battuta ?? "");
   const zone = LABEL_ZONE[battuta] ?? (origin && target ? deliveryZone(origin, target) : null);
 
-  const attNow = tracksAt(sc, att, kickAt - 1, kickAt + 0.2, d);
-  const defNow = tracksAt(sc, def, kickAt - 1, kickAt + 0.2, d);
-  const count = (m: Map<number, Pt>, where: (p: Pt) => boolean) => (m.size >= 5 ? [...m.values()].filter(where).length : null);
+  const attNow = placedAt(sc, att, kickAt - 1, kickAt + 0.2, d);
+  const defNow = placedAt(sc, def, kickAt - 1, kickAt + 0.2, d);
+  const count = (m: Placed[], where: (p: Pt) => boolean) => (m.length >= 5 ? m.filter((p) => where(p.at)).length : null);
 
   // Marking: defenders in the box who were already there and stood still, against those who moved with an attacker.
   let marking: SetPieceFeatures["marking"] = null;
   const said = String(ev.labels.marcatura ?? "");
   if (said === "zona" || said === "uomo" || said === "mista") marking = said;
   else {
-    const defBefore = tracksAt(sc, def, kickAt - 3, kickAt - 2, d);
-    const attBefore = tracksAt(sc, att, kickAt - 3, kickAt - 2, d);
+    const defBefore = placedAt(sc, def, kickAt - 3, kickAt - 2, d);
+    const attBefore = placedAt(sc, att, kickAt - 3, kickAt - 2, d);
     const dist = (p: Pt, q: Pt) => Math.hypot(p[0] - q[0], p[1] - q[1]);
     let n = 0;
     let follow = 0;
-    for (const [id, now] of defNow) {
-      const before = defBefore.get(id);
+    for (const p of defNow) {
+      const now = p.at;
+      const before = earlier(p, defBefore, defNow);
       if (!before || !(inBox(now) || atEdge(now))) continue;
       n++;
       if (dist(before, now) < 2) continue;
-      for (const [aid, a] of attNow) {
-        const ab = attBefore.get(aid);
+      for (const q of attNow) {
+        const a = q.at;
+        const ab = earlier(q, attBefore, attNow);
         if (ab && dist(a, now) <= 3 && dist(ab, before) <= 3.5) {
           follow++;
           break;
@@ -1252,7 +1332,10 @@ export interface RankedClip {
   rank: number;
   /** Rank score 0..1 (1 = first of the list). */
   score: number;
+  /** In words, in the fixed layout of reasonText (parseImportanceReason reads it back from a tag's ai_reason). */
   reason: string;
+  /** The same reason in its parts (always there in what rankClips gives). */
+  parts?: ReasonParts;
   pattern: number | null;
   exception: boolean;
   /** An exception that ended with a shot or a goal. */
@@ -1264,6 +1347,84 @@ export interface RankedClip {
 }
 
 export type RankList = "strengths" | "weaknesses";
+
+/**
+ * Why a clip is where it is in the order, in three parts for the queue:
+ * - `pattern` («Situazione»): the recurring situation it belongs to, in words; null for an exception;
+ * - `recurs` («Si ripete»): how often, in how many matches, and how it usually ends; "" when it is not known;
+ * - `clip` («Questa clip»): its place in the situation, how it ended, its effectiveness, what could not be compared.
+ */
+export interface ReasonParts {
+  /** «Costante efficace», «Eccezione»…: the headline. */
+  title: string;
+  pattern: string | null;
+  recurs: string;
+  clip: string;
+}
+
+/** What parseImportanceReason gives back from a tag's ai_reason. */
+export interface ImportanceReason extends ReasonParts {
+  /** What the import said before the ranking («Da Sportscode (file.xml): <codice>»), "" if nothing. */
+  origin: string;
+  list: "forza" | "deboli";
+  /** Place in the list, from 1. */
+  position: number;
+  /** Effectiveness of the clip (0..1), null when it was not read. */
+  effectiveness: number | null;
+  /** Experimental: the probability learned from the analyst's choices (0..1), with the place before it. */
+  chosen: number | null;
+}
+
+/**
+ * The layout of a ranking reason, the same in RankedClip.reason and (after «Punti di forza n. N») in ai_reason:
+ *
+ *   <titolo> · Situazione: <…> · Si ripete: <…> · Questa clip: <…>[ · dalle tue scelte: NN% (era n. K)]
+ *
+ * Segments are joined by " · " in this order, each with its fixed prefix; «Situazione» and «Si ripete» are left out
+ * when empty. Inside a segment the pieces are joined by "; " or ", ", never by " · ".
+ */
+const SEP = " · ";
+const P_PATTERN = "Situazione: ";
+const P_RECURS = "Si ripete: ";
+const P_CLIP = "Questa clip: ";
+const P_CHOSEN = "dalle tue scelte: ";
+const inside = (text: string) => text.split(SEP).join("; ");
+
+export function reasonText(p: ReasonParts): string {
+  const out = [inside(p.title)];
+  if (p.pattern) out.push(P_PATTERN + inside(p.pattern));
+  if (p.recurs) out.push(P_RECURS + inside(p.recurs));
+  out.push(P_CLIP + inside(p.clip));
+  return out.join(SEP);
+}
+
+/**
+ * The ranking written on a tag (rankedTag: kept when the proposal is accepted), back in its parts.
+ * Null when the text is not a ranking reason (an AI proposal, an import not ranked yet, a tag ranked before this layout).
+ */
+export function parseImportanceReason(reason: string | null | undefined): ImportanceReason | null {
+  const segments = (reason ?? "").split(SEP);
+  const at = segments.findIndex((x) => /^Punti (di forza|deboli) n\. \d+$/.test(x));
+  if (at < 0) return null;
+  const head = /^Punti (di forza|deboli) n\. (\d+)$/.exec(segments[at])!;
+  const rest = segments.slice(at + 1);
+  const take = (prefix: string) => rest.find((x) => x.startsWith(prefix))?.slice(prefix.length) ?? null;
+  const clip = take(P_CLIP);
+  if (clip === null || !rest.length || rest[0].startsWith(P_CLIP)) return null;
+  const eff = /efficacia (\d+)%/.exec(clip);
+  const chosen = /^(\d+)%/.exec(take(P_CHOSEN) ?? "");
+  return {
+    origin: segments.slice(0, at).join(SEP),
+    list: head[1] === "di forza" ? "forza" : "deboli",
+    position: Number(head[2]),
+    title: rest[0],
+    pattern: take(P_PATTERN),
+    recurs: take(P_RECURS) ?? "",
+    clip,
+    effectiveness: eff ? Number(eff[1]) / 100 : null,
+    chosen: chosen ? Number(chosen[1]) / 100 : null,
+  };
+}
 
 export interface CodeRanking {
   key: string;
@@ -1426,7 +1587,7 @@ function rankCode(key: string, code: CodeOf, clips: ClipFeatures[], S: RankingSe
       bits.push(`${c.residual > 0 ? "meglio" : "peggio"} della media con la stessa pressione (${c.residual > 0 ? "+" : "−"}${Math.round(Math.abs(c.residual) * 100)})`);
     }
     if (c.missing.length) bits.push(`confronto senza ${c.missing.join(", ")}`);
-    notes[c.id] = bits.join(" · ");
+    notes[c.id] = bits.join("; ");
     signals[c.id] = {
       outcome: c.outcomeValue ?? mean, progression: c.progression ?? 0, bypassed: c.bypassed ?? 0,
       typicality: 0, recurrence: 0, patternEffectiveness: mean, residual: c.residual ?? 0,
@@ -1441,7 +1602,7 @@ function rankCode(key: string, code: CodeOf, clips: ClipFeatures[], S: RankingSe
     const mk = (strong: boolean) => {
       const list = [...shown].sort((a, b) => (strong ? E(b) - E(a) : E(a) - E(b)) || a.start - b.start);
       const what = strong ? "prima le migliori" : "prima le peggiori";
-      return blend(list.map((c, i) => ranked(c, i, list.length, null, false, effectiveException(c), `Palla inattiva, ordinata per efficacia (${what}) · ${notes[c.id]}`)), list.map(chosen), S);
+      return blend(list.map((c, i) => ranked(c, i, list.length, null, false, effectiveException(c), { title: `Palla inattiva, ordinata per efficacia (${what})`, pattern: null, recurs: "", clip: notes[c.id] })), list.map(chosen), S);
     };
     return { ...base, patterns: [], strengths: mk(true), weaknesses: mk(false) };
   }
@@ -1511,7 +1672,7 @@ function rankCode(key: string, code: CodeOf, clips: ClipFeatures[], S: RankingSe
       const p = patternOf.has(i) ? patterns[patternOf.get(i)!] : null;
       if (!p) {
         const eff = effectiveException(c);
-        return ranked(c, rank, out.length, null, true, eff, `${eff ? "Eccezione efficace" : "Eccezione"} · situazione che non si ripete · ${notes[c.id]}`);
+        return ranked(c, rank, out.length, null, true, eff, { title: eff ? "Eccezione efficace" : "Eccezione", pattern: null, recurs: "situazione che non si ripete", clip: notes[c.id] });
       }
       const isFirst = !firstOf.has(p.index);
       firstOf.add(p.index);
@@ -1520,11 +1681,10 @@ function rankCode(key: string, code: CodeOf, clips: ClipFeatures[], S: RankingSe
       const label = strong
         ? p.effectiveness >= mean - 1e-9 ? (p.shots > 0 && !c.defensive ? "Costante pericolosa" : "Costante efficace") : "Costante poco efficace"
         : p.effectiveness <= mean + 1e-9 ? (p.dangerousLosses > 0 ? "Costante a rischio" : "Costante che non rende") : "Costante che rende";
-      const parts = [label, p.description, `${p.size} volte${recurrenceText(p)}`, p.successText];
-      if (p.dangerousLosses && !strong) parts.push(`${p.dangerousLosses} ${p.dangerousLosses === 1 ? danger : dangers}`);
-      parts.push(isFirst ? "la più tipica" : `${ordinal(queuePos(out, rank, patternOf, p.index))} della costante`);
-      parts.push(notes[c.id]);
-      return ranked(c, rank, out.length, p.index, false, false, parts.join(" · "));
+      const recurs = [`${p.size} volte${recurrenceText(p)}`, p.successText];
+      if (p.dangerousLosses && !strong) recurs.push(`${p.dangerousLosses} ${p.dangerousLosses === 1 ? danger : dangers}`);
+      const place = isFirst ? "la più tipica" : `${ordinal(queuePos(out, rank, patternOf, p.index))} della costante`;
+      return ranked(c, rank, out.length, p.index, false, false, { title: label, pattern: p.description, recurs: recurs.join("; "), clip: `${place}; ${notes[c.id]}` });
     });
     return blend(rows, out.map((i) => chosen(clips[i])), S);
   };
@@ -1548,7 +1708,7 @@ function blend(rows: RankedClip[], chosen: (number | null)[], S: RankingSettings
   mixed.sort((a, b) => b.v - a.v || a.r.rank - b.r.rank);
   return mixed.map(({ r, p }, rank) => ({
     ...r, rank, score: Math.round((1 - rank / rows.length) * 100) / 100, chosen: Math.round(p * 100) / 100,
-    reason: `${r.reason} · dalle tue scelte: ${pct(p)} (era n. ${r.rank + 1})`,
+    reason: `${r.reason}${SEP}${P_CHOSEN}${pct(p)} (era n. ${r.rank + 1})`,
   }));
 }
 
@@ -1574,11 +1734,11 @@ function effectiveException(c: ClipFeatures): boolean {
   return !c.defensive && (c.outcome === "tiro" || c.outcome === "gol");
 }
 
-function ranked(c: ClipFeatures, rank: number, total: number, pattern: number | null, exception: boolean, effective: boolean, reason: string): RankedClip {
+function ranked(c: ClipFeatures, rank: number, total: number, pattern: number | null, exception: boolean, effective: boolean, parts: ReasonParts): RankedClip {
   return {
     id: c.id, sourceId: c.sourceId, matchId: c.matchId, rank,
     score: Math.round((1 - rank / Math.max(1, total)) * 100) / 100,
-    reason, pattern, exception, effective, E: c.E,
+    reason: reasonText(parts), parts, pattern, exception, effective, E: c.E,
   };
 }
 
@@ -1591,5 +1751,6 @@ export function clipFeaturesOf(sources: RankingSource[], settings?: Partial<Rank
 export function rankedTag(ev: TagEvent, r: RankedClip, list: RankList): TagEvent {
   // What the import said (e.g. «Da Sportscode (file.xml): <codice>») stays in front.
   const origin = ev.ai_reason && !/^Punti (di forza|deboli) n\./.test(ev.ai_reason) ? `${ev.ai_reason.split(" · ")[0]} · ` : "";
+  // The layout parseImportanceReason reads: <origin> · Punti di forza n. N · <reasonText>.
   return { ...ev, ai_score: r.score, ai_reason: `${origin}${list === "strengths" ? "Punti di forza" : "Punti deboli"} n. ${r.rank + 1} · ${r.reason}` };
 }

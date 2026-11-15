@@ -2,11 +2,23 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperti
 import { formatTime } from "../lib/format";
 import { GRAPHIC_LABELS } from "./graphics";
 import { itemLength, type Graphic, type Placed } from "./model";
+import { ToolIcon } from "./ToolIcon";
 import "./SequenceTimeline.css";
 
 const MAX_PPS = 120;
 /** Width of the fixed column with the names of the tracks. */
 const LABEL_W = 72;
+/** Height of a graphic's bar and of its lane. */
+const BAR_H = 22;
+const LANE_H = 26;
+
+/** What a graphic's bar says: its kind, and its words if it has any. */
+export function barLabel(g: Graphic): string {
+  const kind = g.group && g.type === "circle" ? "Pallino" : g.fillOnly ? "Area" : GRAPHIC_LABELS[g.type];
+  const words = (g.type === "text" ? g.text : g.label)?.trim().replace(/\s+/g, " ");
+  return words ? `${kind} · ${words}` : kind;
+}
+
 const TICK_STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600];
 
 interface Props {
@@ -279,7 +291,7 @@ export function SequenceTimeline(props: Props) {
             {drag && <div className="st-drop" style={{ left: (placed[drag.target]?.start ?? total) * pps }} />}
             </div>
           </div>
-          <div className="st-row st-lane st-graphics" style={{ height: 8 + lanes * 22 }}>
+          <div className="st-row st-lane st-graphics" style={{ height: 8 + lanes * LANE_H }}>
             <span className="st-lane-label">Grafiche</span>
             <div className="st-track" onPointerDown={scrub}>
             {bars.map((b) => {
@@ -289,11 +301,12 @@ export function SequenceTimeline(props: Props) {
                   key={b.graphic.id}
                   role="button"
                   className={`st-gbar${b.graphic.id === selectedGraphicId ? " selected" : ""}`}
-                  style={{ left: shown.start * pps, width: Math.max(6, (shown.end - shown.start) * pps), top: 4 + b.lane * 22, "--c": b.graphic.color } as CSSProperties}
+                  style={{ left: shown.start * pps, width: Math.max(6, (shown.end - shown.start) * pps), top: 4 + b.lane * LANE_H, height: BAR_H, "--c": b.graphic.color } as CSSProperties}
                   onPointerDown={(e) => startBarDrag(e, b)}
-                  title={GRAPHIC_LABELS[b.graphic.type]}
+                  title={`${barLabel(b.graphic)} · ${(shown.end - shown.start).toFixed(1).replace(".", ",")} s`}
                 >
-                  {GRAPHIC_LABELS[b.graphic.type]}
+                  <ToolIcon type={b.graphic.group && b.graphic.type === "circle" ? "link" : b.graphic.type} size={14} />
+                  <span className="st-gbar-label">{barLabel(b.graphic)}</span>
                   {b.graphic.id === selectedGraphicId && (
                     <>
                       <span className="st-gedge" data-edge="start" />

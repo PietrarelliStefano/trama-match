@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api/client";
 import type { AnalysisData, AnalysisInfo } from "../api/types";
-import { ConfirmDialog, Dialog } from "../components/Dialog";
+import { ConfirmDialog, Dialog, useCloseGuard } from "../components/Dialog";
 import { FileBrowser } from "../components/FileBrowser";
 import { download } from "../analysis/exporters";
 import type { PreviewIn, PreviewOut } from "./phasePreview.worker";
@@ -179,6 +179,8 @@ export function PhaseRulesDialog({ settings: savedSettings, match, analysis, onS
     }
   };
 
+  // Esc and ✕ ask before throwing away what was changed («Annulla» is an explicit choice).
+  const guard = useCloseGuard(changed && !busy, onClose, () => save(false), problems.length === 0);
   const ownCount = Object.keys(eff.overrides).length;
   const nameError = naming ? nameProblem(settings, naming.name, naming.mode === "rename" ? profile.id : undefined) : "";
 
@@ -186,7 +188,7 @@ export function PhaseRulesDialog({ settings: savedSettings, match, analysis, onS
     <Dialog
       title="Regole delle proposte AI"
       wide
-      onClose={onClose}
+      onClose={guard.requestClose}
       footer={
         <>
           {scope === "profile" ? (
@@ -327,6 +329,7 @@ export function PhaseRulesDialog({ settings: savedSettings, match, analysis, onS
           <Preview state={preview} />
         </aside>
       </div>
+      {guard.prompt}
       {confirmDelete && (
         <ConfirmDialog
           title="Eliminare il profilo?"

@@ -414,6 +414,37 @@ export function insertFreeze(doc: SequenceDoc, t: number, duration = 3): { doc: 
   return { doc: addItems(split.doc, [freeze], index), freeze: freeze.id };
 }
 
+/** How far into a new freeze frame the playhead goes: what is drawn there still has room to fade in before it. */
+export const FREEZE_LEAD = 1;
+
+/**
+ * Where the playhead goes after an item was inserted, so that the viewer shows it and what is drawn next
+ * lands on it: just inside a card, and into a freeze frame by up to `FREEZE_LEAD` (never past its first third).
+ */
+export function playheadFor(placed: Placed[], itemId: string): number | null {
+  const p = placed.find((x) => x.item.id === itemId);
+  if (!p) return null;
+  const length = p.end - p.start;
+  // Past the dissolve, where only this item is on screen.
+  const inside = p.item.kind === "freeze" ? Math.min(FREEZE_LEAD, length / 3) : 0.001;
+  return p.start + Math.min(Math.max(inside, p.overlapIn + 0.001), Math.max(0, length - 0.01));
+}
+
+/**
+ * The index a new card is inserted at. A title opens the montage, unless an item is selected (then it opens
+ * that one); the other cards go before the clip under the playhead (after it, if it is a card), or at the end.
+ */
+export function cardIndex(doc: SequenceDoc, kind: "title" | "card" | "lineup", t: number, selectedItemId: string | null = null): number {
+  if (kind === "title") {
+    const selected = selectedItemId ? doc.items.findIndex((it) => it.id === selectedItemId) : -1;
+    return Math.max(0, selected);
+  }
+  const under = itemAt(layout(doc), t);
+  if (!under) return doc.items.length;
+  // After a card (the title just made, with the playhead on it), before a clip or a freeze frame.
+  return under.item.kind === "card" ? under.index + 1 : under.index;
+}
+
 export function addGraphics(doc: SequenceDoc, itemId: string, list: Graphic[]): SequenceDoc {
   return withItems(doc, doc.items.map((it) => (it.id === itemId ? { ...it, graphics: [...it.graphics, ...list] } : it)));
 }

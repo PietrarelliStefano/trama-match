@@ -3,7 +3,7 @@ import type { Player, Project, SportscodeFile, SportscodeInstance, TagEvent } fr
 import { buildCodebook, type EventCode, type MomentCode } from "./codebook";
 import { toSportscodeXml } from "./exporters";
 import {
-  actorOf, codeRows, findOffset, importOps, instanceTag, instanceTags, normalize, proposeTarget, savedMapping, SC_REASON, shotMarks,
+  actorOf, codeRows, coincidentTags, findOffset, importOps, instanceTag, instanceTags, normalize, proposeTarget, savedMapping, SC_REASON, shotMarks,
   type ImportContext,
 } from "./sportscode";
 import { applyOps, pressEvent, pressMoment, toggleLabel } from "./tagging";
@@ -199,6 +199,25 @@ describe("sportscode import", () => {
     const ops2 = importOps(events, "v1", named, "secondo.xml");
     expect(ops2.delete).toEqual([]);
     expect(ops2.upsert.length).toBe(1);
+  });
+
+  it("counts the clips that coincide with tags already confirmed", () => {
+    const file: SportscodeFile = { file: "x.xml", skipped: 0, rows: [], instances: [
+      { id: "1", start: 92, end: 103, code: "Tiro", note: "", labels: [] },
+      { id: "2", start: 300, end: 311, code: "Tiro", note: "", labels: [] },
+      { id: "3", start: 5, end: 30, code: "Costruzione bassa", note: "", labels: [] },
+    ] };
+    const tags = instanceTags(file, codeRows(file, book, {}, names), ctx).tags;
+    expect(tags).toHaveLength(3);
+    const mine = (t: TagEvent, patch: Partial<TagEvent> = {}): TagEvent => ({ ...t, id: `mine-${t.id}`, origin: "manual", status: "confirmed", ai_reason: "", ...patch } as TagEvent);
+    // Tagged by hand with the same cuts, and one with other cuts, one on another video, one only proposed.
+    const events = [mine(tags[0]), mine(tags[1], { start: tags[1].start + 2 }), mine(tags[2], { video_id: "v2" }), mine(tags[2], { status: "proposed" })];
+    expect(coincidentTags(events, "v1", tags).map((t) => t.id)).toEqual([tags[0].id]);
+    expect(coincidentTags([], "v1", tags)).toEqual([]);
+    // Accepted from Sportscode before: importOps already keeps those out, they are not counted twice.
+    const accepted = { ...tags[2], status: "confirmed" as const };
+    expect(coincidentTags([accepted], "v1", tags)).toEqual([]);
+    expect(importOps([accepted], "v1", tags).kept).toBe(1);
   });
 
   it("finds the offset from goals and shots", () => {

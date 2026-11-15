@@ -15,3 +15,7 @@
 .sc-code { display: flex; gap: 6px; align-items: center; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sc-swatch { flex: none; width: 10px; height: 10px; border-radius: 2px; background: var(--raise); border: 1px solid var(--ring-soft); }
 .sc-reads { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; }
+
+/* Clips that would double confirmed tags */
+.sc-same { display: grid; gap: 6px; border-color: color-mix(in srgb, var(--warn) 55%, transparent); }
+.sc-same-check { display: flex; align-items: center; gap: 8px; font-size: var(--fs-sm); cursor: pointer; }

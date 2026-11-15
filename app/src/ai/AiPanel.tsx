@@ -34,11 +34,16 @@ export function AiPanel({ project, analysis, overlay, onOverlay, teamRight, onTe
       <div className="ai-panel">
         <h3>Pre-analisi AI</h3>
         <p className="muted">
-          I modelli AI non sono ancora installati. Servono una volta sola (circa 15 minuti, poi funziona offline). Dal
-          Terminale, nella cartella di MatchMind:
+          Per riconoscere giocatori, pallone e campo MatchMind deve scaricare i modelli AI. Si fa una volta sola, con
+          internet (circa 15 minuti); poi la pre-analisi funziona anche offline.
         </p>
+        <ol className="ai-steps muted">
+          <li>Apri l'app <b>Terminale</b> del Mac.</li>
+          <li>Trascina nella finestra la cartella di MatchMind («Programma») dopo aver scritto <span className="mono">cd </span> e premi Invio.</li>
+          <li>Incolla questo comando e premi Invio; quando ha finito, riapri MatchMind.</li>
+        </ol>
         <pre className="ai-cmd mono">./scripts/install-ai.sh</pre>
-        <p className="muted">Cartella dei modelli: <span className="mono">{ai.folder}</span></p>
+        <p className="muted ai-note">Cartella dei modelli: <span className="mono">{ai.folder}</span></p>
       </div>
     );
   }
@@ -54,7 +59,7 @@ export function AiPanel({ project, analysis, overlay, onOverlay, teamRight, onTe
         )}
       </div>
       {!running && !ai?.installed && (
-        <p className="hint muted">{ai ? "Per rifarla servono i modelli AI: installali con ./scripts/install-ai.sh." : "Stato dell'AI non disponibile: controlla che il motore sia avviato."}</p>
+        <p className="hint muted">{ai ? <>Per rifarla servono i modelli AI, che su questo computer non ci sono: si scaricano una volta dal Terminale, nella cartella di MatchMind, con <span className="mono">./scripts/install-ai.sh</span>.</> : "Stato dell'AI non disponibile: controlla che il motore sia avviato."}</p>
       )}
 
       {!info && !running && (

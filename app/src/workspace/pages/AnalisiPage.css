@@ -32,7 +32,7 @@
 .analisi-side { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(190px, 40%); gap: 8px; min-height: 0; min-width: 0; }
 .analisi-side.inspecting { grid-template-rows: minmax(0, 1fr); }
 /* No lineups: a slim bar, the buttons get the room. */
-.analisi-side:has(> .lineups.empty) { grid-template-rows: minmax(0, 1fr) auto; }
+.analisi-side:has(> .lineups.empty), .analisi-side:has(> .lineups.collapsed) { grid-template-rows: minmax(0, 1fr) auto; }
 .analisi-right {
   display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-height: 0;
   background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden;
@@ -44,6 +44,8 @@
 }
 .side-tab.active { color: var(--fg); border-bottom-color: var(--accent); }
 .side-body { min-height: 0; overflow: auto; padding: 10px; }
+/* The review queue scrolls its own list: its head and actions never leave the view. */
+.side-body:has(> .rq) { overflow: hidden; }
 .side-inspector { max-height: 58vh; overflow: auto; padding: 12px; border-top: 1px solid var(--line-strong); background: var(--panel-2); }
 
 .clip-banner {
@@ -70,8 +72,7 @@
   .analisi-side { grid-template-rows: minmax(0, 1fr) minmax(150px, 30%); gap: 6px; }
   .analisi-side .side-tab { padding: 7px 8px; }
   .analisi-side .side-body { padding: 8px; }
-  .analisi-side .cw { gap: 8px; }
-  .analisi-side .cw-btn { height: 28px; }
+  .analisi-side .cw { gap: 6px; --cw-h: 24px; }
   .analisi-bar { gap: 8px; }
   .analisi-bar .team-switch { height: 28px; }
 }

@@ -1,6 +1,26 @@
-.cmd-notice {
-  position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 2000;
-  max-width: min(520px, calc(100vw - 32px)); padding: 9px 14px; border-radius: var(--r-md);
-  background: var(--panel-2); border: 1px solid var(--line-strong); box-shadow: var(--shadow-md);
-  font-size: var(--fs-sm); pointer-events: none;
+/*
+ * Above dialogs (z-index 50) and floating cards: a notice must be seen wherever it comes from.
+ * At the top, over the empty middle of the header: at the bottom it covered buttons («Imposta qui», the page tabs).
+ */
+.notices {
+  position: fixed; left: 50%; top: 4px; transform: translateX(-50%); z-index: 2000;
+  display: flex; flex-direction: column; align-items: center; gap: 6px;
+  width: max-content; max-width: min(560px, calc(100vw - 32px)); pointer-events: none;
+}
+.notices:empty { display: none; }
+.notice-toast {
+  display: flex; align-items: center; gap: 10px; max-width: 100%; padding: 6px 6px 6px 14px; pointer-events: auto;
+  border-radius: var(--r-md); background: var(--panel-2); border: 1px solid var(--line-strong);
+  border-left: 3px solid var(--line-strong); box-shadow: var(--shadow-md); font-size: var(--fs-sm);
+}
+.notice-toast.ok { border-left-color: var(--ok); }
+.notice-toast.warn { border-left-color: var(--warn); }
+.notice-toast.error { border-left-color: var(--danger); }
+.notice-toast.subtle { padding: 4px 12px; color: var(--muted); box-shadow: none; }
+.notice-text { min-width: 0; padding: 3px 0; overflow-wrap: anywhere; }
+.notice-action { flex: none; font-weight: 600; color: var(--accent); }
+.notice-close { flex: none; color: var(--muted); }
+@media (prefers-reduced-motion: no-preference) {
+  .notice-toast { animation: notice-in 0.14s ease-out; }
+  @keyframes notice-in { from { opacity: 0; transform: translateY(-6px); } }
 }
