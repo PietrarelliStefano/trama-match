@@ -41,5 +41,21 @@ describe("analisi per il report", () => {
     expect(second.ball?.[3]).toEqual([85, 48]);
     expect(broken.objs.every((o) => o[7] === null)).toBe(true);
     expect(broken.q).toBe(0);
+    // Without the rule profiles nothing is said: the defaults.
+    expect(input.rules).toBeUndefined();
+  });
+
+  it("le regole della gara: profilo e valori propri, come «Rifai le proposte»", async () => {
+    const { loadMatch } = await import("./load");
+    const { api } = await import("../api/client");
+    const { readRulesSettings } = await import("../ai/ruleProfiles");
+    const { DEFAULT_RULES } = await import("../ai/rules");
+    const settings = readRulesSettings({ version: 2, default: "predefinito", profiles: [{ id: "predefinito", name: "Predefinito", values: {} }, { id: "alto", name: "Pressing alto", values: { stopMinS: DEFAULT_RULES.stopMinS + 2 } }] });
+    (project as unknown as { rules_profile: string; rules_overrides: string }).rules_profile = "alto";
+    (project as unknown as { rules_profile: string; rules_overrides: string }).rules_overrides = JSON.stringify({ crossS: DEFAULT_RULES.crossS + 1 });
+    const input = await loadMatch(api, { project_id: "p1", side: "home", sheet: null }, settings);
+    expect(input.rules?.stopMinS).toBe(DEFAULT_RULES.stopMinS + 2);
+    expect(input.rules?.crossS).toBe(DEFAULT_RULES.crossS + 1);
+    expect(input.rules?.stopOutS).toBe(DEFAULT_RULES.stopOutS);
   });
 });

@@ -103,7 +103,17 @@
 .report-edit tr.off { opacity: 0.45; }
 .report-line { display: block; font-size: var(--fs-xs); margin-top: 2px; }
 .report-matchlist { margin: 0; padding-left: 18px; font-size: var(--fs-sm); display: grid; gap: 2px; }
-.report-sp { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.report-squad-table { width: max-content; min-width: 100%; }
+.report-squad-table th { white-space: nowrap; }
+/* Two columns only where both fit whole: «Contro» goes under «A favore» on a narrow panel instead of being cut. */
+.report-sp { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 10px; }
+.report-sp-scroll { overflow-x: auto; min-width: 0; }
+.report-sp-table { width: 100%; }
+.report-sp-table th.report-sp-row { text-align: left; white-space: nowrap; font-weight: 600; font-size: var(--fs-xs); padding: 2px 4px; width: 1%; }
+.report-sp-table th.report-sp-row > span { vertical-align: middle; }
+.report-sp-rename { opacity: 0.55; margin-left: 2px; }
+.report-sp-rename:hover, .report-sp-rename:focus-visible { opacity: 1; }
+.report-sp-table td { min-width: 4.5em; }
 .report-sp-col { display: grid; gap: 8px; align-content: start; min-width: 0; }
 .report-sp-col h4 { margin: 0; font-size: var(--fs-sm); text-transform: uppercase; }
 .report-sp-item { display: grid; gap: 4px; }
@@ -118,7 +128,7 @@
 .paper-header-team { display: flex; align-items: center; gap: 8px; font-size: 15px; }
 .paper-header-team.right { justify-content: flex-end; }
 .paper-header-team img { width: 48px; height: 48px; object-fit: contain; }
-.paper-header-mid { display: grid; text-align: center; font-weight: 700; font-size: 11px; }
+.paper-header-mid { display: grid; text-align: center; font-weight: 700; font-size: 11px; background: var(--paper-bg); color: var(--paper-ink); border-radius: 6px; padding: 4px 12px; }
 .paper-section { text-align: center; text-decoration: underline; font-size: 16px; margin: 4px 0 8px; }
 .paper-band { color: #fff; background: var(--paper-blue); font-weight: 700; text-align: center; padding: 4px; margin: 10px 0 4px; }
 .paper-sub { font-size: 13px; margin: 10px 0 6px; padding-bottom: 3px; border-bottom: 2px solid; border-image: linear-gradient(90deg, var(--paper-blue), transparent 60%) 1; }

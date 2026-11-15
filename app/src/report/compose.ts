@@ -87,8 +87,10 @@ const per90 = (v: number, minutes: number) => (minutes >= 90 ? num((90 * v) / mi
 /** The squad table of section 1 (rows of the model: #, player and role, birth (age), nationality…). */
 export function squadTable(rows: SquadRow[], day: string): ReportBlock {
   const visible = rows.filter((r) => !r.hidden);
+  // A usual squad (up to about 30) stays on one page: smaller rows instead of four lines alone on the next.
+  const size = visible.length <= 23 ? 8 : visible.length <= 27 ? 7.5 : visible.length <= 29 ? 7 : 6.8;
   return {
-    type: "table", style: "model", numbered: true, size: 8,
+    type: "table", style: "model", numbered: true, size,
     columns: ["#", "Giocatori", "Nato il", "Naz", "Altezza", "Piede", "Pres", "Goal", "Min", "Tiri p90", "Assist p90", "Falli sub. p90"],
     widths: [0.045, 0.2, 0.105, 0.06, 0.07, 0.075, 0.05, 0.05, 0.06, 0.085, 0.095, 0.105],
     align: ["center", "left", "center", "center", "center", "center", "center", "center", "center", "center", "center", "center"],
@@ -130,14 +132,32 @@ function stats(c: Collected<{ x: number; y: number } | { from: { x: number; y: n
   return `${src}. Sinistra ${pct(l.left)}, centro ${pct(l.centre)}, destra ${pct(l.right)}.`;
 }
 
-function pictureRow(images: (string | undefined)[], captions: string[], text: ReportBlock[]): ReportBlock[] {
+/** Height limits of the pictures (mm), chosen so that the pages of the model fill without half-empty ones. */
+const MAP_H = 80;
+const TALL_MAP_H = 108;
+const HALF_MAP_H = 48;
+const WIDE_MAP_H = 56;
+/** Formation pictures: three stretches a page; a match with four keeps its four on one page, smaller. */
+const shapeHeight = (stretches: number) => (stretches === 4 ? 50 : 70);
+const LINEUP_H = 128;
+
+/**
+ * A map of «Analisi dati» as the model has it: its title, the pitch (two pitches side by side when there are
+ * two), then the figures and the comment underneath, never beside.
+ */
+function mapBlock(heading: string, images: (string | undefined)[], captions: string[], text: ReportBlock[], o: { maxHeight?: number; width?: number } = {}): ReportBlock[] {
   const pics = images.map((src, k) => (src ? { src, caption: captions[k] } : null)).filter((x): x is { src: string; caption: string } => !!x);
-  if (!pics.length) return text;
-  if (pics.length === 1) {
-    return [{ type: "columns", widths: [0.44, 0.56], valign: "middle", items: [[{ type: "image", src: pics[0].src, caption: pics[0].caption }], text.length ? text : [{ type: "spacer", height: 1 }]] }];
-  }
-  return [{ type: "images", items: pics }, ...text];
+  const out: ReportBlock[] = [{ type: "subheading", text: heading }];
+  if (pics.length === 1) out.push({ type: "image", src: pics[0].src, ...(pics[0].caption ? { caption: pics[0].caption } : {}), width: o.width ?? 1, max_height: o.maxHeight ?? MAP_H });
+  else if (pics.length) out.push({ type: "images", items: pics, width: o.width ?? 1, max_height: o.maxHeight ?? MAP_H });
+  out.push(...text);
+  if (!pics.length && !text.length) out.push({ type: "note", text: "Nessun episodio letto nelle gare collegate." });
+  return out;
 }
+
+/** Two blocks side by side at full width. */
+const sideBySide = (left: ReportBlock[], right: ReportBlock[], widths: [number, number] = [0.5, 0.5]): ReportBlock =>
+  ({ type: "columns", widths, items: [left, right] });
 
 /** Matchday in words: "12ª Giornata". */
 export const matchdayText = (n: number | null | undefined, capital = true) => (n ? `${n}ª ${capital ? "Giornata" : "giornata"}` : "");
@@ -243,7 +263,9 @@ export function blocks({ doc, computed, images, setPieces, today }: ComposeInput
 
   // 2 · Team overview.
   if (on("overview")) {
-    out.push({ type: "pagebreak" }, sectionTitle("overview"));
+    // After a squad table a new page; with no squad loaded the overview follows on the same one.
+    if (on("rosa") && !squad.length) out.push({ type: "spacer", height: 4 }, sectionTitle("overview"));
+    else out.push({ type: "pagebreak" }, sectionTitle("overview"));
     const ov = doc.overview!;
     const formations = doc.matches.map((m) => m.sheet?.formation || m.formation || "").filter(Boolean);
     out.push({
@@ -264,19 +286,27 @@ export function blocks({ doc, computed, images, setPieces, today }: ComposeInput
     out.push({ type: "pagebreak" }, sectionTitle("dati"), { type: "band", text: "Fase offensiva" });
     const none = { type: "note" as const, text: "Nessun dato: collega le partite a gare di MatchMind con tag o pre-analisi." };
     if (!z || !z.matches) out.push(none);
+    const noteOf = (text: string): ReportBlock[] => (text ? [{ type: "note", text }] : []);
     if (z) {
-      out.push({ type: "subheading", text: "Costruzione dal basso: dove finisce il primo passaggio" });
-      out.push(...pictureRow([images.build], [""], [...(z.team.buildUp.items.length ? [{ type: "note" as const, text: stats(z.team.buildUp) }] : []), ...comment(doc, "costruzione")]));
-      out.push({ type: "subheading", text: "Ingressi in area: da dove partono" });
       const modes = new Map<string, number>();
       for (const e of z.team.entries.items) if (e.mode) modes.set(e.mode, (modes.get(e.mode) ?? 0) + 1);
       const modeText = modes.size ? ` Modo: ${[...modes].map(([m, k]) => `${m === "passaggio" ? "passaggio" : m === "conduzione" ? "conduzione" : "cross"} ${k}`).join(", ")}.` : "";
-      out.push(...pictureRow([images.entries], [""], [...(z.team.entries.items.length ? [{ type: "note" as const, text: stats(z.team.entries) + modeText }] : []), ...comment(doc, "ingressi_area")]));
-      out.push({ type: "subheading", text: "Cross: zone di partenza e di arrivo" });
-      out.push(...pictureRow([images.cross_start, images.cross_end], ["Partenza", "Arrivo"], [...(z.team.crosses.items.length ? [{ type: "note" as const, text: stats(z.team.crosses) }] : []), ...comment(doc, "cross")]));
-      out.push({ type: "subheading", text: "Posizione dei recuperi alti" });
-      const shots = z.team.recoveries.items.filter((r) => r.shot).length;
-      out.push(...pictureRow([images.recoveries], [""], [...(z.team.recoveries.items.length ? [{ type: "note" as const, text: `${stats(z.team.recoveries, false)}. Recuperi a meno di 40 m dalla porta avversaria: ${z.team.recoveries.items.length}, seguiti da un tiro entro 15 s: ${shots} (${z.matches} partite).` }] : []), ...comment(doc, "recuperi")]));
+      const shotsAfter = z.team.recoveries.items.filter((r) => r.shot).length;
+      // The tall pitch on the left, the two half pitches one above the other on the right: one full row.
+      out.push(sideBySide(
+        mapBlock("Costruzione dal basso: fine del primo passaggio", [images.build], [""], [...noteOf(stats(z.team.buildUp)), ...comment(doc, "costruzione")], { maxHeight: TALL_MAP_H }),
+        [
+          ...mapBlock("Ingressi in area: da dove partono", [images.entries], [""], [...noteOf(z.team.entries.items.length ? stats(z.team.entries) + modeText : ""), ...comment(doc, "ingressi_area")], { maxHeight: HALF_MAP_H }),
+          ...mapBlock("Posizione dei recuperi alti", [images.recoveries], [""], [
+            ...noteOf(z.team.recoveries.items.length ? `${stats(z.team.recoveries, false)}. Recuperi a meno di 40 m dalla porta avversaria: ${z.team.recoveries.items.length}, seguiti da un tiro entro 15 s: ${shotsAfter} (${z.matches} partit${z.matches === 1 ? "a" : "e"}).` : ""),
+            ...comment(doc, "recuperi"),
+          ], { maxHeight: HALF_MAP_H }),
+        ],
+        [0.44, 0.56],
+      ));
+      const arrivals = z.team.crosses.items.filter((c) => c.to).length;
+      const crossNote = z.team.crosses.items.length ? `${stats(z.team.crosses)} Arrivo = dove la palla scende o viene toccata (letto in ${arrivals} cross su ${z.team.crosses.items.length}).` : "";
+      out.push(...mapBlock("Cross: zone di partenza e di arrivo", [images.cross_start, images.cross_end], ["Partenza", "Arrivo"], [...noteOf(crossNote), ...comment(doc, "cross")], { maxHeight: WIDE_MAP_H, width: 0.9 }));
     }
     const mt = computed?.metrics;
     if (mt) {
@@ -291,13 +321,15 @@ export function blocks({ doc, computed, images, setPieces, today }: ComposeInput
       out.push(...comment(doc, "assetto"));
     }
     if (z) {
+      // No page break: the defensive phase goes on where the offensive one ends (titles stay with their maps).
       out.push({ type: "band", text: "Fase difensiva" });
-      out.push({ type: "subheading", text: "Progressione concessa: partenza e arrivo dell'azione avversaria" });
-      out.push(...pictureRow([images.conc_prog_start, images.conc_prog_end], ["Partenza", "Arrivo"], [...(z.conceded.progression.items.length ? [{ type: "note" as const, text: `${sourceText(z.conceded.progression)}: azioni avversarie avanzate di almeno 15 m.` }] : []), ...comment(doc, "progressione_concessa")]));
-      out.push({ type: "subheading", text: "Ingressi in area concessi" });
-      out.push(...pictureRow([images.conc_entries], [""], [...(z.conceded.entries.items.length ? [{ type: "note" as const, text: stats(z.conceded.entries) }] : []), ...comment(doc, "ingressi_concessi")]));
-      out.push({ type: "subheading", text: "Cross concessi" });
-      out.push(...pictureRow([images.conc_cross_start, images.conc_cross_end], ["Partenza", "Arrivo"], [...(z.conceded.crosses.items.length ? [{ type: "note" as const, text: stats(z.conceded.crosses) }] : []), ...comment(doc, "cross_concessi")]));
+      out.push(sideBySide(
+        mapBlock("Progressione concessa: partenza e arrivo dell'azione avversaria", [images.conc_prog_start, images.conc_prog_end], ["Partenza", "Arrivo"], [...noteOf(z.conceded.progression.items.length ? `${sourceText(z.conceded.progression)}: azioni avversarie avanzate di almeno 15 m.` : ""), ...comment(doc, "progressione_concessa")]),
+        mapBlock("Ingressi in area concessi", [images.conc_entries], [""], [...noteOf(stats(z.conceded.entries)), ...comment(doc, "ingressi_concessi")]),
+        [0.6, 0.4],
+      ));
+      const arrivals = z.conceded.crosses.items.filter((c) => c.to).length;
+      out.push(...mapBlock("Cross concessi", [images.conc_cross_start, images.conc_cross_end], ["Partenza", "Arrivo"], [...noteOf(z.conceded.crosses.items.length ? `${stats(z.conceded.crosses)} Arrivo letto in ${arrivals} cross su ${z.conceded.crosses.items.length}.` : ""), ...comment(doc, "cross_concessi")], { maxHeight: WIDE_MAP_H, width: 0.9 }));
       out.push({ type: "note", text: "Mappe di squadra; la squadra del report attacca verso l'alto, sinistra e destra sono le sue. Nelle mappe concesse gli avversari attaccano verso il basso, verso la porta della squadra." });
     }
   }
@@ -307,46 +339,84 @@ export function blocks({ doc, computed, images, setPieces, today }: ComposeInput
     // Matches with an ESPN sheet, and linked matches with tracking but no sheet (anonymous shapes).
     const shapesOf = (m: ReportMatch) => (m.project_id ? computed?.shapes[m.project_id] : undefined);
     const linked = doc.matches.map((m, mi) => ({ m, mi })).filter(({ m }) => m.sheet || shapesOf(m)?.anonymous);
-    let first = true;
-    linked.forEach(({ m, mi }) => {
-      const shapes = shapesOf(m);
+    const sheetOf = (m: ReportMatch): MatchSheet => {
       const home = m.venue === "trasferta" ? m.opponent : doc.team;
-      const sheet: MatchSheet = m.sheet ?? { home, away: home === doc.team ? m.opponent : doc.team, side: m.side ?? "home", formation: "", opp_formation: "", players: [], opponents: [], subs: [], goals: [] };
+      return m.sheet ?? { home, away: home === doc.team ? m.opponent : doc.team, side: m.side ?? "home", formation: "", opp_formation: "", players: [], opponents: [], subs: [], goals: [] };
+    };
+    const coachText = coach ? ` - All. ${shortName(coach)}` : "";
+    const heading = (m: ReportMatch): ReportBlock[] => {
+      const sheet = sheetOf(m);
+      const hg = m.venue === "casa" ? m.goals_for : m.goals_against;
+      const ag = m.venue === "casa" ? m.goals_against : m.goals_for;
+      return [
+        { type: "section", text: `${sheet.home} – ${sheet.away}${hg != null && ag != null ? ` ${hg}-${ag}` : ""}`, color: "#c0262d" },
+        { type: "subheading", text: [`${doc.league || n?.competition || ""}${m.matchday ? ` – ${matchdayText(m.matchday, false)}` : ""} (${dateIt(m.date)})`, sheet.formation ? `S.d.g.: 1-${sheet.formation}${coachText}` : "senza distinta ESPN: giocatori senza nome, moduli letti dalla pre-analisi"].join(" - ") },
+      ];
+    };
+    const scorers = (m: ReportMatch): ReportBlock[] => {
+      const sc = scorersLine(sheetOf(m));
+      return sc ? [{ type: "fields", items: [{ label: "Marcatori", text: sc }] }] : [];
+    };
+    const subLine = (s: { in: string; out: string }) => `${shortName(s.in)} → ${shortName(s.out)}`;
+    const analysed = linked.filter(({ m }) => shapesOf(m)?.analysed);
+    const plain = linked.filter(({ m }) => !shapesOf(m)?.analysed);
+    let first = true;
+    const open = () => {
       out.push({ type: "pagebreak" });
       if (first) out.push(sectionTitle("formazioni"));
       first = false;
-      const hg = m.venue === "casa" ? m.goals_for : m.goals_against;
-      const ag = m.venue === "casa" ? m.goals_against : m.goals_for;
-      out.push({ type: "section", text: `${sheet.home} – ${sheet.away}${hg != null && ag != null ? ` ${hg}-${ag}` : ""}`, color: "#c0262d" });
-      const coachText = coach ? ` - All. ${shortName(coach)}` : "";
-      out.push({ type: "subheading", text: [`${doc.league || n?.competition || ""}${m.matchday ? ` – ${matchdayText(m.matchday, false)}` : ""} (${dateIt(m.date)})`, sheet.formation ? `S.d.g.: 1-${sheet.formation}${coachText}` : "senza distinta ESPN: giocatori senza nome, moduli letti dalla pre-analisi"].join(" - ") });
-      const stretches = shapes?.stretches ?? [];
-      if (shapes?.analysed) {
-        stretches.forEach((st, si) => {
-          const fp = images[`fp:${mi}:${si}`];
-          const fnp = images[`fnp:${mi}:${si}`];
-          const subs = st.subs.length ? [{ type: "paragraph" as const, text: `${st.subs[0].minute.replace(/'/g, "")}°\n${st.subs.map((s) => `${shortName(s.in)} -> ${shortName(s.out)}`).join("\n")}` }] : [{ type: "spacer" as const, height: 1 }];
-          out.push({
-            type: "columns", widths: [0.36, 0.36, 0.28], border: true, valign: "middle", backgrounds: [null, null, "#eaf4fa"],
-            items: [fp ? [{ type: "image", src: fp }] : [{ type: "note", text: "FP: dati insufficienti" }], fnp ? [{ type: "image", src: fnp }] : [{ type: "note", text: "FNP: dati insufficienti" }], subs],
-          });
-        });
-      } else {
-        const lu = images[`lineup:${mi}`];
+    };
+    // With pre-analysis: FP and FNP of every stretch between substitutions, three stretches a page.
+    analysed.forEach(({ m, mi }) => {
+      const shapes = shapesOf(m)!;
+      open();
+      out.push(...heading(m));
+      const SHAPE_H = shapeHeight(shapes.stretches.length);
+      const widths = SHAPE_H < 60 ? [0.25, 0.25, 0.5] : [0.31, 0.31, 0.38];
+      shapes.stretches.forEach((st, si) => {
+        const fp = images[`fp:${mi}:${si}`];
+        const fnp = images[`fnp:${mi}:${si}`];
+        const read = [st.fp ? `FP ${st.fp.formation} (${mins(st.fp.seconds)} misurati)` : "", st.fnp ? `FNP ${st.fnp.formation} (${mins(st.fnp.seconds)} misurati)` : ""].filter(Boolean).join("\n");
+        const named = [...(st.fp?.players ?? []), ...(st.fnp?.players ?? [])].filter((p) => p.stable).length;
+        const places = [...(st.fp?.players ?? []), ...(st.fnp?.players ?? [])].filter((p) => p.stable != null).length;
+        const side: ReportBlock[] = [
+          ...(st.subs.length
+            ? [{ type: "paragraph" as const, text: `${st.subs[0].minute.replace(/'/g, "")}°\n${st.subs.map(subLine).join("\n")}` }]
+            : [{ type: "paragraph" as const, text: "Undici iniziale" }]),
+          ...(read ? [{ type: "note" as const, text: `Moduli letti dalle posizioni medie:\n${read}` }] : []),
+          ...(si === 0 ? [{ type: "note" as const, text: `Posizioni medie per posto: ogni maglia è un posto della formazione, col suo ruolo. Numero e cognome solo dove il posto è stabilmente di un giocatore${places ? ` (qui ${named} su ${places})` : ""}.` }] : []),
+        ];
         out.push({
-          type: "columns", widths: [0.42, 0.58], border: true, valign: "middle",
-          items: [lu ? [{ type: "image", src: lu }] : [{ type: "note", text: "Formazione non disponibile" }], [
-            { type: "note", text: m.project_id ? "Gara senza pre-analisi AI: formazione iniziale ESPN, senza posizioni medie." : "Partita non collegata a una gara di MatchMind: formazione iniziale ESPN." },
-            ...(sheet.subs.some((s) => s.side === sheet.side) ? [{ type: "paragraph" as const, text: sheet.subs.filter((s) => s.side === sheet.side).map((s) => `${s.minute.replace(/'/g, "")}° ${shortName(s.in)} -> ${shortName(s.out)}`).join("\n") }] : []),
-          ]],
+          type: "columns", widths, border: true, valign: "middle", backgrounds: [null, null, "#eaf4fa"],
+          items: [
+            fp ? [{ type: "image", src: fp, max_height: SHAPE_H }] : [{ type: "note", text: "FP: dati insufficienti" }],
+            fnp ? [{ type: "image", src: fnp, max_height: SHAPE_H }] : [{ type: "note", text: "FNP: dati insufficienti" }],
+            side,
+          ],
         });
-      }
-      const sc = scorersLine(sheet);
-      if (sc) out.push({ type: "fields", items: [{ label: "Marcatori", text: sc }] });
+      });
+      out.push(...scorers(m));
     });
+    // Without pre-analysis: the ESPN line-up, two matches a page, side by side.
+    const card = ({ m, mi }: { m: ReportMatch; mi: number }): ReportBlock[] => {
+      const sheet = sheetOf(m);
+      const lu = images[`lineup:${mi}`];
+      const own = sheet.subs.filter((s) => s.side === sheet.side);
+      return [
+        ...heading(m),
+        lu ? { type: "image", src: lu, max_height: LINEUP_H } : { type: "note", text: "Formazione non disponibile" },
+        ...(own.length ? [{ type: "fields" as const, items: [{ label: "Cambi", text: own.map((s) => `${s.minute.replace(/'/g, "")}° ${subLine(s)}`).join(" · ") }] }] : []),
+        ...scorers(m),
+        { type: "note", text: m.project_id ? "Gara senza pre-analisi AI: formazione iniziale ESPN, senza posizioni medie." : "Partita non collegata a una gara di MatchMind: formazione iniziale ESPN." },
+      ];
+    };
+    for (let k = 0; k < plain.length; k += 2) {
+      open();
+      out.push(plain[k + 1] ? sideBySide(card(plain[k]), card(plain[k + 1])) : sideBySide(card(plain[k]), comment(doc, "formazioni").length ? [{ type: "subheading", text: "Commento" }, ...comment(doc, "formazioni")] : [{ type: "spacer", height: 1 }]));
+    }
     if (linked.length) {
-      out.push(...comment(doc, "formazioni"));
-      out.push({ type: "note", text: "FP = fase di possesso, FNP = fase di non possesso: posizioni medie dalla pre-analisi nel tratto tra un cambio e l'altro, giocatori abbinati ai posti della formazione ESPN di quel tratto; i pallini scuri sono gli avversari. Riquadro rosso = subentrato." });
+      if (plain.length % 2 === 0) out.push(...comment(doc, "formazioni"));
+      if (analysed.length) out.push({ type: "note", text: "FP = fase di possesso, FNP = fase di non possesso. Posizioni medie per posto, dalla pre-analisi, nel tratto tra un cambio e l'altro: la pre-analisi vede posizioni, non giocatori, quindi ogni maglia è un posto della formazione ESPN di quel tratto (con il ruolo: P, DC, TS/TD, ES/ED, MED, CC, TRQ, AS/AD, ATT) e porta numero e cognome solo dove il posto resta stabilmente dello stesso giocatore. I pallini scuri sono gli avversari, il riquadro rosso un subentrato. I moduli sono letti dalle linee delle posizioni medie." });
     } else {
       out.push({ type: "pagebreak" }, sectionTitle("formazioni"), { type: "note", text: "Nessuna distinta ESPN: carica le ultime 5 partite da ESPN." });
     }
@@ -357,8 +427,8 @@ export function blocks({ doc, computed, images, setPieces, today }: ComposeInput
     out.push({ type: "pagebreak" }, sectionTitle("inattive"));
     if (images.corner_left || images.corner_right) {
       out.push({ type: "subheading", text: "Corner a favore: zone di battuta" });
-      const pic = (src: string | undefined, side: string): ReportBlock[] => (src ? [{ type: "image", src }] : [{ type: "note", text: `Nessun corner ${side} letto.` }]);
-      out.push({ type: "columns", widths: [0.5, 0.5], items: [pic(images.corner_left, "da sinistra"), pic(images.corner_right, "da destra")] });
+      const pic = (src: string | undefined, side: string): ReportBlock[] => (src ? [{ type: "image", src, max_height: WIDE_MAP_H + 10 }] : [{ type: "note", text: `Nessun corner ${side} letto.` }]);
+      out.push({ type: "columns", widths: [0.5, 0.5], valign: "middle", items: [pic(images.corner_left, "da sinistra"), pic(images.corner_right, "da destra")] });
     }
     if (setPieces) {
       const left = setPieceBlocks(setPieces.for);

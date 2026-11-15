@@ -2,9 +2,10 @@
 import type { api as Api } from "../api/client";
 import type { MatchSheet, TeamSide } from "../api/types";
 import { prepareAnalysis } from "../ai/ai";
+import { effectiveRules, type RulesSettings } from "../ai/ruleProfiles";
 import type { LoadedMatch } from "./compute";
 
-export async function loadMatch(api: Pick<typeof Api, "getProject" | "listEvents" | "getAnalysis" | "analysisData">, m: { project_id: string; side: TeamSide; sheet: MatchSheet | null }): Promise<LoadedMatch> {
+export async function loadMatch(api: Pick<typeof Api, "getProject" | "listEvents" | "getAnalysis" | "analysisData">, m: { project_id: string; side: TeamSide; sheet: MatchSheet | null }, settings?: RulesSettings | null): Promise<LoadedMatch> {
   const [project, events] = await Promise.all([api.getProject(m.project_id), api.listEvents(m.project_id)]);
   const analyses: LoadedMatch["analyses"] = [];
   for (const v of project.videos) {
@@ -18,5 +19,7 @@ export async function loadMatch(api: Pick<typeof Api, "getProject" | "listEvents
     id: project.id, side: m.side, events, analyses,
     videos: project.videos.map((v) => ({ id: v.id, part: v.part, kickoff_offset: v.kickoff_offset, second_half: v.second_half })),
     sheet: m.sheet,
+    // The match's own rules (profile + its own values), as «Rifai le proposte» uses them.
+    ...(settings ? { rules: effectiveRules(settings, project).rules } : {}),
   };
 }

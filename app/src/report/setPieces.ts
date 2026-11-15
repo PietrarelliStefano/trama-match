@@ -43,21 +43,44 @@ const fmt = (v: number | null) => (v == null ? "" : String(Math.round(v)));
 const count = (n: number) => (n ? String(n) : "");
 const SIDES: [string, 0 | 2][] = [["Da sinistra", 0], ["Da destra", 2]];
 
+/** Outfield players of the attacking team less the taker: jumpers + edge of the box + cover always make this. */
+export const OUTFIELD_LESS_TAKER = 9;
+
+/**
+ * Mean players in the box and at its edge → whole numbers of jumpers, edge and cover that sum to 9
+ * (largest remainders: rounding each one alone could give 8 or 10). Null when either mean is unknown.
+ */
+export function splitNine(box: number | null, edge: number | null): [number, number, number] | null {
+  if (box == null || edge == null) return null;
+  let b = Math.max(0, box);
+  let e = Math.max(0, edge);
+  if (b + e > OUTFIELD_LESS_TAKER) {
+    const k = OUTFIELD_LESS_TAKER / (b + e);
+    b *= k;
+    e *= k;
+  }
+  const parts = [b, e, OUTFIELD_LESS_TAKER - b - e];
+  const out = parts.map(Math.floor);
+  let left = OUTFIELD_LESS_TAKER - out.reduce((x, y) => x + y, 0);
+  const order = parts.map((v, k) => ({ k, r: v - Math.floor(v) })).sort((x, y) => y.r - x.r || x.k - y.k);
+  for (const o of order) {
+    if (left <= 0) break;
+    out[o.k] += 1;
+    left -= 1;
+  }
+  return out as [number, number, number];
+}
+
 function rowsFor(plays: SetPlay[], own: boolean): SetPieceTable["rows"] {
   const cols = SIDES.map(([, s]) => plays.filter((p) => p.side === s));
   if (own) {
+    const split = cols.map((c) => (c.length ? splitNine(avg(c.map((p) => p.attBox)), avg(c.map((p) => p.attEdge))) : null));
+    const part = (k: 0 | 1 | 2) => split.map((x) => (x ? String(x[k]) : ""));
     return [
       { label: "IN BATTUTA", cells: cols.map((c) => (c.length ? "1" : "")) },
-      { label: "SALTATORI", cells: cols.map((c) => fmt(avg(c.map((p) => p.attBox)))) },
-      { label: "LIMITE AREA", cells: cols.map((c) => fmt(avg(c.map((p) => p.attEdge)))) },
-      {
-        label: "COPERTURA",
-        cells: cols.map((c) => {
-          const box = avg(c.map((p) => p.attBox));
-          const edge = avg(c.map((p) => p.attEdge));
-          return box == null || edge == null ? "" : String(Math.max(0, Math.round(10 - 1 - box - edge)));
-        }),
-      },
+      { label: "SALTATORI", cells: part(0) },
+      { label: "LIMITE AREA", cells: part(1) },
+      { label: "COPERTURA", cells: part(2) },
       { label: "CORTI", cells: cols.map((c) => count(c.filter((p) => p.zone === "corto").length)) },
       { label: "LETTI", cells: cols.map((c) => count(c.length)) },
     ];
@@ -116,7 +139,8 @@ export function defaultSetPieces(input: SetPieceInput, squad: SquadRow[], sheets
   const kicks = input.plays.filter((p) => p.kind === "punizione");
   const tagsOf = (code: string, own: boolean) => input.tags.filter((t) => t.code === code && t.own === own);
   const ownKicks = tagsOf("punizione", true);
-  const crossKicks = kicks.filter((p) => p.side !== 1);
+  // Lateral only when the side was read: a free kick of unknown side is neither lateral nor central.
+  const crossKicks = kicks.filter((p) => p.side === 0 || p.side === 2);
   const centralKicks = kicks.filter((p) => p.side === 1);
   const longThrows = tagsOf("rimessa_laterale", true).filter((t) => lab(t, "rimessa_tipo") === "lunga_area");
   const table = (id: string, title: string, plays: SetPlay[], own: boolean, columns = SIDES.map(([c]) => c)): SetPieceItem =>

@@ -11,6 +11,7 @@ import type { AnalysisData, AnalysisInfo, TagEvent, TeamSide } from "../api/type
 import { isConfirmed } from "../analysis/tagging";
 import { attackDirection, PITCH_LENGTH, PITCH_WIDTH } from "../ai/ai";
 import { ballEvents, plausible, possessions, type Possession, type ProposalContext } from "../ai/proposals";
+import type { PhaseRules } from "../ai/rules";
 
 export interface Pt2 {
   x: number;
@@ -31,6 +32,8 @@ export interface ZoneInput {
   /** The report's team in that match. */
   side: TeamSide;
   analyses: ZoneInputAnalysis[];
+  /** The match's own rules (ruleProfiles.effectiveRules): possessions and ball events are read with them. */
+  rules?: Partial<PhaseRules>;
 }
 
 export interface Collected<T> {
@@ -96,7 +99,7 @@ interface Ball {
   y: number;
 }
 
-interface Video {
+export interface Video {
   a: ZoneInputAnalysis;
   ball: Ball[];
   dir: Record<TeamSide, "left" | "right">;
@@ -131,14 +134,14 @@ export function frame(p: { x: number; y: number }, dir: "left" | "right"): Pt2 {
   return dir === "right" ? { x: p.x, y: p.y } : { x: PITCH_LENGTH - p.x, y: PITCH_WIDTH - p.y };
 }
 
-function video(a: ZoneInputAnalysis): Video {
+export function video(a: ZoneInputAnalysis, rules?: Partial<PhaseRules>): Video {
   const ball = plausible(a.data.samples.flatMap((s) => (s.ball?.[3] && PLAY.has(s.shot) ? [{ t: s.t, x: s.ball[3][0], y: s.ball[3][1] }] : [])));
   const dir = { home: attackDirection(a.data, a.map, "home"), away: attackDirection(a.data, a.map, "away") };
-  return { a, ball, dir, ctx: { data: a.data, map: a.map, videoId: a.videoId, names: { home: "", away: "" } }, poss: null, aiEvents: null };
+  return { a, ball, dir, ctx: { data: a.data, map: a.map, videoId: a.videoId, names: { home: "", away: "" }, ...(rules ? { rules } : {}) }, poss: null, aiEvents: null };
 }
 
 const possOf = (v: Video) => (v.poss ??= possessions(v.ctx));
-const aiOf = (v: Video) => (v.aiEvents ??= ballEvents(v.ctx, v.dir, possOf(v)));
+const aiOf = (v: Video) => (v.aiEvents ??= ballEvents(v.ctx, v.dir, possOf(v), v.ctx.rules));
 const instant = (e: TagEvent) => (e.kind === "event" ? e.at ?? e.start : e.start);
 
 /** Where the first pass of a build-up starting at t0 ends. */
@@ -170,15 +173,69 @@ function entryStart(v: Video, at: number, side: TeamSide): Pt2 | null {
   return null;
 }
 
-function crossOf(v: Video, at: number, side: TeamSide): Cross | null {
-  const from = ballAt(v, at, side, 1);
-  if (!from) return null;
-  const i0 = lowerBound(v.ball, at + 0.2);
-  for (let i = i0; i < v.ball.length && v.ball[i].t <= at + 2.5; i++) {
-    const p = frame(v.ball[i], v.dir[side]);
-    if (p.x >= BOX_X - 2) return { from, to: p };
+/** A cross's flight is followed for at most this long (s); the ball is «gone» from the crosser after LEAVE_M. */
+export const CROSS_FLIGHT_S = 4;
+export const CROSS_LEAVE_M = 6;
+/**
+ * The flight ends when the ball slows under this pace (m/s) or turns by more than CROSS_TURN_DEG. A player near
+ * the ball does not end it: a ball in the air passes over players (measured on Metrica: it made the arrival worse).
+ */
+export const CROSS_END_MS = 8;
+export const CROSS_TURN_DEG = 40;
+/** Samples further apart than this (s) are a stretch of flight not seen: the ball is taken where it comes back. */
+export const CROSS_GAP_S = 0.5;
+
+const onPitch = (b: { x: number; y: number }) => b.x >= 0 && b.x <= PITCH_LENGTH && b.y >= 0 && b.y <= PITCH_WIDTH;
+const clampPitch = (b: Ball): Ball => ({ ...b, x: Math.min(PITCH_LENGTH, Math.max(0, b.x)), y: Math.min(PITCH_WIDTH, Math.max(0, b.y)) });
+
+/**
+ * Where the ball of a cross kicked at `at` comes down: the first sample, once the ball has left the crosser,
+ * where it slows, turns or has left the pitch; a stretch of flight not seen is
+ * bridged to where the ball is seen again. Null when the flight cannot be followed (never the crosser's own spot).
+ */
+export function crossOf(v: Video, at: number, side: TeamSide): Cross | null {
+  const i0 = lowerBound(v.ball, at - 0.25);
+  let s0: Ball | null = null;
+  for (const k of [i0 - 1, i0, i0 + 1]) {
+    const b = v.ball[k];
+    if (b && Math.abs(b.t - at) <= 1 && (!s0 || Math.abs(b.t - at) < Math.abs(s0.t - at))) s0 = b;
   }
-  return { from, to: ballAt(v, at + 1.2, side, 0.5) };
+  if (!s0) return null;
+  const from = frame(s0, v.dir[side]);
+  const done = (b: Ball | null): Cross => ({ from, to: b ? frame(clampPitch(b), v.dir[side]) : null });
+  let prev = s0;
+  let left = false;
+  let last: Ball | null = null;
+  for (let i = lowerBound(v.ball, s0.t + 1e-6); i < v.ball.length && v.ball[i].t <= at + CROSS_FLIGHT_S; i++) {
+    const b = v.ball[i];
+    const dt = b.t - prev.t;
+    if (dt <= 0) continue;
+    const far = Math.hypot(b.x - s0.x, b.y - s0.y);
+    if (!left) {
+      if (far >= CROSS_LEAVE_M) left = true;
+      else {
+        prev = b;
+        continue;
+      }
+    }
+    if (!onPitch(b)) return done(b);
+    // A stretch not seen: the ball is back where it came down (or was first played again).
+    if (dt > CROSS_GAP_S) return done(b);
+    const speed = Math.hypot(b.x - prev.x, b.y - prev.y) / dt;
+    if (speed < CROSS_END_MS) return done(b);
+    // A sharp turn: the ball was played at the previous sample.
+    const ax = prev.x - s0.x;
+    const ay = prev.y - s0.y;
+    const bx = b.x - prev.x;
+    const by = b.y - prev.y;
+    const la = Math.hypot(ax, ay);
+    const lb = Math.hypot(bx, by);
+    if (la >= CROSS_LEAVE_M && lb > 0.5 && (ax * bx + ay * by) / (la * lb) < Math.cos((CROSS_TURN_DEG * Math.PI) / 180)) return done(prev);
+    last = b;
+    prev = b;
+  }
+  // Still flying when the time ran out: the last place seen; a ball that never left the crosser has no arrival.
+  return done(left ? last : null);
 }
 
 const label = (e: TagEvent, group: string): string => {
@@ -267,11 +324,33 @@ export function zones(inputs: ZoneInput[]): ZoneData {
   const out: ZoneData = { matches: 0, analysed: 0, team: empty(), conceded: empty() };
   for (const input of inputs) {
     out.matches += 1;
-    const videos = input.analyses.map(video);
+    const videos = input.analyses.map((a) => video(a, input.rules));
     if (videos.length) out.analysed += 1;
     const tags = input.events.filter((e) => isConfirmed(e) && e.status !== "rejected");
     collect(tags, videos, input.side, out.team);
     collect(tags, videos, other(input.side), out.conceded);
+  }
+  return out;
+}
+
+/** The zones of several matches (each from zones([match])) as one: the same as zones(all the matches). */
+export function mergeZones(list: ZoneData[]): ZoneData {
+  const out: ZoneData = { matches: 0, analysed: 0, team: empty(), conceded: empty() };
+  const add = <T>(to: Collected<T>, from: Collected<T>) => {
+    to.items.push(...from.items);
+    to.tag += from.tag;
+    to.ai += from.ai;
+  };
+  for (const z of list) {
+    out.matches += z.matches;
+    out.analysed += z.analysed;
+    for (const who of ["team", "conceded"] as const) {
+      add(out[who].buildUp, z[who].buildUp);
+      add(out[who].entries, z[who].entries);
+      add(out[who].crosses, z[who].crosses);
+      add(out[who].recoveries, z[who].recoveries);
+      add(out[who].progression, z[who].progression);
+    }
   }
   return out;
 }

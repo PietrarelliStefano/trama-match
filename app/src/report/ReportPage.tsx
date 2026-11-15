@@ -521,9 +521,9 @@ function NextMatchEditor({ doc, onChange }: { doc: ReportDoc; onChange: (n: Repo
 
 const FOOT = ["", "destro", "sinistro", "ambidestro"];
 const SQUAD_COLS: { key: keyof SquadRow; label: string; width: string; numeric?: boolean }[] = [
-  { key: "number", label: "#", width: "3.2em", numeric: true },
-  { key: "name", label: "Giocatore", width: "11em" },
-  { key: "role", label: "Ruolo", width: "9em" },
+  { key: "number", label: "#", width: "4em", numeric: true },
+  { key: "name", label: "Giocatore", width: "13em" },
+  { key: "role", label: "Ruolo", width: "11em" },
   { key: "birth", label: "Nato il (aaaa-mm-gg)", width: "7.5em" },
   { key: "country", label: "Naz", width: "3.6em" },
   { key: "height", label: "Alt. cm", width: "3.8em", numeric: true },
@@ -556,8 +556,9 @@ function SquadEditor({ rows, onChange }: { rows: SquadRow[]; onChange: (rows: Sq
   };
   return (
     <div className="report-squad">
-      <table className="report-table report-edit">
-        <thead><tr><th title="Nel PDF">PDF</th>{SQUAD_COLS.map((c) => <th key={c.key} style={{ width: c.width }}>{c.label}</th>)}<th /></tr></thead>
+      {/* Every column keeps its width (the name and the role are read whole): the table scrolls sideways instead. */}
+      <table className="report-table report-edit report-squad-table">
+        <thead><tr><th title="Nel PDF">PDF</th>{SQUAD_COLS.map((c) => <th key={c.key} style={{ minWidth: c.width, width: c.width }}>{c.label}</th>)}<th /></tr></thead>
         <tbody>
           {rows.map((r, i) => (
             <tr key={i} className={r.hidden ? "off" : ""}>
@@ -634,6 +635,8 @@ function OverviewEditor({ doc, auto, onChange }: { doc: ReportDoc; auto: ReturnT
 
 function SetPieceColumn({ title, items, squad, onChange }: { title: string; items: SetPieceItem[]; squad: SquadRow[]; onChange: (items: SetPieceItem[]) => void }) {
   const put = (i: number, it: SetPieceItem) => onChange(items.map((x, k) => (k === i ? it : x)));
+  // Row headers are labels, read whole; the pencil turns one into a field to rename it.
+  const [renaming, setRenaming] = useState<string | null>(null);
   return (
     <div className="report-sp-col">
       <h4>{title}</h4>
@@ -643,7 +646,8 @@ function SetPieceColumn({ title, items, squad, onChange }: { title: string; item
           {it.kind === "text" ? (
             <textarea className="input sm" rows={2} value={it.text} onChange={(e) => put(i, { ...it, text: e.target.value })} placeholder={it.id === "jumpers" && !squad.length ? "Carica la rosa per i suggerimenti" : ""} />
           ) : (
-            <table className="report-table report-edit">
+            <div className="report-sp-scroll">
+            <table className="report-table report-edit report-sp-table">
               <thead>
                 <tr>
                   <th />
@@ -655,7 +659,21 @@ function SetPieceColumn({ title, items, squad, onChange }: { title: string; item
               <tbody>
                 {it.rows.map((r, ri) => (
                   <tr key={ri}>
-                    <td><input className="input sm" value={r.label} onChange={(e) => put(i, { ...it, rows: it.rows.map((x, j) => (j === ri ? { ...x, label: e.target.value } : x)) })} /></td>
+                    <th scope="row" className="report-sp-row">
+                      {renaming === `${it.id}:${ri}` ? (
+                        <input
+                          className="input sm" autoFocus value={r.label} aria-label="Nome della riga"
+                          onChange={(e) => put(i, { ...it, rows: it.rows.map((x, j) => (j === ri ? { ...x, label: e.target.value } : x)) })}
+                          onBlur={() => setRenaming(null)}
+                          onKeyDown={(e) => { if (e.key === "Enter" || e.key === "Escape") setRenaming(null); }}
+                        />
+                      ) : (
+                        <>
+                          <span>{r.label}</span>
+                          <button className="btn ghost sm icon report-sp-rename" title="Rinomina la riga" aria-label={`Rinomina ${r.label}`} onClick={() => setRenaming(`${it.id}:${ri}`)}>✎</button>
+                        </>
+                      )}
+                    </th>
                     {r.cells.map((c, ci) => (
                       <td key={ci}><input className="input sm" value={c} onChange={(e) => put(i, { ...it, rows: it.rows.map((x, j) => (j === ri ? { ...x, cells: x.cells.map((y, q) => (q === ci ? e.target.value : y)) } : x)) })} /></td>
                     ))}
@@ -663,6 +681,7 @@ function SetPieceColumn({ title, items, squad, onChange }: { title: string; item
                 ))}
               </tbody>
             </table>
+            </div>
           )}
         </div>
       ))}

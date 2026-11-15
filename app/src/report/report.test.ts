@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
-import type { MatchSheet, ReportBlock, ReportDoc, SheetPlayer, SquadRow, TagEvent } from "../api/types";
+import type { AnalysisData, AnalysisObject, MatchSheet, ReportBlock, ReportDoc, SheetPlayer, SquadRow, TagEvent } from "../api/types";
 import { syntheticMatch } from "../ai/synthetic";
 import { blocks, facts, scorersLine, squadTable, ageOn, birthIt, longDay, headerLines } from "./compose";
-import { computeReport, setPlaysOf, type LoadedMatch } from "./compute";
-import { changes, formationOf, matchShapes, probableXI, playerLine, videoRanges } from "./formations";
+import { computeReport, matchPart, mergeParts, setPlaysOf, type LoadedMatch } from "./compute";
+import { changes, formationOf, KNOWN_FORMATIONS, matchShapes, NAME_STABLE, probableXI, playerLine, roleOf, slotStability, videoRanges } from "./formations";
+import { placeLabels, type LabelBox } from "./labelLayout";
 import { emptyRow, mergeSquad, normalizeDoc, seasonOf } from "./model";
-import { defaultSetPieces, deliveries, jumpers, type SetPlay } from "./setPieces";
-import { grid, zones, BUILD_GRID, ATTACK_GRID } from "./zones";
+import { defaultSetPieces, deliveries, jumpers, splitNine, type SetPlay } from "./setPieces";
+import { crossOf, grid, video, zones, BUILD_GRID, ATTACK_GRID } from "./zones";
 
 const MAP = { "0": "home", "1": "away" } as const;
 
@@ -54,7 +55,56 @@ function doc(over: Partial<ReportDoc> = {}): ReportDoc {
   } as ReportDoc);
 }
 
+/**
+ * Home (cluster 0) keeps the ball, attacking right, in a 4-4-2 that never changes; every player walks a small
+ * circle (so that play is not read as stopped) and the ball goes from one to the next. With `swap`, the two
+ * central midfielders change places every 20 s: their two places are not one player's.
+ */
+function standing(swap: boolean): AnalysisData {
+  const home: [number, number][] = [[22, 8], [20, 26], [20, 42], [22, 60], [40, 8], [38, 27], [38, 41], [40, 60], [56, 26], [56, 42]];
+  const samples: AnalysisData["samples"] = [];
+  for (let i = 0; i < 1500; i++) {
+    const t = i * 0.2;
+    const at = (k: number): [number, number] => {
+      let j = k;
+      if (swap && (k === 5 || k === 6) && Math.floor(t / 20) % 2 === 1) j = k === 5 ? 6 : 5;
+      return [home[j][0] + 1.5 * Math.cos(t * 1.4 + k), home[j][1] + 1.5 * Math.sin(t * 1.4 + k)];
+    };
+    const objs: AnalysisObject[] = home.map((_, k): AnalysisObject => [k + 1, 0, 0, 0, 0, 0, 0, at(k)]);
+    objs.push([30, 1, 0, 0, 0, 0, 0, [5, 34]]);
+    home.forEach((p, k) => objs.push([40 + k, 0, 1, 0, 0, 0, 0, [p[0] + 9 + 1.5 * Math.sin(t * 1.4 + k), p[1] + 3 + 1.5 * Math.cos(t * 1.4 + k)]]));
+    objs.push([60, 1, 1, 0, 0, 0, 0, [100, 34]]);
+    // The ball: two seconds from one home player to the next.
+    const leg = Math.floor(t / 2);
+    const a = at(leg % 10);
+    const b = at((leg + 1) % 10);
+    const u = Math.min(1, ((t / 2) % 1) * 1.6);
+    samples.push({ t, shot: "campo_largo", cut: false, q: 1, objs, ball: [0.5, 0.5, 1, [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u]] });
+  }
+  return { version: 1, fps: 5, pitch: [105, 68], teams: { colors_bgr: null }, samples };
+}
+
+/** A cross by home (attacking right) from the left wing at t = 10 s to the far post, where it stops; `gap` hides part of the flight. */
+function crossing(o: { gap?: [number, number]; stay?: boolean } = {}): AnalysisData {
+  const from: [number, number] = [96, 5];
+  const to: [number, number] = [98, 38];
+  const samples: AnalysisData["samples"] = [];
+  for (let i = 0; i < 100; i++) {
+    const t = Math.round(i * 200) / 1000;
+    const u = o.stay ? 0 : Math.min(1, Math.max(0, (t - 10) / 1.6));
+    const ball: [number, number] = [from[0] + (to[0] - from[0]) * u, from[1] + (to[1] - from[1]) * u];
+    const objs: AnalysisObject[] = [];
+    for (let k = 0; k < 6; k++) objs.push([k + 1, 0, 0, 0, 0, 0, 0, k === 0 ? from : [30 + 8 * k, 10 + 9 * k]]);
+    for (let k = 0; k < 6; k++) objs.push([20 + k, 0, 1, 0, 0, 0, 0, [60 + 7 * k, 12 + 9 * k]]);
+    const hidden = o.gap && t > o.gap[0] && t < o.gap[1];
+    samples.push({ t, shot: "campo_largo", cut: false, q: 1, objs, ball: hidden ? null : [0.5, 0.5, 1, ball] });
+  }
+  return { version: 1, fps: 5, pitch: [105, 68], teams: { colors_bgr: null }, samples };
+}
+
 const types = (bs: ReportBlock[]) => bs.map((b) => b.type);
+/** Every block, those inside columns and boxes too. */
+const flat = (bs: ReportBlock[]): ReportBlock[] => bs.flatMap((b) => (b.type === "columns" ? [b, ...b.items.flatMap(flat)] : b.type === "box" ? [b, ...flat(b.items)] : [b]));
 
 describe("documento del report (versione 2)", () => {
   it("un report vecchio si apre: campi nuovi vuoti, la sintesi diventa commenti", () => {
@@ -88,6 +138,70 @@ describe("formazioni", () => {
   it("linee dalla forma media", () => {
     expect(formationOf([10, 11, 10.5, 30, 31, 30, 29, 45, 46, 55])).toBe("3-4-2-1");
     expect(formationOf([10, 10, 10, 10, 30, 30, 30, 50, 50, 50])).toBe("4-3-3");
+  });
+
+  it("moduli plausibili: mai una linea da sei, 3-5 dietro, il modulo noto più vicino, uguale con un po' di rumore", () => {
+    // Six players within two metres at the back: the old cut by gaps wrote "6-2-2".
+    const six = formationOf([18, 18.5, 19, 19.5, 20, 21.5, 33, 34, 47, 48]);
+    const lines = six.split("-").map(Number);
+    expect(lines.reduce((a, b) => a + b, 0)).toBe(10);
+    expect(Math.max(...lines)).toBeLessThanOrEqual(5);
+    expect(lines[0]).toBeGreaterThanOrEqual(3);
+    expect(lines.length).toBeGreaterThanOrEqual(3);
+    expect(lines.length).toBeLessThanOrEqual(4);
+    // Known shapes, with every depth moved by up to ±1 m (deterministic noise).
+    const shapes: Record<string, number[]> = {
+      "4-4-2": [20, 21, 21, 20, 36, 37, 37, 36, 52, 53],
+      "4-2-3-1": [20, 21, 21, 20, 32, 33, 43, 44, 43, 54],
+      "3-5-2": [19, 20, 19, 35, 36, 37, 36, 35, 52, 53],
+      "4-3-3": [20, 21, 21, 20, 35, 36, 35, 52, 54, 52],
+      "5-3-2": [18, 19, 19, 19, 18, 34, 35, 34, 50, 51],
+    };
+    let seed = 7;
+    const noise = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed / 2147483647) * 2 - 1;
+    };
+    for (const [name, depths] of Object.entries(shapes)) {
+      expect(formationOf(depths)).toBe(name);
+      for (let k = 0; k < 20; k++) expect(formationOf(depths.map((d) => d + noise()))).toBe(name);
+    }
+    expect(KNOWN_FORMATIONS).toContain("3-4-2-1");
+  });
+
+  it("portiere non segnato: l'undicesimo più arretrato non entra nelle linee", () => {
+    expect(formationOf([4, 20, 21, 21, 20, 36, 37, 37, 36, 52, 53])).toBe("4-4-2");
+    // Too few players seen: no formation rather than a made-up one.
+    expect(formationOf([20, 21, 36, 37, 52])).toBe("");
+    // The same eleven tracked with nobody marked as keeper: ten places, the keeper found apart.
+    const data = syntheticMatch(4000, 3);
+    for (const s of data.samples) for (const o of s.objs) if (o[1] === 1) o[1] = 0;
+    const shapes = matchShapes(sheet(), [{ videoId: "v", data, map: MAP }], [{ id: "v", part: "ALTRO", kickoff_offset: 0, second_half: 800 }]);
+    const fp = shapes.stretches[0].fp!;
+    expect(fp.formation.split("-").slice(1).map(Number).reduce((a, b) => a + b, 0)).toBe(10);
+    expect(fp.players[0].y).toBeLessThan(0.2);
+  });
+
+  it("i pallini sono posti: ruolo sempre, nome solo dove il posto è stabile", () => {
+    expect(roleOf("CD-L")).toBe("DC");
+    expect(roleOf("LB")).toBe("TS");
+    expect(roleOf("RW")).toBe("AD");
+    expect(roleOf("", "C")).toBe("CEN");
+    const data = syntheticMatch(8000, 3);
+    const shapes = matchShapes(sheet(), [{ videoId: "v", data, map: MAP }], [{ id: "v", part: "ALTRO", kickoff_offset: 0, second_half: 800 }]);
+    const places = shapes.stretches[0].fp!.players.slice(1);
+    for (const p of places) {
+      expect(p.role).toBeTruthy();
+      expect(p.stability).toBeGreaterThanOrEqual(0);
+      expect(p.stability).toBeLessThanOrEqual(1);
+      expect(p.stable).toBe(p.stability! >= NAME_STABLE && p.stable);
+    }
+    // A place whose player keeps changing with the next one is not stable; one that stands alone is.
+    const still = slotStability({ videoId: "v", data: standing(false), map: MAP }, "home", 1, [0, 1e6])!;
+    expect(still.every((x) => x.stable && x.purity === 1)).toBe(true);
+    const swapping = slotStability({ videoId: "v", data: standing(true), map: MAP }, "home", 1, [0, 1e6])!;
+    expect(swapping.filter((x) => !x.stable).length).toBeGreaterThanOrEqual(2);
+    expect(swapping.filter((x) => x.stable).every((x) => x.purity > 0.95)).toBe(true);
   });
 
   it("tratti tra i cambi (cambi vicini insieme) e intervalli nel video intero", () => {
@@ -167,6 +281,37 @@ describe("analisi dati (zone)", () => {
     expect(grid([{ x: 30, y: 30 }], ATTACK_GRID).total).toBe(0);
   });
 
+  it("arrivo di un cross: dove la palla scende, non dove parte; volo non visto ricucito; senza volo nessun arrivo", () => {
+    const seen = crossOf(video({ videoId: "v", data: crossing(), map: MAP }), 10, "home")!;
+    expect(Math.hypot(seen.from.x - 96, seen.from.y - 5)).toBeLessThan(1);
+    expect(seen.to).not.toBeNull();
+    expect(Math.hypot(seen.to!.x - 98, seen.to!.y - 38)).toBeLessThan(3);
+    // The old reading stopped at the first sample near the goal line: the crosser's own spot.
+    expect(Math.hypot(seen.to!.x - seen.from.x, seen.to!.y - seen.from.y)).toBeGreaterThan(25);
+    const bridged = crossOf(video({ videoId: "v", data: crossing({ gap: [10.3, 11.7] }), map: MAP }), 10, "home")!;
+    expect(Math.hypot(bridged.to!.x - 98, bridged.to!.y - 38)).toBeLessThan(3);
+    expect(crossOf(video({ videoId: "v", data: crossing({ stay: true }), map: MAP }), 10, "home")).toMatchObject({ to: null });
+    // The analyst's tag a little early or late gives the same arrival.
+    const late = crossOf(video({ videoId: "v", data: crossing(), map: MAP }), 10.4, "home")!;
+    expect(Math.hypot(late.to!.x - 98, late.to!.y - 38)).toBeLessThan(3);
+  });
+
+  it("una gara alla volta dà lo stesso risultato di tutte insieme; le regole della gara arrivano a possessi ed eventi", () => {
+    const mk = (id: string, seed: number): LoadedMatch => ({ id, side: "home", events: [], analyses: [{ videoId: "v", data: syntheticMatch(3000, seed), map: MAP, secondHalf: null }], videos: [{ id: "v", part: "ALTRO", kickoff_offset: 0, second_half: null }], sheet: null });
+    const ms = [mk("a", 3), mk("b", 5)];
+    const whole = computeReport(ms);
+    const parts = ms.map(matchPart);
+    expect(mergeParts(parts)).toEqual(whole);
+    expect(whole.zones.matches).toBe(2);
+    expect(whole.zones.team.progression.items.length).toBe(parts[0].zones.team.progression.items.length + parts[1].zones.team.progression.items.length);
+    // A match whose rules read no cross at all (crossDepthM 0): the default rules do.
+    const base = zones([{ events: [], side: "home", analyses: ms[1].analyses }]);
+    const own = zones([{ events: [], side: "home", analyses: ms[1].analyses, rules: { crossDepthM: 0, crossGapS: 0 } }]);
+    expect(base.team.crosses.items.length + base.conceded.crosses.items.length).toBeGreaterThan(0);
+    expect(own.team.crosses.items.length + own.conceded.crosses.items.length).toBe(0);
+    expect(matchPart({ ...ms[1], rules: { crossDepthM: 0, crossGapS: 0 } }).zones.team.crosses.items).toHaveLength(0);
+  });
+
   it("calcolo completo nel formato del worker", () => {
     const data = syntheticMatch(5000, 9);
     const m: LoadedMatch = { id: "p1", side: "home", events: [], analyses: [{ videoId: "v", data, map: MAP, secondHalf: null }], videos: [{ id: "v", part: "ALTRO", kickoff_offset: 0, second_half: 600 }], sheet: sheet() };
@@ -200,7 +345,9 @@ describe("palle inattive", () => {
     const sp = defaultSetPieces({ plays, tags: [{ code: "corner", own: true, players: ["Paulo Dybala", "Paulo Dybala", "Artem Dovbyk"], labels: {} }] }, squad, [sheet()]);
     const corner = sp.for.find((i) => i.id === "corner");
     expect(corner?.kind === "table" && corner.rows.find((r) => r.label === "SALTATORI")?.cells).toEqual(["5", "6"]);
-    expect(corner?.kind === "table" && corner.rows.find((r) => r.label === "COPERTURA")?.cells).toEqual(["2", "1"]);
+    // Means 5 / 2.5 in the box and at its edge: 5 + 3 + 1, never 5 + 3 + 2 (each rounded alone made 10).
+    expect(corner?.kind === "table" && corner.rows.find((r) => r.label === "LIMITE AREA")?.cells).toEqual(["3", "2"]);
+    expect(corner?.kind === "table" && corner.rows.find((r) => r.label === "COPERTURA")?.cells).toEqual(["1", "1"]);
     expect(sp.for.find((i) => i.id === "corner_takers")).toMatchObject({ text: "21 DYBALA (Sx) / 11 DOVBYK" });
     expect(sp.for.find((i) => i.id === "penalties")).toMatchObject({ text: "21 DYBALA (Sx)" });
     const against = sp.against.find((i) => i.id === "corner_against");
@@ -208,6 +355,61 @@ describe("palle inattive", () => {
     expect(jumpers(squad)).toEqual(["5 NDICKA (192)", "11 DOVBYK (189)", "21 DYBALA (177)"]);
     expect(deliveries(plays, true).left).toEqual({ total: 2, primo_palo: 1, corto: 1 });
     expect(setPlaysOf([]).plays).toEqual([]);
+  });
+});
+
+describe("palle inattive: conti coerenti", () => {
+  it("saltatori + limite + copertura fanno sempre 9", () => {
+    for (let box = 0; box <= 9; box += 0.25) {
+      for (let edge = 0; edge <= 5; edge += 0.25) {
+        const s = splitNine(box, edge)!;
+        expect(s[0] + s[1] + s[2]).toBe(9);
+        expect(Math.min(...s)).toBeGreaterThanOrEqual(0);
+      }
+    }
+    expect(splitNine(4.5, 2.5)).toEqual([5, 2, 2]);
+    expect(splitNine(null, 2)).toBeNull();
+  });
+
+  it("una punizione di lato ignoto non è laterale (né centrale)", () => {
+    const kick = (side: 0 | 1 | 2 | null): SetPlay => ({ kind: "punizione", own: false, side, zone: "centro", attBox: 5, attEdge: 1, defBox: 8, defEdge: 2, marking: "zona" });
+    const zona = (plays: SetPlay[]) => {
+      const t = defaultSetPieces({ plays, tags: [] }, [], []).against.find((i) => i.id === "fk_lateral");
+      return t?.kind === "table" ? t.rows.find((r) => r.label === "A ZONA")?.cells[0] : undefined;
+    };
+    expect(zona([kick(0), kick(2)])).toBe("2");
+    expect(zona([kick(0), kick(null), kick(null)])).toBe("1");
+    expect(zona([kick(null), kick(1)])).toBe("");
+  });
+});
+
+describe("etichette delle formazioni", () => {
+  const overlap = (a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }) =>
+    Math.abs(a.x - b.x) < (a.w + b.w) / 2 - 0.01 && Math.abs(a.y - b.y) < (a.h + b.h) / 2 - 0.01;
+
+  it("giocatori vicini: le etichette non si coprono tra loro né coprono le maglie degli altri", () => {
+    // Three midfielders 60 px apart with labels 120 px wide: under each shirt they would cover each other.
+    const boxes: LabelBox[] = [200, 260, 320].map((x) => ({ ax: x, ay: 300, rx: 20, ry: 18, w: 120, h: 22 }));
+    boxes.push({ ax: 260, ay: 345, rx: 20, ry: 18, w: 110, h: 22 });
+    const placed = placeLabels(boxes, { x0: 0, y0: 0, x1: 520, y1: 700 });
+    const labels = placed.map((p, k) => ({ x: p.x, y: p.y, w: boxes[k].w, h: boxes[k].h }));
+    const shirts = boxes.map((b) => ({ x: b.ax, y: b.ay, w: 2 * b.rx, h: 2 * b.ry }));
+    for (let i = 0; i < labels.length; i++) {
+      expect(placed[i].overlaps).toBe(false);
+      for (let j = 0; j < labels.length; j++) {
+        if (i !== j) expect(overlap(labels[i], labels[j])).toBe(false);
+        if (i !== j) expect(overlap(labels[i], shirts[j])).toBe(false);
+      }
+    }
+    expect(placed.some((p) => p.leader)).toBe(true);
+  });
+
+  it("un giocatore solo ha l'etichetta sotto la maglia, e al bordo resta dentro il campo", () => {
+    const [p] = placeLabels([{ ax: 100, ay: 100, rx: 20, ry: 18, w: 80, h: 20 }], { x0: 0, y0: 0, x1: 500, y1: 500 });
+    expect(p).toMatchObject({ x: 100, leader: false, overlaps: false });
+    expect(p.y).toBeGreaterThan(118);
+    const [edge] = placeLabels([{ ax: 10, ay: 100, rx: 20, ry: 18, w: 120, h: 20 }], { x0: 0, y0: 0, x1: 500, y1: 500 });
+    expect(edge.x - 60).toBeGreaterThanOrEqual(0);
   });
 });
 
@@ -220,11 +422,14 @@ describe("composizione dei blocchi", () => {
     expect(cover).toMatchObject({ matchday: "12ª Giornata", season: "Stagione 2026-27", team: "AS Roma", competition: "Serie A" });
     expect(cover.when).toBe("Sabato 21 novembre 2026 – h.18.00");
     expect(cover.sections.map((s) => s.label)).toEqual(["1 – ROSA E STATISTICHE", "2 – TEAM OVERVIEW", "3 – ANALISI DATI", "4 – FORMAZIONI SCHIERATE", "5 – PALLE INATTIVE"]);
-    const sections = bs.filter((b): b is Extract<ReportBlock, { type: "section" }> => b.type === "section").map((b) => b.text);
+    const sections = flat(bs).filter((b): b is Extract<ReportBlock, { type: "section" }> => b.type === "section").map((b) => b.text);
     expect(sections[0]).toBe("1 - LA ROSA – 2026-27");
     expect(sections).toContain("4 - FORMAZIONI SCHIERATE");
     expect(sections).toContain("AS Roma – Genoa 2-1");
-    expect(bs.some((b) => b.type === "fields" && b.items.some((f) => f.label === "Marcatori" && f.text.includes("Dovbyk")))).toBe(true);
+    expect(flat(bs).some((b) => b.type === "fields" && b.items.some((f) => f.label === "Marcatori" && f.text.includes("Dovbyk")))).toBe(true);
+    // Substitutions with a real arrow.
+    expect(flat(bs).some((b) => b.type === "fields" && b.items.some((f) => f.label === "Cambi" && f.text.includes("Shomurodov → Dovbyk")))).toBe(true);
+    expect(JSON.stringify(bs)).not.toContain("->");
     const header = bs[0] as Extract<ReportBlock, { type: "header" }>;
     expect(header.home).toBe("Parma");
     expect(header.lines[0]).toBe("Stagione 2026-27 · Serie A – 12ª giornata");

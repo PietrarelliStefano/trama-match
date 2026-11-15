@@ -68,15 +68,15 @@ function Block({ b }: { b: ReportBlock }) {
       );
     case "image":
       return (
-        <figure style={{ width: `${(b.width ?? 1) * 100}%` }}>
-          <img src={b.src} alt={b.caption ?? ""} />
+        <figure style={{ width: `${(b.width ?? 1) * 100}%`, marginInline: "auto" }}>
+          <img src={b.src} alt={b.caption ?? ""} style={limit(b.max_height)} />
           {b.caption && <figcaption>{b.caption}</figcaption>}
         </figure>
       );
     case "images":
       return (
-        <div className="paper-images">
-          {b.items.map((im, k) => <figure key={k}><img src={im.src} alt={im.caption ?? ""} />{im.caption && <figcaption>{im.caption}</figcaption>}</figure>)}
+        <div className="paper-images" style={{ width: `${(b.width ?? 1) * 100}%`, marginInline: "auto" }}>
+          {b.items.map((im, k) => <figure key={k}><img src={im.src} alt={im.caption ?? ""} style={limit(b.max_height)} />{im.caption && <figcaption>{im.caption}</figcaption>}</figure>)}
         </div>
       );
     case "columns":
@@ -96,12 +96,27 @@ function Block({ b }: { b: ReportBlock }) {
   }
 }
 
+/** As the PDF: a picture never taller than its limit (mm of an A4 page 820 px wide), kept in proportion. */
+const limit = (mm?: number) => (mm ? { maxHeight: `${Math.round(mm * (820 / 210))}px`, objectFit: "contain" as const } : undefined);
+
+/** White or dark ink, whichever reads on the colour (as report_pdf._dark). */
+function inkOn(hex: string): string {
+  const m = /^#([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return "var(--paper-ink)";
+  const n = parseInt(m[1], 16);
+  const lum = (0.2126 * ((n >> 16) & 255) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) / 255;
+  return lum < 0.55 ? "var(--paper-bg)" : "var(--paper-ink)";
+}
+
 function PageHeader({ h }: { h: Header }) {
+  // Two solid bands in the teams' colours, as in the PDF; one when there is no next match.
+  const home = h.home_color || "#f2d9a6";
+  const away = h.away ? h.away_color || "#a9d3b8" : home;
   return (
-    <div className="paper-header" style={{ background: `linear-gradient(90deg, ${h.home_color || "#f2d9a6"}55, ${h.away_color || "#a9d3b8"}55)` }}>
-      <div className="paper-header-team">{h.home_logo && <img src={h.home_logo} alt="" />}<b>{h.home}</b></div>
+    <div className="paper-header" style={{ background: `linear-gradient(100deg, ${home} 0 50%, ${away} 50% 100%)` }}>
+      <div className="paper-header-team" style={{ color: inkOn(home) }}>{h.home_logo && <img src={h.home_logo} alt="" />}<b>{h.home}</b></div>
       <div className="paper-header-mid">{h.lines.map((l, k) => <span key={k}>{l}</span>)}</div>
-      <div className="paper-header-team right"><b>{h.away}</b>{h.away_logo && <img src={h.away_logo} alt="" />}</div>
+      <div className="paper-header-team right" style={{ color: inkOn(away) }}><b>{h.away}</b>{h.away_logo && <img src={h.away_logo} alt="" />}</div>
     </div>
   );
 }

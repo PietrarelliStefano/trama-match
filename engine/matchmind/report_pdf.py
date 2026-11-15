@@ -2,7 +2,7 @@
 
 The same blocks drive the preview in the app, so what the analyst reads there is
 what ends up in the PDF. The layout follows the analyst's own model: a cover, a
-header band with the two teams of the next match on every other page, numbered
+header with the two teams of the next match on every other page (two solid bands in their colours), numbered
 section titles, blue bars per phase, tables with a blue header row.
 
 Block types:
@@ -15,7 +15,9 @@ Block types:
   {"type": "bullets", "items"} · {"type": "fields", "items": [{"label", "text"}]}
   {"type": "table", "columns", "rows", "widths"?, "style"? ("model" | "plain" | "grid"), "numbered"?, "align"?,
       "size"?, "shade"? (cell colours, null = none), "bold"? (columns in bold)}
-  {"type": "image", "src" (data URL), "caption"?, "width"? (0-1)} · {"type": "images", "items": [image, …]}
+  {"type": "image", "src" (data URL), "caption"?, "width"? (0-1), "max_height"? (mm)}
+  {"type": "images", "items": [image, …], "width"? (0-1, of the row), "max_height"? (mm)}
+Titles (section, band, subheading, heading) never stay alone at the foot of a page: they move with what follows.
   {"type": "columns", "widths": [fractions], "items": [[block, …], …], "border"?} · {"type": "box", "items": [block, …]}
   {"type": "spacer", "height" (mm)} · {"type": "pagebreak"}
 """
@@ -46,7 +48,6 @@ from reportlab.platypus import (
     Flowable,
     Frame,
     Image,
-    KeepTogether,
     ListFlowable,
     ListItem,
     NextPageTemplate,
@@ -111,7 +112,7 @@ def fonts() -> tuple[str, str]:
 DEJAVU_FIT = 0.9
 
 # Characters some fonts lack, with a plain stand-in.
-_PLAIN = {"≥": ">=", "≤": "<=", "→": "->", "←": "<-", "⇄": "<->"}
+_PLAIN = {"≥": ">=", "≤": "<=", "→": "›", "←": "‹", "⇄": "<->"}
 
 
 def _clean(text: Any) -> str:
@@ -146,10 +147,11 @@ def _make_styles() -> dict[str, ParagraphStyle]:
                                      keepWithNext=1),
         "paragraph": ParagraphStyle("paragraph", parent=base, spaceAfter=6),
         "comment": ParagraphStyle("comment", parent=base, fontSize=f(10), leading=13.5, spaceBefore=3, spaceAfter=8),
-        "note": ParagraphStyle("note", parent=base, fontSize=f(7.5), leading=10, textColor=MUTED, spaceAfter=5),
+        # Notes and captions never under 7 pt.
+        "note": ParagraphStyle("note", parent=base, fontSize=max(7.0, f(8)), leading=10, textColor=MUTED, spaceAfter=4),
         "cell": ParagraphStyle("cell", parent=base, fontSize=f(8.5), leading=10.5),
         "cellhead": ParagraphStyle("cellhead", parent=base, fontName=bold, fontSize=f(8.5), leading=10.5),
-        "caption": ParagraphStyle("caption", parent=base, fontSize=f(8), leading=10, textColor=MUTED, spaceBefore=2,
+        "caption": ParagraphStyle("caption", parent=base, fontSize=max(7.0, f(8.5)), leading=10, textColor=MUTED, spaceBefore=2,
                                   alignment=TA_CENTER),
         "field": ParagraphStyle("field", parent=base, fontSize=f(9.5), leading=13),
     }
@@ -201,6 +203,15 @@ def _reader(src: Any, what: str) -> tuple[ImageReader, int, int] | None:
         return None
     data, iw, ih = _decode(src, what)
     return ImageReader(io.BytesIO(data)), iw, ih
+
+
+def _max_h(block: dict[str, Any]) -> float:
+    """The block's own height limit ("max_height", mm), never over the page's."""
+    try:
+        v = float(block.get("max_height") or 0) * mm
+    except (TypeError, ValueError):
+        v = 0
+    return min(MAX_IMAGE_H, v) if v > 0 else MAX_IMAGE_H
 
 
 def _image(src: str, width_frac: float, caption: str | None, avail: float, what: str = "Immagine",
@@ -266,8 +277,9 @@ def _table(block: dict[str, Any], avail: float, what: str = "Tabella") -> Table:
     style: list[Any] = [
         ("FONTNAME", (0, 0), (-1, -1), fonts()[0]),   # ReportLab sets Helvetica on every cell otherwise
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ("TOPPADDING", (0, 0), (-1, -1), 2.5),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 2.5),
+        # Small print (a long squad on one page) takes less air between the rows.
+        ("TOPPADDING", (0, 0), (-1, -1), 1.5 if 0 < size < 8 else 2.5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 1.5 if 0 < size < 8 else 2.5),
         ("LEFTPADDING", (0, 0), (-1, -1), 3),
         ("RIGHTPADDING", (0, 0), (-1, -1), 3),
     ]
@@ -302,6 +314,7 @@ class Band(Flowable):
         super().__init__()
         self.text, self.colour, self.width_ = _clean(text), colour, width
         self.height_ = 8 * mm
+        self.keepWithNext = 1
 
     def wrap(self, aw: float, ah: float) -> tuple[float, float]:
         self.width_ = min(self.width_, aw)
@@ -322,6 +335,7 @@ class SubHeading(Flowable):
     def __init__(self, text: str):
         super().__init__()
         self.para = _p(text, "subheading")
+        self.keepWithNext = 1
 
     def wrap(self, aw: float, ah: float) -> tuple[float, float]:
         self.aw = aw
@@ -346,6 +360,7 @@ class SectionTitle(Flowable):
     def __init__(self, text: str, colour: colors.Color):
         super().__init__()
         self.text, self.colour = _clean(text), colour
+        self.keepWithNext = 1
 
     def wrap(self, aw: float, ah: float) -> tuple[float, float]:
         self.aw = aw
@@ -553,17 +568,27 @@ def flowables(blocks: list[dict[str, Any]], avail: float = FRAME_W, prefix: str 
                 width = float(b.get("width", 1.0))
             except (TypeError, ValueError):
                 width = 1.0
-            pic = _image(b.get("src", ""), width, b.get("caption"), avail, what)
-            # A KeepTogether inside a table cell (columns, box) cannot be measured: plain flowables there.
-            out.extend(pic) if avail < FRAME_W - 1 else out.append(KeepTogether(pic))
+            pic = _image(b.get("src", ""), width, b.get("caption"), avail, what, _max_h(b))
+            for x in pic:
+                x.hAlign = "CENTER"
+            # Plain flowables, not a KeepTogether: one could not be measured inside a table cell (columns, box)
+            # and would not be taken along by the title before it. The picture stays with its caption.
+            for x in pic[:-1]:
+                x.keepWithNext = 1
+            out.extend(pic)
             out.append(Spacer(1, 4))
         elif kind == "images":
             items = [i for i in b.get("items") or [] if isinstance(i, dict)]
             if items:
-                frac = 1.0 / len(items)
-                cells = [_image(i.get("src", ""), 0.97, i.get("caption"), avail * frac - 4, f"{what}, immagine {k + 1}")
+                try:
+                    whole = max(0.2, min(1.0, float(b.get("width") or 1.0)))
+                except (TypeError, ValueError):
+                    whole = 1.0
+                frac = whole / len(items)
+                cells = [_image(i.get("src", ""), 0.97, i.get("caption"), avail * frac - 4, f"{what}, immagine {k + 1}",
+                                _max_h(b))
                          for k, i in enumerate(items)]
-                row = Table([cells], colWidths=[avail * frac] * len(items))
+                row = Table([cells], colWidths=[avail * frac] * len(items), hAlign="CENTER")
                 row.setStyle(TableStyle([("FONTNAME", (0, 0), (-1, -1), fonts()[0]), ("VALIGN", (0, 0), (-1, -1), "TOP"),
                                          ("ALIGN", (0, 0), (-1, -1), "CENTER"), ("LEFTPADDING", (0, 0), (-1, -1), 2)]))
                 out.append(row)
@@ -610,7 +635,7 @@ def flowables(blocks: list[dict[str, Any]], avail: float = FRAME_W, prefix: str 
 # -- page header --------------------------------------------------------------
 
 def _header_drawer(header: dict[str, Any] | None):
-    """The band at the top of every page but the cover: both teams with crests, the match lines in the middle."""
+    """The top of every page but the cover: a solid band per team in its colour (crest, name), the match lines between."""
     regular, bold = fonts()
     if not header:
         return None
@@ -625,11 +650,20 @@ def _header_drawer(header: dict[str, Any] | None):
         c.saveState()
         top = PAGE_H
         y0 = top - HEADER_H
-        steps = 50
-        a, b = _tint(home_c, 0.72), _tint(away_c, 0.72)
-        for k in range(steps):
-            c.setFillColor(_mix(a, b, k / (steps - 1)))
-            c.rect(PAGE_W * k / steps, y0, PAGE_W / steps + 0.6, HEADER_H, stroke=0, fill=1)
+        mid = PAGE_W / 2
+        # Two solid bands in the teams' colours (one band when there is no next match), cut on a slant.
+        c.setFillColor(home_c)
+        c.rect(0, y0, PAGE_W, HEADER_H, stroke=0, fill=1)
+        if away:
+            slant = 5 * mm
+            p = c.beginPath()
+            p.moveTo(mid + slant, top)
+            p.lineTo(PAGE_W, top)
+            p.lineTo(PAGE_W, y0)
+            p.lineTo(mid - slant, y0)
+            p.close()
+            c.setFillColor(away_c)
+            c.drawPath(p, stroke=0, fill=1)
         c.setFillColor(INK)
         c.rect(0, y0 - 1.6 * mm, PAGE_W, 1.6 * mm, stroke=0, fill=1)
         c.rect(0, top - 1.2 * mm, PAGE_W, 1.2 * mm, stroke=0, fill=1)
@@ -639,20 +673,30 @@ def _header_drawer(header: dict[str, Any] | None):
                 reader, iw, ih = logo
                 lw, lh = (size, size * ih / iw) if iw >= ih else (size * iw / ih, size)
                 c.drawImage(reader, x + (size - lw) / 2, y0 + (HEADER_H - lh) / 2, lw, lh, mask="auto")
-        name_size = 13
-        for text, x, right in ((home, 26 * mm, False), (away, PAGE_W - 26 * mm, True)):
-            s = name_size
-            while s > 8 and pdfmetrics.stringWidth(text, bold, s) > 44 * mm:
+        # The match lines on a white plate in the middle: readable whatever the two colours are.
+        plate = 84 * mm if lines else 0
+        if lines:
+            c.setFillColor(colors.white)
+            c.roundRect(mid - plate / 2, y0 + 2.6 * mm, plate, HEADER_H - 5.8 * mm, 2 * mm, stroke=0, fill=1)
+        # Names: ink chosen by contrast with the band under them.
+        room = mid - plate / 2 - 27 * mm - 2 * mm if away or lines else PAGE_W - 60 * mm
+        for text, x, right, band in ((home, 26.5 * mm, False, home_c), (away, PAGE_W - 26.5 * mm, True, away_c)):
+            if not text:
+                continue
+            s = 13.0
+            while s > 7 and pdfmetrics.stringWidth(text, bold, s) > room:
                 s -= 0.5
+            c.setFillColor(colors.white if _dark(band) else INK)
             c.setFont(bold, s)
             (c.drawRightString if right else c.drawString)(x, y0 + HEADER_H / 2 - s * 0.35, text)
+        c.setFillColor(INK)
         n = len(lines)
         for k, line in enumerate(lines):
-            s = 9.5
-            while s > 6.5 and pdfmetrics.stringWidth(line, bold, s) > PAGE_W - 150 * mm + 40 * mm:
+            s = 9.0
+            while s > 6.5 and pdfmetrics.stringWidth(line, bold, s) > plate - 5 * mm:
                 s -= 0.5
             c.setFont(bold, s)
-            c.drawCentredString(PAGE_W / 2, y0 + HEADER_H / 2 + (n / 2 - k - 0.75) * 11, line)
+            c.drawCentredString(mid, y0 + HEADER_H / 2 + (n / 2 - k - 0.75) * 11, line)
         c.setFont(regular, 7)
         c.setFillColor(MUTED)
         c.drawRightString(PAGE_W - MARGIN, 6 * mm, str(doc.page))

@@ -4,8 +4,9 @@
  * The pre-analysis has tracks, not identities: for each stretch of a match between substitutions and for
  * each phase (in / out of possession, from proposals.possessions), every sample's outfield players are
  * assigned to the places of that stretch's line-up (ESPN positions, analysis/lineupLayout) by the
- * Hungarian method on the centred shapes, and each place's mean position is labelled with the ESPN player
- * standing there. The formation per phase is counted from the mean shape's lines.
+ * Hungarian method on the centred shapes. What comes out are PLACES («posti»), not players: a place keeps the
+ * number and surname of its ESPN player only where the assignment is stable (`ShapePoint.stable`, NAME_STABLE),
+ * otherwise only its role. The formation per phase is read from the mean shape's lines (formationOf).
  *
  * Points are on a vertical pitch: x across (0 = the team's left), y along (0 = own goal line), both 0..1.
  */
@@ -14,6 +15,7 @@ import { applySubstitutions, layoutLineup, shortName, type Substitution } from "
 import { PERIOD_PARTS } from "../analysis/derive";
 import { attackDirection, PITCH_LENGTH, PITCH_WIDTH, sideOf } from "../ai/ai";
 import { possessions, type Possession } from "../ai/proposals";
+import type { PhaseRules } from "../ai/rules";
 import { assignRoles, hungarian } from "../ai/patterns";
 import { frame, type ZoneInputAnalysis } from "./zones";
 
@@ -27,6 +29,14 @@ export interface ShapePoint {
   name: string;
   /** Came on in the substitutions that open this stretch. */
   changed?: boolean;
+  /** The place's role, short and in Italian ("DC", "TS", "ATT"…): always drawn. */
+  role?: string;
+  /**
+   * Mean positions only: how firmly the place is one player's (0..1, see NAME_STABLE). Number and surname are
+   * drawn only on stable places; the others are a role alone.
+   */
+  stability?: number;
+  stable?: boolean;
 }
 
 export interface PhaseShape {
@@ -134,30 +144,105 @@ interface Ctx {
   poss: Possession[];
 }
 
-/** Lines of a mean shape from the back (depths in metres): "3-4-2-1". Two to four lines. */
-export function formationOf(depths: number[]): string {
-  const d = [...depths].sort((a, b) => a - b);
-  if (d.length < 6) return "";
-  const gaps = d.slice(1).map((v, i) => ({ i: i + 1, g: v - d[i] }));
-  let cuts = gaps.filter((x) => x.g >= 4.5).map((x) => x.i);
-  const byGap = [...gaps].sort((a, b) => b.g - a.g);
-  // At most four lines of outfield players (1-3-4-2-1), as the analyst writes them.
-  if (cuts.length > 3) cuts = byGap.slice(0, 3).map((x) => x.i);
-  if (cuts.length < 2) cuts = byGap.slice(0, 2).map((x) => x.i);
-  cuts.sort((a, b) => a - b);
-  const lines: number[] = [];
-  let prev = 0;
-  for (const c of [...cuts, d.length]) {
-    lines.push(c - prev);
-    prev = c;
+/** Formations a mean shape is read as (outfield lines from the back), when one fits closely enough. */
+export const KNOWN_FORMATIONS = [
+  "4-4-2", "4-3-3", "4-5-1", "4-2-4", "3-5-2", "3-4-3", "5-3-2", "5-4-1", "5-2-3",
+  "4-2-3-1", "4-1-4-1", "4-4-1-1", "4-3-1-2", "4-3-2-1", "4-1-3-2", "4-2-2-2", "4-1-2-3",
+  "3-4-2-1", "3-4-1-2", "3-1-4-2", "3-5-1-1", "3-2-4-1", "5-3-1-1", "5-2-2-1",
+];
+/** A line more costs this much (m²): a fourth line is read only where it explains the depths that much better. */
+export const LINE_COST = 12;
+/** Two lines whose mean depths are closer than this (m) are one line. */
+export const MIN_LINE_GAP_M = 3;
+/** A shape outside KNOWN_FORMATIONS is written only when it fits better than the best known one by this much (m²). */
+export const SNAP_MARGIN = 25;
+/** With no keeper marked, the deepest player this far (m) behind the next one is the keeper. */
+export const KEEPER_GAP_M = 7;
+
+/** Sum of squared distances from the line means, of sorted depths cut into lines of these sizes; Infinity if two lines are too close. */
+function lineCost(d: number[], sizes: number[]): number {
+  let at = 0;
+  let cost = 0;
+  let before = -Infinity;
+  for (const n of sizes) {
+    let mean = 0;
+    for (let k = at; k < at + n; k++) mean += d[k];
+    mean /= n;
+    if (mean - before < MIN_LINE_GAP_M) return Infinity;
+    for (let k = at; k < at + n; k++) cost += (d[k] - mean) ** 2;
+    before = mean;
+    at += n;
   }
-  return lines.join("-");
+  return cost + LINE_COST * sizes.length;
 }
 
-/** Mean positions of the places of a template (vertical-pitch points), in the samples of the ranges where `side` is in `phase`. */
-function meanShape(ctxs: Ctx[], ranges: { videoId: string; a: number; b: number }[], side: TeamSide, phase: 1 | -1, template: Pt[]): { places: (Pt | null)[]; keeper: Pt | null; seconds: number } | null {
-  // Samples: the side's outfield players in its frame (metres: depth from own goal, y from its left).
-  const sets: { pts: Pt[]; keeper: Pt | null }[] = [];
+/** Every way to cut n players into 3 or 4 lines a team can stand in: 3–5 at the back, 1–5 in the others. */
+function shapesOf(n: number): number[][] {
+  const out: number[][] = [];
+  const rec = (left: number, lines: number[]) => {
+    if (lines.length >= 3 && left === 0) out.push(lines);
+    if (lines.length >= 4 || left <= 0) return;
+    for (let k = lines.length ? 1 : 3; k <= Math.min(5, left); k++) rec(left - k, [...lines, k]);
+  };
+  rec(n, []);
+  return out;
+}
+
+/**
+ * Lines of a mean shape from the back (depths of the outfield players, m): "3-4-2-1".
+ * The depths are cut into 3 or 4 lines by the cut that leaves the players nearest to their line (1D clustering
+ * with a price per line); with ten players the answer is the known formation that fits best, unless another
+ * plausible shape fits clearly better. Never a line of six, never a back line of one or two. With eleven
+ * depths (no keeper marked) the deepest one is taken out when he stands apart.
+ */
+export function formationOf(depths: number[]): string {
+  let d = [...depths].sort((a, b) => a - b);
+  if (d.length === 11 || (d.length > 6 && d[1] - d[0] >= 2 * KEEPER_GAP_M)) d = d.slice(1);
+  if (d.length < 8 || d.length > 10) return "";
+  let best: number[] | null = null;
+  let bestCost = Infinity;
+  for (const sizes of shapesOf(d.length)) {
+    const c = lineCost(d, sizes);
+    if (c < bestCost) [best, bestCost] = [sizes, c];
+  }
+  if (d.length === 10) {
+    let known: number[] | null = null;
+    let knownCost = Infinity;
+    for (const f of KNOWN_FORMATIONS) {
+      const sizes = f.split("-").map(Number);
+      const c = lineCost(d, sizes);
+      if (c < knownCost) [known, knownCost] = [sizes, c];
+    }
+    if (known && knownCost <= bestCost + SNAP_MARGIN) best = known;
+  }
+  return best ? best.join("-") : "";
+}
+
+/**
+ * When a place keeps its player's number and surname. Two measures per place, both without identities:
+ * - unambiguous: share of its samples where the player put there is nearer to it than to any other place;
+ * - kept: share of its samples whose track stands mostly at that place (tracks that move between places lower it).
+ * `stability` is the lower of the two and must reach NAME_STABLE. Tracks that last (tracking data, relinked
+ * tracks: LONG_TRACK_S on average) see the swaps of position; with short tracks «kept» says little, so the
+ * unambiguous share alone must reach NAME_STABLE_SHORT.
+ * Tuned on the three Metrica matches, where identities are known (scripts/eval/report.ts forme): all places
+ * named = 68% of the samples belong to the place's main player; named by this rule = 93% (26 places of 120;
+ * with tracks broken as on a video 2 of 120: at 0.85 they would be 39, 83% and some at 50%).
+ */
+export const NAME_STABLE = 0.85;
+export const NAME_STABLE_SHORT = 0.9;
+export const LONG_TRACK_S = 30;
+
+interface SampleSet {
+  pts: Pt[];
+  keeper: Pt | null;
+  /** Track ids of pts (only for the measures of scripts/eval/report.ts). */
+  ids: number[];
+}
+
+/** The side's outfield players (its frame, metres: depth from own goal, y from its left) in the samples of the ranges where it is in `phase`. */
+function sampleSets(ctxs: Ctx[], ranges: { videoId: string; a: number; b: number }[], side: TeamSide, phase: 1 | -1): SampleSet[] {
+  const sets: SampleSet[] = [];
   for (const r of ranges) {
     const c = ctxs.find((x) => x.a.videoId === r.videoId);
     if (!c) continue;
@@ -169,19 +254,48 @@ function meanShape(ctxs: Ctx[], ranges: { videoId: string; a: number; b: number 
       const p = c.poss[k];
       if (!p || s.t < p.start) continue;
       if ((p.side === side ? 1 : -1) !== phase) continue;
-      const pts: Pt[] = [];
+      let pts: Pt[] = [];
+      let ids: number[] = [];
       let keeper: Pt | null = null;
       for (const o of s.objs) {
         if (!o[7] || sideOf(o, c.a.map) !== side) continue;
         const f = frame({ x: o[7][0], y: o[7][1] }, c.dir[side]);
         if (o[1] === KEEPER) keeper = [f.x, f.y];
-        else if (o[1] === 0) pts.push([f.x, f.y]);
+        else if (o[1] === 0) {
+          pts.push([f.x, f.y]);
+          ids.push(o[0]);
+        }
+      }
+      if (!keeper && pts.length >= MIN_PLAYERS + 1) {
+        // No keeper marked (open data, a pre-analysis that missed him): the deepest player, when he stands apart.
+        let lo = 0;
+        for (let j = 1; j < pts.length; j++) if (pts[j][0] < pts[lo][0]) lo = j;
+        const next = Math.min(...pts.filter((_, j) => j !== lo).map((q) => q[0]));
+        if (next - pts[lo][0] >= KEEPER_GAP_M) {
+          keeper = pts[lo];
+          pts = pts.filter((_, j) => j !== lo);
+          ids = ids.filter((_, j) => j !== lo);
+        }
       }
       if (pts.length < MIN_PLAYERS) continue;
       last = s.t;
-      sets.push({ pts: pts.slice(0, 12), keeper });
+      sets.push({ pts: pts.slice(0, 12), keeper, ids: ids.slice(0, 12) });
     }
   }
+  return sets;
+}
+
+interface Fit {
+  places: (Pt | null)[];
+  /** Per place: share of its samples where the player assigned is nearer to it than to any other place. */
+  stability: number[];
+  stable: boolean[];
+  keeper: Pt | null;
+  seconds: number;
+}
+
+/** Mean positions of the places of a template over the sets; `seen` is told every assignment of the last pass. */
+function fitShape(sets: SampleSet[], template: Pt[], seen?: (place: number, id: number) => void): Fit | null {
   const dt = STRIDE_S;
   if (sets.length * dt < MIN_SHAPE_S || !template.length) return null;
   const centre = (pts: Pt[]): Pt => [pts.reduce((s, p) => s + p[0], 0) / pts.length, pts.reduce((s, p) => s + p[1], 0) / pts.length];
@@ -189,8 +303,10 @@ function meanShape(ctxs: Ctx[], ranges: { videoId: string; a: number; b: number 
   const rc = centre(roles);
   roles = roles.map((p) => [p[0] - rc[0], p[1] - rc[1]]);
   let sums: number[][] = [];
-  for (let pass = 0; pass < 3; pass++) {
-    sums = roles.map(() => [0, 0, 0, 0, 0]);   // abs x, abs y, centred x, centred y, n
+  const trackCounts = new Map<number, number>();
+  const PASSES = 3;
+  for (let pass = 0; pass < PASSES; pass++) {
+    sums = roles.map(() => [0, 0, 0, 0, 0, 0]);   // abs x, abs y, centred x, centred y, n, unambiguous
     for (const set of sets) {
       const c = centre(set.pts);
       const centred = set.pts.map((p) => [p[0] - c[0], p[1] - c[1]] as Pt);
@@ -203,20 +319,93 @@ function meanShape(ctxs: Ctx[], ranges: { videoId: string; a: number; b: number 
         acc[2] += centred[idx][0];
         acc[3] += centred[idx][1];
         acc[4] += 1;
+        if (pass < PASSES - 1) return;
+        const q = centred[idx];
+        const own = (q[0] - roles[role][0]) ** 2 + (q[1] - roles[role][1]) ** 2;
+        if (roles.every((r, j) => j === role || (q[0] - r[0]) ** 2 + (q[1] - r[1]) ** 2 > own)) acc[5] += 1;
+        seen?.(role, set.ids[idx]);
+        // Track ids stay under 1e7 and places under 100: one number per pair.
+        trackCounts.set(set.ids[idx] * 100 + role, (trackCounts.get(set.ids[idx] * 100 + role) ?? 0) + 1);
       });
     }
-    roles = sums.map((s, j) => (s[4] ? [s[2] / s[4], s[3] / s[4]] : roles[j]));
+    if (pass < PASSES - 1) roles = sums.map((s, j) => (s[4] ? [s[2] / s[4], s[3] / s[4]] : roles[j]));
   }
   const keepers = sets.filter((s) => s.keeper).map((s) => s.keeper!);
+  // Track consistency: the share of a place's samples whose track stands mostly at that place.
+  const byTrack = new Map<number, number[]>();
+  for (const [key, n] of trackCounts) {
+    const id = Math.floor(key / 100);
+    const row = byTrack.get(id) ?? roles.map(() => 0);
+    row[key % 100] += n;
+    byTrack.set(id, row);
+  }
+  const kept = roles.map(() => 0);
+  for (const row of byTrack.values()) {
+    let m = 0;
+    row.forEach((v, j) => {
+      if (v > row[m]) m = j;
+    });
+    kept[m] += row[m];
+  }
+  const assigned = sums.reduce((n, s) => n + s[4], 0);
+  const longTracks = byTrack.size > 0 && (assigned / byTrack.size) * dt >= LONG_TRACK_S;
   return {
     places: sums.map((s) => (s[4] >= sets.length * 0.2 ? [s[0] / s[4], s[1] / s[4]] : null)),
+    stability: sums.map((s, j) => (s[4] ? Math.min(s[5], kept[j]) / s[4] : 0)),
+    stable: sums.map((s, j) => !!s[4] && Math.min(s[5], kept[j]) / s[4] >= NAME_STABLE && (longTracks || s[5] / s[4] >= NAME_STABLE_SHORT)),
     keeper: keepers.length ? centre(keepers) : null,
     seconds: Math.round(sets.length * dt),
   };
 }
 
+function meanShape(ctxs: Ctx[], ranges: { videoId: string; a: number; b: number }[], side: TeamSide, phase: 1 | -1, template: Pt[]): Fit | null {
+  return fitShape(sampleSets(ctxs, ranges, side, phase), template);
+}
+
+const ctxOf = (a: ZoneInputAnalysis, rules?: Partial<PhaseRules>): Ctx => ({
+  a,
+  dir: { home: attackDirection(a.data, a.map, "home"), away: attackDirection(a.data, a.map, "away") },
+  poss: possessions({ data: a.data, map: a.map, videoId: a.videoId, names: { home: "", away: "" }, ...(rules ? { rules } : {}) }),
+});
+
+/**
+ * For scripts/eval/report.ts (data with real identities): per place of a generic 4-4-2, the stability the report
+ * uses and the purity it stands for (share of the place's samples held by its most frequent real player).
+ */
+export function slotStability(a: ZoneInputAnalysis, side: TeamSide, phase: 1 | -1, range: [number, number]): { purity: number; stability: number; stable: boolean }[] | null {
+  const tpl = lineupAt(asPlayers(anonymousSheet(side).players, side), "4-4-2", []).points.slice(1).map(fromVertical);
+  const counts = tpl.map(() => new Map<number, number>());
+  const fit = fitShape(sampleSets([ctxOf(a)], [{ videoId: a.videoId, a: range[0], b: range[1] }], side, phase), tpl, (place, id) => counts[place].set(id, (counts[place].get(id) ?? 0) + 1));
+  if (!fit) return null;
+  return counts.map((c, j) => {
+    const v = [...c.values()];
+    const total = v.reduce((x, y) => x + y, 0);
+    return { purity: total ? Math.max(...v) / total : 0, stability: fit.stability[j], stable: fit.stable[j] };
+  });
+}
+
 const toVertical = (p: Pt): { x: number; y: number } => ({ x: Math.min(1, Math.max(0, p[1] / PITCH_WIDTH)), y: Math.min(1, Math.max(0, p[0] / PITCH_LENGTH)) });
 const fromVertical = (p: { x: number; y: number }): Pt => [p.y * 45 + 5, p.x * PITCH_WIDTH];
+
+/** Short Italian role of a place from its ESPN position ("CD-L" → "DC"), else from the player's role letter. */
+export function roleOf(pos: string | null | undefined, role = ""): string {
+  const p = (pos ?? "").toUpperCase();
+  const base = p.split("-")[0];
+  const side = p.endsWith("-L") || /^L/.test(base) ? "S" : p.endsWith("-R") || /^R/.test(base) ? "D" : "";
+  if (base === "G" || base === "GK") return "P";
+  if (/^(LB|RB)$/.test(base)) return `T${side}`;
+  if (/^(LWB|RWB)$/.test(base)) return `E${side}`;
+  if (/^(CD|CB|D|SW)$/.test(base)) return "DC";
+  if (/^(DM|CDM)$/.test(base)) return "MED";
+  if (/^(LM|RM)$/.test(base)) return `E${side}`;
+  if (/^(CM|M)$/.test(base)) return "CC";
+  if (/^(AM|CAM)$/.test(base)) return "TRQ";
+  if (/^(LW|RW|LF|RF)$/.test(base)) return `A${side}`;
+  // ESPN writes the two behind the striker of a 3-4-2-1 as CF-L / CF-R.
+  if (base === "CF" && side) return "TRQ";
+  if (/^(F|CF|S|ST)$/.test(base)) return "ATT";
+  return { P: "P", D: "DIF", C: "CEN", A: "ATT" }[role] ?? "";
+}
 
 /** A team's line-up after the substitutions done before a moment. */
 function lineupAt(players: Player[], formation: string, subs: Substitution[]): { points: ShapePoint[]; formation: string } {
@@ -224,7 +413,10 @@ function lineupAt(players: Player[], formation: string, subs: Substitution[]): {
   const spots = applySubstitutions(lu.spots, players, subs);
   return {
     formation: lu.formation,
-    points: spots.map((s) => ({ x: s.y, y: Math.min(0.95, (s.x / 0.5) * 0.92 + 0.02), number: s.player.number, name: s.player.name, ...(s.sub ? { changed: true } : {}) })),
+    points: spots.map((s, j) => ({
+      x: s.y, y: Math.min(0.95, (s.x / 0.5) * 0.92 + 0.02), number: s.player.number, name: s.player.name,
+      role: roleOf(lu.spots[j]?.player.pos, lu.spots[j]?.player.role), ...(s.sub ? { changed: true } : {}),
+    })),
   };
 }
 
@@ -233,17 +425,13 @@ const subsOf = (sheet: MatchSheet, side: TeamSide, upTo: number): Substitution[]
     .filter((s) => s.side === side && s.seconds != null && (s.period - 1) * 2700 + s.seconds! <= upTo)
     .map((s) => ({ side, period: s.period, seconds: s.seconds!, minute: s.minute, players: [s.out, s.in] as [string, string] }));
 
-/** Shapes of one match for the report's team (sheet.side). */
-export function matchShapes(sheet: MatchSheet, analyses: ZoneInputAnalysis[], videos: VideoMeta[]): MatchShapes {
+/** Shapes of one match for the report's team (sheet.side); `rules` = the match's own rules (possessions). */
+export function matchShapes(sheet: MatchSheet, analyses: ZoneInputAnalysis[], videos: VideoMeta[], rules?: Partial<PhaseRules>): MatchShapes {
   const side = sheet.side;
   const opp: TeamSide = side === "home" ? "away" : "home";
   const team = asPlayers(sheet.players, side);
   const them = asPlayers(sheet.opponents, opp);
-  const ctxs: Ctx[] = analyses.map((a) => ({
-    a,
-    dir: { home: attackDirection(a.data, a.map, "home"), away: attackDirection(a.data, a.map, "away") },
-    poss: possessions({ data: a.data, map: a.map, videoId: a.videoId, names: { home: "", away: "" } }),
-  }));
+  const ctxs: Ctx[] = analyses.map((a) => ctxOf(a, rules));
   const points = changes(sheet);
   const bounds = [{ period: 1, seconds: 0, subs: [] as MatchSheet["subs"] }, ...points];
   const stretches: StretchShape[] = [];
@@ -267,7 +455,7 @@ export function matchShapes(sheet: MatchSheet, analyses: ZoneInputAnalysis[], vi
       const players: ShapePoint[] = [];
       if (mine.points[0]) players.push({ ...mine.points[0], ...(m.keeper ? toVertical(m.keeper) : { y: 0.05 }) });
       m.places.forEach((p, j) => {
-        if (p) players.push({ ...outfield[j], ...toVertical(p) });
+        if (p) players.push({ ...outfield[j], ...toVertical(p), stability: Math.round(m.stability[j] * 100) / 100, stable: m.stable[j] });
       });
       const o = meanShape(ctxs, ranges, opp, (phase === 1 ? -1 : 1) as 1 | -1, theirs.points.slice(1).map(fromVertical));
       // Opponents in the team's frame (they attack the other way).

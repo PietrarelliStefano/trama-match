@@ -9,6 +9,7 @@ import type { DeliveryZone } from "../ai/patterns";
 import { shortName } from "../analysis/lineupLayout";
 import type { ShapePoint } from "./formations";
 import { playerLine } from "./formations";
+import { placeLabels, type LabelBox } from "./labelLayout";
 import type { Grid, Pt2 } from "./zones";
 
 const L = 105;
@@ -356,16 +357,23 @@ export interface ShapeImageOptions {
   width?: number;
 }
 
-/** A team's mean positions in one phase (or its line-up), with the opponents as small markers. */
+/** The pitch of the formation pictures is drawn a little shorter than true (as the model's): three stretches fit a page. */
+const SHAPE_SQUASH = 0.86;
+
+/**
+ * A team's mean positions in one phase (or its line-up), with the opponents as small markers.
+ * Every shirt is a place of the formation: its role is always written; number and surname only on the line-up
+ * (ESPN says who started where) and, on mean positions, where the place is stably one player's (ShapePoint.stable).
+ * Labels are moved off each other and off the shirts (labelLayout), smaller when the picture is crowded.
+ */
 export function shapeImage(players: ShapePoint[], opponents: { x: number; y: number }[], o: ShapeImageOptions): string {
   const width = o.width ?? 560;
   const strip = 34;
-  const height = Math.round((width - 40) * (L / W) + 2 * strip + 20);
+  const height = Math.round((width - 32) * (L / W) * SHAPE_SQUASH + 2 * strip + 12);
   const [c, ctx] = canvas(width, height);
   ctx.fillStyle = o.phase === "fp" ? PRINT.fp : o.phase === "fnp" ? PRINT.fnp : "#d9dee4";
   ctx.fillRect(0, 0, width, height);
-  const f = fit(width, height - 2 * strip, 0, L, 16);
-  f.y0 += strip;
+  const f: Frame = { x0: 16, y0: strip + 6, w: width - 32, h: height - 2 * strip - 12, from: 0, to: L, turned: false };
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(f.x0, f.y0, f.w, f.h);
   lines(ctx, f, PRINT.line, 2.4);
@@ -378,9 +386,9 @@ export function shapeImage(players: ShapePoint[], opponents: { x: number; y: num
   ctx.fillText(o.topRight, f.x0 + f.w, strip / 2 + 2);
   ctx.fillStyle = PRINT.ink;
   ctx.textAlign = "left";
-  ctx.fillText(o.bottomLeft, f.x0, height - strip / 2 - 4);
+  ctx.fillText(o.bottomLeft, f.x0, height - strip / 2 - 2);
   ctx.textAlign = "right";
-  ctx.fillText(o.bottomRight, f.x0 + f.w, height - strip / 2 - 4);
+  ctx.fillText(o.bottomRight, f.x0 + f.w, height - strip / 2 - 2);
   const at = (p: { x: number; y: number }) => px(f, p.y * L, p.x * W);
   for (const p of opponents) {
     const [x, y] = at(p);
@@ -393,22 +401,64 @@ export function shapeImage(players: ShapePoint[], opponents: { x: number; y: num
     ctx.stroke();
   }
   const size = width / 15;
-  players.forEach((p, k) => {
+  const spots = players.map((p, k) => {
     const [x, y] = at(p);
-    shirt(ctx, x, y - 6, size, o.colour, k === 0 && p.y < 0.2);
-    const text = `${p.number ?? ""} ${p.name ? shortName(p.name) : ""}`.trim();
-    if (p.changed) {
+    // The keeper is known as such; on mean positions the others carry a name only where the place is stable.
+    const named = !!p.name && (o.phase === "lineup" || k === 0 || p.stable === true);
+    const text = named ? `${p.number ?? ""} ${shortName(p.name)}`.trim() : p.role ?? "";
+    return { p, x, y: y - 6, named, text };
+  });
+  // Labels: full size first, smaller if some still cover something.
+  let font = 25;
+  let layout: ReturnType<typeof placeLabels> = [];
+  let widths: number[] = [];
+  for (const tryFont of [25, 22, 19]) {
+    font = tryFont;
+    ctx.font = `700 ${font}px ${CONDENSED}`;
+    widths = spots.map((s) => (s.text ? Math.min(175, ctx.measureText(s.text).width) + 6 : 0));
+    const boxes: LabelBox[] = spots.map((s, k) => ({ ax: s.x, ay: s.y, rx: size * 0.62, ry: size * 0.52, w: widths[k], h: s.text ? font * 0.92 : 0 }));
+    layout = placeLabels(boxes, { x0: f.x0 + 2, y0: f.y0 + 2, x1: f.x0 + f.w - 2, y1: f.y0 + f.h - 2 });
+    if (!layout.some((l) => l.overlaps)) break;
+  }
+  spots.forEach((s, k) => {
+    const l = layout[k];
+    if (s.text && l.leader) {
       ctx.save();
-      ctx.font = `700 20px ${CONDENSED}`;
-      const w = Math.min(160, ctx.measureText(text).width + 16);
-      ctx.strokeStyle = PRINT.red;
-      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = "rgba(16,35,58,0.55)";
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.roundRect(x - w / 2, y - size * 0.9, w, size * 1.6, 8);
+      ctx.moveTo(s.x, s.y);
+      ctx.lineTo(l.x, l.y);
       ctx.stroke();
       ctx.restore();
     }
-    if (text) label(ctx, text, x, y + size * 0.5, 25, 700, PRINT.ink, 175);
+  });
+  spots.forEach((s, k) => {
+    shirt(ctx, s.x, s.y, size, o.colour, k === 0 && s.p.y < 0.2);
+    // The role inside the shirt of a named place, so that it is always there.
+    if (s.named && s.p.role && s.p.role !== "P") {
+      ctx.save();
+      ctx.font = `700 ${Math.round(size * 0.36)}px ${CONDENSED}`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = "rgba(255,255,255,0.92)";
+      ctx.fillText(s.p.role, s.x, s.y + 1);
+      ctx.restore();
+    }
+  });
+  spots.forEach((s, k) => {
+    const l = layout[k];
+    if (!s.text) return;
+    if (s.p.changed) {
+      ctx.save();
+      ctx.strokeStyle = PRINT.red;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.roundRect(l.x - widths[k] / 2 - 3, l.y - font * 0.56, widths[k] + 6, font * 1.12, 6);
+      ctx.stroke();
+      ctx.restore();
+    }
+    label(ctx, s.text, l.x, l.y, font, 700, s.named ? PRINT.ink : "#5b6b7d", 175);
   });
   arrowUp(ctx, f.x0 + f.w - 22, f.y0 + f.h - 14, f.y0 + f.h - 56, "#7fd17f");
   return c.toDataURL("image/png");

@@ -113,6 +113,59 @@ def test_tall_images_are_scaled_down_and_ragged_tables_padded(tmp_path):
     assert res.path.is_file() and res.pages >= 1
     # The tall picture keeps its proportions inside the page.
     flow = report_pdf.flowables(blocks[:1])[0]
-    image = flow._content[0]
+    image = flow   # the picture itself: no KeepTogether around it (titles take it along)
     assert image.drawHeight <= report_pdf.MAX_IMAGE_H + 0.01
     assert image.drawWidth / image.drawHeight == pytest.approx(40 / 2000, rel=0.01)
+
+
+def _text_pages(path: Path) -> list[str]:
+    if not shutil.which("pdftotext"):
+        pytest.skip("pdftotext non installato")
+    out = subprocess.run(["pdftotext", "-layout", str(path), "-"], capture_output=True, text=True, check=True).stdout
+    return out.split("\f")
+
+
+def test_titles_never_stay_alone_at_the_foot_of_a_page(tmp_path):
+    # A paragraph that leaves room only for the titles, then a picture: section, band and subheading
+    # must go to the next page with it.
+    filler = {"type": "spacer", "height": 1}
+    blocks = [filler, {"type": "image", "src": _png(600, 700), "max_height": 200},
+              {"type": "section", "text": "3 - ANALISI DATI"}, {"type": "band", "text": "Fase offensiva"},
+              {"type": "subheading", "text": "Costruzione dal basso"}, {"type": "image", "src": _png(600, 700), "max_height": 120}]
+    result = report_pdf.build_pdf(blocks, tmp_path / "t.pdf", "Report", "")
+    pages = _text_pages(result.path)
+    assert result.pages == 2
+    assert "ANALISI DATI" not in pages[0] and "Fase offensiva" not in pages[0] and "Costruzione" not in pages[0]
+    assert "ANALISI DATI" in pages[1] and "Costruzione dal basso" in pages[1]
+
+
+def test_picture_height_limit_and_real_arrow(tmp_path):
+    # Two tall pictures limited to 60 mm each fit one page with their text; without the limit they would not.
+    tall = _png(400, 1200)
+    blocks = [{"type": "image", "src": tall, "max_height": 60}, {"type": "images", "items": [{"src": tall}, {"src": tall}], "max_height": 60, "width": 0.8},
+              {"type": "paragraph", "text": "66° Pisilli → Mora"}]
+    result = report_pdf.build_pdf(blocks, tmp_path / "h.pdf", "Report", "")
+    assert result.pages == 1
+    text = "".join(_text_pages(result.path))
+    assert "Pisilli → Mora" in text and "->" not in text
+    # Captions and notes are never under 7 pt.
+    assert report_pdf.STYLES["note"].fontSize >= 7 and report_pdf.STYLES["caption"].fontSize >= 7
+
+
+def test_header_bands_in_the_teams_colours_with_readable_names(tmp_path):
+    header = {"type": "header", "home": "Parma", "away": "AS Roma", "home_color": "#f5d400", "away_color": "#990a2c",
+              "lines": ["Stagione 2026-27 · Serie A – 12ª giornata", "Sabato 21 novembre 2026 – h.18.00"]}
+    result = report_pdf.build_pdf([header, {"type": "paragraph", "text": "Testo"}], tmp_path / "b.pdf", "Report", "")
+    if not shutil.which("pdftoppm"):
+        pytest.skip("pdftoppm non installato")
+    subprocess.run(["pdftoppm", "-r", "50", "-png", "-singlefile", str(result.path), str(tmp_path / "b")], check=True)
+    im = PILImage.open(tmp_path / "b.png").convert("RGB")
+    w, _ = im.size
+    y = int(8 / 25.4 * 50)   # 8 mm from the top: inside the band, above the names
+    left, right = im.getpixel((int(w * 0.25), y)), im.getpixel((int(w * 0.75), y))
+    assert abs(left[0] - 0xF5) < 12 and abs(left[1] - 0xD4) < 12 and left[2] < 40      # solid yellow, not a tint
+    assert abs(right[0] - 0x99) < 12 and right[1] < 40 and abs(right[2] - 0x2C) < 12   # solid red
+    # Dark ink on the yellow band, white on the red one.
+    assert not report_pdf._dark(report_pdf._colour("#f5d400", report_pdf.INK))
+    assert report_pdf._dark(report_pdf._colour("#990a2c", report_pdf.INK))
+    assert "Parma" in "".join(_text_pages(result.path))
