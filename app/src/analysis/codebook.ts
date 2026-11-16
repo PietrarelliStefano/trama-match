@@ -47,6 +47,11 @@ export interface MomentCode {
   oneTouch?: boolean;
   lead?: number;
   lag?: number;
+  /**
+   * A moment without its sub-phase (a transition imported as just "Transizione+"): no key and no button in the
+   * code window unless the analyst gives it a key; everywhere else it is a moment like the others.
+   */
+  generic?: boolean;
 }
 
 export interface EventCode {
@@ -87,6 +92,7 @@ export const GROUPS: LabelGroup[] = [
     v("pi_conquistata", "Palla inattiva conquistata", "Palla inattiva concessa"),
     v("palla_persa", "Palla persa", "Recupero palla"),
     v("ricomincia", "Ricomincia da dietro", "Li costringiamo a ricominciare"),
+    v("gol", "Gol", "Gol subito"),
   ]),
   g("esito_tr", "Esito", "attack", [
     v("tiro", "Tiro", "Tiro subito"),
@@ -94,6 +100,7 @@ export const GROUPS: LabelGroup[] = [
     v("pi_conquistata", "Palla inattiva conquistata", "Fallo tattico"),
     v("persa_subito", "Palla persa subito", "Recupero immediato"),
     v("consolidato", "Possesso consolidato", "Loro consolidano"),
+    v("gol", "Gol", "Gol subito"),
   ]),
   g("esito_pi", "Esito", "attack", [
     v("tiro", "Tiro", "Tiro subito"),
@@ -183,6 +190,9 @@ export const MOMENT_CODES: MomentCode[] = [
   m("riaggressione", "transizione", "defense", "C", "Riaggressione", "Riaggressione subita", ["esito_tr", "recupero"], false, TRANSITION),
   m("temporeggiamento", "transizione", "defense", "V", "Temporeggiamento", "Loro temporeggiamento", ["esito_tr", "recupero"], false, TRANSITION),
   m("ripiegamento", "transizione", "defense", "B", "Ripiegamento", "Loro ripiegamento", ["esito_tr", "recupero"], false, TRANSITION),
+  // Transitions without the sub-phase (imported tags; the tracking suggests it: ai/refineTransitions.ts). No key.
+  { ...m("transizione_pos", "transizione", "attack", "", "Transizione positiva", "Loro transizione positiva", ["esito_tr", "recupero"], false, TRANSITION), generic: true },
+  { ...m("transizione_neg", "transizione", "defense", "", "Transizione negativa", "Loro transizione negativa", ["esito_tr", "recupero"], false, TRANSITION), generic: true },
   // Set pieces: key = for us, ⇧ + key = against
   m("corner", "palla_inattiva", "attack", "Y", "Corner a favore", "Corner contro", ["esito_pi", "battuta", "traiettoria", "marcatura"], true, [2, 12]),
   m("punizione", "palla_inattiva", "attack", "U", "Punizione a favore", "Punizione contro", ["esito_pi", "punizione_tipo"], true, [3, 10]),
@@ -209,6 +219,15 @@ export const EVENT_CODES: EventCode[] = [
   e("cartellino", "0", "Cartellino", "Cartellino avversario", 6, 3, "#e8d44d", ["cartellino_colore"]),
   { kind: "marker", id: "segnaposto", key: "M", name: "Segnaposto", nameOpp: "Segnaposto", lead: 3, lag: 3, color: "#d0d4da", groups: [] },
 ];
+
+/** The generic transitions and the sub-phases each can become. */
+export const GENERIC_TRANSITIONS: Record<string, string[]> = {
+  transizione_pos: ["contropiede", "consolidamento"],
+  transizione_neg: ["riaggressione", "temporeggiamento", "ripiegamento"],
+};
+
+/** Moments with a button in the code window: a generic one only once it has a key. */
+export const inCodeWindow = (c: MomentCode): boolean => !c.disabled && (!c.generic || !!c.key);
 
 /** Keys the code window must never use (player and app shortcuts). */
 export const RESERVED_KEYS = new Set(["J", "K", "L"]);

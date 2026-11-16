@@ -95,6 +95,14 @@ export function useAnalysisWorker(input: ProposerInput | null): { propose: Propo
 
   const run = useCallback((body: Body<Request>): Promise<PreviewOut> => {
     const src = latest.current;
+    // A ranking without a pre-analysis is the order the tags' own outcomes give: little work, done on the page.
+    if (!src && body.type === "rank") {
+      return new Promise((resolve, reject) => window.setTimeout(() => {
+        const out = handle(null, { ...body, id: 0 });
+        if ("error" in out) reject(new Error(out.error));
+        else resolve(out);
+      }, 0));
+    }
     // Another match needs no analysis held; everything else does.
     if (!src && body.type !== "match") return Promise.reject(new Error("Pre-analisi non caricata"));
     const onPage = async () => {

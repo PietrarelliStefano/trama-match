@@ -10,10 +10,10 @@
  * neutral fields follow: a defense-side moment is owned by the other team.
  */
 import type {
-  EventOps, LabelMap, MatchEvent, Player, SportscodeFile, SportscodeInstance, SportscodeLabel, SportscodeSettings,
-  SportscodeTarget, SportscodeTeam, TagEvent,
+  EventOps, LabelMap, MatchEvent, Player, SportscodeFile, SportscodeInstance, SportscodeLabel, SportscodeLabelKind, SportscodeLabelTarget,
+  SportscodeSettings, SportscodeTarget, SportscodeTeam, TagEvent,
 } from "../api/types";
-import { FLAGS, MOMENTO_INFO, type Code, type Codebook, type LabelGroup, type Team } from "./codebook";
+import { FLAGS, GENERIC_TRANSITIONS, MOMENTO_INFO, type Code, type Codebook, type LabelGroup, type Team } from "./codebook";
 import { cellToZone, groupName, LANES, other, THIRDS, valueName } from "./perspective";
 import { MIN_MOMENT, newId } from "./tagging";
 
@@ -57,7 +57,7 @@ const ALIASES: Record<string, string> = {
   ripartenza: "contropiede", "counter attack": "contropiede", gegenpressing: "riaggressione", pressing: "pressing_alto",
   "build up": "costruzione_bassa", costruzione: "costruzione_bassa", "palla lunga": "gioco_diretto",
   "rimessa dal fondo": "rinvio", "goal kick": "rinvio", "pressione alta": "pressing_alto", "uscita dal basso": "costruzione_bassa",
-  "possesso consolidato": "consolidamento", "transizione positiva": "contropiede", "rimessa in gioco": "rimessa_laterale",
+  "possesso consolidato": "consolidamento", "transizione piu": "transizione_pos", "transizione meno": "transizione_neg", "rimessa in gioco": "rimessa_laterale",
 };
 
 const TEAM_GROUPS = new Set(["squadra", "team", "squadre", "club"]);
@@ -78,6 +78,9 @@ function teamOfText(text: string, names: TeamNames): SportscodeTeam | null {
   const inAway = !!away && (away.includes(t) || t.includes(away));
   return inHome !== inAway ? (inHome ? "home" : "away") : null;
 }
+
+/** "Transizione+" / "Transizione-": the sign is the name, it must survive `normalize`. */
+const signs = (s: string) => s.replace(/\+/g, " piu ").replace(/-(?=\s|$)/g, " meno ");
 
 interface Stripped {
   /** The code without team words and momento prefix. */
@@ -189,6 +192,7 @@ function fromOwner(code: Code, owner: "us" | "them"): "us" | "them" {
 
 /** The proposed mapping of one Sportscode code, or null when nothing in the code window resembles it. */
 export function proposeTarget(xmlCode: string, book: Codebook, names: TeamNames, hasTeamLabel = false): SportscodeTarget | null {
+  xmlCode = signs(xmlCode);
   const full = normalize(xmlCode);
   const s = strip(xmlCode, names);
   const list = candidates(book);
@@ -235,7 +239,7 @@ export function codeRows(file: SportscodeFile, book: Codebook, saved: Sportscode
     else byCode.set(inst.code, [inst]);
   }
   return [...byCode].map(([xml, list]) => {
-    const key = normalize(xml);
+    const key = normalize(signs(xml));
     const stored = saved.codes?.[key];
     const usable = stored && (stored.ignore || (stored.code && book.byId.has(stored.code)));
     const target = usable ? stored! : proposeTarget(xml, book, names, list.some((i) => i.labels.some(isTeamLabel)));
@@ -250,7 +254,7 @@ export function savedMapping(saved: SportscodeSettings, rows: CodeRow[]): Sports
     if (r.target?.ignore) codes[r.key] = { ignore: true };
     else if (r.target?.code) codes[r.key] = { code: r.target.code, team: r.target.team ?? "us" };
   }
-  return { codes };
+  return { ...saved, codes };
 }
 
 /** Text of a target as the code window reads it ("Tiro subito"), for the dialog. */
@@ -303,7 +307,10 @@ function findPlayer(text: string, players: Player[], prefer: Team): Player | nul
     if (!name) return list;
     return list.filter((p) => {
       const pn = normalize(p.name);
-      return pn === name || pn.includes(name) || name.includes(pn) || pn.split(" ").some((w) => w.length > 2 && name.split(" ").includes(w));
+      // "D'effremo" = "D'Effremo" = "Deffremo": apostrophes and spaces inside a surname do not count.
+      const compact = (x: string) => x.replace(/ /g, "");
+      return pn === name || pn.includes(name) || name.includes(pn) || compact(pn) === compact(name) ||
+        pn.split(" ").some((w) => w.length > 2 && name.split(" ").includes(w));
     });
   };
   let list = m ? players.filter((p) => p.number === Number(m[1])) : byName(players);
@@ -349,18 +356,15 @@ function matchLabel(label: SportscodeLabel, ev: TagEvent, code: Code, ctx: Impor
   return null;
 }
 
-/** One instance as a tag (a proposal), or null when it cannot be one. */
-export function instanceTag(inst: SportscodeInstance, target: SportscodeTarget, ctx: ImportContext): TagEvent | null {
-  const code = target.code ? ctx.book.byId.get(target.code) : undefined;
-  if (!code || target.ignore) return null;
+/** The tag of one instance for a code done by `actor`, with the times of the file; null when it cannot be one. */
+function baseTag(inst: SportscodeInstance, code: Code, actor: Team, ctx: ImportContext, reason = inst.code): TagEvent | null {
   const max = ctx.duration > 0 ? ctx.duration : Infinity;
   let start = Math.max(0, inst.start + ctx.offset);
   let end = Math.min(max, inst.end + ctx.offset);
-  const actor = actorOf(inst, target.team ?? "us", ctx.analysed, ctx.names);
   const ev: TagEvent = {
     id: newId(), video_id: ctx.videoId, kind: code.kind, moment: "", owner: "", attack_phase: "", defense_phase: "", code: "",
     at: null, start: 0, end: 0, labels: {}, players: [], note: "", origin: "import", status: "proposed",
-    ai_score: null, ai_reason: `${reasonPrefix(ctx.file)}${inst.code}`.slice(0, 500), ai_original: null,
+    ai_score: null, ai_reason: `${reasonPrefix(ctx.file)}${reason}`.slice(0, 500), ai_original: null,
   };
   if (code.kind === "moment") {
     if (end - start < MIN_MOMENT) return null;
@@ -385,45 +389,65 @@ export function instanceTag(inst: SportscodeInstance, target: SportscodeTarget, 
   }
   ev.start = round(start);
   ev.end = round(end);
+  return ev;
+}
 
-  const notes: string[] = [];
-  const extra: string[] = [];
-  const flags: string[] = [];
-  for (const label of inst.labels) {
-    const g = normalize(label.group);
-    if (TEAM_GROUPS.has(g) || g === "possesso") continue;
-    if (NOTE_GROUPS.has(g)) {
-      notes.push(label.text);
-      continue;
-    }
-    if (FLAG_GROUPS.has(g)) {
-      const flag = FLAGS.find((f) => normalize(f.name) === normalize(label.text) || f.id === normalize(label.text));
-      if (flag) {
-        if (!flags.includes(flag.id)) flags.push(flag.id);
-        continue;
-      }
-    }
-    if (PLAYER_GROUPS.has(g) || (!g && /^#?\d{1,3}(\b|$)/.test(label.text.trim()))) {
-      const p = findPlayer(label.text, ctx.players, actor);
-      if (p) {
-        if (!ev.players.includes(p.id)) ev.players.push(p.id);
-        continue;
-      }
-    }
-    if (g === "zona") {
-      const zone = zoneOf(label.text, ev.owner, ctx.analysed);
-      if (zone) {
-        ev.labels.zona = zone;
-        continue;
-      }
-    }
-    const hit = matchLabel(label, ev, code, ctx);
-    if (hit) addLabel(ev.labels, hit[0], hit[1]);
-    else extra.push(label.group ? `${label.group}: ${label.text}` : label.text);
+/** What the labels of an instance add to its tag, besides descriptors and players written on the tag itself. */
+interface Extras {
+  notes: string[];
+  extra: string[];
+  flags: string[];
+}
+
+/** One label read the code-level way: team, note, flag, player by number, zone, descriptor by name; else its text is kept. */
+function readLabel(label: SportscodeLabel, ev: TagEvent, code: Code, actor: Team, ctx: ImportContext, out: Extras) {
+  const g = normalize(label.group);
+  if (TEAM_GROUPS.has(g) || g === "possesso") return;
+  if (NOTE_GROUPS.has(g)) {
+    out.notes.push(label.text);
+    return;
   }
-  if (flags.length) ev.labels.flag = flags;
-  if (inst.note) notes.push(inst.note);
-  ev.note = [...notes, ...extra].join("\n");
+  if (FLAG_GROUPS.has(g)) {
+    const flag = FLAGS.find((f) => normalize(f.name) === normalize(label.text) || f.id === normalize(label.text));
+    if (flag) {
+      if (!out.flags.includes(flag.id)) out.flags.push(flag.id);
+      return;
+    }
+  }
+  if (PLAYER_GROUPS.has(g) || (!g && NUMBERED.test(label.text.trim()))) {
+    const p = findPlayer(label.text, ctx.players, actor);
+    if (p) {
+      if (!ev.players.includes(p.id)) ev.players.push(p.id);
+      return;
+    }
+  }
+  if (g === "zona") {
+    const zone = zoneOf(label.text, ev.owner, ctx.analysed);
+    if (zone) {
+      ev.labels.zona = zone;
+      return;
+    }
+  }
+  const hit = matchLabel(label, ev, code, ctx);
+  if (hit) addLabel(ev.labels, hit[0], hit[1]);
+  else out.extra.push(label.group ? `${label.group}: ${label.text}` : label.text);
+}
+
+/** A shirt number at the start of a label: "10 Rossi", "#7". */
+const NUMBERED = /^#?\d{1,3}(\b|$)/;
+
+/** One instance as a tag (a proposal), or null when it cannot be one. */
+export function instanceTag(inst: SportscodeInstance, target: SportscodeTarget, ctx: ImportContext): TagEvent | null {
+  const code = target.code ? ctx.book.byId.get(target.code) : undefined;
+  if (!code || target.ignore) return null;
+  const actor = actorOf(inst, target.team ?? "us", ctx.analysed, ctx.names);
+  const ev = baseTag(inst, code, actor, ctx);
+  if (!ev) return null;
+  const out: Extras = { notes: [], extra: [], flags: [] };
+  for (const label of inst.labels) readLabel(label, ev, code, actor, ctx, out);
+  if (out.flags.length) ev.labels.flag = out.flags;
+  if (inst.note) out.notes.push(inst.note);
+  ev.note = [...out.notes, ...out.extra].join("\n");
   return ev;
 }
 
@@ -452,9 +476,11 @@ export function instanceTags(file: SportscodeFile, rows: CodeRow[], ctx: ImportC
 }
 
 const fromSportscode = (e: TagEvent) => e.origin === "import" && (e.ai_reason ?? "").startsWith(SC_REASON);
+/** A generic transition and the sub-phase it became (refineTransitions) are the same clip of the file. */
+const samePhase = (a: string, b: string) => a === b || !!GENERIC_TRANSITIONS[a]?.includes(b) || !!GENERIC_TRANSITIONS[b]?.includes(a);
 const sameTag = (a: TagEvent, b: TagEvent) =>
-  a.kind === b.kind && a.moment === b.moment && a.owner === b.owner && a.attack_phase === b.attack_phase &&
-  a.defense_phase === b.defense_phase && a.code === b.code && Math.abs(a.start - b.start) < 0.05 && Math.abs(a.end - b.end) < 0.05;
+  a.kind === b.kind && a.moment === b.moment && a.owner === b.owner && samePhase(a.attack_phase, b.attack_phase) &&
+  samePhase(a.defense_phase, b.defense_phase) && a.code === b.code && Math.abs(a.start - b.start) < 0.05 && Math.abs(a.end - b.end) < 0.05;
 
 /**
  * The ops of an import: the previous import of the same file still to review on the video goes,
@@ -557,4 +583,461 @@ export function codeOptions(book: Codebook): { group: string; codes: Code[] }[] 
     { group: `${MOMENTO_INFO.PI.label} · palle inattive`, codes: active(book.moments.filter((c) => c.moment === "palla_inattiva")) },
     { group: "Eventi", codes: active([...book.events, ...book.moments.filter((c) => c.moment === "gioco_fermo")]) },
   ].filter((g) => g.codes.length);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Label-level files: the rows are only "Possesso" / "NonPossesso" (who has the ball) and the real phase, the players
+// and the outcome are labels without a group ("Costruzione alta", "Azzi", "GolFatto"). The mapping is then by label.
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** Key of a label: "RimessaLaterale" = "Rimessa laterale", "Transizione+" ≠ "Transizione-". */
+export function labelKey(s: string): string {
+  return normalize(
+    signs(s.replace(/([\p{Ll}])([\p{Lu}])/gu, "$1 $2")),
+  );
+}
+
+/** Rows that only say who has the ball (analysed team's view). */
+const BALL_WORDS: Record<string, "us" | "them"> = {
+  possesso: "us", "in possesso": "us", "fase di possesso": "us", "fase possesso": "us", fp: "us", attacco: "us", "fase offensiva": "us",
+  offensiva: "us", off: "us", offense: "us", "con palla": "us", "palla noi": "us",
+  "non possesso": "them", "fase di non possesso": "them", "fase non possesso": "them", fnp: "them", difesa: "them", "fase difensiva": "them",
+  difensiva: "them", def: "them", defense: "them", "senza palla": "them", "palla loro": "them",
+};
+
+const isUngrouped = (l: SportscodeLabel) => !normalize(l.group) && !NUMBERED.test(l.text.trim());
+
+/**
+ * "labels" when the phases are written as labels: the rows are few and only say who has the ball (or their meaning
+ * was already saved), and most clips carry labels without a group. Otherwise "codes": one row = one code.
+ */
+export function fileShape(file: SportscodeFile, saved: SportscodeSettings = {}): "codes" | "labels" {
+  const codes = [...new Set(file.instances.map((i) => i.code))];
+  if (!codes.length || codes.length > 4) return "codes";
+  const known = codes.every((c) => saved.sides?.[labelKey(c)] || BALL_WORDS[labelKey(c)]);
+  if (!known) return "codes";
+  const labelled = file.instances.filter((i) => i.labels.some(isUngrouped)).length;
+  return labelled >= file.instances.length * 0.6 ? "labels" : "codes";
+}
+
+export interface SideRow {
+  xml: string;
+  key: string;
+  count: number;
+  color: string;
+  ball: "us" | "them";
+  /** Moment for the clips without a phase label; "" = not imported. */
+  fallback: string;
+  source: "saved" | "auto";
+}
+
+const FALLBACK: Record<"us" | "them", string> = { us: "sviluppo_medio", them: "blocco_medio" };
+
+/** One row per code of a label-level file: who has the ball. */
+export function sideRows(file: SportscodeFile, book: Codebook, saved: SportscodeSettings): SideRow[] {
+  const colors = new Map(file.rows.map((r) => [r.code, r.color]));
+  const counts = new Map<string, number>();
+  for (const inst of file.instances) counts.set(inst.code, (counts.get(inst.code) ?? 0) + 1);
+  return [...counts].map(([xml, count]) => {
+    const key = labelKey(xml);
+    const stored = saved.sides?.[key];
+    const usable = stored && (stored.ball === "us" || stored.ball === "them");
+    const ball = usable ? stored!.ball : BALL_WORDS[key] ?? "us";
+    const wanted = usable ? stored!.fallback ?? "" : FALLBACK[ball];
+    const fallback = wanted && book.byId.get(wanted)?.kind === "moment" ? wanted : "";
+    return { xml, key, count, color: colors.get(xml) ?? "", ball, fallback, source: usable ? "saved" : "auto" };
+  });
+}
+
+/** The analyst's words for the phases → moment of the code window; `sure` false = a guess to confirm. */
+const PHASE_WORDS: Record<string, { code: string; sure?: boolean }> = {
+  costruzione: { code: "costruzione_bassa", sure: true },
+  // The analyst's "alta" is a build-up further up the pitch.
+  "costruzione alta": { code: "sviluppo_medio", sure: true },
+  "costruzione dal basso": { code: "costruzione_bassa", sure: true },
+  sviluppo: { code: "sviluppo_medio" },
+  rifinitura: { code: "sviluppo_alto" },
+  "attacco porta": { code: "sviluppo_alto" },
+  "attacco alla porta": { code: "sviluppo_alto" },
+  finalizzazione: { code: "sviluppo_alto" },
+  // Transitions without the sub-phase: generic, the tracking suggests contropiede / riaggressione… (ai/refineTransitions.ts).
+  "transizione piu": { code: "transizione_pos", sure: true },
+  "transizione positiva": { code: "transizione_pos", sure: true },
+  "transizione offensiva": { code: "transizione_pos", sure: true },
+  "transizione meno": { code: "transizione_neg", sure: true },
+  "transizione negativa": { code: "transizione_neg", sure: true },
+  "transizione difensiva": { code: "transizione_neg", sure: true },
+  "prima pressione": { code: "pressione_rinvio", sure: true },
+  pressione: { code: "pressing_alto", sure: true },
+  pressing: { code: "pressing_alto" },
+  "blocco alto": { code: "pressing_alto" },
+  "blocco medio": { code: "blocco_medio", sure: true },
+  "blocco basso": { code: "blocco_basso", sure: true },
+  "difesa reparto": { code: "blocco_medio", sure: true },
+  "difesa di reparto": { code: "blocco_medio", sure: true },
+  "difesa area": { code: "blocco_basso" },
+  "rimessa laterale": { code: "rimessa_laterale", sure: true },
+  rimessa: { code: "rimessa_laterale", sure: true },
+  "calcio d angolo": { code: "corner", sure: true },
+  "calcio di punizione": { code: "punizione", sure: true },
+  "rimessa dal fondo": { code: "rinvio", sure: true },
+  "palla lunga": { code: "gioco_diretto" },
+};
+
+/** Outcome markers of the analyst → what happened and to whom (for "persa": who loses the ball). */
+const OUTCOME_WORDS: Record<string, { outcome: Outcome; team: "us" | "them" }> = {
+  gol: { outcome: "gol", team: "us" }, "gol fatto": { outcome: "gol", team: "us" }, "gol nostro": { outcome: "gol", team: "us" },
+  "gol subito": { outcome: "gol", team: "them" }, "gol avversario": { outcome: "gol", team: "them" },
+  tiro: { outcome: "tiro", team: "us" }, "tiro subito": { outcome: "tiro", team: "them" },
+  occasione: { outcome: "tiro", team: "us" }, occ: { outcome: "tiro", team: "us" },
+  "palla persa": { outcome: "persa", team: "us" }, "recupero immediato": { outcome: "persa", team: "them" },
+  "recupero palla": { outcome: "persa", team: "them" }, "palla recuperata": { outcome: "persa", team: "them" },
+};
+const CHANCE_WORDS = new Set(["occ", "occasione", "occasioni", "chance"]);
+
+/** Markers that are neither a phase nor an outcome of the code window: kept as a note. */
+const NOTE_WORDS = new Set(["seconde palle", "seconda palla", "preventive", "preventive dif", "marcature preventive", "preventiva"]);
+
+/** Football words: a capitalised label with one of these is not a surname. */
+const FOOTBALL_WORDS = new Set(
+  ("pressione pressing blocco difesa attacco transizione costruzione sviluppo palla palle seconde seconda preventive preventiva marcatura " +
+    "marcature uscita linea cross tiro gol occasione recupero rifinitura fallo corner punizione rimessa rigore possesso fase alta alto bassa " +
+    "occ basso medio media porta reparto laterale fuorigioco contropiede ripartenza duello cambio gioco area angolo portiere rinvio lancio").split(" "),
+);
+
+export type Outcome = "gol" | "tiro" | "area" | "persa";
+
+export const OUTCOMES: { id: Outcome; us: string; them: string }[] = [
+  { id: "gol", us: "Gol fatto", them: "Gol subito" },
+  { id: "tiro", us: "Tiro / occasione nostra", them: "Tiro / occasione avversaria" },
+  { id: "area", us: "Ingresso in area nostro", them: "Ingresso in area subito" },
+  { id: "persa", us: "Palla persa da noi", them: "Palla recuperata da noi" },
+];
+
+export const LABEL_KINDS: { id: SportscodeLabelKind; name: string; plural: string }[] = [
+  { id: "phase", name: "Fase", plural: "Fasi" },
+  { id: "outcome", name: "Esito", plural: "Esiti" },
+  { id: "note", name: "Nota", plural: "Note" },
+  { id: "player", name: "Giocatore", plural: "Giocatori" },
+  { id: "ignore", name: "Ignora", plural: "Ignorate" },
+];
+
+/** A surname as analysts write it: "Azzi", "Di Lauro", "D'effremo". Not "GolFatto", "Preventive DIF", "Blocco Medio". */
+export function looksLikeName(text: string): boolean {
+  const words = text.trim().split(/\s+/);
+  if (!words.length || words.length > 3) return false;
+  if (!words.every((w) => /^\p{Lu}(['’]\p{L})?[\p{Ll}]+(['’-]\p{L}[\p{Ll}]*)?$/u.test(w) || /^(de|di|da|del|della|van|von|el|la|le)$/i.test(w))) return false;
+  if (!/^\p{Lu}/u.test(words[words.length - 1])) return false;
+  return !normalize(text).split(" ").some((w) => FOOTBALL_WORDS.has(w));
+}
+
+export interface LabelRow {
+  /** The label as written in the file (first spelling met). */
+  text: string;
+  key: string;
+  count: number;
+  /** Clips per code of the file ("Possesso": 12). */
+  byCode: Record<string, number>;
+  /** The phase labels it is most often with (for players and markers), most frequent first. */
+  with: string[];
+  target: SportscodeLabelTarget;
+  /** saved = confirmed before; auto = recognised; guess = a proposal to confirm; none = nothing recognised (note); chosen = set in the dialog. */
+  source: "saved" | "auto" | "guess" | "none" | "chosen";
+  /** kind "player": the roster player it means, when there is one. */
+  playerId?: string;
+}
+
+function validTarget(t: SportscodeLabelTarget | undefined, book: Codebook): t is SportscodeLabelTarget {
+  if (!t) return false;
+  if (t.kind === "phase") return !!t.code && book.byId.get(t.code)?.kind === "moment";
+  if (t.kind === "outcome") return OUTCOMES.some((o) => o.id === t.outcome) && (t.team === "us" || t.team === "them");
+  return t.kind === "player" || t.kind === "note" || t.kind === "ignore";
+}
+
+/** What an ungrouped label is, without the saved mapping and without looking at the other labels. */
+function classify(text: string, book: Codebook, names: TeamNames, analysed: Team): { target: SportscodeLabelTarget; source: LabelRow["source"] } | null {
+  const key = labelKey(text);
+  const known = OUTCOME_WORDS[key];
+  if (known) return { target: { kind: "outcome", ...known }, source: "auto" };
+  const words = key.split(" ");
+  if (words.length > 1 && CHANCE_WORDS.has(words[0])) {
+    // "Occ Parma" / "Occ Avversario": whose chance, by the team name or word after it.
+    const who = teamOfText(words.slice(1).join(" "), names);
+    const team = who === "us" || who === "them" ? who : who === "home" || who === "away" ? (who === analysed ? "us" : "them") : null;
+    if (team) return { target: { kind: "outcome", outcome: "tiro", team }, source: "guess" };
+  }
+  if (NOTE_WORDS.has(key)) return { target: { kind: "note" }, source: "auto" };
+  const phase = PHASE_WORDS[key];
+  if (phase && book.byId.get(phase.code)?.kind === "moment" && !book.byId.get(phase.code)!.disabled) {
+    return { target: { kind: "phase", code: phase.code }, source: phase.sure ? "auto" : "guess" };
+  }
+  const split = text.replace(/([\p{Ll}])([\p{Lu}])/gu, "$1 $2");
+  const hit = proposeTarget(split, book, names);
+  const code = hit?.code ? book.byId.get(hit.code) : undefined;
+  if (code?.kind === "moment" && code.moment !== "gioco_fermo") {
+    const exact = [code.name, code.nameOpp, code.id.replace(/_/g, " ")].some((n) => normalize(n) === normalize(split));
+    return { target: { kind: "phase", code: code.id }, source: exact ? "auto" : "guess" };
+  }
+  if (code?.kind === "event") {
+    const outcome: Outcome | null = code.id === "gol" ? "gol" : code.id === "tiro" || code.id === "occasione" ? "tiro" : code.id === "ingresso_area" ? "area" : null;
+    if (outcome) return { target: { kind: "outcome", outcome, team: hit!.team === "them" ? "them" : "us" }, source: "guess" };
+  }
+  return null;
+}
+
+/**
+ * One row per distinct ungrouped label: the saved mapping, else what it looks like. A surname of the roster is a
+ * player; so is, without a roster, a capitalised label that is no football word and hardly ever stands alone on a clip
+ * (a clip has its phase; a phase the analyst invented often stands alone).
+ */
+export function labelRows(
+  file: SportscodeFile, book: Codebook, saved: SportscodeSettings, names: TeamNames, players: Player[], analysed: Team,
+): LabelRow[] {
+  const rows = new Map<string, LabelRow & { alone: number; mates: Map<string, number> }>();
+  for (const inst of file.instances) {
+    const own = inst.labels.filter(isUngrouped);
+    const keys = new Set<string>();
+    for (const l of own) {
+      const key = labelKey(l.text);
+      if (!key || keys.has(key)) continue;
+      keys.add(key);
+      let row = rows.get(key);
+      if (!row) rows.set(key, (row = { text: l.text, key, count: 0, byCode: {}, with: [], target: { kind: "note" }, source: "none", alone: 0, mates: new Map() }));
+      row.count++;
+      row.byCode[inst.code] = (row.byCode[inst.code] ?? 0) + 1;
+      if (own.length === 1) row.alone++;
+      for (const m of own) if (labelKey(m.text) !== key) row.mates.set(labelKey(m.text), (row.mates.get(labelKey(m.text)) ?? 0) + 1);
+    }
+  }
+  for (const row of rows.values()) {
+    const stored = saved.labels?.[row.key];
+    const player = findPlayer(row.text, players, analysed);
+    if (validTarget(stored, book)) Object.assign(row, { target: { ...stored }, source: "saved" });
+    else if (player) Object.assign(row, { target: { kind: "player" }, source: "auto" });
+    else {
+      const found = classify(row.text, book, names, analysed);
+      if (found) Object.assign(row, found);
+      else if (row.alone <= row.count * 0.2 && looksLikeName(row.text)) Object.assign(row, { target: { kind: "player" }, source: "guess" });
+    }
+    if (row.target.kind === "player" && player) row.playerId = player.id;
+  }
+  const out: LabelRow[] = [];
+  for (const { alone: _alone, mates, ...row } of rows.values()) {
+    row.with = [...mates]
+      .filter(([k]) => rows.get(k)?.target.kind === "phase")
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3)
+      .map(([k]) => rows.get(k)!.text);
+    out.push(row);
+  }
+  return out;
+}
+
+/** How a phase reads on a clip of a row where `ball` has the ball ("Costruzione bassa", "Contro blocco medio"). */
+export function phaseName(code: Code | undefined, ball: "us" | "them"): string {
+  if (!code) return "";
+  const defense = code.kind === "moment" && code.side === "defense";
+  return (defense ? ball === "them" : ball === "us") ? code.name : code.nameOpp;
+}
+
+/** A phase belongs to a row when it describes the analysed team there: attack with the ball, defense without; set pieces always. */
+function fitsSide(code: Code, ball: "us" | "them"): boolean {
+  if (code.kind !== "moment" || code.moment === "palla_inattiva" || code.moment === "gioco_fermo") return true;
+  return code.side === (ball === "us" ? "attack" : "defense");
+}
+
+export interface LabelOptions {
+  /** primary: one tag for the first phase label of the clip's side, the others in the note; each: one tag per phase label. */
+  multi: "primary" | "each";
+}
+
+export const labelOptions = (saved: SportscodeSettings): LabelOptions => ({ multi: saved.options?.multi === "each" ? "each" : "primary" });
+
+/** The phase labels of an instance, without repeats, and the one its tag is made of. */
+export function phasesOf(inst: SportscodeInstance, rows: Map<string, LabelRow>, ball: "us" | "them", book: Codebook): { primary: LabelRow | null; all: LabelRow[] } {
+  const all: LabelRow[] = [];
+  for (const l of inst.labels) {
+    if (!isUngrouped(l)) continue;
+    const row = rows.get(labelKey(l.text));
+    if (row?.target.kind === "phase" && row.target.code && book.byId.has(row.target.code) && !all.includes(row)) all.push(row);
+  }
+  const primary = all.find((r) => fitsSide(book.byId.get(r.target.code!)!, ball)) ?? all[0] ?? null;
+  return { primary, all };
+}
+
+/** Writes an outcome marker on a tag as the outcome descriptor of its code; false when the tag cannot say it. */
+function applyOutcome(ev: TagEvent, code: Code, outcome: Outcome, team: Team, ctx: ImportContext): boolean {
+  if (ev.kind !== "moment" || !ev.owner || ev.owner !== team) return false;
+  const group = code.groups.map((id) => ctx.book.groups.get(id)).find((g) => g && g.id.startsWith("esito"));
+  if (!group) return false;
+  const ids: Record<Outcome, string[]> = { gol: ["gol"], tiro: ["tiro"], area: ["ingresso_area"], persa: ["persa_subito", "palla_persa"] };
+  const value = ids[outcome].find((id) => group.values.some((v) => v.id === id));
+  // A goal is the outcome of the clip even where the group has no "Gol" value (possession and transitions): the
+  // importance ranking reads the outcome label of the clip, whatever the group.
+  const id = value ?? (outcome === "gol" ? "gol" : null);
+  if (!id) return false;
+  const rank = ["gol", "tiro", "ingresso_area"];
+  const current = String(ev.labels[group.id] ?? "");
+  if (current && rank.includes(current) && (!rank.includes(id) || rank.indexOf(current) <= rank.indexOf(id))) return true;
+  ev.labels[group.id] = id;
+  return true;
+}
+
+export interface LabelImportResult extends ImportResult {
+  /** Clips without a phase label: imported with the row's generic moment, or left out. */
+  noPhaseTagged: number;
+  noPhaseSkipped: number;
+  /** Clips with more than one phase label. */
+  multi: number;
+  /** Tags per moment as it reads ("Costruzione bassa": 16), in the order of the code window. */
+  byCode: { name: string; count: number }[];
+  /** Player labels found in the roster / not found (their names stay in the note), as written in the file. */
+  playersFound: string[];
+  playersMissing: string[];
+  /** Tags with a note, outcome markers written as descriptors, and outcome markers left in the note. */
+  notes: number;
+  outcomes: number;
+  outcomesInNote: number;
+}
+
+/** The tags of a label-level file. */
+export function labelTags(file: SportscodeFile, sides: SideRow[], labels: LabelRow[], options: LabelOptions, ctx: ImportContext): LabelImportResult {
+  const sideOf = new Map(sides.map((s) => [s.xml, s]));
+  const rowOf = new Map(labels.map((r) => [r.key, r]));
+  const out: LabelImportResult = {
+    tags: [], unmapped: 0, ignored: 0, dropped: 0, noPhaseTagged: 0, noPhaseSkipped: 0, multi: 0, byCode: [], playersFound: [], playersMissing: [],
+    notes: 0, outcomes: 0, outcomesInNote: 0,
+  };
+  const counts = new Map<string, number>();
+  const found = new Set<string>();
+  const missing = new Set<string>();
+  for (const inst of file.instances) {
+    const side = sideOf.get(inst.code);
+    if (!side) {
+      out.unmapped++;
+      continue;
+    }
+    const ball: Team = side.ball === "us" ? ctx.analysed : other(ctx.analysed);
+    const { primary, all } = phasesOf(inst, rowOf, side.ball, ctx.book);
+    const own = inst.labels.filter(isUngrouped);
+    if (!primary) {
+      // A phase label still to map is not "no phase": the clip waits for the analyst's choice.
+      const pending = own.some((l) => {
+        const t = rowOf.get(labelKey(l.text))?.target;
+        return t?.kind === "phase" && !(t.code && ctx.book.byId.has(t.code));
+      });
+      if (pending) {
+        out.unmapped++;
+        continue;
+      }
+      if (!side.fallback || !ctx.book.byId.has(side.fallback)) {
+        out.noPhaseSkipped++;
+        continue;
+      }
+    }
+    if (all.length > 1) out.multi++;
+    const phases: (LabelRow | null)[] = !primary ? [null] : options.multi === "each" ? all : [primary];
+    let made = 0;
+    for (const phase of phases) {
+      const code = ctx.book.byId.get(phase ? phase.target.code! : side.fallback)!;
+      // The row says who has the ball: a defense moment is done by the other team.
+      const actor = code.kind === "moment" && code.side === "defense" ? other(ball) : ball;
+      const ev = baseTag(inst, code, actor, ctx, phase ? `${inst.code} › ${phase.text}` : inst.code);
+      if (!ev) continue;
+      const extras: Extras = { notes: [], extra: [], flags: [] };
+      const also: string[] = [];
+      const names: string[] = [];
+      const seen = new Set<string>();
+      for (const label of inst.labels) {
+        if (!isUngrouped(label)) {
+          readLabel(label, ev, code, actor, ctx, extras);
+          continue;
+        }
+        const key = labelKey(label.text);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const row = rowOf.get(key);
+        const t = row?.target ?? { kind: "note" as const };
+        if (t.kind === "ignore") continue;
+        if (t.kind === "phase") {
+          if (row !== phase && options.multi === "primary") also.push(label.text);
+        } else if (t.kind === "player") {
+          const p = findPlayer(label.text, ctx.players, ctx.analysed);
+          if (p) {
+            if (!ev.players.includes(p.id)) ev.players.push(p.id);
+            found.add(row?.text ?? label.text);
+          } else {
+            names.push(label.text);
+            missing.add(row?.text ?? label.text);
+          }
+        } else if (t.kind === "outcome") {
+          const team = t.team === "them" ? other(ctx.analysed) : ctx.analysed;
+          const done = applyOutcome(ev, code, t.outcome as Outcome, team, ctx);
+          const group = code.groups.map((id) => ctx.book.groups.get(id)).find((g) => g && g.id.startsWith("esito"));
+          const value = done && group ? String(ev.labels[group.id] ?? "") : "";
+          const compact = (x: string) => labelKey(x).replace(/ /g, "");
+          if (done) out.outcomes++;
+          else out.outcomesInNote++;
+          // The analyst's word stays in the note unless the descriptor says the same ("Recupero immediato", "Gol fatto").
+          const plain = OUTCOMES.find((o) => o.id === t.outcome)?.[t.team === "them" ? "them" : "us"] ?? "";
+          const said = value && group ? [valueName(group, value, ev, ctx.analysed), plain].some((x) => compact(x) === compact(label.text)) : false;
+          if (!said) extras.extra.push(label.text);
+        } else {
+          // Labels with the name of a descriptor of this code are still descriptors ("Recupero immediato").
+          const compact = (x: string) => labelKey(x).replace(/ /g, "");
+          const groups = code.groups.map((id) => ctx.book.groups.get(id)).filter((g): g is LabelGroup => !!g);
+          const hit = groups.flatMap((g) => g.values.map((v) => [g, v] as const)).find(([g, v]) => compact(valueName(g, v.id, ev, ctx.analysed)) === compact(label.text));
+          if (hit) addLabel(ev.labels, hit[0], hit[1].id);
+          else extras.extra.push(label.text);
+        }
+      }
+      if (extras.flags.length) ev.labels.flag = extras.flags;
+      if (!phase) extras.extra.unshift("Senza fase in Sportscode");
+      ev.note = [
+        ...(inst.note ? [inst.note] : []), ...extras.notes, ...(also.length ? [`anche: ${also.join(", ")}`] : []), ...extras.extra,
+        ...(names.length ? [`Giocatori: ${names.join(", ")}`] : []),
+      ].join("\n");
+      if (ev.note) out.notes++;
+      out.tags.push(ev);
+      made++;
+      const name = phaseName(code, side.ball);
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+    if (!made) out.dropped++;
+    else if (!primary) out.noPhaseTagged++;
+  }
+  const order = [...ctx.book.moments, ...ctx.book.events].flatMap((c) => [c.name, c.nameOpp]);
+  out.byCode = [...counts].map(([name, count]) => ({ name, count })).sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name));
+  out.playersFound = [...found];
+  out.playersMissing = [...missing].filter((n) => !found.has(n));
+  return out;
+}
+
+/** The roster entries for the player labels that are not in the roster: surname only, of the analysed team. */
+export function playersToAdd(labels: LabelRow[], players: Player[], analysed: Team): Player[] {
+  const position = players.filter((p) => p.team === analysed).length;
+  return labels
+    .filter((r) => r.target.kind === "player" && !findPlayer(r.text, players, analysed))
+    .map((r, i) => ({ id: newId(), team: analysed, number: null, name: r.text.trim(), role: "", starter: false, position: position + i }));
+}
+
+/** Phase labels that land on the same moment: in the importance ranking they are one list. */
+export function mergedPhases(labels: LabelRow[]): { code: string; labels: string[] }[] {
+  const by = new Map<string, string[]>();
+  for (const r of labels) if (r.target.kind === "phase" && r.target.code) by.set(r.target.code, [...(by.get(r.target.code) ?? []), r.text]);
+  return [...by].filter(([, list]) => list.length > 1).map(([code, list]) => ({ code, labels: list }));
+}
+
+/** The settings to save after the analyst confirmed a label-level mapping (what was saved for other labels stays). */
+export function savedLabelMapping(saved: SportscodeSettings, sides: SideRow[], labels: LabelRow[], options: LabelOptions): SportscodeSettings {
+  const out: SportscodeSettings = { ...saved, labels: { ...(saved.labels ?? {}) }, sides: { ...(saved.sides ?? {}) }, options: { multi: options.multi } };
+  for (const s of sides) out.sides![s.key] = { ball: s.ball, fallback: s.fallback };
+  for (const r of labels) {
+    const t = r.target;
+    if (t.kind === "phase") {
+      if (t.code) out.labels![r.key] = { kind: "phase", code: t.code };
+    } else if (t.kind === "outcome") out.labels![r.key] = { kind: "outcome", outcome: t.outcome, team: t.team };
+    else out.labels![r.key] = { kind: t.kind };
+  }
+  return out;
 }

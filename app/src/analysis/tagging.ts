@@ -230,6 +230,7 @@ export function invertOps(before: TagEvent[], ops: EventOps): EventOps {
 }
 
 export function keyForCode(book: Codebook, key: string, shift: boolean): { code: MomentCode | EventCode; shift: boolean } | null {
+  if (!key) return null;
   for (const c of book.moments) {
     if (c.disabled || c.key !== key) continue;
     if (!shift || c.shiftOpp) return { code: c, shift };

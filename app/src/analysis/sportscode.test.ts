@@ -1,11 +1,14 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { Player, Project, SportscodeFile, SportscodeInstance, TagEvent } from "../api/types";
 import { buildCodebook, type EventCode, type MomentCode } from "./codebook";
 import { toSportscodeXml } from "./exporters";
 import {
-  actorOf, codeRows, coincidentTags, findOffset, importOps, instanceTag, instanceTags, normalize, proposeTarget, savedMapping, SC_REASON, shotMarks,
-  type ImportContext,
+  actorOf, codeRows, coincidentTags, fileShape, findOffset, importOps, instanceTag, instanceTags, labelKey, labelOptions, labelRows, labelTags,
+  looksLikeName, mergedPhases, normalize, phasesOf, playersToAdd, proposeTarget, savedLabelMapping, savedMapping, SC_REASON, shotMarks, sideRows,
+  type ImportContext, type LabelRow,
 } from "./sportscode";
+import { readEvent } from "./perspective";
 import { applyOps, pressEvent, pressMoment, toggleLabel } from "./tagging";
 
 const continuous = Object.fromEntries(buildCodebook().moments.map((m) => [m.id, { oneTouch: false }]));
@@ -236,5 +239,283 @@ describe("sportscode import", () => {
       { id: "3", start: 5, end: 30, code: "Costruzione bassa", note: "", labels: [] },
     ] };
     expect(shotMarks(file, codeRows(file, book, {}, names), book)).toEqual([{ t: 100, kind: "tiro" }, { t: 200, kind: "gol" }]);
+  });
+});
+
+/** The analyst's real kind of file, anonymised: two rows (Possesso / NonPossesso), phases, players and outcomes as bare labels. */
+function labelFile(): SportscodeFile {
+  const xml = readFileSync(new URL("../../../engine/tests/fixtures/sportscode_labels.xml", import.meta.url), "utf8");
+  const un = (x: string) => x.replace(/&apos;/g, "'").replace(/&amp;/g, "&");
+  const instances: SportscodeInstance[] = [...xml.matchAll(/<instance>([\s\S]*?)<\/instance>/g)].map((m) => {
+    const one = (tag: string) => un(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`).exec(m[1])?.[1] ?? "");
+    return {
+      id: one("ID"), start: Number(one("start")), end: Number(one("end")), code: one("code"), note: one("free_text"),
+      labels: [...m[1].matchAll(/<label>\s*<text>(.*?)<\/text>\s*<\/label>/g)].map((l) => ({ group: "", text: un(l[1]) })),
+    };
+  });
+  return { instances, rows: [{ code: "Possesso", color: "#3890e0" }, { code: "NonPossesso", color: "#fc2910" }], skipped: 0, file: "aurora.xml" };
+}
+
+describe("label-level Sportscode files", () => {
+  const std = buildCodebook();
+  const teams = { home: "Borgo", away: "Aurora" };
+  const file = labelFile();
+  const lctx: ImportContext = { videoId: "v1", offset: 0, duration: 5600, analysed: "away", book: std, players: [], names: teams, file: "aurora.xml" };
+  const rows = () => labelRows(file, std, {}, teams, [], "away");
+  const row = (list: LabelRow[], text: string) => list.find((r) => r.text === text)!;
+  const at = (id: string) => file.instances.find((i) => i.id === id)!;
+  const tagOf = (tags: TagEvent[], id: string) => tags.filter((t) => t.start === at(id).start && t.end === at(id).end);
+
+  it("tells the shape of the file", () => {
+    expect(file.instances).toHaveLength(75);
+    expect(fileShape(file)).toBe("labels");
+    // Our own export and the files where the codes are the phases stay code-level.
+    expect(fileShape(readXml(toSportscodeXml(project, project.videos[0], tagged(), "home", book, players)))).toBe("codes");
+    const plain: SportscodeFile = { file: "", skipped: 0, rows: [], instances: [
+      { id: "1", start: 1, end: 9, code: "Possesso", note: "", labels: [] }, { id: "2", start: 11, end: 19, code: "Costruzione", note: "", labels: [{ group: "", text: "Rossi" }] },
+    ] };
+    expect(fileShape(plain)).toBe("codes");
+    expect(labelKey("RimessaLaterale")).toBe("rimessa laterale");
+    expect(labelKey("Transizione+")).not.toBe(labelKey("Transizione-"));
+    expect(labelKey("D'amario")).toBe(labelKey("D’Amario"));
+  });
+
+  it("reads who has the ball from the row", () => {
+    expect(sideRows(file, std, {}).map((s) => [s.xml, s.count, s.ball, s.fallback])).toEqual([
+      ["Possesso", 47, "us", "sviluppo_medio"], ["NonPossesso", 28, "them", "blocco_medio"],
+    ]);
+    const swapped = sideRows(file, std, { sides: { possesso: { ball: "them", fallback: "" } } });
+    expect(swapped[0]).toMatchObject({ ball: "them", fallback: "", source: "saved" });
+  });
+
+  it("classifies the labels: phases, players, outcomes, notes", () => {
+    const list = rows();
+    const kinds = (kind: string) => list.filter((r) => r.target.kind === kind).map((r) => r.text).sort();
+    expect(kinds("phase")).toEqual([
+      "AttaccoPorta", "Blocco Basso", "Blocco Medio", "Costruzione", "Costruzione alta", "DifesaReparto", "Pressione", "Prima Pressione", "Rifinitura",
+      "RimessaLaterale", "Sviluppo", "Transizione+", "Transizione-",
+    ]);
+    expect(kinds("outcome")).toEqual(["GolFatto", "GolSubito", "Occ Aurora", "Occ Avversario", "RecuperoImmediato"]);
+    expect(kinds("note")).toEqual(["Preventive DIF", "Seconde palle"]);
+    expect(kinds("player")).toHaveLength(14);
+    expect(kinds("player")).toEqual(expect.arrayContaining(["D'amario", "De Santis", "Belli"]));
+    // Sure where the name is the code's own; a guess to confirm where the analyst's word is wider.
+    expect(row(list, "Blocco Medio")).toMatchObject({ target: { kind: "phase", code: "blocco_medio" }, source: "auto", count: 3 });
+    expect(row(list, "RimessaLaterale")).toMatchObject({ target: { code: "rimessa_laterale" }, source: "auto" });
+    expect(row(list, "Costruzione alta")).toMatchObject({ target: { code: "sviluppo_medio" }, source: "auto", count: 12 });
+    expect(row(list, "Costruzione")).toMatchObject({ target: { code: "costruzione_bassa" }, source: "auto" });
+    expect(row(list, "Prima Pressione")).toMatchObject({ target: { code: "pressione_rinvio" }, source: "auto" });
+    expect(row(list, "Pressione")).toMatchObject({ target: { code: "pressing_alto" }, source: "auto" });
+    expect(row(list, "DifesaReparto")).toMatchObject({ target: { code: "blocco_medio" }, source: "auto" });
+    expect(row(list, "Sviluppo")).toMatchObject({ target: { code: "sviluppo_medio" }, source: "guess" });
+    // Transitions come in without the sub-phase: the tracking suggests it later (ai/refineTransitions).
+    expect(row(list, "Transizione+")).toMatchObject({ target: { code: "transizione_pos" }, source: "auto" });
+    expect(row(list, "Transizione-")).toMatchObject({ target: { code: "transizione_neg" }, source: "auto" });
+    expect(row(list, "GolSubito").target).toEqual({ kind: "outcome", outcome: "gol", team: "them" });
+    expect(row(list, "Occ Aurora").target).toEqual({ kind: "outcome", outcome: "tiro", team: "us" });
+    expect(row(list, "Occ Avversario").target).toEqual({ kind: "outcome", outcome: "tiro", team: "them" });
+    expect(row(list, "RecuperoImmediato").target).toEqual({ kind: "outcome", outcome: "persa", team: "them" });
+    expect(row(list, "Belli").with.length).toBeGreaterThan(0);
+    expect(row(list, "Transizione+").byCode).toEqual({ Possesso: 17, NonPossesso: 1 });
+    expect(mergedPhases(list).map((m) => m.code).sort()).toEqual(["blocco_medio", "sviluppo_alto", "sviluppo_medio"]);
+  });
+
+  it("tells surnames from football words", () => {
+    for (const name of ["Azzi", "Di Lauro", "D'effremo", "De Santis", "Müller"]) expect(looksLikeName(name), name).toBe(true);
+    for (const text of ["GolFatto", "Preventive DIF", "Blocco Medio", "Seconde palle", "Occ Parma", "Transizione+", "uscita", "4-4-2"]) expect(looksLikeName(text), text).toBe(false);
+  });
+
+  it("matches players of the roster, apostrophes and capitals aside", () => {
+    const roster: Player[] = [
+      { id: "a1", team: "away", number: 8, name: "Luca D'Amario", role: "C", starter: true, position: 0 },
+      { id: "a2", team: "away", number: 4, name: "DE SANTIS", role: "D", starter: true, position: 1 },
+      { id: "h1", team: "home", number: 9, name: "Belli", role: "A", starter: true, position: 0 },
+      { id: "a3", team: "away", number: 9, name: "Belli", role: "A", starter: true, position: 2 },
+    ];
+    const list = labelRows(file, std, {}, teams, roster, "away");
+    expect(row(list, "D'amario")).toMatchObject({ target: { kind: "player" }, source: "auto", playerId: "a1" });
+    expect(row(list, "De Santis").playerId).toBe("a2");
+    expect(row(list, "Belli").playerId).toBe("a3");                    // same surname on both sides: the analysed team's
+    expect(row(list, "Torvan")).toMatchObject({ target: { kind: "player" }, source: "guess" });
+    const res = labelTags(file, sideRows(file, std, {}), list, labelOptions({}), { ...lctx, players: roster });
+    const first = tagOf(res.tags, "6")[0];                               // Costruzione alta + Ghezzi + D'amario
+    expect(first.players).toEqual(["a1"]);
+    expect(first.note).toBe("Giocatori: Ghezzi");
+    expect(res.playersFound.sort()).toEqual(["Belli", "D'amario", "De Santis"]);
+    expect(res.playersMissing).toHaveLength(11);
+    // The missing ones as roster entries (surname only), after the players already there.
+    const add = playersToAdd(list, roster, "away");
+    expect(add).toHaveLength(11);
+    expect(add[0]).toMatchObject({ team: "away", number: null, position: 3 });
+    const full = labelTags(file, sideRows(file, std, {}), list, labelOptions({}), { ...lctx, players: [...roster, ...add] });
+    expect(full.playersMissing).toEqual([]);
+    expect(tagOf(full.tags, "6")[0].players).toHaveLength(2);
+    expect(tagOf(full.tags, "6")[0].note).toBe("");
+  });
+
+  it("makes one proposal per clip with the times of the file, the side from the row", () => {
+    const res = labelTags(file, sideRows(file, std, {}), rows(), labelOptions({}), lctx);
+    expect(res.tags).toHaveLength(75);
+    expect(res).toMatchObject({ unmapped: 0, dropped: 0, noPhaseTagged: 0, noPhaseSkipped: 0, multi: 7, outcomes: 8, outcomesInNote: 0 });
+    expect(res.tags.every((t) => t.origin === "import" && t.status === "proposed" && t.ai_reason!.startsWith(`${SC_REASON} (aurora.xml): `))).toBe(true);
+    expect(res.tags.every((t) => file.instances.some((i) => i.start === t.start && i.end === t.end))).toBe(true);
+    expect(res.byCode.reduce((n, c) => n + c.count, 0)).toBe(75);
+    expect(res.byCode.map((c) => `${c.name} ${c.count}`)).toEqual([
+      "Costruzione bassa 4", "Sviluppo medio 22", "Pressione sul rinvio 6", "Pressing alto 3", "Blocco medio 7", "Blocco basso 2",
+      "Transizione positiva 16", "Transizione negativa 10", "Rimessa laterale a favore 5",
+    ]);
+    // Possesso: the analysed team (away) on the ball. NonPossesso: the opponent on the ball, read from our defense.
+    expect(tagOf(res.tags, "1")[0]).toMatchObject({ kind: "moment", moment: "possesso", owner: "away", attack_phase: "sviluppo_medio", defense_phase: "" });
+    expect(tagOf(res.tags, "2")[0]).toMatchObject({ moment: "possesso", owner: "home", defense_phase: "pressione_rinvio", attack_phase: "" });
+    expect(tagOf(res.tags, "3")[0]).toMatchObject({ moment: "palla_inattiva", owner: "away", attack_phase: "rimessa_laterale" });
+    expect(tagOf(res.tags, "12")[0]).toMatchObject({ moment: "transizione", owner: "home", defense_phase: "transizione_neg", attack_phase: "", note: "Seconde palle" });
+    expect(tagOf(res.tags, "4")[0]).toMatchObject({ moment: "transizione", owner: "away", attack_phase: "transizione_pos", defense_phase: "" });
+    expect(tagOf(res.tags, "1")[0].ai_reason).toBe("Da Sportscode (aurora.xml): Possesso › Costruzione alta");
+    expect(tagOf(res.tags, "49")[0].note).toBe("da rivedere con la squadra\nGiocatori: Ghezzi");
+    // The rows swapped by the analyst: the same clip is the opponent's build-up.
+    const swapped = sideRows(file, std, {}).map((s) => ({ ...s, ball: s.ball === "us" ? "them" as const : "us" as const }));
+    expect(tagOf(labelTags(file, swapped, rows(), labelOptions({}), lctx).tags, "1")[0]).toMatchObject({ owner: "home", attack_phase: "sviluppo_medio" });
+  });
+
+  it("takes the first phase label of the clip's side as the tag, the others in the note", () => {
+    const list = rows();
+    const map = new Map(list.map((r) => [r.key, r]));
+    // 14: Costruzione alta + Transizione+ (both ours): the first. 35: DifesaReparto + Transizione+ on NonPossesso.
+    expect(phasesOf(at("14"), map, "us", std).primary!.text).toBe("Costruzione alta");
+    expect(phasesOf(at("35"), map, "them", std)).toMatchObject({ primary: { text: "DifesaReparto" }, all: [{ text: "DifesaReparto" }, { text: "Transizione+" }] });
+    // A phase of the other side first: the one of the clip's side wins; with none of its side, the first.
+    const mixed: SportscodeInstance = { id: "x", start: 1, end: 9, code: "NonPossesso", note: "", labels: [{ group: "", text: "Transizione+" }, { group: "", text: "Blocco Medio" }] };
+    expect(phasesOf(mixed, map, "them", std).primary!.text).toBe("Blocco Medio");
+    expect(phasesOf({ ...mixed, labels: mixed.labels.slice(0, 1) }, map, "them", std).primary!.text).toBe("Transizione+");
+    const res = labelTags(file, sideRows(file, std, {}), list, labelOptions({}), lctx);
+    expect(tagOf(res.tags, "14")[0]).toMatchObject({ attack_phase: "sviluppo_medio" });
+    expect(tagOf(res.tags, "14")[0].note.split("\n")[0]).toBe("anche: Transizione+");
+    // 19: Transizione-, RimessaLaterale, Transizione- again, RecuperoImmediato: one tag, the repeat counts once.
+    const t19 = tagOf(res.tags, "19");
+    expect(t19).toHaveLength(1);
+    expect(t19[0]).toMatchObject({ defense_phase: "transizione_neg", owner: "home", labels: { esito_tr: "persa_subito" }, note: "anche: RimessaLaterale" });
+    // One tag per phase, by choice: same times, no «anche».
+    const each = labelTags(file, sideRows(file, std, {}), list, { multi: "each" }, lctx);
+    expect(each.tags).toHaveLength(82);
+    expect(tagOf(each.tags, "19").map((t) => t.defense_phase || t.attack_phase)).toEqual(["transizione_neg", "rimessa_laterale"]);
+    expect(tagOf(each.tags, "19").every((t) => !t.note.includes("anche"))).toBe(true);
+  });
+
+  it("writes the outcome markers where the importance ranking reads them", () => {
+    const res = labelTags(file, sideRows(file, std, {}), rows(), labelOptions({}), lctx);
+    // patterns.ts reads labels.esito ?? esito_tr ?? esito_pi: "gol", "tiro", "persa_subito"…
+    expect(tagOf(res.tags, "73")[0]).toMatchObject({ owner: "away", attack_phase: "transizione_pos", labels: { esito_tr: "gol" } });
+    // "Gol" is a value of the outcome group: the descriptor says it, the note does not repeat it.
+    expect(tagOf(res.tags, "73")[0].note).not.toContain("GolFatto");
+    expect(std.groups.get("esito_tr")!.values.some((v) => v.id === "gol")).toBe(true);
+    expect(tagOf(res.tags, "33")[0]).toMatchObject({ owner: "home", defense_phase: "transizione_neg", labels: { esito_tr: "gol" } });
+    expect(tagOf(res.tags, "9")[0]).toMatchObject({ owner: "home", defense_phase: "blocco_medio", labels: { esito: "tiro" } });
+    expect(tagOf(res.tags, "54")[0]).toMatchObject({ owner: "away", labels: { esito: "tiro" } });
+    expect(tagOf(res.tags, "54")[0].note).toContain("Occ Aurora");
+    // A marker of the team without the ball cannot be the clip's outcome: it stays in the note.
+    const odd: SportscodeFile = { ...file, instances: [{ id: "1", start: 10, end: 30, code: "Possesso", note: "", labels: [{ group: "", text: "Sviluppo" }, { group: "", text: "GolSubito" }] }] };
+    const out = labelTags(odd, sideRows(odd, std, {}), labelRows(odd, std, {}, teams, [], "away"), labelOptions({}), lctx);
+    expect(out.tags[0]).toMatchObject({ labels: {}, note: "GolSubito" });
+    expect(out).toMatchObject({ outcomes: 0, outcomesInNote: 1 });
+  });
+
+  it("clips without a phase label: the row's generic moment, or left out", () => {
+    const bare: SportscodeFile = { ...file, instances: [
+      ...file.instances.slice(0, 20),
+      { id: "b1", start: 5000, end: 5020, code: "Possesso", note: "", labels: [{ group: "", text: "Belli" }] },
+      { id: "b2", start: 5030, end: 5050, code: "NonPossesso", note: "", labels: [] },
+    ] };
+    const list = labelRows(bare, std, {}, teams, [], "away");
+    const sides = sideRows(bare, std, {});
+    const res = labelTags(bare, sides, list, labelOptions({}), lctx);
+    expect(res).toMatchObject({ noPhaseTagged: 2, noPhaseSkipped: 0 });
+    expect(res.tags).toHaveLength(22);
+    expect(res.tags.find((t) => t.start === 5000)).toMatchObject({ owner: "away", attack_phase: "sviluppo_medio", note: "Senza fase in Sportscode\nGiocatori: Belli" });
+    expect(res.tags.find((t) => t.start === 5030)).toMatchObject({ owner: "home", defense_phase: "blocco_medio" });
+    const skipped = labelTags(bare, sides.map((s) => ({ ...s, fallback: "" })), list, labelOptions({}), lctx);
+    expect(skipped).toMatchObject({ noPhaseTagged: 0, noPhaseSkipped: 2 });
+    expect(skipped.tags).toHaveLength(20);
+    // A phase label still to map holds its clips back, it is not "without phase".
+    const pending = list.map((r) => (r.text === "Prima Pressione" ? { ...r, target: { kind: "phase" as const } } : r));
+    expect(labelTags(bare, sides, pending, labelOptions({}), lctx)).toMatchObject({ unmapped: 2, noPhaseTagged: 2 });
+  });
+
+  it("saves the mapping for the next match and reads it back", () => {
+    const list = rows().map((r) => (r.text === "Costruzione alta" ? { ...r, target: { kind: "phase" as const, code: "sviluppo_medio" } } : r.text === "Seconde palle" ? { ...r, target: { kind: "ignore" as const } } : r));
+    const sides = sideRows(file, std, {});
+    const saved = savedLabelMapping({ codes: { tiro: { code: "tiro", team: "us" } }, labels: { altra: { kind: "note" } } }, sides, list, { multi: "each" });
+    expect(saved.codes).toEqual({ tiro: { code: "tiro", team: "us" } });
+    expect(saved.labels!.altra).toEqual({ kind: "note" });
+    expect(saved.labels!["costruzione alta"]).toEqual({ kind: "phase", code: "sviluppo_medio" });
+    expect(saved.labels!["gol subito"]).toEqual({ kind: "outcome", outcome: "gol", team: "them" });
+    expect(saved.labels!["d amario"]).toEqual({ kind: "player" });
+    expect(saved.sides).toEqual({ possesso: { ball: "us", fallback: "sviluppo_medio" }, "non possesso": { ball: "them", fallback: "blocco_medio" } });
+    expect(labelOptions(saved)).toEqual({ multi: "each" });
+    // The values fit the settings route: flat objects of at most 4 strings.
+    for (const v of Object.values(saved.labels!)) expect(Object.keys(v).length).toBeLessThanOrEqual(4);
+    const again = labelRows(file, std, saved, teams, [], "away");
+    expect(again.every((r) => r.source === "saved")).toBe(true);
+    expect(row(again, "Costruzione alta").target.code).toBe("sviluppo_medio");
+    expect(row(again, "Seconde palle").target.kind).toBe("ignore");
+    expect(fileShape(file, saved)).toBe("labels");
+    // The code-level mapping keeps what the label-level one saved.
+    expect(savedMapping(saved, []).labels).toEqual(saved.labels);
+    // A saved code that is gone from the code window is proposed again.
+    const stale = labelRows(file, std, { labels: { sviluppo: { kind: "phase", code: "non_esiste" } } }, teams, [], "away");
+    expect(row(stale, "Sviluppo")).toMatchObject({ target: { code: "sviluppo_medio" }, source: "guess" });
+  });
+
+  it("generic transitions: read both ways, exported and read back, the same clip once refined", () => {
+    const res = labelTags(file, sideRows(file, std, {}), rows(), labelOptions({}), lctx);
+    const tp = tagOf(res.tags, "4")[0];
+    const tn = tagOf(res.tags, "12")[0];
+    expect(readEvent(tp, "away", std)).toMatchObject({ momento: "TP", name: "Transizione positiva" });
+    expect(readEvent(tp, "home", std)).toMatchObject({ momento: "TN", name: "Loro transizione positiva" });
+    expect(readEvent(tn, "away", std)).toMatchObject({ momento: "TN", name: "Transizione negativa" });
+    expect(readEvent(tn, "home", std)).toMatchObject({ momento: "TP", name: "Loro transizione negativa" });
+    // Our own XML export of the two, read back code-level: the same generic tags.
+    const proj = { id: "p", home_name: teams.home, away_name: teams.away, videos: [{ id: "v1", part: "ALTRO", kickoff_offset: 0, fps: 25 }] } as unknown as Project;
+    const confirmed = [tp, tn].map((t) => ({ ...t, status: "confirmed" as const }));
+    const xml = toSportscodeXml(proj, proj.videos[0], confirmed, "away", std, []);
+    expect(xml).toContain("TP · Transizione positiva");
+    expect(xml).toContain("TN · Transizione negativa");
+    const back = readXml(xml);
+    expect(fileShape(back)).toBe("codes");
+    const again = instanceTags(back, codeRows(back, std, {}, teams), { ...lctx, file: "x.xml" });
+    const cut = (t: TagEvent) => [t.owner, t.attack_phase, t.defense_phase, t.start.toFixed(2), t.end.toFixed(2)];   // the export writes hundredths
+    expect(again.tags.map(cut)).toEqual([tp, tn].map(cut));
+    // A code written «Transizione+» / «Transizione-» in a code-level file is the generic transition too.
+    expect(proposeTarget("Transizione+", std, teams)).toEqual({ code: "transizione_pos", team: "us" });
+    expect(proposeTarget("Transizione-", std, teams)).toEqual({ code: "transizione_neg", team: "us" });
+    // …and the two keep separate rows in the saved mapping.
+    const signed: SportscodeFile = { file: "", skipped: 0, rows: [], instances: [
+      { id: "1", start: 1, end: 9, code: "Transizione+", note: "", labels: [] }, { id: "2", start: 11, end: 19, code: "Transizione-", note: "", labels: [] },
+    ] };
+    const saved = savedMapping({}, codeRows(signed, std, {}, teams));
+    expect(saved.codes).toEqual({ "transizione piu": { code: "transizione_pos", team: "us" }, "transizione meno": { code: "transizione_neg", team: "us" } });
+    expect(codeRows(signed, std, saved, teams).map((r) => [r.target?.code, r.source])).toEqual([["transizione_pos", "saved"], ["transizione_neg", "saved"]]);
+    // Accepted and given its sub-phase by the tracking: the same file does not propose it again.
+    const refined = [{ ...tp, status: "confirmed" as const, attack_phase: "contropiede" }, { ...tn, status: "confirmed" as const, defense_phase: "ripiegamento" }];
+    expect(importOps(refined, "v1", res.tags, "aurora.xml").kept).toBe(2);
+    expect(importOps([{ ...tp, status: "confirmed" as const, attack_phase: "costruzione_bassa" }], "v1", res.tags, "aurora.xml").kept).toBe(0);
+  });
+
+  it("a second import of the same file changes nothing that was decided", () => {
+    const run = () => labelTags(file, sideRows(file, std, {}), rows(), labelOptions({}), lctx).tags;
+    const first = run();
+    let events = applyOps([], importOps([], "v1", first, "aurora.xml"));
+    expect(events).toHaveLength(75);
+    // Untouched proposals are replaced one for one.
+    const second = importOps(events, "v1", run(), "aurora.xml");
+    expect(second).toMatchObject({ kept: 0, replaced: 75 });
+    expect(second.upsert).toHaveLength(75);
+    // 30 accepted, 5 rejected: only the other 40 come back.
+    events = events.map((e, i) => (i < 30 ? { ...e, status: "confirmed" as const } : i < 35 ? { ...e, status: "rejected" as const } : e));
+    const third = importOps(events, "v1", run(), "aurora.xml");
+    expect(third).toMatchObject({ kept: 35, replaced: 40 });
+    expect(applyOps(events, third)).toHaveLength(75);
+    // Tags confirmed by hand with the same code, team and cuts are reported as doubles.
+    const byHand = first.slice(0, 3).map((t) => ({ ...t, id: `m${t.id}`, origin: "manual" as const, status: "confirmed" as const, ai_reason: "" }));
+    expect(coincidentTags(byHand, "v1", run())).toHaveLength(3);
   });
 });

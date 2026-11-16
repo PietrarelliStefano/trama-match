@@ -171,3 +171,40 @@ describe("whole match in one video", () => {
     expect(alignHalves(data, null)).toBe(data);
   });
 });
+
+describe("analyses with the fields added in November 2026", () => {
+  // Objects with confidence and raw position, samples with calibration source, estimated ball and balls between samples.
+  const sample = (t: number): AnalysisSample => ({
+    t, shot: "campo_largo", cut: false, q: 1, cs: "l", al: 0.45,
+    objs: [[1, 0, 0, 0.1, 0.1, 0.2, 0.3, [75, 20], 0.82, [75.6, 19.5]], [0, 0, 1, 0.3, 0.1, 0.4, 0.3, [40, 30], 0.4]],
+    ball: null, ball_est: [70, 22], ball_mid: [[0.1, 0.5, 0.5, 0.6, [71, 23]]],
+  });
+  const doc = (): AnalysisData => ({ version: 1, fps: 5, pitch: [105, 68], teams: { colors_bgr: null }, samples: [sample(10), sample(3000)] });
+
+  it("turns every position of the second half, the new ones too", () => {
+    const data = doc();
+    const out = alignHalves(data, 2950);
+    const o = out.samples[1].objs[0];
+    expect(o[7]).toEqual([30, 48]);
+    expect(o[8]).toBe(0.82);
+    expect(o[9]![0]).toBeCloseTo(29.4);
+    expect(o[9]![1]).toBeCloseTo(48.5);
+    expect(out.samples[1].objs[1]).toEqual([0, 0, 1, 0.3, 0.1, 0.4, 0.3, [65, 38], 0.4, null]);
+    expect(out.samples[1].ball_est).toEqual([35, 46]);
+    expect(out.samples[1].ball_mid![0]).toEqual([0.1, 0.5, 0.5, 0.6, [34, 45]]);
+    expect(out.samples[1].cs).toBe("l");
+    expect(data.samples[1].ball_est).toEqual([70, 22]); // the original is left as it was
+  });
+
+  it("reads them like the old ones in the views, and clears them with the bad positions", () => {
+    const data = doc();
+    expect(sideOf(data.samples[0].objs[0], { "0": "home", "1": "away" })).toBe("home");
+    expect(dropBadPositions(data)).toBe(0);
+    const squeezed: AnalysisSample = { ...sample(20), objs: [1, 2, 3, 4].map((i) => [i, 0, 0, 0, 0, 0, 0, [50, 30], 0.9, [50.2, 30.1]] as AnalysisObject) };
+    const bad: AnalysisData = { ...data, samples: [squeezed] };
+    expect(dropBadPositions(bad)).toBe(1);
+    expect(squeezed.objs.every((o) => o[7] === null && o[9] === null)).toBe(true);
+    expect(squeezed.ball_est).toBeUndefined();
+    expect(squeezed.ball_mid![0][4]).toBeNull();
+  });
+});

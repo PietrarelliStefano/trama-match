@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AnalysisData, AnalysisObject, AnalysisSample, TagEvent } from "../api/types";
-import { ballEvents, phaseEdges, playerSpeeds, possessions, propose, stoppages } from "./proposals";
+import { ballEvents, passes, phaseEdges, playerSpeeds, possessionConfidence, possessions, propose, scoreInputs, stoppages } from "./proposals";
 
 const names = { home: "Casa", away: "Ospiti" };
 const map = { "0": "home", "1": "away", home_attacks: "right" } as const;
@@ -40,16 +40,49 @@ describe("AI proposals", () => {
     const p = possessions(ctx);
     expect(p.map((x) => x.side)).toEqual(["home", "away"]);
     expect(p[1].won).toBe(true);
+    // In this made-up match the ball jumps 40 m at the recovery: for 0.8 s it is taken for a wrong detection
+    // (as on the ball's plausible path), so the change is read when it is believed again.
+    expect(p[1].start).toBeGreaterThanOrEqual(10);
+    expect(p[1].start).toBeLessThanOrEqual(11);
+  });
+
+  it("keeps the two-touch rule when the rules ask for it (possessionReachM = 0)", () => {
+    const p = possessions({ ...ctx, rules: { possessionReachM: 0 } });
+    expect(p.map((x) => x.side)).toEqual(["home", "away"]);
+    expect(p[1].won).toBe(true);
     expect(p[1].start).toBeCloseTo(10, 0);
+    expect(possessionConfidence(p, "away", 12, 15)).toBeNull();
+  });
+
+  it("says how sure the possession is: sure with the ball at one team's feet, undecided between two players", () => {
+    const p = possessions(ctx);
+    expect(possessionConfidence(p, "home", 2, 8)!).toBeGreaterThan(0.95);
+    expect(possessionConfidence(p, "away", 12, 18)!).toBeGreaterThan(0.95);
+    expect(possessionConfidence(p, "home", 12, 18)!).toBeLessThan(0.05);
+    // One player of each team at the same distance from the ball, all the time: it cannot tell.
+    const even = match();
+    for (const smp of even.samples) {
+      const [bx, by] = smp.ball![3]!;
+      smp.objs = [[1, 0, 0, 0, 0, 0, 0, [bx + 1, by]], [2, 0, 1, 0, 0, 0, 0, [bx - 1, by]]];
+    }
+    const q = possessions({ ...ctx, data: even });
+    expect(possessionConfidence(q, "home", 2, 8)!).toBeCloseTo(0.5, 1);
+  });
+
+  it("does not change possession for a single sample with an opponent closer (one touch, a tackle missed)", () => {
+    const touch = match();
+    // At 5 s an away player is on the ball for two samples, then home has it again as before.
+    for (const smp of touch.samples) if (smp.t >= 5 && smp.t < 5.3) smp.objs.push([9, 0, 1, 0, 0, 0, 0, [smp.ball![3]![0] + 0.1, 34]]);
+    expect(possessions({ ...ctx, data: touch }).map((x) => x.side)).toEqual(["home", "away"]);
   });
 
   it("proposes phases by zone and the transition after a recovery", () => {
     const tags = propose(ctx);
     const brief = tags.map((e) => [e.moment, e.owner, e.attack_phase, e.defense_phase, Math.round(e.start), Math.round(e.end)]);
     // The transition clip starts 3 s before the recovery (how the ball was won): the possession before it ends there.
-    expect(brief[0]).toEqual(["possesso", "home", "costruzione_bassa", expect.any(String), 0, 7]);
+    expect(brief[0]).toEqual(["possesso", "home", "costruzione_bassa", expect.any(String), 0, 8]);
     // A counter-attack runs until 4 s after the ball reaches the final third (x 35 at 16 s).
-    expect(brief[1]).toEqual(["transizione", "away", "contropiede", "riaggressione", 7, 20]);
+    expect(brief[1]).toEqual(["transizione", "away", "contropiede", "riaggressione", 8, 21]);
     // Away attacks left: x 20 is its final third.
     expect(brief.at(-1)!.slice(0, 3)).toEqual(["possesso", "away", "sviluppo_alto"]);
     for (const e of tags) {
@@ -79,7 +112,8 @@ describe("AI proposals", () => {
   it("sees a counter-attack from the players when the camera loses the ball", () => {
     const blind = match();
     for (const smp of blind.samples) {
-      if (smp.t > 10.4 && smp.t < 20) smp.ball = null;
+      // Seen for a moment at the away player's feet after the recovery (the first 0.8 s are the jump of this made-up ball).
+      if (smp.t > 11.1 && smp.t < 20) smp.ball = null;
     }
     const tr = propose({ ...ctx, data: blind }).find((e) => e.moment === "transizione")!;
     expect(tr.attack_phase).toBe("contropiede");
@@ -314,8 +348,11 @@ describe("events from the ball's path", () => {
     const [e] = found(gap, "ingresso_area");
     expect([e.owner, e.at]).toEqual(["home", 3.8]);
     expect(e.ai_reason).toContain("non vista per 1,2 s prima");
-    // Less sure than the same entry seen all the way.
-    expect(e.ai_score!).toBeLessThan(found(carry, "ingresso_area")[0].ai_score!);
+    // What it was scored on says so (the score itself is the same for every entry: eventScore.ts).
+    expect(scoreInputs(e)!.x.gap).toBe(1);
+    expect(scoreInputs(e)!.x.wait).toBeCloseTo(1.2, 5);
+    expect(scoreInputs(found(carry, "ingresso_area")[0])!.x.gap).toBe(0);
+    expect(scoreInputs(e)!.visibility).toBeLessThan(scoreInputs(found(carry, "ingresso_area")[0])!.visibility);
     expect(found(gap, "ingresso_area", { entryGapS: 0 })).toHaveLength(0);
     // Out of sight for longer than the rule allows: not read.
     expect(found(gap, "ingresso_area", { entryGapS: 1 })).toHaveLength(0);
@@ -533,5 +570,48 @@ describe("play stopped", () => {
     expect(stoppages(data, { stopStillS: 0, stopOutS: 0, stopMinS: 12 })).toHaveLength(0);
     // The same document under other rules is computed again, not read from the first answer.
     expect(stoppages(data, { stopStillS: 0, stopOutS: 0 })).toHaveLength(1);
+  });
+});
+
+describe("passaggi dai cambi di velocità del pallone (non ancora usati per le proposte)", () => {
+  /** A ball carried at 2 m/s by a home player, passed at `pace` m/s along the pitch at 2 s, received 20 m on by `receiver`. */
+  function passing(pace: number, receiver: 0 | 1, hideFrom?: number): AnalysisData {
+    const samples: AnalysisSample[] = [];
+    const arrive = 2 + 20 / pace;
+    for (let i = 0; i <= 40; i++) {
+      const t = Math.round(i * 0.2 * 10) / 10;
+      const bx = t <= 2 ? 30 + t * 2 : t <= arrive ? 34 + (t - 2) * pace : 54 + (t - arrive) * 1.5;
+      const objs: AnalysisObject[] = [
+        [1, 0, 0, 0, 0, 0, 0, [Math.min(34, 30 + t * 2) + 0.4, 34]], // the passer stays where he kicked
+        [2, 0, receiver, 0, 0, 0, 0, [t <= arrive ? 54.5 : bx + 0.4, 34.5]], // the receiver waits, then carries it
+        [3, 0, 1, 0, 0, 0, 0, [80, 10]],
+      ];
+      const hidden = hideFrom !== undefined && t >= hideFrom;
+      samples.push({ t, shot: "campo_largo", cut: i === 0, q: 0.9, H: [1, 0, 0, 0, 1, 0, 0, 0, 1], objs, ball: hidden ? null : [0.5, 0.5, 0.9, [bx, 34]] });
+    }
+    return { version: 1, fps: 5, pitch: [105, 68], teams: { colors_bgr: null }, samples };
+  }
+  const ctxOf = (data: AnalysisData) => ({ data, map, videoId: "v", names });
+
+  it("legge il calcio, chi lo fa, dove arriva e se è riuscito", () => {
+    const [p, ...rest] = passes(ctxOf(passing(15, 0)));
+    expect(rest).toHaveLength(0);
+    expect(p.side).toBe("home");
+    expect(p.t).toBeCloseTo(2, 1);
+    expect(p.from[0]).toBeCloseTo(34, 0);
+    expect(p.complete).toBe(true);
+    expect(p.receiver).toBe("home");
+    expect(p.to![0]).toBeGreaterThan(50);
+    expect(p.endT!).toBeGreaterThan(3);
+    // The same ball received by an opponent: found, not complete.
+    const [lost] = passes(ctxOf(passing(15, 1)));
+    expect([lost.side, lost.receiver, lost.complete]).toEqual(["home", "away", false]);
+  });
+
+  it("portare palla non è un passaggio; col volo non visto il calcio resta ma l'arrivo non si sa", () => {
+    expect(passes(ctxOf(passing(2, 0)))).toHaveLength(0);
+    const [p] = passes(ctxOf(passing(15, 0, 2.6)));
+    expect(p.side).toBe("home");
+    expect([p.to, p.endT, p.receiver, p.complete]).toEqual([null, null, null, null]);
   });
 });

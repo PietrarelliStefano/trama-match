@@ -857,12 +857,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.put("/api/settings/sportscode")
     def put_sportscode_map(body: dict[str, Any]) -> dict[str, Any]:
-        codes = body.get("codes", {})
-        valid = isinstance(codes, dict) and len(codes) <= 5000 and all(
-            isinstance(k, str) and len(k) <= 200 and isinstance(v, dict) and len(v) <= 4
-            and all(isinstance(x, (str, bool)) and (not isinstance(x, str) or len(x) <= 100) for x in v.values())
-            for k, v in codes.items())
-        if not valid or set(body) - {"codes"}:
+        def flat(v: Any) -> bool:
+            return isinstance(v, dict) and len(v) <= 4 and all(
+                isinstance(k, str) and isinstance(x, (str, bool)) and (not isinstance(x, str) or len(x) <= 100) for k, x in v.items())
+
+        def table(v: Any) -> bool:
+            return isinstance(v, dict) and len(v) <= 5000 and all(isinstance(k, str) and len(k) <= 200 and flat(x) for k, x in v.items())
+
+        # codes: code → target; labels / sides: the same shape for the files whose phases are labels; options: flat.
+        valid = all(table(body.get(k, {})) for k in ("codes", "labels", "sides")) and flat(body.get("options", {}))
+        if not valid or set(body) - {"codes", "labels", "sides", "options"}:
             raise HTTPException(422, "Abbinamenti non validi")
         sportscode_path.parent.mkdir(parents=True, exist_ok=True)
         tmp = sportscode_path.with_suffix(".tmp")

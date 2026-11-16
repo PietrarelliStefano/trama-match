@@ -4,7 +4,7 @@ import { handle } from "./analysisTasks";
 import type { LearnedModel } from "./learn";
 import { loadMatch, type MatchLoader } from "./matchClips";
 import {
-  assignRoles, clipFeaturesOf, cluster, codeOf, corridor, corridors, deliveryZone, describeSetPiece, extractClips, featureKey, hungarian, mergeClips, mergeRanking,
+  assignRoles, clipDistance, clipFeaturesOf, cluster, codeOf, dealtAtRandom, fitRoles, NEEDS_TRACKING, needsTracking, corridor, corridors, deliveryZone, describeSetPiece, extractClips, featureKey, hungarian, mergeClips, mergeRanking,
   outcomeKind, outcomeValue, parseImportanceReason, RANKING_DEFAULTS, RANKING_LABELS, rankClips, rankedTag, rankTags, resample, sequenceDistance, setOutcome, xT, xtGain, XT_GRID,
   type OutcomeEvidence,
 } from "./patterns";
@@ -178,10 +178,13 @@ describe("tabella degli esiti", () => {
 
   it("impostazioni: ogni valore ha un'etichetta in italiano, i valori non validi restano i predefiniti", () => {
     expect(Object.keys(RANKING_LABELS).sort()).toEqual(Object.keys(RANKING_DEFAULTS).sort());
-    const s = mergeRanking({ routeWeight: -1, structureWeight: "x", outcomeWeight: 0.5 });
+    const s = mergeRanking({ routeWeight: -1, structureWeight: "x", openingS: 5, outcomeWeight: 0.5 });
     expect(s.routeWeight).toBe(RANKING_DEFAULTS.routeWeight);
     expect(s.structureWeight).toBe(RANKING_DEFAULTS.structureWeight);
-    expect(s.outcomeWeight).toBe(0.5);
+    expect(s.openingS).toBe(5);
+    // The outcome is no longer part of the likeness between clips: a file saved with its weight is read without it.
+    expect("outcomeWeight" in s).toBe(false);
+    expect("outcomeWeight" in RANKING_DEFAULTS).toBe(false);
   });
 });
 
@@ -219,9 +222,15 @@ describe("raggruppamento", () => {
     }
     const left = r.patterns.find((p) => p.clipIds[0].startsWith("left"))!;
     const right = r.patterns.find((p) => p.clipIds[0].startsWith("right"))!;
-    expect(left.description).toContain("uscita a sinistra");
-    expect(right.description).toContain("uscita a destra");
+    // «Situazione» says how it starts (the first seconds of the ball, the shape), nothing of how it ends.
+    expect(left.description).toContain("inizio centrale, palla subito verso sinistra");
+    expect(right.description).toContain("inizio centrale, palla subito verso destra");
     expect(right.description).toContain("mediano tra i centrali");
+    for (const p of r.patterns) expect(p.description).not.toMatch(/uscita|metà campo|persa|tiro/);
+    // Tighter than anything chance gave, in every run.
+    for (const p of r.patterns) expect(p.chance).toBe(0);
+    expect(r.order).toBe("costanti");
+    expect(r.orderNote).toBe("");
     expect(left.successText).toBe("supera metà campo 5 volte su 5");
     expect(right.successText).toBe("supera metà campo 0 volte su 5");
   });
@@ -232,6 +241,74 @@ describe("raggruppamento", () => {
     const left = r.patterns.find((p) => p.clipIds[0].startsWith("left"))!;
     expect(left.rawMean).toBeGreaterThan(left.effectiveness);
     expect(left.effectiveness).toBeGreaterThan(r.mean);
+  });
+});
+
+describe("costanti solo se più strette del caso", () => {
+  const source = { id: "v", matchId: "m1", data: planted.data, map, team: "home" as const, tags: planted.tags };
+
+  it("l'esito non entra nella somiglianza: stesso inizio ed esiti opposti restano vicini", () => {
+    const clips = clipFeaturesOf([source]).get("mo:possesso:costruzione_bassa:o")!;
+    fitRoles(clips);
+    const [a, b] = clips.filter((c) => c.id.startsWith("left"));
+    const S = mergeRanking();
+    const same = clipDistance(a, b, S);
+    expect(same.parts).toEqual(["percorso", "struttura"]);
+    const lost = clipDistance(a, { ...b, outcome: "persa_dietro", outcomeValue: 0, E: 0 }, S);
+    expect(lost.d).toBe(same.d);
+    // The opening is the first 4 s of the route, in 5 points.
+    expect(a.opening).toHaveLength(5);
+    expect(a.opening![4][1]).toBeLessThan(a.opening![0][1] - 10);
+  });
+
+  it("le stesse clip coi pezzi dell'inizio rimescolati non hanno costanti", () => {
+    const clips = clipFeaturesOf([source]).get("mo:possesso:costruzione_bassa:o")!;
+    fitRoles(clips);
+    const code = codeOf(planted.tags[0], "home")!;
+    let withPatterns = 0;
+    for (let seed = 1; seed <= 10; seed++) {
+      const dealt = dealtAtRandom(clips, rng(seed)).map((c) => ({ ...c, players: c.roles!.filter((p): p is [number, number] => !!p), roles: null }));
+      const [r] = rankClips([{ key: code.key, code, clips: dealt }]);
+      if (r.patterns.length) withPatterns++;
+      else expect(r.order).toBe("efficacia");
+    }
+    // Not never: these made-up clips have only three routes and two shapes, so the same pieces meet again by luck
+    // more often than on real clips (there, about one code in ten: scripts/eval/patterns_diag.ts).
+    expect(withPatterns).toBeLessThanOrEqual(3);
+    // Asked not to compare with chance (patternChance 1), the old groups come back on the same dealt clips.
+    const dealt = dealtAtRandom(clips, rng(1)).map((c) => ({ ...c, players: c.roles!.filter((p): p is [number, number] => !!p), roles: null }));
+    const [old] = rankClips([{ key: code.key, code, clips: dealt }], { patternChance: 1 });
+    expect(old.patterns.length).toBeGreaterThan(0);
+  });
+
+  it("poche clip (da 3 a 17): mai un errore, sempre due liste complete, e sotto le 8 lo dice", () => {
+    for (let n = 3; n <= 15; n++) {
+      const [r] = rankTags([{ ...source, tags: planted.tags.slice(0, n) }]);
+      expect(r.strengths).toHaveLength(n);
+      expect(new Set(r.weaknesses.map((x) => x.id))).toEqual(new Set(r.strengths.map((x) => x.id)));
+      if (n < 8) {
+        expect(r.order).toBe("efficacia");
+        expect(r.orderNote).toBe(`Poche clip (${n}): ordine per efficacia`);
+        expect(r.patterns).toEqual([]);
+        expect(r.strengths[0].parts).toMatchObject({ title: "Poche clip: ordine per efficacia", pattern: null, recurs: "" });
+        // Best first, worst first.
+        const E = r.strengths.map((x) => x.E!);
+        expect([...E].sort((a, b) => b - a)).toEqual(E);
+        expect(r.weaknesses[0].E).toBe(Math.min(...E));
+      } else if (!r.patterns.length) {
+        expect(r.order).toBe("efficacia");
+        expect(r.orderNote).toContain("Nessuna situazione si ripete");
+        expect(r.strengths[0].parts!.title).toBe("Nessuna situazione ricorrente: ordine per efficacia");
+      } else expect(r.order).toBe("costanti");
+    }
+    // 17 clips of the analyst's kind: 9 that start the same way and 8 that do not repeat.
+    const lone: Plan[] = Array.from({ length: 8 }, (_, i) => ({ shape: i % 2 ? PIVOT : BACK4, route: [[0, 6 + i * 3, 8 + i * 7], [4, 30 - i * 2, 60 - i * 6], [9, 55, 30 + (i % 3) * 10]] as [number, number, number][] }));
+    const { data, starts } = buildMatch([...Array.from({ length: 9 }, () => LEFT_GOOD), ...lone], 9);
+    const [r17] = rankTags([{ id: "v", matchId: "m", data, map, team: "home", tags: starts.map((t, i) => tag(`${i < 9 ? "same" : "lone"}${i}`, t)) }]);
+    expect(r17.order).toBe("costanti");
+    const big = [...r17.patterns].sort((a, b) => b.size - a.size)[0];
+    expect(big.clipIds.filter((id) => id.startsWith("same")).length).toBeGreaterThanOrEqual(8);
+    expect(big.clipIds.filter((id) => id.startsWith("lone")).length).toBeLessThanOrEqual(1);
   });
 });
 
@@ -260,7 +337,8 @@ describe("le due liste", () => {
     const { data, starts } = buildMatch([LEFT_GOOD, LEFT_GOOD, LEFT_GOOD, RIGHT_LOST], 5);
     const tags = starts.map((s, i) => tag(`c${i}`, s));
     const shot: TagEvent = { ...tag("shot", starts[3] + 5), kind: "event", moment: "", attack_phase: "", code: "tiro", at: starts[3] + 5, status: "confirmed" };
-    const [x] = rankTags([{ id: "v", matchId: "m", data, map, team: "home", tags, context: [shot] }]);
+    // Four clips are too few to look for patterns by default: here the search is forced (and chance is not asked).
+    const [x] = rankTags([{ id: "v", matchId: "m", data, map, team: "home", tags, context: [shot] }], { minCodeClips: 3, patternChance: 1 });
     expect(x.patterns).toHaveLength(1);
     const last = x.strengths[x.strengths.length - 1];
     expect(last.id).toBe("c3");
@@ -308,7 +386,8 @@ describe("motivo in tre parti (Situazione / Si ripete / Questa clip)", () => {
     expect(first.parts).toBeTruthy();
     expect(first.parts!.title).toMatch(/^Costante /);
     expect(first.parts!.pattern).toBe(r.patterns[first.pattern!].description);
-    expect(first.parts!.recurs).toMatch(/^5 volte; supera metà campo 5 volte su 5$/);
+    // How it usually ends is said here, worked out after the clips were grouped by how they start.
+    expect(first.parts!.recurs).toMatch(/^5 volte; supera metà campo 5 volte su 5; efficacia media \d+%; uscita a sinistra 5 volte$/);
     expect(first.parts!.clip).toMatch(/^la più tipica; questa: .+; efficacia \d+%/);
     expect(first.reason).toBe(`${first.parts!.title} · Situazione: ${first.parts!.pattern} · Si ripete: ${first.parts!.recurs} · Questa clip: ${first.parts!.clip}`);
     // Inside a part the pieces never use the separator of the parts.
@@ -334,7 +413,7 @@ describe("motivo in tre parti (Situazione / Si ripete / Questa clip)", () => {
   it("eccezioni senza «Situazione»; ciò che non è un ordine per importanza dà null", () => {
     const { data, starts } = buildMatch([LEFT_GOOD, LEFT_GOOD, LEFT_GOOD, RIGHT_LOST], 5);
     const tags = starts.map((s, i) => tag(`c${i}`, s));
-    const [x] = rankTags([{ id: "v", matchId: "m", data, map, team: "home", tags }]);
+    const [x] = rankTags([{ id: "v", matchId: "m", data, map, team: "home", tags }], { minCodeClips: 3, patternChance: 1 });
     const last = x.strengths[x.strengths.length - 1];
     expect(last.parts).toMatchObject({ title: "Eccezione", pattern: null, recurs: "situazione che non si ripete" });
     const back = parseImportanceReason(rankedTag(tags[3], last, "strengths").ai_reason)!;
@@ -367,7 +446,45 @@ describe("worker", () => {
     expect("ranking" in out).toBe(true);
     const direct = rankTags([{ id: "v", matchId: "m1", data: planted.data, map, team: "home", tags: planted.tags, context: [] }]);
     expect(structuredClone((out as { ranking: unknown }).ranking)).toEqual(direct);
-    expect(handle(null, msg)).toEqual({ id: 7, error: "Pre-analisi non caricata" });
+    expect((out as { tracking?: boolean }).tracking).toBe(true);
+    expect(handle(null, { type: "run", id: 8, rules: {} })).toEqual({ id: 8, error: "Pre-analisi non caricata" });
+  });
+
+  it("senza pre-analisi risponde lo stesso: ordine dai soli esiti dei tag, e lo dice", () => {
+    const tags = planted.tags.slice(0, 6).map((t, i): TagEvent => ({ ...t, labels: i === 4 ? { esito: "tiro" } : i === 1 ? { esito: "palla_persa" } : {} }));
+    const goal: TagEvent = { ...tag("g", tags[2].start + 6), kind: "event", moment: "", attack_phase: "", code: "gol", at: tags[2].start + 6, status: "confirmed" };
+    const chance: TagEvent = { ...tag("o", tags[3].start + 4), kind: "event", moment: "", attack_phase: "", code: "occasione", at: tags[3].start + 4, status: "confirmed" };
+    const out = handle(null, structuredClone({ type: "rank" as const, id: 9, videoId: "v", matchId: "m1", team: "home" as const, tags, context: [goal, chance] }), () => 0) as { ranking: ReturnType<typeof rankTags>; tracking: boolean };
+    expect(out.tracking).toBe(false);
+    expect(needsTracking(out.ranking)).toBe(true);
+    const [r] = out.ranking;
+    expect(r.order).toBe("esiti");
+    expect(r.orderNote).toBe(`${NEEDS_TRACKING}: ordine dai soli esiti dei tag (4 clip su 6 con un esito)`);
+    expect(r.patterns).toEqual([]);
+    // Goal and shots first (in time order among equals), the ball lost after them, the clips with no outcome last in time order.
+    expect(r.strengths.map((x) => x.id)).toEqual([tags[2].id, tags[3].id, tags[4].id, tags[1].id, tags[0].id, tags[5].id]);
+    expect(r.weaknesses.map((x) => x.id)).toEqual([tags[1].id, tags[2].id, tags[3].id, tags[4].id, tags[0].id, tags[5].id]);
+    expect(r.strengths[0].reason).toBe("Ordine dai soli esiti dei tag · Questa clip: questa: gol (dai tuoi tag); efficacia 100%");
+    expect(r.strengths[5].reason).toBe("Ordine dai soli esiti dei tag · Questa clip: esito non indicato nei tag");
+    // The reason still reads back from an accepted tag.
+    expect(parseImportanceReason(rankedTag(tags[2], r.strengths[0], "strengths").ai_reason)).toMatchObject({ title: "Ordine dai soli esiti dei tag", pattern: null, recurs: "", effectiveness: 1 });
+  });
+
+  it("senza pre-analisi e senza esiti nei tag: ordine di tempo, uguale nelle due liste", () => {
+    const tags = [planted.tags[4], planted.tags[0], planted.tags[2]];
+    const [r] = rankTags([{ id: "v", matchId: "m1", data: null, map: {}, team: "home", tags }]);
+    expect(r.order).toBe("tempo");
+    expect(r.orderNote).toBe(`${NEEDS_TRACKING}: clip in ordine di tempo`);
+    const inTime = [planted.tags[0].id, planted.tags[2].id, planted.tags[4].id];
+    expect(r.strengths.map((x) => x.id)).toEqual(inTime);
+    expect(r.weaknesses.map((x) => x.id)).toEqual(inTime);
+    expect(r.strengths.every((x) => x.E === null && !x.exception)).toBe(true);
+    // An analysis with no samples is no analysis.
+    const [empty] = rankTags([{ id: "v", matchId: "m1", data: { ...planted.data, samples: [] }, map, team: "home", tags }]);
+    expect(empty.order).toBe("tempo");
+    // With a pre-analysis the answer is never «serve la pre-analisi».
+    expect(needsTracking(rankTags([{ id: "v", matchId: "m1", data: planted.data, map, team: "home", tags: planted.tags }]))).toBe(false);
+    expect(needsTracking([])).toBe(false);
   });
 });
 
@@ -722,7 +839,10 @@ describe("palle inattive", () => {
   it("corner contro: stesso codice visto dall'altra squadra, rigori ancora solo per efficacia", () => {
     const [r] = rankTags([{ ...source, team: "away" }]);
     expect(r.key).toBe("mo:palla_inattiva:corner:x");
-    expect(r.patterns.find((p) => p.clipIds.includes("k0"))!.description).toContain("primo contatto nostro");
+    // Who gets to the ball first is how it ended: said of the pattern in «Si ripete», not in its description.
+    const withK0 = r.patterns.find((p) => p.clipIds.includes("k0"))!;
+    expect(withK0.description).not.toContain("primo contatto");
+    expect(r.strengths.find((x) => x.pattern === withK0.index)!.parts!.recurs).toContain("primo contatto nostro");
     const pens = tags.slice(0, 3).map((t) => ({ ...t, attack_phase: "rigore" }));
     const [p] = rankTags([{ ...source, tags: pens }]);
     expect(p.patterns).toEqual([]);

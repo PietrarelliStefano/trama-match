@@ -216,6 +216,24 @@ export interface AnalysisStats {
   spare_balls?: number;
   shots: Record<string, number>;
   elapsed: number;
+  // Diagnostics of the pre-analysis (engine pipeline.diagnostics), absent on older analyses.
+  cuts?: number;
+  cuts_per_min?: number;
+  persons_per_sample?: { median: number; mean: number; under_16: number };
+  /** How the calibrated samples got their homography. */
+  calibration?: Partial<Record<"lines" | "keypoints" | "propagated" | "backfilled" | "replaced", number>>;
+  keypoints_only_share?: number;
+  align?: { p10: number; median: number };
+  /** Times the ball is lost for up to 0.4 / 1 / 2 / 5 s and longer. */
+  ball_gaps?: Record<string, number>;
+  ball_estimated?: number;
+  ball_between_samples?: number;
+  confidence?: { p10: number; median: number; "under_0.5": number };
+  track_median_s?: number;
+  smoothed?: { positions: number; tracks: number; median_shift_m: number };
+  calibration_checked?: { judged: number; replaced: number };
+  /** Options of the pre-analysis that differed from the defaults (engine vision/options.py). */
+  options?: Record<string, unknown>;
 }
 
 export interface AnalysisInfo {
@@ -231,8 +249,15 @@ export interface AnalysisInfo {
   finished_at: string | null;
 }
 
-/** [track id, kind (0 player, 1 goalkeeper, 2 referee), team (0/1, -1 unknown, -3 referee), x1, y1, x2, y2, pitch position] */
-export type AnalysisObject = [number, number, number, number, number, number, number, [number, number] | null];
+/**
+ * [track id, kind (0 player, 1 goalkeeper, 2 referee), team (0/1, -1 unknown, -3 referee), x1, y1, x2, y2, pitch position,
+ * detector confidence?, raw pitch position?]. The last two are optional (analyses from November 2026 on): the
+ * position at [7] is then the one smoothed along the track (engine vision/smooth.py) and [9] the one measured on the frame.
+ */
+export type AnalysisObject = [
+  number, number, number, number, number, number, number, [number, number] | null,
+  (number | null)?, ([number, number] | null)?,
+];
 
 export interface AnalysisSample {
   t: number;
@@ -243,6 +268,14 @@ export interface AnalysisSample {
   objs: AnalysisObject[];
   /** [x, y (0..1), confidence, pitch position] */
   ball: [number, number, number, [number, number] | null] | null;
+  /** Where the calibration comes from: "l" lines, "k" keypoints only, "p" carried by the camera, "b" walked back, "r" replaced. */
+  cs?: "l" | "k" | "p" | "b" | "r";
+  /** Share of the pitch lines in view matched by the calibration (0..1). */
+  al?: number;
+  /** Estimated pitch position of the ball where it is not seen (a short gap between two sightings): never in `ball`. */
+  ball_est?: [number, number];
+  /** Balls seen between this sample and the next: [seconds after t, x, y (0..1), confidence, pitch position]. */
+  ball_mid?: [number, number, number, number, [number, number] | null][];
 }
 
 export interface AnalysisData {
@@ -677,7 +710,31 @@ export interface SportscodeTarget {
   ignore?: boolean;
 }
 
-/** Dati/sportscode.json: the club's mapping, keyed by the normalised Sportscode code. */
+/** What an ungrouped label of a Sportscode file is, when the phases are written as labels (label-level files). */
+export type SportscodeLabelKind = "phase" | "player" | "outcome" | "note" | "ignore";
+
+export interface SportscodeLabelTarget {
+  kind: SportscodeLabelKind;
+  /** kind "phase": the moment of the code window. */
+  code?: string;
+  /** kind "outcome": "gol" | "tiro" | "area" | "persa". */
+  outcome?: string;
+  /** kind "outcome": whose outcome it is (for "persa": who loses the ball). */
+  team?: "us" | "them";
+}
+
+/** A row of a label-level file ("Possesso" / "NonPossesso"): who has the ball, and the moment for clips without a phase label. */
+export interface SportscodeSide {
+  ball: "us" | "them";
+  /** "" = clips without a phase label are not imported. */
+  fallback?: string;
+}
+
+/** Dati/sportscode.json: the club's mapping, keyed by the normalised Sportscode code (and label, for label-level files). */
 export interface SportscodeSettings {
   codes?: Record<string, SportscodeTarget>;
+  labels?: Record<string, SportscodeLabelTarget>;
+  sides?: Record<string, SportscodeSide>;
+  /** multi: "primary" (one tag for the first phase of the clip's side) or "each" (one tag per phase label). */
+  options?: { multi?: string };
 }

@@ -205,8 +205,13 @@ export function dropBadPositions(data: AnalysisData): number {
     if (!collapsed && !lost) continue;
     cleared++;
     s.q = 0;
-    for (const o of s.objs) o[7] = null;
+    for (const o of s.objs) {
+      o[7] = null;
+      if (o.length > 9) o[9] = null;
+    }
     if (s.ball) s.ball[3] = null;
+    delete s.ball_est;
+    for (const b of s.ball_mid ?? []) b[4] = null;
   }
   return cleared;
 }
@@ -227,8 +232,15 @@ export function alignHalves(data: AnalysisData, secondHalf: number | null | unde
         ? s
         : {
             ...s,
-            objs: s.objs.map((o) => [o[0], o[1], o[2], o[3], o[4], o[5], o[6], turn(o[7])] as AnalysisObject),
+            // Objects of newer analyses also carry the confidence and the raw position ([8], [9]).
+            objs: s.objs.map((o) =>
+              (o.length > 8
+                ? [o[0], o[1], o[2], o[3], o[4], o[5], o[6], turn(o[7]), o[8], turn(o[9] ?? null)]
+                : [o[0], o[1], o[2], o[3], o[4], o[5], o[6], turn(o[7])]) as AnalysisObject,
+            ),
             ball: s.ball ? [s.ball[0], s.ball[1], s.ball[2], turn(s.ball[3])] : null,
+            ...(s.ball_est ? { ball_est: turn(s.ball_est)! } : {}),
+            ...(s.ball_mid ? { ball_mid: s.ball_mid.map((b) => [b[0], b[1], b[2], b[3], turn(b[4])] as typeof b) } : {}),
           },
     ),
   };

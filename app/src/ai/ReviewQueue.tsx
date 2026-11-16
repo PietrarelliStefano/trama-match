@@ -8,10 +8,11 @@ import { formatTime } from "../lib/format";
 import { isTyping } from "../lib/keys";
 import { offsetsOf, scrollToShow, windowOf } from "../lib/virtualList";
 import { QualityDialog } from "./QualityDialog";
-import { parseImportanceReason, recurrenceText, type CodeRanking, type RankList } from "./patterns";
+import { NEEDS_TRACKING, needsTracking, parseImportanceReason, recurrenceText, type CodeRanking, type RankList } from "./patterns";
 import type { BenchmarkRow } from "./quality";
 import { phaseEdges } from "./proposals";
 import { clipOutcome } from "./reasonParts";
+import { genericOf, SUBPHASE_NAME, type Suggestion } from "./refineTransitions";
 import { bulkTargets, importanceGroups, ordered, type QueueGroup } from "./review";
 
 interface Props {
@@ -48,6 +49,14 @@ interface Props {
   scopeLoading?: boolean;
   /** The video on screen, for the minute of play on the rows (without it, the video time). */
   video?: Pick<Video, "part" | "kickoff_offset" | "second_half">;
+  /** Generic transitions (imported «Transizione+/-») and the sub-phase the tracking suggests, by tag id. */
+  suggestions?: Map<string, Suggestion>;
+  /** How many tags of the video (proposed or accepted) have a suggested sub-phase to apply. */
+  suggested?: number;
+  /** Gives every generic transition of the video its suggested sub-phase, without accepting anything. */
+  onSuggestions?: () => void;
+  /** Accepts as they are, without the suggested sub-phase (onAccept applies it). */
+  onAcceptPlain?: (items: TagEvent[]) => void;
 }
 
 export type RankScope = "match" | "team";
@@ -76,7 +85,8 @@ export function originCounts(items: TagEvent[]): { ai: number; imported: number;
 }
 
 /** AI proposals waiting for the analyst: A accept, E accept and edit, X reject, ← → move, Enter play. */
-export function ReviewQueue({ proposals, events, benchmark, team, book, canPropose, proposing = false, selectedId, onSelect, onPropose, onRules, onAccept, onReject, onPlay, rankings = null, ranking = false, onWeights, scope = "match", onScope, scopeNote = "", scopeLoading = false, video }: Props) {
+export function ReviewQueue({ proposals, events, benchmark, team, book, canPropose, proposing = false, selectedId, onSelect, onPropose, onRules, onAccept, onReject, onPlay, rankings = null, ranking = false, onWeights, scope = "match", onScope, scopeNote = "", scopeLoading = false, video, suggestions, suggested = 0, onSuggestions, onAcceptPlain }: Props) {
+  const generic = useMemo(() => proposals.filter((p) => genericOf(p)).length, [proposals]);
   const hasImports = proposals.some((p) => p.origin === "import");
   const [by, setBy] = useState<By>(hasImports ? "importance" : "time");
   const [rankList, setRankList] = useState<RankList>("strengths");
@@ -142,7 +152,7 @@ export function ReviewQueue({ proposals, events, benchmark, team, book, canPropo
     const out: Row[] = [];
     for (const g of groups) {
       out.push({ kind: "head", key: `h:${g.key}`, group: g });
-      if (g.ranking && openPatterns[g.key]) out.push({ kind: "patterns", key: `p:${g.key}`, group: g });
+      if (g.ranking && g.ranking.order === "costanti" && openPatterns[g.key]) out.push({ kind: "patterns", key: `p:${g.key}`, group: g });
       g.items.forEach((p, i) => out.push({ kind: "item", key: p.id, group: g, p, pos: i }));
     }
     return out;
@@ -307,6 +317,22 @@ export function ReviewQueue({ proposals, events, benchmark, team, book, canPropo
               )}
             </div>
           </div>
+          {generic > 0 && (
+            <p className="rq-subphases muted" role="status">
+              {suggested > 0 && onSuggestions ? (
+                <>
+                  <button className="btn sm" onClick={onSuggestions} title="Contropiede o consolidamento, riaggressione, ripiegamento o temporeggiamento: dal tracking, con le regole di questa gara. Le clip restano da accettare; si annulla con ⌘Z">
+                    Applica le sottofasi suggerite ({suggested})
+                  </button>{" "}
+                  {generic} transizioni senza sottofase in coda.
+                </>
+              ) : canPropose ? (
+                `${generic} transizioni senza sottofase: il tracking non basta per suggerirla (palla o giocatori non visti).`
+              ) : (
+                `${generic} transizioni senza sottofase (contropiede, riaggressione…): con la pre-analisi AI la suggerisce il tracking; senza restano generiche.`
+              )}
+            </p>
+          )}
           {by === "importance" && (
             <div className="rq-rank">
               <div className="rq-toggle" role="group" aria-label="Lista">
@@ -329,6 +355,9 @@ export function ReviewQueue({ proposals, events, benchmark, team, book, canPropo
               )}
               {ranking && !scopeLoading && <span className="muted">Calcolo l'ordine…</span>}
               {!ranking && !rankings && <span className="muted">Ordine non disponibile: serve la pre-analisi AI.</span>}
+              {!ranking && rankings && needsTracking(rankings) && (
+                <p className="rq-scope muted" role="status">{NEEDS_TRACKING}: per ora l'ordine viene dai soli esiti dei tuoi tag. Avvia la pre-analisi (scheda AI) per l'ordine completo.</p>
+              )}
               {scope === "team" && scopeNote && (
                 <p className="rq-scope muted" role="status">{scopeLoading && <span className="spinner rq-spin" />}{scopeNote}</p>
               )}
@@ -371,6 +400,7 @@ export function ReviewQueue({ proposals, events, benchmark, team, book, canPropo
               const outcome = clipOutcome(why?.clip);
               // An AI phase measured close to a threshold of the rules: it could as well be the phase next to it.
               const edges = imported ? [] : phaseEdges(p.ai_reason);
+              const sub = suggestions?.get(p.id)?.phase;
               return (
                 <div key={row.key} className={`rq-item${isSel ? " selected" : ""}`} onClick={() => onSelect(p)} onDoubleClick={() => onPlay(p)}>
                   {ranked ? (
@@ -384,6 +414,7 @@ export function ReviewQueue({ proposals, events, benchmark, team, book, canPropo
                     <>
                       {info && <span className="rq-chip" style={{ color: info.color, borderColor: info.color }}>{info.label}</span>}
                       <b className="rq-name">{r.name}</b>
+                      {sub && <span className="rq-sub muted" title="Sottofase suggerita dal tracking">→ {SUBPHASE_NAME[sub]}</span>}
                       {edges.length > 0 && (
                         <span className="rq-edge" title={`Al limite tra ${edges.map((x) => `${x.between[0]} e ${x.between[1]}`).join(", ")}: guardala prima di accettarla`}>≈</span>
                       )}
@@ -408,6 +439,10 @@ export function ReviewQueue({ proposals, events, benchmark, team, book, canPropo
               name={readEvent(selected, team, book).name}
               ranked={!!selectedGroup?.ranking}
               list={rankList}
+              suggestion={genericOf(selected) ? suggestions?.get(selected.id) : undefined}
+              generic={!!genericOf(selected)}
+              analysed={canPropose}
+              onAcceptPlain={onAcceptPlain ? () => { onAcceptPlain([selected]); onSelect(next(index)); } : undefined}
               onAccept={() => { onAccept([selected]); onSelect(next(index)); }}
               onEdit={() => onAccept([selected], true)}
               onReject={() => { onReject([selected]); onSelect(next(index)); }}
@@ -444,10 +479,15 @@ interface DetailProps {
   onEdit: () => void;
   onReject: () => void;
   onPlay: () => void;
+  /** A generic transition: what the tracking suggests for it (undefined without analysis). */
+  generic?: boolean;
+  suggestion?: Suggestion;
+  analysed?: boolean;
+  onAcceptPlain?: () => void;
 }
 
 /** The selected proposal, always in the same place under the list: why it is there and what to do with it. */
-function Detail({ p, name, ranked, list, onAccept, onEdit, onReject, onPlay }: DetailProps) {
+function Detail({ p, name, ranked, list, onAccept, onEdit, onReject, onPlay, generic = false, suggestion, analysed = false, onAcceptPlain }: DetailProps) {
   const parts = ranked ? parseImportanceReason(p.ai_reason) : null;
   return (
     <div className="rq-detail">
@@ -472,8 +512,23 @@ function Detail({ p, name, ranked, list, onAccept, onEdit, onReject, onPlay }: D
       ) : (
         p.ai_reason && <p className="rq-reason muted">{p.ai_reason}</p>
       )}
+      {generic && (
+        <p className="rq-suggestion" role="status">
+          {suggestion?.phase ? (
+            <>
+              <b>Sottofase suggerita: {SUBPHASE_NAME[suggestion.phase]}</b> — {suggestion.reason}
+              <span className="muted"> · sicurezza {Math.round(suggestion.confidence * 100)}%</span>
+            </>
+          ) : suggestion ? (
+            <span className="muted">Resta generica: {suggestion.reason}.</span>
+          ) : (
+            <span className="muted">{analysed ? "Resta generica: nessuna sottofase suggerita." : "Transizione generica: la sottofase si può suggerire solo con la pre-analisi AI."}</span>
+          )}
+        </p>
+      )}
       <div className="rq-actions">
-        <button className="btn sm primary" onClick={onAccept}>Accetta (A)</button>
+        <button className="btn sm primary" onClick={onAccept}>{suggestion?.phase ? `Accetta come ${SUBPHASE_NAME[suggestion.phase]} (A)` : "Accetta (A)"}</button>
+        {suggestion?.phase && onAcceptPlain && <button className="btn sm" onClick={onAcceptPlain} title="Accetta senza la sottofase suggerita">Tieni generica</button>}
         <button className="btn sm" onClick={onEdit}>Modifica (E)</button>
         <button className="btn sm" onClick={onReject}>Scarta (X)</button>
         <button className="btn ghost sm" onClick={onPlay}>▶ (Invio)</button>
@@ -497,7 +552,9 @@ interface GroupHeadProps {
 /** One code of the queue by importance: name, «Accetta le prime N» and the way to its recurring situations. */
 function GroupHead({ group, team, book, list, n, onN, onAccept, open, onOpen }: GroupHeadProps) {
   const r = group.ranking;
-  const name = r ? readEvent(group.items[0], team, book).name : "Altre proposte (AI)";
+  // What is not ranked: AI proposals, or imported ones waiting for the pre-analysis (they are the analyst's, not the AI's).
+  const imported = group.items.filter((p) => p.origin === "import").length;
+  const name = r ? readEvent(group.items[0], team, book).name : imported === group.items.length ? "Tag importati (non ordinati)" : imported ? "Altre proposte" : "Altre proposte (AI)";
   const take = Math.max(1, Math.min(group.items.length, n));
   const count = r?.patterns.length ?? 0;
   return (
@@ -522,7 +579,13 @@ function GroupHead({ group, team, book, list, n, onN, onAccept, open, onOpen }: 
           </span>
         )}
       </div>
-      {r && (
+      {r && r.order !== "costanti" && r.orderNote ? (
+        // No recurring situations to open: what the order of this code comes from, in words.
+        <p className="rq-order-note muted" title={r.orderNote}>
+          {/* The need for the pre-analysis is said once, above the list. */}
+          {r.orderNote.replace(`${NEEDS_TRACKING}: `, "").replace(/^./, (c) => c.toUpperCase())}{r.order === "efficacia" ? ` · efficacia media ${Math.round(r.mean * 100)}%` : ""}
+        </p>
+      ) : r && (
         <button className="rq-patterns-toggle muted" onClick={onOpen} aria-expanded={open} disabled={!count}>
           <span aria-hidden="true">{count ? (open ? "▾" : "▸") : "·"}</span>{" "}
           {count ? `${count} ${count === 1 ? "situazione ricorrente" : "situazioni ricorrenti"}` : r.code === "rigore" || r.code === "calcio_inizio" ? "Ordinate solo per efficacia" : "Nessuna situazione ricorrente"}

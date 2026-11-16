@@ -192,7 +192,7 @@ export function ExternalDataPanel({ project, onImported }: Props) {
         </div>
       )}
 
-        <SportscodeImport project={project} />
+        <SportscodeImport project={project} onRoster={() => void onImported({ source: "sportscode", home: "", away: "", videos: 0, samples: 0, tags: 0, players: 1 })} />
       </div>
       {picking && (
         <FileBrowser

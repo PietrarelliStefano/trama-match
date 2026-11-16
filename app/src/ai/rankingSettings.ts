@@ -43,17 +43,18 @@ export const RANKING_GROUPS: RankingGroup[] = [
   },
   {
     title: "Somiglianza tra due clip",
-    note: "Anche queste in proporzione. Sulle palle inattive: percorso = battuta, struttura = giocatori in area e marcatura.",
-    fields: [share("routeWeight"), share("structureWeight"), share("outcomeWeight")],
+    note: "Due clip si somigliano per come iniziano (l'esito non conta: come finisce una situazione si calcola dopo). In proporzione tra loro. Sulle palle inattive: percorso = battuta, struttura = giocatori in area e marcatura.",
+    fields: [share("routeWeight"), share("structureWeight")],
   },
   {
     title: "Costanti (situazioni ricorrenti)",
-    fields: [f("clusterQuantile", 0.05, 0.5, 0.01), f("clusterMinDistance", 0, 0.5, 0.01), f("clusterMaxDistance", 0.1, 1, 0.05), f("minPattern", 2, 10, 1), f("shrinkClips", 0, 10, 1)],
+    note: "Un gruppo di clip simili è una costante solo se è più stretto di quelli che dà il caso (gli stessi inizi, strutture e pressioni mescolati tra le clip).",
+    fields: [f("clusterQuantile", 0.05, 0.5, 0.01), f("clusterMinDistance", 0, 0.5, 0.01), f("clusterMaxDistance", 0.1, 1, 0.05), f("minPattern", 2, 10, 1), f("patternChance", 0.01, 1, 0.01), f("minCodeClips", 3, 30, 1), f("shrinkClips", 0, 10, 1)],
   },
   {
     title: "Cosa si legge di ogni clip",
     note: "Cambiare questi valori fa rileggere le altre gare della squadra.",
-    fields: [f("windowS", 4, 30, 1), f("consequenceS", 0, 30, 1), f("pressZoneM", 20, 60, 1), f("minPlayers", 5, 10, 1)],
+    fields: [f("windowS", 4, 30, 1), f("consequenceS", 0, 30, 1), f("openingS", 2, 10, 0.5), f("pressZoneM", 20, 60, 1), f("minPlayers", 5, 10, 1)],
   },
   {
     title: "Le mie scelte (sperimentale)",
@@ -81,7 +82,7 @@ export function cleanRanking(raw?: unknown): RankingSettings {
 export function rankingProblems(s: RankingSettings): string[] {
   const out: string[] = [];
   if (s.outcomeShare + s.progressionShare + s.bypassShare <= 0) out.push("L'efficacia ha bisogno di almeno una quota sopra zero (esito, progressione o avversari superati).");
-  if (s.routeWeight + s.structureWeight + s.outcomeWeight <= 0) out.push("La somiglianza ha bisogno di almeno un peso sopra zero (percorso, struttura o esito).");
+  if (s.routeWeight + s.structureWeight <= 0) out.push("La somiglianza ha bisogno di almeno un peso sopra zero (percorso o struttura).");
   if (s.clusterMinDistance > s.clusterMaxDistance) out.push("La distanza «sempre la stessa situazione» non può superare la distanza massima dentro una costante.");
   if (s.outLostOwn > s.outShot) out.push("Una palla persa nel proprio terzo non può valere più di un tiro.");
   return out;

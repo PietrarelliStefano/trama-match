@@ -38,6 +38,13 @@ export interface PhaseRules {
    */
   edgeMarginM: number;
 
+  // Who has the ball.
+  /**
+   * A team has the ball when one of its players is within this distance of it; who has it over time is the most
+   * likely sequence given those distances (0 = the older rule: two touches in a row by the other team change it).
+   */
+  possessionReachM: number;
+
   // After a recovery.
   /** A counter-attack: the ball advances this far... */
   counterM: number;
@@ -118,6 +125,7 @@ export const DEFAULT_RULES: PhaseRules = {
   minClipS: 8,
   minScore: 0.5,
   edgeMarginM: 3,
+  possessionReachM: 2.5,
   counterM: 20,
   counterS: 9,
   transitionS: 10,
@@ -191,6 +199,7 @@ export const RULE_GROUPS: RuleGroup[] = [
   {
     title: "Dopo un recupero",
     fields: [
+      { key: "possessionReachM", label: "Possesso: palla entro", unit: "m da un giocatore", min: 0, max: 6, step: 0.5, hint: "Chi ha la palla si decide da quanto è vicino il giocatore più vicino di ogni squadra, campione per campione. 0 = regola di prima (due tocchi di fila dell'altra squadra)." },
       { key: "counterM", label: "Contropiede: palla avanti di", unit: "m", min: 10, max: 50, step: 1 },
       { key: "counterS", label: "entro", unit: "s", min: 3, max: 20, step: 1 },
       { key: "transitionLeadS", label: "La clip parte prima del recupero di", unit: "s", min: 0, max: 10, step: 1 },

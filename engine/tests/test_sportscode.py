@@ -49,6 +49,30 @@ def test_bom_and_utf8_text():
     assert sportscode.parse(b"\xef\xbb\xbf" + "<file><ALL_INSTANCES><instance><start>1</start><end>2</end><code>Già</code></instance></ALL_INSTANCES></file>".encode())["instances"][0]["code"] == "Già"
 
 
+def test_a_file_with_the_phases_as_labels():
+    """The analyst's real kind of file (anonymised): two rows, labels without a group, UTF-16 without declaration."""
+    path = FIXTURES / "sportscode_labels.xml"
+    doc = sportscode.parse_file(path)
+    assert len(doc["instances"]) == 75 and doc["skipped"] == 0
+    assert doc["rows"] == [{"code": "Possesso", "color": "#3890e0"}, {"code": "NonPossesso", "color": "#fc2910"}]
+    assert [sum(i["code"] == c for i in doc["instances"]) for c in ("Possesso", "NonPossesso")] == [47, 28]
+    labels = [label for i in doc["instances"] for label in i["labels"]]
+    assert len(labels) == 227 and all(label["group"] == "" for label in labels)
+    texts = {label["text"] for label in labels}
+    assert {"Costruzione alta", "Transizione+", "Transizione-", "RimessaLaterale", "D'amario", "De Santis", "GolFatto", "Occ Avversario"} <= texts
+    assert len(texts) == 34
+    by_id = {i["id"]: i for i in doc["instances"]}
+    # Several phase labels on one clip, a repeated one, in the order of the file.
+    assert [label["text"] for label in by_id["19"]["labels"]] == ["Transizione-", "RimessaLaterale", "Transizione-", "RecuperoImmediato"]
+    assert by_id["49"]["note"] == "da rivedere con la squadra"
+    assert sum(bool(i["note"]) for i in doc["instances"]) == 5
+    assert doc["instances"] == sorted(doc["instances"], key=lambda i: (i["start"], i["end"]))
+    # Sportscode on the Mac writes UTF-16 with a BOM and no XML declaration.
+    text = path.read_text(encoding="utf-8")
+    for bom, encoding in ((b"\xff\xfe", "utf-16-le"), (b"\xfe\xff", "utf-16-be")):
+        assert sportscode.parse(bom + text.encode(encoding)) == {k: v for k, v in doc.items() if k != "file"}
+
+
 def test_large_files():
     body = "".join(f"<instance><ID>{i}</ID><start>{i}</start><end>{i + 5}</end><code>C{i % 7}</code></instance>" for i in range(5000))
     doc = sportscode.parse(f"<file><ALL_INSTANCES>{body}</ALL_INSTANCES></file>".encode())
@@ -85,3 +109,16 @@ def test_routes(client, tmp_path):
     assert client.put("/api/settings/sportscode", json={"codes": {"x": {"code": {"a": 1}}}}).status_code == 422
     assert client.put("/api/settings/sportscode", json={"altro": 1}).status_code == 422
     assert client.get("/api/settings/sportscode").json() == mapping
+    # Label-level files: labels, the meaning of the rows and the options are saved next to the codes.
+    full = mapping | {
+        "labels": {"costruzione alta": {"kind": "phase", "code": "costruzione_bassa"}, "gol subito": {"kind": "outcome", "outcome": "gol", "team": "them"},
+                   "d amario": {"kind": "player"}},
+        "sides": {"possesso": {"ball": "us", "fallback": "sviluppo_medio"}, "non possesso": {"ball": "them", "fallback": ""}},
+        "options": {"multi": "primary"},
+    }
+    assert client.put("/api/settings/sportscode", json=full).json() == full
+    assert client.get("/api/settings/sportscode").json() == full
+    assert client.put("/api/settings/sportscode", json=full | {"labels": {"x": {"kind": ["phase"]}}}).status_code == 422
+    assert client.put("/api/settings/sportscode", json=full | {"sides": []}).status_code == 422
+    assert client.put("/api/settings/sportscode", json=full | {"options": {"multi": {"a": 1}}}).status_code == 422
+    assert client.get("/api/settings/sportscode").json() == full

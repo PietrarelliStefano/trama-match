@@ -31,7 +31,11 @@ export type PreviewIn =
 export type PreviewOut =
   | { id: number; summary: ReturnType<typeof phaseSummary>; ms: number }
   | { id: number; tags: TagEvent[]; ms: number }
-  | { id: number; ranking: CodeRanking[]; ms: number }
+  /**
+   * `tracking` false: the video has no pre-analysis, so the importance could not be worked out (patterns.NEEDS_TRACKING);
+   * each ranking then says what its order is (CodeRanking.order "esiti" or "tempo", and orderNote in words).
+   */
+  | { id: number; ranking: CodeRanking[]; ms: number; tracking?: boolean }
   | { id: number; match: MatchClips; ms: number }
   | { id: number; metrics: TeamMetrics; ms: number }
   | { id: number; error: string };
@@ -41,8 +45,19 @@ type MatchIn = Extract<PreviewIn, { type: "match" }>;
 
 /** The reply to a request on the held analysis (not "data", which the caller keeps as `held`, nor "match"). */
 export function handle(held: Held | null, msg: Exclude<PreviewIn, { type: "data" } | MatchIn>, now: () => number = Date.now): PreviewOut {
-  if (!held) return { id: msg.id, error: "Pre-analisi non caricata" };
   const started = now();
+  // The order of importance is asked for videos without a pre-analysis too (tags imported before it is made): the
+  // answer is then the order the analyst's own outcome tags give, or the time order, and says so.
+  if (!held && msg.type === "rank") {
+    try {
+      const settings = cleanRanking(msg.settings);
+      const mine = extractClips([{ id: msg.videoId, matchId: msg.matchId, data: null, map: {}, team: msg.team, tags: msg.tags, context: msg.context }], settings);
+      return { id: msg.id, ranking: rankClips(mine, settings, { listMatch: msg.matchId }), ms: now() - started, tracking: false };
+    } catch (e) {
+      return { id: msg.id, error: e instanceof Error ? e.message : String(e) };
+    }
+  }
+  if (!held) return { id: msg.id, error: "Pre-analisi non caricata" };
   try {
     if (msg.type === "propose") {
       const tags = propose({ data: held.data, map: held.map, videoId: msg.videoId, names: held.names, existing: msg.existing, rules: mergeRules(msg.rules) });
@@ -57,7 +72,7 @@ export function handle(held: Held | null, msg: Exclude<PreviewIn, { type: "data"
       const mine = extractClips([{ id: msg.videoId, matchId: msg.matchId, data: held.data, map: held.map, team: msg.team, tags: msg.tags, context: msg.context, rules: msg.rules === undefined ? undefined : mergeRules(msg.rules) }], settings);
       const others = msg.others ?? [];
       const ranking = rankClips(others.length ? mergeClips(mine, others) : mine, settings, { listMatch: others.length ? msg.matchId : undefined, learned: activeModel(msg.settings) });
-      return { id: msg.id, ranking, ms: now() - started };
+      return { id: msg.id, ranking, ms: now() - started, tracking: held.data.samples.length > 0 };
     }
     const tags = propose({ data: held.data, map: held.map, videoId: "preview", names: held.names, rules: mergeRules(msg.rules) });
     return { id: msg.id, summary: phaseSummary(tags), ms: now() - started };

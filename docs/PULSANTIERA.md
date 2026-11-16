@@ -59,7 +59,7 @@ Colori per momento: FP blu · FNP rosso · TP verde · TN arancio · Palle inatt
 | **R** | Sviluppo alto | possesso nel terzo offensivo (rifinitura, attacco posizionale) | Struttura: catena laterale / centrale / cambio gioco |
 | **T** | Gioco diretto | palla lunga che salta il centrocampo, ricerca della seconda palla | Esito duello: vinto / perso · Seconda palla: nostra / loro |
 
-Esito della fase FP (⌥, comune a tutte le sottofasi): ⌥1 Tiro · ⌥2 Ingresso in area · ⌥3 Palla inattiva conquistata · ⌥4 Palla persa · ⌥5 Ricomincia da dietro. L'esito "avanza alla sottofase successiva" è automatico (es. W seguito da E).
+Esito della fase FP (⌥, comune a tutte le sottofasi): ⌥1 Tiro · ⌥2 Ingresso in area · ⌥3 Palla inattiva conquistata · ⌥4 Palla persa · ⌥5 Ricomincia da dietro · ⌥6 Gol. L'esito "avanza alla sottofase successiva" è automatico (es. W seguito da E).
 
 ### 3.2 FNP: fase di non possesso (protagonista dell'azione: **avversario**; descrive **come difendiamo noi**)
 
@@ -71,7 +71,7 @@ Esito della fase FP (⌥, comune a tutte le sottofasi): ⌥1 Tiro · ⌥2 Ingres
 | **F** | Blocco basso | difesa nel nostro terzo difensivo e in area | Linea: a 4 / a 5 |
 | **G** | Difesa palla lunga | il loro gioco diretto, duello e seconde palle | Esito duello: vinto / perso · Seconda palla: nostra / loro |
 
-Esito della fase FNP (⌥, visto da noi): ⌥1 Tiro subito · ⌥2 Ingresso in area subito · ⌥3 Fallo commesso / palla inattiva concessa · ⌥4 Recupero palla · ⌥5 Li costringiamo a ricominciare da dietro.
+Esito della fase FNP (⌥, visto da noi): ⌥1 Tiro subito · ⌥2 Ingresso in area subito · ⌥3 Fallo commesso / palla inattiva concessa · ⌥4 Recupero palla · ⌥5 Li costringiamo a ricominciare da dietro · ⌥6 Gol subito.
 
 ### 3.3 TP: transizione positiva (abbiamo **appena recuperato**)
 
@@ -80,7 +80,7 @@ Esito della fase FNP (⌥, visto da noi): ⌥1 Tiro subito · ⌥2 Ingresso in a
 | **Z** | Contropiede | ripartenza rapida verso la porta |
 | **X** | Consolidamento | uscita dalla pressione e messa in sicurezza del possesso |
 
-Esito TP (⌥): ⌥1 Tiro · ⌥2 Ingresso in area · ⌥3 Palla inattiva conquistata · ⌥4 Palla persa subito · ⌥5 Possesso consolidato. Gruppo successivo (Tab), modalità di recupero: intercetto / contrasto / errore avversario.
+Esito TP (⌥): ⌥1 Tiro · ⌥2 Ingresso in area · ⌥3 Palla inattiva conquistata · ⌥4 Palla persa subito · ⌥5 Possesso consolidato · ⌥6 Gol. Gruppo successivo (Tab), modalità di recupero: intercetto / contrasto / errore avversario.
 
 ### 3.4 TN: transizione negativa (abbiamo **appena perso**)
 
@@ -91,6 +91,8 @@ Esito TP (⌥): ⌥1 Tiro · ⌥2 Ingresso in area · ⌥3 Palla inattiva conqui
 | **B** | Ripiegamento | corsa all'indietro per ricompattarsi |
 
 Esito TN (⌥): ⌥1 Tiro subito · ⌥2 Ingresso in area subito · ⌥3 Fallo tattico · ⌥4 Recupero immediato · ⌥5 Loro consolidano. Gruppo successivo (Tab), causa della perdita: passaggio sbagliato / contrasto subito / conduzione.
+
+**Transizioni senza sottofase (tag importati).** Chi tagga in Sportscode solo «Transizione+» / «Transizione-» non dice la sottofase. Per questi tag la pulsantiera ha due codici generici, **senza tasto e senza pulsante**: *Transizione positiva* (`transizione_pos`, TP; vista dall'altra squadra «Loro transizione positiva») e *Transizione negativa* (`transizione_neg`, TN; «Loro transizione negativa»). Compaiono come gli altri momenti in timeline, elenco eventi, filtri, export (in XML «TP · Transizione positiva» / «TN · Transizione negativa», riletti uguali), report e montaggio; hanno gli stessi descrittori di TP e TN. In «Personalizza» si può dare loro un tasto: solo allora entrano nella pulsantiera. Quando il video ha la pre-analisi, la coda Proposte suggerisce la sottofase dal tracking, con le regole della gara: TP → Contropiede (palla avanti di almeno *counterM* e nell'ultimo terzo entro *counterS* dal recupero) oppure Consolidamento; TN → Riaggressione (almeno *counterpressPlayers* giocatori entro *counterpressM* dalla palla nei primi 2 s), Ripiegamento (nessuna pressione e baricentro arretrato di almeno 5 m in 5 s) oppure Temporeggiamento (né l'una né l'altro). Accettando la proposta la sottofase suggerita prende il posto del codice generico («Tieni generica» la lascia com'è); «Applica le sottofasi suggerite» lo fa per tutte, con Annulla. Senza pre-analisi, o se nella clip non si vedono palla o almeno 6 giocatori, il tag resta generico.
 
 La transizione è a un tocco per default: la clip va da 2 s prima a 8 s dopo la pressione. Se nell'editor si toglie *Un tocco*, si chiude quando si preme il momento successivo, per esempio FP o FNP.
 

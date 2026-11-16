@@ -34,7 +34,7 @@ describe("pesi dell'importanza", () => {
   it("controllo della bozza, in italiano", () => {
     expect(rankingProblems(RANKING_DEFAULTS)).toEqual([]);
     expect(rankingProblems({ ...RANKING_DEFAULTS, outcomeShare: 0, progressionShare: 0, bypassShare: 0 })[0]).toContain("efficacia");
-    expect(rankingProblems({ ...RANKING_DEFAULTS, routeWeight: 0, structureWeight: 0, outcomeWeight: 0 })[0]).toContain("somiglianza");
+    expect(rankingProblems({ ...RANKING_DEFAULTS, routeWeight: 0, structureWeight: 0 })[0]).toContain("somiglianza");
     expect(rankingProblems({ ...RANKING_DEFAULTS, clusterMinDistance: 0.6, clusterMaxDistance: 0.5 })).toHaveLength(1);
     expect(rankingProblems({ ...RANKING_DEFAULTS, outLostOwn: 0.9, outShot: 0.5 })).toHaveLength(1);
   });

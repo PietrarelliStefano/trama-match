@@ -19,3 +19,36 @@
 /* Clips that would double confirmed tags */
 .sc-same { display: grid; gap: 6px; border-color: color-mix(in srgb, var(--warn) 55%, transparent); }
 .sc-same-check { display: flex; align-items: center; gap: 8px; font-size: var(--fs-sm); cursor: pointer; }
+
+/* Label-level files: rows = who has the ball, labels = phases, players, outcomes */
+.dialog.wide:has(.sc-labels) { width: min(1040px, 100%); }
+.sc-sides { display: grid; gap: 6px; }
+.sc-side {
+  display: grid; grid-template-columns: 170px minmax(0, 1fr) minmax(0, 300px); gap: 10px; align-items: center;
+  padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--r-md); font-size: var(--fs-sm);
+}
+.sc-side-fallback { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; align-items: center; }
+.sc-side-fallback .select { min-width: 0; width: 100%; }
+.sc-side-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.sc-result { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--panel-2); font-size: var(--fs-sm); }
+.sc-result-players { display: grid; gap: 4px; }
+.sc-multi { display: grid; gap: 4px; margin: 0; padding: 6px 10px 8px; border: 1px solid var(--line); border-radius: var(--r-md); }
+.sc-multi legend { padding: 0 4px; color: var(--muted); }
+.sc-multi .sc-same-check, .sc-result-players .sc-same-check { align-items: baseline; }
+.sc-labels { display: grid; border: 1px solid var(--line); border-radius: var(--r-md); }
+.sc-lrow {
+  display: grid; grid-template-columns: minmax(0, 1.1fr) 34px minmax(0, 1.3fr) 112px minmax(0, 1.5fr) minmax(0, 1.4fr);
+  gap: 8px; align-items: center; padding: 5px 8px; border-top: 1px solid var(--line); font-size: var(--fs-sm);
+}
+.sc-lrow .select { width: 100%; min-width: 0; }
+.sc-lrow.sc-row-head { border-top: 0; }
+.sc-lrow.to-confirm { background: color-mix(in srgb, var(--warn) 7%, transparent); }
+.sc-with { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sc-reads-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sc-kind { border-top: 1px solid var(--line); }
+.sc-kind > summary { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 7px 8px; cursor: pointer; font-size: var(--fs-sm); background: var(--panel-2); list-style-position: inside; }
+.sc-kind > summary::before { content: "▸"; color: var(--muted); width: 10px; }
+.sc-kind[open] > summary::before { content: "▾"; }
+.sc-kind > summary::-webkit-details-marker { display: none; }
+.sc-kind > summary { list-style: none; }
+.sc-kind-names { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 0; }

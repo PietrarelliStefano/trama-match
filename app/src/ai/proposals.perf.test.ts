@@ -27,8 +27,13 @@ describe("proposte su una partita intera sintetica (28k campioni)", () => {
     const started = performance.now();
     const out = withoutIds(propose({ data: syntheticMatch(), map, videoId: "v", names: { home: "A", away: "B" } }));
     const ms = performance.now() - started;
-    expect(out).toHaveLength(322);
-    expect(fnv(JSON.stringify(out))).toBe("59aea3f8");
+    // 16 November 2026, changed on purpose (measured on open tracking: scripts/eval/poss_eval.ts, metrica_rules.ts,
+    // score_fit.ts): possession is the most likely sequence given how close each team is to the ball
+    // (possessionReachM; here 2 proposals fewer), and the score of shots, crosses, entries, long balls and
+    // transitions is the chance of being right (eventScore.ts) instead of how well the ball was seen.
+    // Before: 322 proposals, 59aea3f8.
+    expect(out).toHaveLength(320);
+    expect(fnv(JSON.stringify(out))).toBe("b85f4f14");
     // About half a second on a developer's machine (0.3 s before the fitted speeds): far slower than this,
     // something went quadratic again.
     expect(ms).toBeLessThan(5000);
@@ -42,8 +47,15 @@ describe("proposte su una partita intera sintetica (28k campioni)", () => {
     // 319 proposals, but the stoppages moved: 2 consolidations more, 2 phases fewer (274d85c1).
     const rules = { stopStillS: 0, stopOutS: 0, shotGapS: 0, shotOutS: 0, shotCloseM: 0, crossGapS: 0, directS: 0, entryGapS: 0, shotHolderS: 0, edgeMarginM: 0 };
     const out = withoutIds(propose({ data: syntheticMatch(), map, videoId: "v", names: { home: "A", away: "B" }, rules }));
-    expect(out).toHaveLength(319);
-    expect(fnv(JSON.stringify(out))).toBe("274d85c1");
+    // 16 November 2026: with the possession of before too (possessionReachM 0) the proposals are those of
+    // 274d85c1, moment for moment and time for time (checked against that version); only the scores of the
+    // events and of the transitions differ, which cannot be switched off (319, c3794acc).
+    const old = withoutIds(propose({ data: syntheticMatch(), map, videoId: "v", names: { home: "A", away: "B" }, rules: { ...rules, possessionReachM: 0 } }));
+    expect(old).toHaveLength(319);
+    expect(fnv(JSON.stringify(old))).toBe("c3794acc");
+    // And with the new possession, the default: one proposal fewer (318, 900753b0; before 319, 274d85c1).
+    expect(out).toHaveLength(318);
+    expect(fnv(JSON.stringify(out))).toBe("900753b0");
   }, 30_000);
 
   it("sono deterministiche e restano tra i tratti di gioco", () => {

@@ -9,6 +9,7 @@ import type { AnalysisData, AnalysisInfo, TagEvent, TeamSide } from "../api/type
 import { newId } from "../analysis/tagging";
 import { formatTime } from "../lib/format";
 import { attackDirection, PITCH_LENGTH, PITCH_WIDTH, sideOf } from "./ai";
+import { eventScore, type ScoreInputs, type ScoreType } from "./eventScore";
 import { DEFAULT_RULES, mergeRules, type PhaseRules } from "./rules";
 import type { LabelMap } from "../api/types";
 
@@ -395,8 +396,11 @@ function playStretches(data: AnalysisData, rules?: Partial<PhaseRules>): [number
 }
 
 /**
- * Team possession: kept until the other team touches the ball SWITCH_TOUCHES
- * times close together.
+ * Team possession. Two ways of reading it, chosen by the rules (possessionReachM):
+ * - the most likely sequence of "home has it / away has it" given how close each team's nearest player is to the
+ *   ball at every sample (possessionsLikely, the default);
+ * - the older one (possessionReachM = 0): kept until the other team touches the ball SWITCH_TOUCHES times close together.
+ * In both:
  * - A short spell between two of the other team (a deflection, a wrong touch)
  *   is dropped, so one action is not proposed twice with a fake recovery.
  * - A change seen only after the ball was out of sight for BALL_LOST_S is not
@@ -404,6 +408,198 @@ function playStretches(data: AnalysisData, rules?: Partial<PhaseRules>): [number
  *   then lost for good ends shortly after it was last seen.
  */
 export function possessions(ctx: ProposalContext): Possession[] {
+  const R = mergeRules(ctx.rules);
+  return R.possessionReachM > 0 ? possessionsLikely(ctx, R) : possessionsByTouches(ctx);
+}
+
+/** The evidence falls by a factor e every this many metres between the ball and a team's nearest player. */
+const POSSESSION_SIGMA_M = 0.7;
+/** Chance that the ball changes team from one sample to the next (samples POSSESSION_STEP_S apart) with nothing else known. */
+const POSSESSION_SWITCH = 0.01;
+const POSSESSION_STEP_S = 0.2;
+
+interface Posterior {
+  /** Times of the samples that say something (ball seen, slow, a player within reach), in order. */
+  t: Float64Array;
+  /** Probability that home has the ball there, given the whole stretch. */
+  home: Float64Array;
+}
+const posteriors = new WeakMap<Possession[], Posterior>();
+
+/**
+ * How sure the possession model is that `side` has the ball in [a, b]: the mean probability over the samples that
+ * say something (0.5 = it cannot tell). Null with the older model, or where no sample says anything.
+ */
+export function possessionConfidence(list: Possession[], side: TeamSide, a: number, b: number): number | null {
+  const post = posteriors.get(list);
+  if (!post) return null;
+  let lo = 0;
+  let hi = post.t.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (post.t[mid] < a) lo = mid + 1;
+    else hi = mid;
+  }
+  let sum = 0;
+  let n = 0;
+  for (let i = lo; i < post.t.length && post.t[i] <= b; i++, n++) sum += side === "home" ? post.home[i] : 1 - post.home[i];
+  return n ? sum / n : null;
+}
+
+const logAdd = (a: number, b: number) => (a > b ? a + Math.log1p(Math.exp(b - a)) : b + Math.log1p(Math.exp(a - b)));
+
+/**
+ * Possession as the most likely sequence of two states (home / away has the ball; Viterbi on a two-state chain).
+ * A sample says something when the ball is seen, not flying (FLIGHT_MS) and a player is within possessionReachM of
+ * it: then each team is as likely as its nearest player is close (−distance / POSSESSION_SIGMA_M, the distance cut
+ * at the reach). Between two such samples the ball changes team with probability POSSESSION_SWITCH per sample
+ * (more across a flight or a stretch without the ball). One chain per stretch of play, broken where the ball is not
+ * seen for BALL_GONE_S.
+ * Against the two-touch rule (open tracking with events, tuned on match 1 and checked on 2 and 3, as from a video;
+ * scripts/eval/poss_eval.ts): the right team for more of the time, above all in the seconds after a change.
+ */
+function possessionsLikely(ctx: ProposalContext, R: PhaseRules): Possession[] {
+  const S = ctx.data.samples;
+  const n = S.length;
+  const reach = R.possessionReachM;
+  const eH = new Float64Array(n);
+  const eA = new Float64Array(n);
+  const info = new Uint8Array(n);
+  const seen: { t: number }[] = [];
+  let last: { t: number; x: number; y: number } | null = null;
+  for (let i = 0; i < n; i++) {
+    const s = S[i];
+    const ball = s.ball?.[3];
+    if (!ball || !PLAY.has(s.shot)) continue;
+    // As plausible(): a jump of a wrong detection is not the ball.
+    if (last && s.t - last.t < 1 && Math.hypot(ball[0] - last.x, ball[1] - last.y) / (s.t - last.t) > BALL_JUMP_MS) continue;
+    seen.push({ t: s.t });
+    const v = last && s.t - last.t <= 0.5 ? Math.hypot(ball[0] - last.x, ball[1] - last.y) / (s.t - last.t) : null;
+    last = { t: s.t, x: ball[0], y: ball[1] };
+    if (v !== null && v > FLIGHT_MS) continue;
+    let dH = Infinity;
+    let dA = Infinity;
+    for (const o of s.objs) {
+      const pos = o[7];
+      if (!pos) continue;
+      // Only the players within reach count (further away, a team is as unlikely as at the reach itself).
+      const d = Math.hypot(pos[0] - ball[0], pos[1] - ball[1]);
+      if (d >= reach) continue;
+      const side = sideOf(o, ctx.map);
+      if (side === "home") dH = Math.min(dH, d);
+      else if (side === "away") dA = Math.min(dA, d);
+    }
+    if (Math.min(dH, dA) >= reach) continue;
+    eH[i] = -Math.min(dH, reach) / POSSESSION_SIGMA_M;
+    eA[i] = -Math.min(dA, reach) / POSSESSION_SIGMA_M;
+    info[i] = 1;
+  }
+  const lastSeen = (t: number) => {
+    const i = lowerBound(seen, t, true) - 1;
+    return i >= 0 ? seen[i].t : -Infinity;
+  };
+  const out: Possession[] = [];
+  const postT: number[] = [];
+  const postH: number[] = [];
+  for (const [from, to] of playStretches(ctx.data, ctx.rules)) {
+    const [a, b] = span(S, from, to);
+    const idx: number[] = [];
+    for (let i = a; i < b; i++) if (info[i]) idx.push(i);
+    const raw: Possession[] = [];
+    let g0 = 0;
+    for (let g = 1; g <= idx.length; g++) {
+      if (g < idx.length && S[idx[g]].t - lastSeen(S[idx[g]].t - 0.01) <= BALL_GONE_S) continue;
+      const seg = idx.slice(g0, g);
+      g0 = g;
+      const m = seg.length;
+      if (!m) continue;
+      // Viterbi, and the forward pass of the posterior alongside it.
+      const back = new Uint8Array(m * 2);
+      const stayL = new Float64Array(m);
+      const moveL = new Float64Array(m);
+      const fH = new Float64Array(m);
+      const fA = new Float64Array(m);
+      let cH = eH[seg[0]];
+      let cA = eA[seg[0]];
+      fH[0] = cH;
+      fA[0] = cA;
+      for (let k = 1; k < m; k++) {
+        const steps = Math.max(1, Math.round((S[seg[k]].t - S[seg[k - 1]].t) / POSSESSION_STEP_S));
+        const pStay = 0.5 * (1 + Math.pow(1 - 2 * POSSESSION_SWITCH, steps));
+        const ls = (stayL[k] = Math.log(pStay));
+        const lw = (moveL[k] = Math.log(1 - pStay));
+        const hh = cH + ls;
+        const ha = cA + lw;
+        const aa = cA + ls;
+        const ah = cH + lw;
+        back[k * 2] = hh >= ha ? 0 : 1;
+        back[k * 2 + 1] = aa >= ah ? 1 : 0;
+        cH = Math.max(hh, ha) + eH[seg[k]];
+        cA = Math.max(aa, ah) + eA[seg[k]];
+        fH[k] = logAdd(fH[k - 1] + ls, fA[k - 1] + lw) + eH[seg[k]];
+        fA[k] = logAdd(fA[k - 1] + ls, fH[k - 1] + lw) + eA[seg[k]];
+      }
+      const st = new Uint8Array(m);
+      st[m - 1] = cH >= cA ? 0 : 1;
+      for (let k = m - 1; k > 0; k--) st[k - 1] = back[k * 2 + st[k]];
+      let bH = 0;
+      let bA = 0;
+      for (let k = m - 1; k >= 0; k--) {
+        postT.push(S[seg[k]].t);
+        postH.push(1 / (1 + Math.exp(fA[k] + bA - fH[k] - bH)));
+        if (k > 0) {
+          const nH = logAdd(stayL[k] + eH[seg[k]] + bH, moveL[k] + eA[seg[k]] + bA);
+          const nA = logAdd(stayL[k] + eA[seg[k]] + bA, moveL[k] + eH[seg[k]] + bH);
+          bH = nH;
+          bA = nA;
+        }
+      }
+      let cur: Possession | null = null;
+      for (let k = 0; k < m; k++) {
+        const t = S[seg[k]].t;
+        const side: TeamSide = st[k] === 0 ? "home" : "away";
+        if (cur && cur.side === side) {
+          cur.end = t;
+          continue;
+        }
+        const before = lastSeen(t - 0.01);
+        const visible = t - before <= BALL_LOST_S;
+        if (cur) {
+          cur.end = visible ? t : Math.min(t, Math.max(cur.end, before + 1));
+          raw.push(cur);
+        }
+        cur = { side, start: cur || raw.length ? t : Math.max(from, t), end: t, won: !!cur && visible };
+      }
+      if (cur) {
+        if (g === idx.length) {
+          const seenLast = lastSeen(to);
+          cur.end = to - seenLast > BALL_LOST_S ? Math.max(cur.end, seenLast + 1) : to;
+        } else cur.end = Math.max(cur.end, lastSeen(S[seg[m - 1]].t + BALL_GONE_S) + 1);
+        raw.push(cur);
+      }
+    }
+    out.push(...withoutFlicker(raw));
+  }
+  const order = postT.map((_, i) => i).sort((x, y) => postT[x] - postT[y]);
+  posteriors.set(out, { t: Float64Array.from(order, (i) => postT[i]), home: Float64Array.from(order, (i) => postH[i]) });
+  return out;
+}
+
+/** A short spell between two of the other team is dropped; neighbours of the same team are one possession. */
+function withoutFlicker(raw: Possession[]): Possession[] {
+  const kept: Possession[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const p = raw[i];
+    const prev = kept[kept.length - 1];
+    const flicker = p.end - p.start < MIN_POSSESSION_S && prev && raw[i + 1]?.side === prev.side;
+    if (flicker) continue;
+    if (prev && prev.side === p.side) prev.end = p.end;
+    else kept.push({ ...p });
+  }
+  return kept;
+}
+
+function possessionsByTouches(ctx: ProposalContext): Possession[] {
   const all = touches(ctx);
   const seen = ctx.data.samples.filter((s) => s.ball?.[3] && PLAY.has(s.shot)).map((s) => ({ t: s.t }));
   // Samples are in time order: the last sighting at or before t is found by binary search.
@@ -447,16 +643,7 @@ export function possessions(ctx: ProposalContext): Possession[] {
       current.end = to - last > BALL_LOST_S ? Math.max(current.end, last + 1) : to;
       raw.push(current);
     }
-    const kept: Possession[] = [];
-    for (let i = 0; i < raw.length; i++) {
-      const p = raw[i];
-      const prev = kept[kept.length - 1];
-      const flicker = p.end - p.start < MIN_POSSESSION_S && prev && raw[i + 1]?.side === prev.side;
-      if (flicker) continue;
-      if (prev && prev.side === p.side) prev.end = p.end;
-      else kept.push({ ...p });
-    }
-    out.push(...kept);
+    out.push(...withoutFlicker(raw));
   }
   return out;
 }
@@ -610,6 +797,25 @@ export function withOriginal(e: TagEvent): TagEvent {
   return { ...e, ai_original: { kind, moment: m, owner, attack_phase, defense_phase, code, start, end } };
 }
 
+const scored = new WeakMap<TagEvent, ScoreInputs>();
+
+/** What an event proposal just made by propose was scored on (eventScore.ts); undefined for phases and for tags from elsewhere. */
+export function scoreInputs(e: TagEvent): ScoreInputs | undefined {
+  return scored.get(e);
+}
+
+/** The proposal with its score: the chance of being right, from the margins of its rule (eventScore.ts). */
+function withScore(e: TagEvent, type: ScoreType, visibility: number, x: Record<string, number>): TagEvent {
+  e.ai_score = eventScore(type, x);
+  scored.set(e, { type, x, visibility: Math.round(Math.min(1, Math.max(0, visibility)) * 100) / 100 });
+  return e;
+}
+
+/** Shown or not (minScore): an event by how well it was seen, as before its score became a probability; a phase by its score. */
+const shownScore = (e: TagEvent) => scored.get(e)?.visibility ?? e.ai_score ?? 0;
+
+const cap = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
 /** Zone (0 own third, 1 middle, 2 final third) of the ball for the team attacking `dir`, smoothed over ~2 s. */
 function zones(w: Window, dir: "left" | "right", R: PhaseRules): { t: number; zone: number }[] {
   const raw = w.ball.map((b) => {
@@ -762,16 +968,21 @@ export function propose(ctx: ProposalContext): TagEvent[] {
           const w = window(ctx.data, p.start, end);
           lastTransition[owner] = p.start;
           recoveries.push({ t: p.start, at: out.length });
-          out.push(moment(ctx, {
+          out.push(withScore(moment(ctx, {
             moment: "transizione", owner, start: clipStart, end,
             attack_phase: counter ? "contropiede" : "consolidamento",
             defense_phase: press ? "riaggressione" : "ripiegamento",
-            ai_score: score(w, 1),
             ai_reason: `Recupero di ${ctx.names[owner]} a ${formatTime(p.start)} (la clip parte ${Math.round(p.start - clipStart)} s prima): in ${Math.round(quick - p.start)} s ` +
               `palla avanzata di ${Math.max(0, Math.round(ballAdvance))} m` +
               (reach ? `, nell'ultimo terzo dopo ${Math.round(reach.t - p.start)} s` : ", senza arrivare all'ultimo terzo") +
               `; giocatori più avanzati di ${Math.max(0, Math.round(frontAdvance))} m; ` +
               `${near.toFixed(1).replace(".", ",")} giocatori di ${ctx.names[them]} entro ${R.counterpressM} m dalla palla nei primi 2 s`,
+          }), "transizione", score(w, 1), {
+            seen: w.seen, q: Math.min(1, w.q), counter: counter ? 1 : 0, held: cap(p.end - p.start, 0, 20), press: cap(near, 0, 5),
+            sure: possessionConfidence(list, owner, p.start, p.start + 3) ?? 0.75,
+            before: possessionConfidence(list, them, p.start - 3, p.start - 0.01) ?? 0.75,
+            touches: cap(within(all, p.start, p.start + 3).filter((x) => x.side === owner).length, 0, 10),
+            lead: cap(p.start - clipStart, 0, 3),
           }));
         }
       }
@@ -865,13 +1076,18 @@ export function propose(ctx: ProposalContext): TagEvent[] {
         if (second) [labels.seconda_palla, labels.seconda_d] = second === d.side ? ["nostra", "loro"] : ["loro", "nostra"];
       }
       const flight = d.land.t - d.kick.t;
-      out.push(moment(ctx, {
+      const around = seenAround(ctx, d.path, d.kick.t);
+      out.push(withScore(moment(ctx, {
         moment: "possesso", owner: d.side, start, end, attack_phase: "gioco_diretto", defense_phase: "difesa_palla_lunga", labels,
-        ai_score: Math.round(Math.min(1, 0.45 + 0.3 * seenAround(ctx, d.path, d.kick.t) + (d.seen ? 0.25 : 0.1)) * 100) / 100,
         ai_reason: `Palla lunga di ${ctx.names[d.side]} a ${formatTime(d.kick.t)}: da ${Math.round(d.from)} a ${Math.round(d.to)} m dalla propria porta in ${flight.toFixed(1).replace(".", ",")} s` +
           (d.seen ? "" : ", senza vederne il volo") +
           (duel ? `; primo tocco di ${ctx.names[duel]}` : "; primo tocco non letto") +
           (second ? `, poi palla a ${ctx.names[second]}` : ""),
+      }), "gioco_diretto", 0.45 + 0.3 * around + (d.seen ? 0.25 : 0.1), {
+        seen: d.seen ? 1 : 0, around, from: d.from, gain: cap(d.to - d.from, 0, 70), to: d.to, flight: cap(flight, 0, 6),
+        pace: cap((d.to - d.from) / Math.max(0.2, flight), 0, 35), near: cap(d.kick.near, 0, 3), duel: duel ? 1 : 0,
+        mine: d.kick.near <= TOUCH_M && d.kick.side === d.side ? 1 : 0,
+        sure: possessionConfidence(list, d.side, d.kick.t - 2, d.kick.t) ?? 0.75,
       }));
     }
   }
@@ -885,9 +1101,9 @@ export function propose(ctx: ProposalContext): TagEvent[] {
     }
   }
   const existing = ctx.existing ?? [];
-  const moments = out.filter((e) => e.end - e.start >= R.minClipS / 2).filter((e) => e.end - e.start >= 1 && (e.ai_score ?? 0) >= R.minScore && !covered(existing, ctx.videoId, e.start, e.end));
+  const moments = out.filter((e) => e.end - e.start >= R.minClipS / 2).filter((e) => e.end - e.start >= 1 && shownScore(e) >= R.minScore && !covered(existing, ctx.videoId, e.start, e.end));
   const events = ballEvents(ctx, dir, list, R).filter(
-    (e) => (e.ai_score ?? 0) >= R.minScore && !existing.some((x) => x.video_id === ctx.videoId && x.kind === "event" && x.code === e.code && x.status !== "proposed" && Math.abs((x.at ?? x.start) - (e.at ?? e.start)) <= EVENT_SAME_S),
+    (e) => shownScore(e) >= R.minScore && !existing.some((x) => x.video_id === ctx.videoId && x.kind === "event" && x.code === e.code && x.status !== "proposed" && Math.abs((x.at ?? x.start) - (e.at ?? e.start)) <= EVENT_SAME_S),
   );
   return [...moments, ...events];
 }
@@ -994,13 +1210,13 @@ function kicked(path: BallPoint[], i: number): boolean {
 const toGoal = (x: number, dir: "left" | "right") => (dir === "right" ? PITCH_LENGTH - x : x);
 const inBox = (p: BallPoint, dir: "left" | "right") => toGoal(p.x, dir) <= BOX_DEPTH && Math.abs(p.y - MID_Y) <= BOX_HALF;
 
-function ballEvent(ctx: ProposalContext, code: string, owner: TeamSide, t: number, score: number, reason: string): TagEvent {
+function ballEvent(ctx: ProposalContext, code: "tiro" | "cross" | "ingresso_area", owner: TeamSide, t: number, visibility: number, reason: string, x: Record<string, number>): TagEvent {
   const [lead, lag] = EVENT_CLIP[code];
-  return withOriginal({
+  return withScore(withOriginal({
     id: newId(), video_id: ctx.videoId, kind: "event", moment: "", owner, attack_phase: "", defense_phase: "", code,
     at: Math.round(t * 1000) / 1000, start: Math.round(Math.max(0, t - lead) * 1000) / 1000, end: Math.round((t + lag) * 1000) / 1000,
-    labels: {}, players: [], note: "", origin: "ai", status: "proposed", ai_score: Math.round(score * 100) / 100, ai_reason: reason,
-  });
+    labels: {}, players: [], note: "", origin: "ai", status: "proposed", ai_score: null, ai_reason: reason,
+  }), code, visibility, x);
 }
 
 /** After path[i], before a.t + SHOT_FLIGHT_S, the ball gets within GOAL_LINE_M of the goal line. */
@@ -1135,6 +1351,17 @@ export function ballEvents(ctx: ProposalContext, dir: Record<TeamSide, "left" | 
     out.push(e);
   };
   const holder = (t: number) => list.find((p) => t >= p.start - 0.5 && t <= p.end + 0.5)?.side ?? null;
+  // What every shot is scored on, whichever way it was read (the ball leaves `a` for the goal `side` attacks).
+  const shotInputs = (a: BallPoint, side: TeamSide, ga: number): Record<string, number> => {
+    const has = possessionAt(list, a.t);
+    return {
+      seen: seenAround(ctx, path, a.t), range: ga, central: Math.abs(a.y - MID_Y), holds: holder(a.t) === side ? 1 : 0,
+      sure: possessionConfidence(list, side, a.t - 2, a.t) ?? 0.75,
+      // The defending team has had the ball this long (s): a clearance or a back-pass looks like a shot at its own goal.
+      theirs: has && has.side !== side ? cap(a.t - has.start, 0, 5) : 0,
+      near: cap(a.near, 0, 5), mine: a.side === side ? 1 : 0,
+    };
+  };
   for (let i = 1; i < path.length; i++) {
     const a = path[i - 1];
     const b = path[i];
@@ -1151,7 +1378,8 @@ export function ballEvents(ctx: ProposalContext, dir: Record<TeamSide, "left" | 
         const goalKick = toGoal(b.x, d) <= GOAL_LINE_M && Math.abs(b.y - MID_Y) <= GOAL_MOUTH_HALF;
         if (ga <= R.shotRangeM && ga > GOAL_LINE_M && Math.abs(a.y - MID_Y) <= SHOT_GAP_WIDE_M && still && goalKick) {
           add(ballEvent(ctx, "tiro", a.side, a.t, 0.45 + 0.2 * seenAround(ctx, path, a.t) + (holder(a.t) === a.side ? 0.2 : 0),
-            `Palla dai piedi di ${ctx.names[a.side]} a ${Math.round(ga)} m dalla porta, poi non vista e ritrovata ferma per la rimessa dal fondo`));
+            `Palla dai piedi di ${ctx.names[a.side]} a ${Math.round(ga)} m dalla porta, poi non vista e ritrovata ferma per la rimessa dal fondo`,
+            { ...shotInputs(a, a.side, ga), out: 1, wait: cap(dt, 0, 40) }));
         }
       }
       if (R.shotGapS <= 0 || dt > R.shotGapS || !kicked(path, i - 1) || !a.side) continue;
@@ -1161,7 +1389,8 @@ export function ballEvents(ctx: ProposalContext, dir: Record<TeamSide, "left" | 
       const mouth = gb <= GOAL_LINE_M && Math.abs(b.y - MID_Y) <= GOAL_MOUTH_HALF;
       if (ga <= R.shotRangeM && ga > GOAL_LINE_M && Math.abs(a.y - MID_Y) <= SHOT_GAP_WIDE_M && mouth && !b.edge && (ga - gb) / dt >= SHOT_GAP_MS) {
         add(ballEvent(ctx, "tiro", a.side, a.t, 0.45 + 0.35 * seenAround(ctx, path, a.t) + (holder(a.t) === a.side ? 0.2 : 0) - 0.1,
-          `Palla dai piedi di ${ctx.names[a.side]} a ${Math.round(ga)} m dalla porta, non vista per ${dt.toFixed(1).replace(".", ",")} s e ritrovata davanti alla porta`));
+          `Palla dai piedi di ${ctx.names[a.side]} a ${Math.round(ga)} m dalla porta, non vista per ${dt.toFixed(1).replace(".", ",")} s e ritrovata davanti alla porta`,
+          { ...shotInputs(a, a.side, ga), gap: 1, wait: cap(dt, 0, 3), v: cap((ga - gb) / dt, 0, 35), post: cap(GOAL_HALF - Math.abs(b.y - MID_Y), -8, GOAL_HALF) }));
       }
       continue;
     }
@@ -1199,10 +1428,17 @@ export function ballEvents(ctx: ProposalContext, dir: Record<TeamSide, "left" | 
         // Possession is not required: it is read a moment late, and a shot often follows a loose ball.
         if ((onTarget || (Math.abs(yAtLine - MID_Y) <= GOAL_HALF + WIDE_M && ga <= WIDE_RANGE_M)) ) {
           const seen = seenAround(ctx, path, a.t);
+          const onlyFirstTime = firstTime && !(speed >= R.shotMs && kickedBefore(path, i - 1));
+          let flying = 0;
+          for (let j = i + 1; j < path.length && path[j].t - a.t <= SHOT_FLIGHT_S; j++) flying++;
+          const inputs = {
+            ...shotInputs(a, side, ga), v: cap(speed, 0, 35), over: cap(speed - R.shotMs, -6, 23), post: cap(GOAL_HALF - Math.abs(yAtLine - MID_Y), -WIDE_M, GOAL_HALF),
+            target: onTarget ? 1 : 0, first: onlyFirstTime ? 1 : 0, flying: cap(flying, 0, 6), vanishes: seenWithin(path, i, 0.6) ? 0 : 1, end: cap(gb, 0, 35),
+          };
           add(ballEvent(ctx, "tiro", side, a.t, 0.45 + 0.35 * seen + (possessor === side ? 0.2 : 0),
             // A ball in the air, seen on the ground, looks faster than it is: only plausible speeds are quoted.
             `Palla ${speed <= 40 ? `a ${Math.round(speed)} m/s` : "molto veloce"} verso la porta da ${Math.round(ga)} m, diretta ${onTarget ? "nello specchio" : "vicino al palo"}` +
-              (firstTime && !(speed >= R.shotMs && kickedBefore(path, i - 1)) ? " (di prima o di testa)" : "")));
+              (onlyFirstTime ? " (di prima o di testa)" : ""), inputs));
         }
       }
     }
@@ -1230,7 +1466,12 @@ export function ballEvents(ctx: ProposalContext, dir: Record<TeamSide, "left" | 
       const outside = Math.round(Math.abs(a.y - MID_Y) - BOX_HALF);
       if (Math.abs(b.y - a.y) >= 8 && !b.edge && flight <= CROSS_MAX_MS && (!lost || flight >= CROSS_GAP_MS)) {
         add(ballEvent(ctx, "cross", side, a.t, 0.5 + 0.5 * seenAround(ctx, path, a.t) - (lost ? 0.1 : 0),
-          `Palla dalla fascia (${outside > 0 ? `${outside} m fuori dall'area` : `${Math.round(Math.abs(a.y - MID_Y))} m dal centro`}) dentro l'area in ${(b.t - a.t).toFixed(1).replace(".", ",")} s` + (lost ? ", senza vederne il volo" : "")));
+          `Palla dalla fascia (${outside > 0 ? `${outside} m fuori dall'area` : `${Math.round(Math.abs(a.y - MID_Y))} m dal centro`}) dentro l'area in ${(b.t - a.t).toFixed(1).replace(".", ",")} s` + (lost ? ", senza vederne il volo" : ""),
+          {
+            seen: seenAround(ctx, path, a.t), lost: lost ? 1 : 0, flight: cap(b.t - a.t, 0, 3), pace: cap(flight, 0, CROSS_MAX_MS), wide: cap(Math.abs(a.y - MID_Y) - R.crossWideM, 0, 14),
+            deep: toGoal(a.x, d), across: cap(Math.abs(b.y - a.y), 8, 40), holds: holder(a.t) === side ? 1 : 0, near: cap(a.near, 0, 3), mine: a.side === side ? 1 : 0,
+            sure: possessionConfidence(list, side, a.t - 2, a.t) ?? 0.75, lands: cap(toGoal(b.x, d), 0, BOX_DEPTH),
+          }));
         break;
       }
     }
@@ -1247,9 +1488,97 @@ export function ballEvents(ctx: ProposalContext, dir: Record<TeamSide, "left" | 
       const stays = inside >= 2 || (R.entryGapS > 0 && inside >= 1 && a.near <= ENTRY_NEAR_M);
       if (stays) {
         add(ballEvent(ctx, "ingresso_area", side, a.t, 0.45 + 0.55 * seenAround(ctx, path, a.t) - (across ? 0.1 : 0),
-          `Palla di ${ctx.names[side]} entrata nell'area avversaria` + (across ? ` (non vista per ${gap.toFixed(1).replace(".", ",")} s prima)` : "")));
+          `Palla di ${ctx.names[side]} entrata nell'area avversaria` + (across ? ` (non vista per ${gap.toFixed(1).replace(".", ",")} s prima)` : ""),
+          {
+            seen: seenAround(ctx, path, a.t), gap: across ? 1 : 0, wait: across ? cap(gap, 0, 3) : 0, inside: cap(inside, 0, 4), near: cap(a.near, 0, 5), mine: a.side === side ? 1 : 0,
+            holds: holder(a.t) === side ? 1 : 0, sure: possessionConfidence(list, side, a.t - 2, a.t + 1) ?? 0.75,
+            pace: cap(Math.hypot(a.x - prev.x, a.y - prev.y) / Math.max(0.1, gap), 0, 30), deep: cap(toGoal(a.x, d), 0, BOX_DEPTH), central: Math.abs(a.y - MID_Y),
+          }));
       }
     }
   }
   return out.sort((x, y) => x.at! - y.at!);
+}
+
+// ---------------------------------------------------------------------------
+// Passes (kicks) from the changes of the ball's velocity. Not used by the proposals yet.
+
+/** A kick: the ball leaves a player this fast at least (m/s)... */
+const PASS_OUT_MS = 6;
+/** ...from this close to him (m)... */
+const PASS_NEAR_M = 2.5;
+/** ...and before it was slower than this share of that pace, or going another way (cosine under PASS_TURN). */
+const PASS_FASTER = 0.6;
+const PASS_TURN = 0.7;
+/** It is received where, by a player, it slows under this pace (m/s) or turns; looked for this long (s). */
+const PASS_SLOW_MS = 6;
+const PASS_MAX_S = 6;
+/** Two kicks of a team closer than this (s) are one. */
+const PASS_SAME_S = 0.45;
+
+export interface Pass {
+  /** When the ball is kicked, and by which team. */
+  t: number;
+  side: TeamSide;
+  from: [number, number];
+  /** Where and when somebody has it again; null when the ball is lost from sight first. */
+  to: [number, number] | null;
+  endT: number | null;
+  /** The team that receives it; null when not seen. `complete` = a team-mate. */
+  receiver: TeamSide | null;
+  complete: boolean | null;
+}
+
+/**
+ * Every kick read on the ball's path: the ball at a player's feet leaves much faster than it came, or in another
+ * direction; it ends where, next to a player, it slows down or turns. Passes, clearances, shots and crosses alike
+ * (what kind is not said). Measured against the events of open tracking (scripts/eval/pass_eval.ts; the pace of a kick,
+ * PASS_OUT_MS, chosen on match 1 between 5, 6 and 8 m/s, the rest as the reviewer's prototype), on matches 2 and 3:
+ * with the tracking as it is 81% of the kicks found and 94% of those read right; as from a video (5 samples a second,
+ * the ball lost in flight) 60% and 72%: not good enough yet to propose or count passes from.
+ */
+export function passes(ctx: ProposalContext): Pass[] {
+  const pts = ballPath(ctx);
+  const vel = (i: number): [number, number] | null => {
+    const a = pts[i];
+    const b = pts[i + 1];
+    if (!a || !b || b.t - a.t > 0.5 || b.t <= a.t) return null;
+    return [(b.x - a.x) / (b.t - a.t), (b.y - a.y) / (b.t - a.t)];
+  };
+  const out: Pass[] = [];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p = pts[i];
+    const vo = vel(i);
+    if (!vo || !p.side || p.near > PASS_NEAR_M) continue;
+    const so = Math.hypot(vo[0], vo[1]);
+    if (so < PASS_OUT_MS) continue;
+    const vi = i > 0 && p.t - pts[i - 1].t <= 0.5 ? vel(i - 1) : null;
+    if (vi) {
+      const si = Math.hypot(vi[0], vi[1]);
+      const cos = si > 0 ? (vi[0] * vo[0] + vi[1] * vo[1]) / (si * so) : 1;
+      // Already flying the same way: the kick was before.
+      if (si > PASS_FASTER * so && cos >= PASS_TURN) continue;
+    }
+    const last = out[out.length - 1];
+    if (last && p.t - last.t < PASS_SAME_S && last.side === p.side) continue;
+    const pass: Pass = { t: p.t, side: p.side, from: [p.x, p.y], to: null, endT: null, receiver: null, complete: null };
+    for (let j = i + 1; j < pts.length - 1 && pts[j].t - p.t <= PASS_MAX_S; j++) {
+      const v = vel(j);
+      if (!v) break;
+      const s = Math.hypot(v[0], v[1]);
+      const before = vel(j - 1);
+      const sb = before ? Math.hypot(before[0], before[1]) : 0;
+      const cos = before && s > 0 && sb > 0 ? (before[0] * v[0] + before[1] * v[1]) / (sb * s) : 1;
+      const q = pts[j];
+      if (q.near <= PASS_NEAR_M && q.side && (s < PASS_SLOW_MS || cos < PASS_TURN)) {
+        pass.to = [q.x, q.y];
+        pass.endT = q.t;
+        pass.receiver = q.side;
+        pass.complete = q.side === p.side;
+        break;
+      }
+    }
+    out.push(pass);
+  }
+  return out;
 }

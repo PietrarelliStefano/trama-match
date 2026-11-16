@@ -1,6 +1,6 @@
 import type { CSSProperties } from "react";
 import type { TagEvent } from "../api/types";
-import { MOMENTO_INFO, type Codebook, type EventCode, type Momento, type MomentCode, type Team } from "./codebook";
+import { inCodeWindow, MOMENTO_INFO, type Codebook, type EventCode, type Momento, type MomentCode, type Team } from "./codebook";
 import "./CodeWindow.css";
 
 interface Props {
@@ -32,7 +32,7 @@ function isActive(open: TagEvent | null, code: MomentCode, shift: boolean, oppon
 
 export function CodeWindow({ book, open, team, teamName, opponentName, onMoment, onEvent }: Props) {
   const opponentOwns = !!open && open.owner !== "" && open.owner !== team;
-  const visible = book.moments.filter((c) => !c.disabled);
+  const visible = book.moments.filter(inCodeWindow);
   const setPieces = visible.filter((c) => c.moment === "palla_inattiva");
   const stop = visible.find((c) => c.moment === "gioco_fermo");
   const events = book.events.filter((c) => !c.disabled && c.kind === "event");

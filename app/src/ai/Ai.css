@@ -137,3 +137,9 @@
 .rk-weights li { display: flex; justify-content: space-between; gap: 8px; }
 .rk-check { display: flex; gap: 8px; align-items: flex-start; font-size: var(--fs-sm); }
 @media (max-width: 900px) { .rk-groups { grid-template-columns: 1fr; } }
+
+/* Generic transitions: the sub-phase the tracking suggests */
+.rq-subphases { margin: 0; font-size: var(--fs-xs); line-height: 1.5; }
+.rq-sub { flex: none; white-space: nowrap; font-size: var(--fs-xs); }
+.rq-suggestion { margin: 0; font-size: var(--fs-xs); line-height: 1.4; }
+.rq-order-note { margin: 0; padding: 0; font-size: var(--fs-xs); line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
