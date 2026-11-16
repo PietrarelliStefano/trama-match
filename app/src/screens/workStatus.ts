@@ -86,3 +86,60 @@ export function workStage(work: ProjectWork | undefined): number {
   if (work.proposals > 0) return 2;
   return 1;
 }
+
+export type GaraTab = "video" | "rose" | "dati";
+
+export interface NextStep {
+  key: "video" | "kickoff" | "roster" | "analysis" | "analysing" | "proposals" | "tag" | "montage" | "export" | "report";
+  /** Short, as on a button: «Imposta il calcio d'inizio». */
+  label: string;
+  /** Why, in a sentence (tooltip). */
+  title: string;
+  /** Where the step is done. */
+  page: "gara" | "analisi" | "editor" | "export" | "report";
+  /** The section of the Gara page, when the step is there. */
+  tab?: GaraTab;
+  /** `run` = something is going by itself: nothing to do but wait. */
+  tone: "" | "warn" | "run";
+}
+
+/**
+ * What to do next on a match, from its work summary: video → kickoff → rosters → pre-analysis → proposals to
+ * review → montage → export → report. Null when everything has been done (or the summary is not there).
+ * A match tagged by hand does not need the pre-analysis: with tags and no proposals the next step is the montage.
+ */
+export function nextStep(work: ProjectWork | undefined): NextStep | null {
+  if (!work) return null;
+  if (work.videos === 0) {
+    return { key: "video", label: "Collega il video", title: "Nessun video ancora: collega il file della partita nella pagina Gara", page: "gara", tab: "video", tone: "warn" };
+  }
+  if (work.kickoffs === 0) {
+    return { key: "kickoff", label: "Imposta il calcio d'inizio", title: "Senza il calcio d'inizio non si calcolano i minuti di gioco né si mettono sul video gli eventi della partita", page: "gara", tab: "video", tone: "warn" };
+  }
+  if (work.players === 0) {
+    return { key: "roster", label: "Importa le rose", title: "Rose vuote: cercale da ESPN o incollale nella pagina Gara", page: "gara", tab: "rose", tone: "" };
+  }
+  if (work.analysis === "running") {
+    const percent = Math.round(Math.min(1, Math.max(0, work.analysis_progress)) * 100);
+    return { key: "analysing", label: `Pre-analisi in corso · ${percent}%`, title: "La pre-analisi AI va avanti da sola: intanto puoi taggare", page: "analisi", tone: "run" };
+  }
+  if (work.proposals > 0) {
+    return {
+      key: "proposals",
+      label: `${count(work.proposals, "proposta", "proposte")} da rivedere`,
+      title: `${count(work.proposals, "proposta", "proposte")} in attesa nella coda di Analisi`,
+      page: "analisi",
+      tone: "warn",
+    };
+  }
+  if (work.tags === 0) {
+    if (work.analysis === "none") return { key: "analysis", label: "Avvia la pre-analisi", title: "La pre-analisi AI trova giocatori e pallone e prepara le proposte di tag (scheda AI di Analisi)", page: "analisi", tone: "" };
+    if (work.analysis === "error") return { key: "analysis", label: "Riprova la pre-analisi", title: "La pre-analisi AI si è fermata con un errore: riprova dalla scheda AI di Analisi", page: "analisi", tone: "warn" };
+    if (work.analysis === "partial") return { key: "analysis", label: "Completa la pre-analisi", title: `Pre-analisi AI fatta su ${work.analysed} video su ${work.videos}`, page: "analisi", tone: "" };
+    return { key: "tag", label: "Proponi i tag", title: "Pre-analisi fatta: fai le proposte o inizia a taggare in Analisi", page: "analisi", tone: "" };
+  }
+  if (work.sequences === 0) return { key: "montage", label: "Crea il montaggio", title: `${count(work.tags, "tag confermato", "tag confermati")}: monta le clip nell'Editor`, page: "editor", tone: "" };
+  if (work.exports === 0) return { key: "export", label: "Esporta il montaggio", title: "Il montaggio non è ancora stato esportato", page: "export", tone: "" };
+  if (work.reports === 0) return { key: "report", label: "Prepara il report", title: "Nessun report usa ancora questa gara", page: "report", tone: "" };
+  return null;
+}

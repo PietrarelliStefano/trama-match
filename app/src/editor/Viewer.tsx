@@ -1,6 +1,6 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
-  alphaAt, basePoint, bounds, canGoUnder, LENS_RADIUS, lensAt, tracePlate, canLabel, defaultFade, defaults, drawCard, drawGraphic, hitTest, markerNear, MARKER_RX, MARKER_RY, newTiming, pointsAt, rebase,
+  alphaAt, barPlace, basePoint, bounds, canGoUnder, LENS_RADIUS, lensAt, tracePlate, canLabel, defaultFade, defaults, drawCard, drawGraphic, hitTest, markerNear, MARKER_RX, MARKER_RY, newTiming, pointsAt, rebase,
   reshapePoints, sceneOf, trackHandles, translate, type Scene,
   drawBanner, lineupHit, lineupPlace, lineupPoint,
 } from "./graphics";
@@ -57,6 +57,8 @@ interface Props {
   /** A starter of a line-up card dragged to a new place on its pitch. */
   onLineupMove?: (itemId: string, playerId: string, x: number, y: number) => void;
   onPlayingChange?: (playing: boolean) => void;
+  /** The small bar of quick edits (`GraphicBar`): the viewer keeps it near the selected graphic, while the picture is still. */
+  graphicBar?: ReactNode;
 }
 
 interface Drag {
@@ -132,6 +134,7 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
   latest.current = props;
   const masker = useRef<PlayerMasker | null>(null);
   const underCanvas = useRef<HTMLCanvasElement | null>(null);
+  const bar = useRef<HTMLDivElement>(null);
 
   const setPlayingState = useCallback((value: boolean) => {
     clock.current.playing = value;
@@ -244,6 +247,8 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
     const { placed: pl, selectedGraphicId: selected, trackingId: tracking, presenting } = latest.current;
     const d = drag.current;
     const tot = latest.current.total;
+    // Where the selected graphic is on screen now, for the bar of quick edits.
+    let selectedBox: ReturnType<typeof bounds> | null = null;
     // Whether the canvas already holds an opaque picture (a card, or a frame drawn here for graphics under the players).
     let opaque = false;
     for (const p of activeAt(pl, t >= tot ? tot - 0.01 : t)) {
@@ -319,7 +324,10 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
       }
       if (presenting) continue;
       const shown = list.find((g) => g.id === selected);
-      if (shown) drawSelection(ctx, shown, W, H, scene, dpr);
+      if (shown) {
+        drawSelection(ctx, shown, W, H, scene, dpr);
+        if (alphaAt(shown, local) > 0) selectedBox = bounds(shown, scene);
+      }
       const followed = list.find((g) => g.id === tracking);
       if (followed) drawTrackHandles(ctx, followed, W, H, scene, dpr);
     }
@@ -328,6 +336,22 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
     }
     const dr = draftRef.current;
     if (dr) drawDraft(ctx, dr, hover.current, W, H, dpr);
+    placeBar(clock.current.playing || d || dr ? null : selectedBox);
+  }
+
+  /** The bar of quick edits just above the graphic (below when there is no room), never over it nor out of the picture. */
+  function placeBar(box: ReturnType<typeof bounds> | null) {
+    const el = bar.current;
+    if (!el) return;
+    if (!box) {
+      if (el.style.visibility !== "hidden") el.style.visibility = "hidden";
+      return;
+    }
+    const { w, h } = sizeRef.current;
+    const at = barPlace(box, { w, h }, { w: el.offsetWidth, h: el.offsetHeight });
+    const transform = `translate(${Math.round(at.x)}px, ${Math.round(at.y)}px)`;
+    if (el.style.transform !== transform) el.style.transform = transform;
+    if (el.style.visibility !== "visible") el.style.visibility = "visible";
   }
 
   const sceneAt = (p: Placed, list: Graphic[]) => {
@@ -740,6 +764,9 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
               e.stopPropagation();
             }}
           />
+        )}
+        {props.graphicBar && !props.presenting && !tool && !trackingId && !labelEdit && (
+          <div className="viewer-bar" ref={bar} style={{ visibility: "hidden" }}>{props.graphicBar}</div>
         )}
         {placed.length === 0 && <div className="viewer-empty muted">Aggiungi clip dal pannello a sinistra per iniziare il montaggio.</div>}
         {tool && !props.presenting && <div className="viewer-hint">{toolHint(tool)}</div>}

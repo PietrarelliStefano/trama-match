@@ -6,15 +6,19 @@ import { ConfirmDialog } from "../../components/Dialog";
 import { FileBrowser } from "../../components/FileBrowser";
 import { VideoPlayer, type PlayerHandle } from "../../components/VideoPlayer";
 import { formatBytes, formatDuration, formatTime, resolutionLabel } from "../../lib/format";
+import { onFileDrop } from "../../lib/commands";
 import { notify } from "../../lib/notify";
 import "./GaraPage.css";
 import { ExternalDataPanel } from "./ExternalDataPanel";
+import { GARA_TABS, setGaraTab, useGaraTab } from "./garaTabs";
 import { RosterPanel } from "./RosterPanel";
 
 interface Props {
   project: Project;
   onChange: (project: Project) => void;
   reload: () => Promise<void>;
+  /** Bumped by the shell when a background import ends: rosters are read again. */
+  dataVersion?: number;
 }
 
 const PART_ORDER = Object.keys(PART_LABELS) as Part[];
@@ -24,7 +28,8 @@ function nextPart(videos: Video[]): Part {
   return PART_ORDER.find((p) => !used.has(p)) ?? "ALTRO";
 }
 
-export function GaraPage({ project, onChange, reload }: Props) {
+export function GaraPage({ project, onChange, reload, dataVersion = 0 }: Props) {
+  const tab = useGaraTab();
   const [picking, setPicking] = useState(false);
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState("");
@@ -78,100 +83,144 @@ export function GaraPage({ project, onChange, reload }: Props) {
     setAdding(false);
   };
 
+  // A video dragged from the Finder onto the window of the Mac app: added to this match.
+  const addRef = useRef(addVideo);
+  addRef.current = addVideo;
+  useEffect(() => onFileDrop((path) => {
+    setGaraTab("video");
+    void addRef.current(path);
+  }), []);
+
+  const withKickoff = project.videos.filter((v) => v.kickoff_offset != null).length;
+  const counts: Record<string, string> = {
+    video: project.videos.length ? `${project.videos.length}${withKickoff < project.videos.length ? " · calcio d'inizio da impostare" : ""}` : "nessuno",
+  };
+
   return (
-    <div className="page gara">
-      <div className="gara-side">
-        <MatchInfo project={project} onSaved={onChange} />
-
-        <section className="panel">
-          <div className="panel-head">
-            <h2>Video della partita</h2>
-            <button className="btn primary sm" onClick={() => setPicking(true)} disabled={adding}>
-              {adding ? "Analisi del file…" : "Aggiungi video"}
-            </button>
-          </div>
-          <div className="panel-body">
-            {error && <div className="notice error">{error}</div>}
-            {project.videos.length === 0 && (
-              <p className="muted gara-empty">
-                Collega il file della partita, anche diviso per tempi. Il video viene letto dal suo percorso, senza copie.
-              </p>
-            )}
-            <ul className="video-list">
-              {project.videos.map((v) => (
-                <li key={v.id}>
-                  <VideoRow
-                    video={v}
-                    selected={selected?.id === v.id}
-                    onSelect={() => setSelectedId(v.id)}
-                    onPart={(part) => run(() => api.updateVideo(project.id, v.id, { part }))}
-                    onRetry={() => run(() => api.retryProxy(project.id, v.id))}
-                    onRemove={() => setRemoving(v)}
-                  />
-                </li>
-              ))}
-            </ul>
-          </div>
-        </section>
-
-        <RosterPanel key={rosterKey} project={project} onChange={onChange} />
-        <ExternalDataPanel
-          project={project}
-          onImported={async (summary) => {
-            await reload();
-            if (summary?.players) setRosterKey((k) => k + 1);
-          }}
-        />
+    <div className="page gara-page">
+      <div className="gara-tabs" role="tablist" aria-label="Sezioni della gara">
+        {GARA_TABS.map((t) => (
+          <button key={t.id} id={`gara-tab-${t.id}`} role="tab" aria-selected={tab === t.id} aria-controls="gara-panel" className={`part-tab${tab === t.id ? " active" : ""}`} onClick={() => setGaraTab(t.id)}>
+            {t.label}
+            {counts[t.id] && <span className={`gara-tab-note tabular${t.id === "video" && withKickoff < project.videos.length ? " warn" : ""}`}> {counts[t.id]}</span>}
+          </button>
+        ))}
       </div>
 
-      <section className="gara-preview">
-        <div className="gara-player">
-          <VideoPlayer
-            ref={player}
-            src={selected?.ready ? api.streamUrl(project.id, selected) : null}
-            fps={selected?.fps ?? 25}
-            emptyMessage={
-              !selected
-                ? "Aggiungi un video per vederlo qui."
-                : selected.missing
-                  ? "Il file non si trova più nel percorso salvato."
-                  : "Il video è in preparazione: sarà riproducibile tra poco."
-            }
+      {tab === "video" && (
+        <div className="gara" id="gara-panel" role="tabpanel" aria-labelledby="gara-tab-video">
+          <div className="gara-side">
+            <MatchInfo project={project} onSaved={onChange} />
+
+            <section className="panel">
+              <div className="panel-head">
+                <h2>Video della partita</h2>
+                <button className="btn primary sm" onClick={() => setPicking(true)} disabled={adding}>
+                  {adding ? "Analisi del file…" : "Aggiungi video"}
+                </button>
+              </div>
+              <div className="panel-body">
+                {error && <div className="notice error">{error}</div>}
+                {project.videos.length === 0 && (
+                  <p className="muted gara-empty">
+                    Collega il file della partita, anche diviso per tempi. Il video viene letto dal suo percorso, senza copie.
+                  </p>
+                )}
+                <ul className="video-list">
+                  {project.videos.map((v) => (
+                    <li key={v.id}>
+                      <VideoRow
+                        video={v}
+                        selected={selected?.id === v.id}
+                        onSelect={() => setSelectedId(v.id)}
+                        onPart={(part) => run(() => api.updateVideo(project.id, v.id, { part }))}
+                        onRetry={() => run(() => api.retryProxy(project.id, v.id))}
+                        onRemove={() => setRemoving(v)}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </section>
+          </div>
+
+          <section className="gara-preview">
+            <div className="gara-player">
+              <VideoPlayer
+                ref={player}
+                src={selected?.ready ? api.streamUrl(project.id, selected) : null}
+                fps={selected?.fps ?? 25}
+                emptyMessage={
+                  !selected
+                    ? "Aggiungi un video per vederlo qui."
+                    : selected.missing
+                      ? "Il file non si trova più nel percorso salvato."
+                      : "Il video è in preparazione: sarà riproducibile tra poco."
+                }
+              />
+            </div>
+            {selected?.ready && (
+              <KickoffMark
+                label={`Calcio d'inizio · ${PART_LABELS[selected.part]}`}
+                value={selected.kickoff_offset}
+                fps={selected.fps}
+                help="Porta il video al fischio d'inizio e premi «Imposta qui»: il minuto di gioco sarà calcolato da questo punto."
+                onGo={(t) => player.current?.seek(t)}
+                onSet={() => setMark(selected, "kickoff_offset", "Calcio d'inizio")}
+              />
+            )}
+            {selected?.ready && selected.part === "ALTRO" && (
+              <KickoffMark
+                label="Inizio 2° tempo · partita intera"
+                value={selected.second_half}
+                fps={selected.fps}
+                help="Se il video contiene tutta la partita, porta il video al fischio d'inizio del secondo tempo e premi «Imposta qui»: le squadre cambiano campo e l'analisi AI ne tiene conto."
+                onGo={(t) => player.current?.seek(t)}
+                onSet={() => setMark(selected, "second_half", "Inizio del 2° tempo")}
+              />
+            )}
+          </section>
+        </div>
+      )}
+
+      {tab === "rose" && (
+        <div className="gara-rosters" id="gara-panel" role="tabpanel" aria-labelledby="gara-tab-rose">
+          {(["home", "away"] as const).map((side) => (
+            <RosterPanel
+              key={`${side}-${rosterKey}-${dataVersion}`}
+              project={project}
+              side={side}
+              finder={side === "home"}
+              onChange={onChange}
+              onImported={() => setRosterKey((k) => k + 1)}
+            />
+          ))}
+        </div>
+      )}
+
+      {tab === "dati" && (
+        <div className="gara-data" id="gara-panel" role="tabpanel" aria-labelledby="gara-tab-dati">
+          <ExternalDataPanel
+            project={project}
+            onImported={async (summary) => {
+              await reload();
+              if (summary?.players) setRosterKey((k) => k + 1);
+            }}
           />
         </div>
-        {selected?.ready && (
-          <KickoffMark
-            label={`Calcio d'inizio · ${PART_LABELS[selected.part]}`}
-            value={selected.kickoff_offset}
-            fps={selected.fps}
-            help="Porta il video al fischio d'inizio e premi «Imposta qui»: il minuto di gioco sarà calcolato da questo punto."
-            onGo={(t) => player.current?.seek(t)}
-            onSet={() => setMark(selected, "kickoff_offset", "Calcio d'inizio")}
-          />
-        )}
-        {selected?.ready && selected.part === "ALTRO" && (
-          <KickoffMark
-            label="Inizio 2° tempo · partita intera"
-            value={selected.second_half}
-            fps={selected.fps}
-            help="Se il video contiene tutta la partita, porta il video al fischio d'inizio del secondo tempo e premi «Imposta qui»: le squadre cambiano campo e l'analisi AI ne tiene conto."
-            onGo={(t) => player.current?.seek(t)}
-            onSet={() => setMark(selected, "second_half", "Inizio del 2° tempo")}
-          />
-        )}
-      </section>
+      )}
 
       {picking && <FileBrowser title="Scegli il video della partita" onPick={addVideo} onClose={() => setPicking(false)} />}
       {removing && (
         <ConfirmDialog
-          title="Rimuovi video"
+          title="Togli il video dalla gara"
           message={
             <>
-              Rimuovere <b>{removing.file_name}</b> dalla gara? Si eliminano anche tutti i tag fatti su questo video. Il
-              file originale non viene cancellato.
+              Togliere <b>{removing.file_name}</b> dalla gara? Si eliminano anche tutti i tag fatti su questo video. Il
+              file originale resta dov'è.
             </>
           }
-          confirmLabel="Rimuovi"
+          confirmLabel="Togli il video"
           onCancel={() => setRemoving(null)}
           onConfirm={() => {
             const target = removing;
@@ -265,7 +314,7 @@ function VideoRow({
             onRemove();
           }}
         >
-          Rimuovi
+          Togli
         </button>
       </div>
       <div className="video-name" title={video.path}>

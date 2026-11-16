@@ -33,6 +33,9 @@ class JobRunner:
         self._analyses: set[tuple[str, str]] = set()
         # Imports of outside data queued or running → their own token, cancelled when the analyst stops one.
         self._imports: dict[tuple[str, str], media.CancelToken] = {}
+        # The same for exports, with the step each one is at («Clip 3 di 8»): only while it is queued or running.
+        self._exports: dict[tuple[str, str], media.CancelToken] = {}
+        self._export_steps: dict[tuple[str, str], str] = {}
         self._lock = threading.Lock()
         # Cancelled on shutdown: progress callbacks raise, running ffmpeg processes are terminated.
         self._token = media.CancelToken()
@@ -114,7 +117,23 @@ class JobRunner:
         return True
 
     def enqueue_export(self, project_id: str, export_id: str) -> None:
+        with self._lock:
+            self._exports[(project_id, export_id)] = media.CancelToken()
         self._submit(self._run_export, project_id, export_id)
+
+    def cancel_export(self, project_id: str, export_id: str) -> bool:
+        """Stops an export queued or running (its ffmpeg is terminated); False when it is neither."""
+        with self._lock:
+            token = self._exports.get((project_id, export_id))
+        if token is None:
+            return False
+        token.cancel()
+        return True
+
+    def export_step(self, project_id: str, export_id: str) -> str:
+        """The step a running export is at, in Italian; empty when it is not running."""
+        with self._lock:
+            return self._export_steps.get((project_id, export_id), "")
 
     def enqueue_import(self, project_id: str, job_id: str) -> None:
         """Queues an import of outside data (external/imports.py) unless it is already queued or running."""
@@ -139,7 +158,7 @@ class JobRunner:
         the database, so proxies, analyses and imports start again at the next launch."""
         self._token.cancel()
         with self._lock:
-            import_tokens = list(self._imports.values())
+            import_tokens = [*self._imports.values(), *self._exports.values()]
         for token in import_tokens:
             token.cancel()
         self._pool.shutdown(wait=False, cancel_futures=True)
@@ -226,7 +245,17 @@ class JobRunner:
 
     def _run_export(self, project_id: str, export_id: str) -> None:
         workdir = self.store.cache_dir(project_id) / "export" / export_id
+        key = (project_id, export_id)
+        with self._lock:
+            token = self._exports.setdefault(key, media.CancelToken())
+
+        def cancelled() -> None:
+            self.store.set_export_state(project_id, export_id, status="cancelled", error="")
+
         try:
+            if token.cancelled:
+                cancelled()
+                return
             job = self.store.get_export(project_id, export_id, with_plan=True)
             plan = job["plan"]
             project = self.store.get_project(project_id)
@@ -240,14 +269,22 @@ class JobRunner:
             def progress(value: float) -> None:
                 nonlocal last
                 self._check()
+                token.check()
                 now = time.monotonic()
                 if now - last > 0.5:
                     last = now
                     self.store.set_export_state(project_id, export_id, status="running", progress=value)
 
+            def step(text: str) -> None:
+                token.check()
+                with self._lock:
+                    self._export_steps[key] = text
+
             for item in items:
                 item.models_home = self.home
-            outputs = render.run_export(plan["name"], plan["mode"], items, out, Path(job["folder"]), workdir, progress)
+            # Its own token: «Annulla» terminates the ffmpeg of this export only.
+            with media.cancel_scope(token):
+                outputs = render.run_export(plan["name"], plan["mode"], items, out, Path(job["folder"]), workdir, progress, step)
             self.store.set_export_state(project_id, export_id, status="done", progress=1,
                                         outputs=[str(p) for p in outputs])
         except NotFound:
@@ -255,12 +292,18 @@ class JobRunner:
         except Exception as exc:  # noqa: BLE001 - report any failure to the UI
             if self.stopping:
                 return  # closing: marked as interrupted at the next launch
-            log.exception("export failed for %s/%s", project_id, export_id)
             try:
+                if token.cancelled:
+                    cancelled()
+                    return
+                log.exception("export failed for %s/%s", project_id, export_id)
                 self.store.set_export_state(project_id, export_id, status="error", error=str(exc))
             except NotFound:
                 pass
         finally:
+            with self._lock:
+                self._exports.pop(key, None)
+                self._export_steps.pop(key, None)
             # The graphics and segments of a failed export are hundreds of MB: never kept.
             shutil.rmtree(workdir, ignore_errors=True)
 
@@ -327,12 +370,16 @@ class JobRunner:
                     last = now
                     self.store.set_analysis_state(project_id, video_id, status="running", progress=value)
 
-            result = pipeline.analyze(source, self._models, fps=5.0, duration=video["duration"] or None, progress=progress)
+            # Read at every analysis: `Dati/visione.json` can be changed without restarting (vision/options.py).
+            from .vision import options as vision_options
+
+            result = pipeline.analyze(source, self._models, fps=5.0, duration=video["duration"] or None, progress=progress,
+                                      options=vision_options.load(self.home))
             pipeline.save(result, self.store.analysis_path(project_id, video_id))
             project = self.store.get_project(project_id, with_videos=False)
             team_map = guess_team_map((result.get("teams") or {}).get("colors_bgr"), project["home_color"], project["away_color"])
             self.store.set_analysis_state(project_id, video_id, status="done", progress=1,
-                                          stats=pipeline.summary(result), team_map=team_map)
+                                          stats=pipeline.summary(result, diagnose=True), team_map=team_map)
         except NotFound:
             pass
         except Exception as exc:  # noqa: BLE001 - report any failure to the UI

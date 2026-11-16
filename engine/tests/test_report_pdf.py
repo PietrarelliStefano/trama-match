@@ -169,3 +169,54 @@ def test_header_bands_in_the_teams_colours_with_readable_names(tmp_path):
     assert not report_pdf._dark(report_pdf._colour("#f5d400", report_pdf.INK))
     assert report_pdf._dark(report_pdf._colour("#990a2c", report_pdf.INK))
     assert "Parma" in "".join(_text_pages(result.path))
+
+
+def test_marks_say_where_the_blocks_with_a_ref_were_drawn(tmp_path):
+    blocks = [
+        {"type": "cover", "title": "Team Report", "team": "Roma", "color": "#8e1f2f", "sections": [], "ref": "section:cover"},
+        {"type": "section", "text": "1 - LA ROSA", "ref": "section:rosa"},
+        {"type": "table", "columns": ["#", "Giocatore"], "rows": [[str(i), "x"] for i in range(120)], "ref": "field:rosa:squad"},
+        {"type": "columns", "widths": [0.5, 0.5], "border": True,
+         "items": [[{"type": "comment", "text": "Molto aggressivi. " * 20, "ref": "comment:inattive_favore"}], [{"type": "paragraph", "text": "senza ref"}]]},
+        {"type": "pagebreak"},
+        {"type": "section", "text": "2 - TEAM OVERVIEW", "ref": "section:overview"},
+        {"type": "note", "text": "fine"},
+    ]
+    res = report_pdf.build_pdf(blocks, tmp_path / "r.pdf", "t", "f")
+    by_ref: dict[str, list[dict]] = {}
+    for m in res.marks:
+        by_ref.setdefault(m["ref"], []).append(m)
+        assert 0 <= m["x"] <= 1 and 0 <= m["y"] <= 1 and 0 < m["w"] <= 1 and 0 < m["h"] <= 1 and m["y"] + m["h"] <= 1.001
+    assert set(by_ref) == {"section:cover", "section:rosa", "field:rosa:squad", "comment:inattive_favore", "section:overview"}
+    assert by_ref["section:cover"][0]["page"] == 1 and by_ref["section:cover"][0]["h"] > 0.9
+    assert by_ref["section:rosa"][0]["page"] == 2
+    # A table split across pages leaves a mark on each of them.
+    assert [m["page"] for m in by_ref["field:rosa:squad"]] == [2, 3, 4]
+    # A block inside a table of columns is found too, in its own column.
+    inner = by_ref["comment:inattive_favore"][0]
+    assert inner["page"] == 4 and inner["w"] < 0.5 and inner["x"] < 0.1
+    assert by_ref["section:overview"][0]["page"] == res.pages == 5
+    # Without refs: no marks, and the same pages.
+    def bare(b: dict) -> dict:
+        out = {k: v for k, v in b.items() if k != "ref"}
+        if "items" in out and out["type"] == "columns":
+            out["items"] = [[bare(x) for x in col] for col in out["items"]]
+        return out
+
+    plain = [bare(b) for b in blocks]
+    again = report_pdf.build_pdf(plain, tmp_path / "p.pdf", "t", "f")
+    assert again.marks == [] and again.pages == res.pages
+
+
+def test_pages_as_pictures(tmp_path):
+    pytest.importorskip("pypdfium2")
+    res = report_pdf.build_pdf([{"type": "title", "text": "Uno"}, {"type": "pagebreak"}, {"type": "paragraph", "text": "Due"}], tmp_path / "r.pdf", "t", "")
+    assert report_pdf.can_render()
+    png = report_pdf.render_page(res.path, 2, 600)
+    image = PILImage.open(io.BytesIO(png))
+    assert image.format == "PNG" and image.width == 600 and abs(image.height / image.width - 297 / 210) < 0.01
+    assert image.convert("L").getextrema()[0] < 128      # something is drawn on it
+    with pytest.raises(KeyError):
+        report_pdf.render_page(res.path, 3)
+    with pytest.raises(FileNotFoundError):
+        report_pdf.render_page(tmp_path / "manca.pdf", 1)

@@ -1,5 +1,5 @@
 import { isConfirmed } from "../../analysis/tagging";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../api/client";
 import type { ExportJob, Project, Sequence, TagEvent } from "../../api/types";
 import { buildCodebook, type CodebookSettings } from "../../analysis/codebook";
@@ -10,7 +10,10 @@ import { groundView, type GroundView } from "../../editor/ground";
 import { studioLook } from "../../editor/theme";
 import { openSequenceId, whenSaved } from "../../editor/useSequences";
 import { FileBrowser } from "../../components/FileBrowser";
-import { formatDate, formatTime } from "../../lib/format";
+import { jobProgress, prepProgress, prepShare, prepText, PrepCancelled, rememberShare, renderCost, shareOf, STATUS_LABELS, stepText } from "../../editor/exportProgress";
+import { formatDateTime, formatTime } from "../../lib/format";
+import { refreshJobs as refreshAll } from "../../lib/jobs";
+import { notify } from "../../lib/notify";
 import "./ExportPage.css";
 
 type Source = "sequence" | "clips" | "tags";
@@ -34,6 +37,9 @@ export function ExportPage({ project }: { project: Project }) {
   const [audio, setAudio] = useState(true);
   const [picking, setPicking] = useState(false);
   const [busy, setBusy] = useState("");
+  // The graphics being drawn before the engine has the job: shown as the first row of the list, with its bar.
+  const [prep, setPrep] = useState<{ name: string; done: number; total: number; share: number } | null>(null);
+  const prepStopped = useRef(false);
   const [error, setError] = useState("");
   const team = project.analysis_team || "home";
 
@@ -93,8 +99,14 @@ export function ExportPage({ project }: { project: Project }) {
     const output: OutputOptions = { width, height, fps: 25, codec, quality, audio };
     const mode = source === "sequence" ? "sequence" : "clips";
     const label = source === "tags" ? `Clip ${codes.find(([k]) => k === tagCode)?.[1] ?? "dai tag"}` : name.trim() || sequence?.name || "Montaggio";
+    prepStopped.current = false;
     try {
-      setBusy("Preparo le grafiche…");
+      setBusy("Controllo la cartella…");
+      // Before anything is drawn: a folder that is not there or cannot be written is said now, not after the graphics.
+      await api.checkExportFolder(project.id, folder);
+      setBusy(prepText(0, 0));
+      setPrep({ name: label, done: 0, total: 0, share: 0 });
+      const cost = renderCost(items);
       // The same view of the pitch as in the editor, for what lies on the ground.
       const views = new Map<string, GroundView>();
       await Promise.all(items.map(async (it) => {
@@ -111,19 +123,40 @@ export function ExportPage({ project }: { project: Project }) {
       const { batch } = await api.createLayerBatch(project.id);
       const request = await buildRequest(
         items, { name: label, mode, folder, output }, canvasRenderer(width, height, viewOf, bannerOf, look),
-        (done, total) => setBusy(`Preparo le grafiche… ${done}/${total}`),
+        (done, total) => {
+          if (prepStopped.current) throw new PrepCancelled();
+          setBusy(prepText(done, total));
+          setPrep({ name: label, done, total, share: prepShare(total, cost) });
+        },
         (file, png) => api.putLayer(project.id, batch, file, png as Blob),
         viewOf,
         bannerOf,
       );
+      if (prepStopped.current) throw new PrepCancelled();
       setBusy("Avvio l'export…");
-      await api.createExport(project.id, { ...request, layers: batch });
+      const layers = request.items.reduce((n, it) => n + it.overlays.length + it.under.length, 0);
+      const job = await api.createExport(project.id, { ...request, layers: batch });
+      rememberShare(job.id, prepShare(layers, cost));
       await refreshJobs();
+      void refreshAll(project.id);
     } catch (e) {
-      setError((e as Error).message);
+      if (e instanceof PrepCancelled) notify("Export annullato: non è stato scritto nessun file", { subtle: true });
+      else setError((e as Error).message);
     } finally {
       setBusy("");
+      setPrep(null);
     }
+  };
+
+  const cancel = async (job: ExportJob) => {
+    try {
+      await api.cancelExport(project.id, job.id);
+    } catch (e) {
+      // Finished in the meantime: the list says how.
+      setError((e as Error).message);
+    }
+    await refreshJobs();
+    void refreshAll(project.id);
   };
 
   return (
@@ -146,7 +179,7 @@ export function ExportPage({ project }: { project: Project }) {
 
           {source !== "tags" ? (
             <label className="field">
-              <span>Sequenza</span>
+              <span>Montaggio</span>
               <select id="ex-seq" className="select" value={sequenceId} onChange={(e) => {
                 setSequenceId(e.target.value);
                 setName(sequences.find((s) => s.id === e.target.value)?.name ?? "");
@@ -171,7 +204,7 @@ export function ExportPage({ project }: { project: Project }) {
           )}
           <p className="muted export-summary tabular">
             {items.length === 0
-              ? source === "tags" ? "Nessun tag con questi filtri." : "La sequenza è vuota: aggiungi clip nell'Editor."
+              ? source === "tags" ? "Nessun tag con questi filtri." : "Il montaggio è vuoto: aggiungi clip nell'Editor."
               : `${items.length} ${items.length === 1 ? "elemento" : "elementi"} · ${formatTime(length)}${graphicsCount ? ` · ${graphicsCount} grafiche` : ""}`}
           </p>
         </div>
@@ -231,20 +264,41 @@ export function ExportPage({ project }: { project: Project }) {
       </section>
 
       <section className="panel export-queue">
-        <div className="panel-head"><h2>Esporta</h2></div>
+        <div className="panel-head"><h2>Export fatti</h2></div>
         <div className="panel-body">
-          {jobs.length === 0 && <p className="muted">Gli export avviati compaiono qui, con l'avanzamento.</p>}
+          {jobs.length === 0 && !prep && <p className="muted">Gli export avviati compaiono qui, con l'avanzamento.</p>}
           <ul className="jobs">
-            {jobs.map((j) => (
-              <li key={j.id} className="job">
+            {prep && (
+              <li className="job" id="job-prep">
                 <div className="job-top">
-                  <b className="job-name">{j.name}</b>
-                  <JobStatus job={j} />
+                  <b className="job-name">{prep.name}</b>
+                  <span className="badge warn tabular">{Math.round(prepProgress(prep.done, prep.total, prep.share) * 100)}%</span>
                 </div>
-                {(j.status === "running" || j.status === "pending") && (
-                  <div className="progress"><i style={{ width: `${Math.round(j.progress * 100)}%` }} /></div>
+                <div className="progress"><i style={{ width: `${prepProgress(prep.done, prep.total, prep.share) * 100}%` }} /></div>
+                <div className="job-actions">
+                  <span className="job-step tabular" role="status">{prepText(prep.done, prep.total)}</span>
+                  <button className="btn sm" onClick={() => { prepStopped.current = true; }}>Annulla</button>
+                </div>
+              </li>
+            )}
+            {jobs.map((j) => {
+              const going = j.status === "running" || j.status === "pending";
+              const share = jobProgress(j, shareOf(j.id));
+              return (
+              <li key={j.id} className={`job ${j.status}`}>
+                <div className="job-top">
+                  <b className="job-name" title={j.name}>{j.name}</b>
+                  <JobStatus job={j} percent={Math.round(share * 100)} />
+                </div>
+                {going && <div className="progress"><i style={{ width: `${share * 100}%` }} /></div>}
+                {going && (
+                  <div className="job-actions">
+                    <span className="job-step tabular" role="status">{stepText(j)}</span>
+                    <button className="btn sm job-cancel" onClick={() => void cancel(j)} title="Ferma l'export: nella cartella non resta nessun file">Annulla</button>
+                  </div>
                 )}
                 {j.status === "error" && <div className="job-error">{j.error}</div>}
+                {j.status === "cancelled" && <div className="muted job-note">{stepText(j)}</div>}
                 {j.status === "done" && (
                   <div className="job-files">
                     {j.outputs.slice(0, 4).map((path, i) => (
@@ -256,20 +310,22 @@ export function ExportPage({ project }: { project: Project }) {
                   </div>
                 )}
                 <div className="job-actions muted">
-                  <span className="job-date">{formatDate(j.created_at)} · {j.mode === "sequence" ? "video unico" : `${j.outputs.length || "più"} file`}</span>
+                  <span className="job-date tabular" title={j.folder}>{formatDateTime(j.created_at)} · {j.mode === "sequence" ? "video unico" : j.outputs.length ? `${j.outputs.length} file` : "un file per clip"}</span>
                   {j.status === "done" && (
-                    <button className="btn ghost sm" onClick={() => api.revealExport(project.id, j.id).catch((e: Error) => setError(e.message))}>
+                    <button className="btn ghost sm" title={j.folder}
+                      onClick={() => api.revealExport(project.id, j.id).catch((e: Error) => notify(e.message, { tone: "warn", ms: 12000 }))}>
                       Mostra nel Finder
                     </button>
                   )}
-                  {j.status !== "running" && j.status !== "pending" && (
+                  {!going && (
                     <button className="btn ghost sm" onClick={async () => { await api.deleteExport(project.id, j.id); void refreshJobs(); }} title="Toglie dall'elenco; i file restano">
                       Togli
                     </button>
                   )}
                 </div>
               </li>
-            ))}
+              );
+            })}
           </ul>
           <p className="muted hint">I dati dei tag (CSV, XML Sportscode) si esportano dalla pagina Analisi.</p>
         </div>
@@ -291,9 +347,10 @@ export function ExportPage({ project }: { project: Project }) {
   );
 }
 
-function JobStatus({ job }: { job: ExportJob }) {
-  if (job.status === "done") return <span className="badge ok">Pronto</span>;
-  if (job.status === "error") return <span className="badge danger">Errore</span>;
-  if (job.status === "pending") return <span className="badge warn">In coda</span>;
-  return <span className="badge warn tabular">{Math.round(job.progress * 100)}%</span>;
+function JobStatus({ job, percent }: { job: ExportJob; percent: number }) {
+  if (job.status === "done") return <span className="badge ok">{STATUS_LABELS.done}</span>;
+  if (job.status === "error") return <span className="badge danger">{STATUS_LABELS.error}</span>;
+  if (job.status === "cancelled") return <span className="badge">{STATUS_LABELS.cancelled}</span>;
+  if (job.status === "pending") return <span className="badge warn">{STATUS_LABELS.pending}</span>;
+  return <span className="badge warn tabular">{percent}%</span>;
 }

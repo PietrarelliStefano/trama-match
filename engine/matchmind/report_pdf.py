@@ -20,6 +20,9 @@ Block types:
 Titles (section, band, subheading, heading) never stay alone at the foot of a page: they move with what follows.
   {"type": "columns", "widths": [fractions], "items": [[block, …], …], "border"?} · {"type": "box", "items": [block, …]}
   {"type": "spacer", "height" (mm)} · {"type": "pagebreak"}
+Any block, nested ones too, may carry "ref" (a name chosen by the interface): build_pdf() then says where it was
+drawn (`PdfResult.marks`: page and rectangle), so the preview can lead from a place on the page to its field.
+`render_page()` gives a page of the written PDF as a picture (pypdfium2), for the preview in real pages.
 """
 
 from __future__ import annotations
@@ -30,7 +33,7 @@ import os
 import re
 import threading
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from xml.sax.saxutils import escape
@@ -503,6 +506,39 @@ def _dark(c: colors.Color) -> bool:
     return 0.2126 * c.red + 0.7152 * c.green + 0.0722 * c.blue < 0.55
 
 
+# -- where the blocks end up ---------------------------------------------------
+
+def _mark(flow: Any, ref: str, marks: list[dict[str, Any]]) -> None:
+    """Notes in `marks` where `flow` is drawn (page, rectangle as fractions of the page from its top-left corner).
+
+    Works inside table cells too (columns, boxes), and follows the pieces of a flowable split across pages.
+    """
+    size = [0.0, 0.0]
+    wrap, draw_on, split = flow.wrap, flow.drawOn, flow.split
+
+    def wrapped(aw: float, ah: float) -> tuple[float, float]:
+        w, h = wrap(aw, ah)
+        size[0], size[1] = w, h
+        return w, h
+
+    def drawn(canvas: Any, x: float, y: float, *args: Any, **kwargs: Any) -> None:
+        draw_on(canvas, x, y, *args, **kwargs)
+        ax, ay = canvas.absolutePosition(x, y)
+        w, h = min(size[0], PAGE_W), min(size[1], PAGE_H)
+        if w > 0 and h > 0:
+            marks.append({"ref": ref, "page": canvas.getPageNumber(), "x": round(ax / PAGE_W, 4),
+                          "y": round((PAGE_H - ay - h) / PAGE_H, 4), "w": round(w / PAGE_W, 4), "h": round(h / PAGE_H, 4)})
+
+    def pieces(aw: float, ah: float) -> list[Any]:
+        parts = split(aw, ah)
+        for part in parts:
+            if part is not flow:
+                _mark(part, ref, marks)
+        return parts
+
+    flow.wrap, flow.drawOn, flow.split = wrapped, drawn, pieces
+
+
 # -- blocks -> flowables -------------------------------------------------------
 
 def _boxed(inner: list[Any], width: float, border: bool = True) -> Table:
@@ -513,123 +549,135 @@ def _boxed(inner: list[Any], width: float, border: bool = True) -> Table:
     return t
 
 
-def flowables(blocks: list[dict[str, Any]], avail: float = FRAME_W, prefix: str = "Blocco") -> list[Any]:
+def flowables(blocks: list[dict[str, Any]], avail: float = FRAME_W, prefix: str = "Blocco",
+              marks: list[dict[str, Any]] | None = None) -> list[Any]:
     out: list[Any] = []
     for n, b in enumerate(blocks, 1):
         what = f"{prefix} {n}"
         if not isinstance(b, dict):
             raise PdfInputError(f"{what} non valido")
-        kind = b.get("type")
-        if kind == "header":
-            continue
-        if kind == "cover":
-            out += [NextPageTemplate("page"), Cover(b, what), PageBreak()]
-        elif kind == "title":
-            text = [_p(b.get("text", ""), "title")] + ([_p(b["subtitle"], "subtitle")] if b.get("subtitle") else [])
-            logo = b.get("logo")
-            if isinstance(logo, str) and "," in logo:
-                data, iw, ih = _decode(logo, f"{what} (logo)")
-                size = 17 * mm
-                lw, lh = (size, size * ih / iw) if iw >= ih else (size * iw / ih, size)
-                row = Table([[Image(io.BytesIO(data), width=lw, height=lh), text]], colWidths=[size + 4 * mm, avail - size - 4 * mm])
-                row.setStyle(TableStyle([("FONTNAME", (0, 0), (-1, -1), fonts()[0]), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-                                         ("LEFTPADDING", (0, 0), (-1, -1), 0)]))
-                out.append(row)
-            else:
-                out.extend(text)
-        elif kind == "section":
-            if b.get("text"):
-                out.append(SectionTitle(b["text"], _colour(b.get("color"), colors.HexColor("#d62a2a"))))
-        elif kind == "band":
-            if b.get("text"):
-                out.append(Band(b["text"], _colour(b.get("color"), BLUE), avail * float(b.get("width") or 0.62)))
-        elif kind == "subheading":
-            if b.get("text"):
-                out.append(SubHeading(b["text"]))
-        elif kind in ("heading", "paragraph", "note", "comment"):
-            if b.get("text"):
-                out.append(_p(b["text"], kind))
-        elif kind == "fields":
-            for item in b.get("items") or []:
-                if isinstance(item, dict) and item.get("label"):
-                    label = escape(_clean(item["label"]))
-                    text = escape(_clean(item.get("text") or "")).replace("\n", "<br/>")
-                    out.append(_p(f'<u><font color="#1f5e8c">{label}</font></u>: {text}', "field", markup=True))
-        elif kind == "bullets":
-            items = [ListItem(_p(i, "paragraph"), leftIndent=10) for i in b.get("items") or [] if i]
-            if items:
-                out.append(ListFlowable(items, bulletType="bullet", start="•", leftIndent=10, bulletFontSize=8,
-                                        bulletFontName=fonts()[0]))
-        elif kind == "table":
-            out.append(_table(b, avail, what))
-            out.append(Spacer(1, 5))
-        elif kind == "image":
-            try:
-                width = float(b.get("width", 1.0))
-            except (TypeError, ValueError):
-                width = 1.0
-            pic = _image(b.get("src", ""), width, b.get("caption"), avail, what, _max_h(b))
-            for x in pic:
-                x.hAlign = "CENTER"
-            # Plain flowables, not a KeepTogether: one could not be measured inside a table cell (columns, box)
-            # and would not be taken along by the title before it. The picture stays with its caption.
-            for x in pic[:-1]:
-                x.keepWithNext = 1
-            out.extend(pic)
-            out.append(Spacer(1, 4))
-        elif kind == "images":
-            items = [i for i in b.get("items") or [] if isinstance(i, dict)]
-            if items:
-                try:
-                    whole = max(0.2, min(1.0, float(b.get("width") or 1.0)))
-                except (TypeError, ValueError):
-                    whole = 1.0
-                frac = whole / len(items)
-                cells = [_image(i.get("src", ""), 0.97, i.get("caption"), avail * frac - 4, f"{what}, immagine {k + 1}",
-                                _max_h(b))
-                         for k, i in enumerate(items)]
-                row = Table([cells], colWidths=[avail * frac] * len(items), hAlign="CENTER")
-                row.setStyle(TableStyle([("FONTNAME", (0, 0), (-1, -1), fonts()[0]), ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                                         ("ALIGN", (0, 0), (-1, -1), "CENTER"), ("LEFTPADDING", (0, 0), (-1, -1), 2)]))
-                out.append(row)
-                out.append(Spacer(1, 4))
-        elif kind == "columns":
-            parts = [p if isinstance(p, list) else [] for p in b.get("items") or []]
-            if parts:
-                widths = b.get("widths")
-                try:
-                    fr = [float(x) for x in widths] if widths and len(widths) == len(parts) else [1 / len(parts)] * len(parts)
-                except (TypeError, ValueError):
-                    fr = [1 / len(parts)] * len(parts)
-                pad = 3
-                col_w = [avail * f for f in fr]
-                cells = [flowables(p, max(20.0, w - 2 * pad), f"{what}, colonna {k + 1}, blocco") or [Spacer(1, 1)]
-                         for k, (p, w) in enumerate(zip(parts, col_w))]
-                row = Table([cells], colWidths=col_w)
-                style = [("FONTNAME", (0, 0), (-1, -1), fonts()[0]), ("VALIGN", (0, 0), (-1, -1), b.get("valign", "TOP").upper()),
-                         ("LEFTPADDING", (0, 0), (-1, -1), pad), ("RIGHTPADDING", (0, 0), (-1, -1), pad),
-                         ("TOPPADDING", (0, 0), (-1, -1), 2), ("BOTTOMPADDING", (0, 0), (-1, -1), 2)]
-                if b.get("border"):
-                    style += [("GRID", (0, 0), (-1, -1), 0.6, INK)]
-                for k, bg in enumerate(b.get("backgrounds") or []):
-                    if bg and k < len(parts):
-                        style.append(("BACKGROUND", (k, 0), (k, 0), _colour(bg, ROW_BG)))
-                row.setStyle(TableStyle(style))
-                out.append(row)
-                out.append(Spacer(1, 3))
-        elif kind == "box":
-            inner = flowables([i for i in b.get("items") or [] if isinstance(i, dict)], avail - 12, f"{what}, blocco")
-            if inner:
-                out.append(_boxed(inner, avail))
-                out.append(Spacer(1, 4))
-        elif kind == "spacer":
-            try:
-                out.append(Spacer(1, max(0.0, min(200.0, float(b.get("height") or 0))) * mm))
-            except (TypeError, ValueError):
-                pass
-        elif kind == "pagebreak":
-            out.append(PageBreak())
+        start = len(out)
+        _block(b, out, avail, what, marks)
+        ref = b.get("ref")
+        if marks is not None and isinstance(ref, str) and ref:
+            for flow in out[start:]:
+                if not isinstance(flow, (Spacer, PageBreak, NextPageTemplate)):
+                    _mark(flow, ref[:80], marks)
     return out
+
+
+def _block(b: dict[str, Any], out: list[Any], avail: float, what: str, marks: list[dict[str, Any]] | None) -> None:
+    """The flowables of one block, added to `out`."""
+    kind = b.get("type")
+    if kind == "header":
+        return
+    if kind == "cover":
+        out += [NextPageTemplate("page"), Cover(b, what), PageBreak()]
+    elif kind == "title":
+        text = [_p(b.get("text", ""), "title")] + ([_p(b["subtitle"], "subtitle")] if b.get("subtitle") else [])
+        logo = b.get("logo")
+        if isinstance(logo, str) and "," in logo:
+            data, iw, ih = _decode(logo, f"{what} (logo)")
+            size = 17 * mm
+            lw, lh = (size, size * ih / iw) if iw >= ih else (size * iw / ih, size)
+            row = Table([[Image(io.BytesIO(data), width=lw, height=lh), text]], colWidths=[size + 4 * mm, avail - size - 4 * mm])
+            row.setStyle(TableStyle([("FONTNAME", (0, 0), (-1, -1), fonts()[0]), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                                     ("LEFTPADDING", (0, 0), (-1, -1), 0)]))
+            out.append(row)
+        else:
+            out.extend(text)
+    elif kind == "section":
+        if b.get("text"):
+            out.append(SectionTitle(b["text"], _colour(b.get("color"), colors.HexColor("#d62a2a"))))
+    elif kind == "band":
+        if b.get("text"):
+            out.append(Band(b["text"], _colour(b.get("color"), BLUE), avail * float(b.get("width") or 0.62)))
+    elif kind == "subheading":
+        if b.get("text"):
+            out.append(SubHeading(b["text"]))
+    elif kind in ("heading", "paragraph", "note", "comment"):
+        if b.get("text"):
+            out.append(_p(b["text"], kind))
+    elif kind == "fields":
+        for item in b.get("items") or []:
+            if isinstance(item, dict) and item.get("label"):
+                label = escape(_clean(item["label"]))
+                text = escape(_clean(item.get("text") or "")).replace("\n", "<br/>")
+                out.append(_p(f'<u><font color="#1f5e8c">{label}</font></u>: {text}', "field", markup=True))
+    elif kind == "bullets":
+        items = [ListItem(_p(i, "paragraph"), leftIndent=10) for i in b.get("items") or [] if i]
+        if items:
+            out.append(ListFlowable(items, bulletType="bullet", start="•", leftIndent=10, bulletFontSize=8,
+                                    bulletFontName=fonts()[0]))
+    elif kind == "table":
+        out.append(_table(b, avail, what))
+        out.append(Spacer(1, 5))
+    elif kind == "image":
+        try:
+            width = float(b.get("width", 1.0))
+        except (TypeError, ValueError):
+            width = 1.0
+        pic = _image(b.get("src", ""), width, b.get("caption"), avail, what, _max_h(b))
+        for x in pic:
+            x.hAlign = "CENTER"
+        # Plain flowables, not a KeepTogether: one could not be measured inside a table cell (columns, box)
+        # and would not be taken along by the title before it. The picture stays with its caption.
+        for x in pic[:-1]:
+            x.keepWithNext = 1
+        out.extend(pic)
+        out.append(Spacer(1, 4))
+    elif kind == "images":
+        items = [i for i in b.get("items") or [] if isinstance(i, dict)]
+        if items:
+            try:
+                whole = max(0.2, min(1.0, float(b.get("width") or 1.0)))
+            except (TypeError, ValueError):
+                whole = 1.0
+            frac = whole / len(items)
+            cells = [_image(i.get("src", ""), 0.97, i.get("caption"), avail * frac - 4, f"{what}, immagine {k + 1}",
+                            _max_h(b))
+                     for k, i in enumerate(items)]
+            row = Table([cells], colWidths=[avail * frac] * len(items), hAlign="CENTER")
+            row.setStyle(TableStyle([("FONTNAME", (0, 0), (-1, -1), fonts()[0]), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                                     ("ALIGN", (0, 0), (-1, -1), "CENTER"), ("LEFTPADDING", (0, 0), (-1, -1), 2)]))
+            out.append(row)
+            out.append(Spacer(1, 4))
+    elif kind == "columns":
+        parts = [p if isinstance(p, list) else [] for p in b.get("items") or []]
+        if parts:
+            widths = b.get("widths")
+            try:
+                fr = [float(x) for x in widths] if widths and len(widths) == len(parts) else [1 / len(parts)] * len(parts)
+            except (TypeError, ValueError):
+                fr = [1 / len(parts)] * len(parts)
+            pad = 3
+            col_w = [avail * f for f in fr]
+            cells = [flowables(p, max(20.0, w - 2 * pad), f"{what}, colonna {k + 1}, blocco", marks) or [Spacer(1, 1)]
+                     for k, (p, w) in enumerate(zip(parts, col_w))]
+            row = Table([cells], colWidths=col_w)
+            style = [("FONTNAME", (0, 0), (-1, -1), fonts()[0]), ("VALIGN", (0, 0), (-1, -1), b.get("valign", "TOP").upper()),
+                     ("LEFTPADDING", (0, 0), (-1, -1), pad), ("RIGHTPADDING", (0, 0), (-1, -1), pad),
+                     ("TOPPADDING", (0, 0), (-1, -1), 2), ("BOTTOMPADDING", (0, 0), (-1, -1), 2)]
+            if b.get("border"):
+                style += [("GRID", (0, 0), (-1, -1), 0.6, INK)]
+            for k, bg in enumerate(b.get("backgrounds") or []):
+                if bg and k < len(parts):
+                    style.append(("BACKGROUND", (k, 0), (k, 0), _colour(bg, ROW_BG)))
+            row.setStyle(TableStyle(style))
+            out.append(row)
+            out.append(Spacer(1, 3))
+    elif kind == "box":
+        inner = flowables([i for i in b.get("items") or [] if isinstance(i, dict)], avail - 12, f"{what}, blocco", marks)
+        if inner:
+            out.append(_boxed(inner, avail))
+            out.append(Spacer(1, 4))
+    elif kind == "spacer":
+        try:
+            out.append(Spacer(1, max(0.0, min(200.0, float(b.get("height") or 0))) * mm))
+        except (TypeError, ValueError):
+            pass
+    elif kind == "pagebreak":
+        out.append(PageBreak())
 
 
 # -- page header --------------------------------------------------------------
@@ -710,6 +758,8 @@ class PdfResult:
     path: Path
     pages: int
     max_pages: int | None = None
+    # Where the blocks with a "ref" were drawn: {"ref", "page" (from 1), "x", "y", "w", "h"} (fractions of the page).
+    marks: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def fits(self) -> bool:
@@ -736,6 +786,7 @@ def build_pdf(blocks: list[dict[str, Any]], path: Path, title: str, footer: str,
     header = next((b for b in blocks if isinstance(b, dict) and b.get("type") == "header"), None)
     head = _header_drawer(header)
     has_cover = any(isinstance(b, dict) and b.get("type") == "cover" for b in blocks)
+    marks: list[dict[str, Any]] = []
 
     def page(c, doc) -> None:  # noqa: ANN001 - reportlab callback
         if head:
@@ -768,14 +819,14 @@ def build_pdf(blocks: list[dict[str, Any]], path: Path, title: str, footer: str,
             templates.insert(0, PageTemplate("cover", frames=[cover]))
         doc.addPageTemplates(templates)
         try:
-            doc.build(flowables(blocks))
+            doc.build(flowables(blocks, marks=marks))
         except LayoutError as exc:
             raise PdfLayoutError("Il report non si impagina: un blocco (tabella o testo) è più alto di una pagina") from exc
         pages = doc.page
         os.replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
-    return PdfResult(path=path, pages=pages, max_pages=max_pages)
+    return PdfResult(path=path, pages=pages, max_pages=max_pages, marks=marks)
 
 
 def build(blocks: list[dict[str, Any]], path: Path, title: str, footer: str, max_pages: int | None = None) -> Path:
@@ -786,3 +837,44 @@ def build(blocks: list[dict[str, Any]], path: Path, title: str, footer: str, max
 def page_count(path: Path) -> int:
     """Pages of a PDF written by build() (for tests and checks)."""
     return len(re.findall(rb"/Type\s*/Page[^s]", path.read_bytes()))
+
+
+# -- pages as pictures (preview) -----------------------------------------------
+# PDFium is not thread-safe: one page at a time.
+_raster_lock = threading.Lock()
+
+
+class PdfPreviewUnavailable(PdfError):
+    """pypdfium2 is not installed: the interface falls back to its own preview."""
+
+
+def can_render() -> bool:
+    try:
+        import pypdfium2  # noqa: F401
+    except Exception:  # noqa: BLE001 - missing or broken library: no pictures, the rest works
+        return False
+    return True
+
+
+def render_page(path: Path, page: int, width: int = 1240) -> bytes:
+    """Page `page` (from 1) of a PDF as a PNG `width` pixels wide. KeyError if the page is not there."""
+    try:
+        import pypdfium2 as pdfium
+    except Exception as exc:  # noqa: BLE001
+        raise PdfPreviewUnavailable("Anteprima a pagine non disponibile: manca la libreria pypdfium2") from exc
+    width = max(200, min(2400, int(width)))
+    data = path.read_bytes()   # read whole: the file may be replaced by the next build while we draw
+    with _raster_lock:
+        pdf = pdfium.PdfDocument(data)
+        try:
+            if not 1 <= page <= len(pdf):
+                raise KeyError(page)
+            sheet = pdf[page - 1]
+            bitmap = sheet.render(scale=width / sheet.get_width())
+            image = bitmap.to_pil()
+            out = io.BytesIO()
+            image.save(out, format="PNG", compress_level=3)
+            sheet.close()
+            return out.getvalue()
+        finally:
+            pdf.close()

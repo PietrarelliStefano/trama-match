@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
+import { commands, onFileDrop } from "../lib/commands";
+import { notify } from "../lib/notify";
 import { useCommands } from "../lib/useCommands";
+import { setGaraTab } from "../workspace/pages/garaTabs";
 import { TeamMark } from "../components/TeamMark";
 import { api } from "../api/client";
 import type { ExternalSample, ProjectSummary } from "../api/types";
@@ -7,7 +10,7 @@ import { ConfirmDialog, Dialog } from "../components/Dialog";
 import { formatDate, formatDuration } from "../lib/format";
 import { navigate } from "../lib/router";
 import { NewMatchDialog } from "./NewMatchDialog";
-import { workChips, workStage } from "./workStatus";
+import { nextStep, workChips, workStage, type NextStep } from "./workStatus";
 import "./ProjectsScreen.css";
 
 export type SortKey = "recent" | "date" | "name" | "work";
@@ -48,14 +51,63 @@ export function visibleProjects(projects: ProjectSummary[], query: string, sort:
 export function ProjectsScreen() {
   const [projects, setProjects] = useState<ProjectSummary[] | null>(null);
   const [error, setError] = useState("");
-  const [creating, setCreating] = useState(false);
-  useCommands({ "projects:new": () => setCreating(true) });
+  // false = closed, "" = open, a path = open on a video dropped on the window.
+  const [creating, setCreatingWith] = useState<string | false>(false);
+  const setCreating = (open: boolean) => setCreatingWith(open ? "" : false);
   const [deleting, setDeleting] = useState<ProjectSummary | null>(null);
   const [sampling, setSampling] = useState(false);
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<SortKey>(readSort);
 
   const open = (id: string) => navigate({ screen: "project", projectId: id, page: "gara" });
+  const take = (id: string, step: NextStep) => {
+    if (step.tab) setGaraTab(step.tab);
+    navigate({ screen: "project", projectId: id, page: step.page });
+  };
+  useCommands({ "projects:new": () => setCreating(true), "help:sample": () => setSampling(true) });
+
+  // A video dragged onto the window starts «Nuova gara» with it. Only the Mac app knows the path of a dropped
+  // file (it calls `window.matchmind.dropFile`); a browser never gives it to the page, and says so.
+  const [dropping, setDropping] = useState(false);
+  useEffect(() => onFileDrop((path) => setCreatingWith(path)), []);
+  useEffect(() => {
+    const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes("Files");
+    let depth = 0;
+    const over = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault(); // without this the window opens the file instead of the page getting the drop
+    };
+    const enter = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      depth += 1;
+      setDropping(true);
+    };
+    const leave = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      depth = Math.max(0, depth - 1);
+      if (!depth) setDropping(false);
+    };
+    const drop = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      depth = 0;
+      setDropping(false);
+      // In the Mac app the engine sends the path right after this event; here there is none to read.
+      const inApp = /pywebview/i.test(navigator.userAgent) || "pywebview" in window;
+      if (!inApp) notify("Nel browser il percorso di un file trascinato non è disponibile: usa «Nuova gara» e scegli il video.", { action: { label: "Nuova gara", run: () => setCreating(true) } });
+    };
+    window.addEventListener("dragover", over);
+    window.addEventListener("dragenter", enter);
+    window.addEventListener("dragleave", leave);
+    window.addEventListener("drop", drop);
+    return () => {
+      window.removeEventListener("dragover", over);
+      window.removeEventListener("dragenter", enter);
+      window.removeEventListener("dragleave", leave);
+      window.removeEventListener("drop", drop);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // A match from open tracking and event data, to try the analysis without a provider: the project is created at
   // once and filled in the background (the Gara page shows the import's progress).
@@ -87,14 +139,21 @@ export function ProjectsScreen() {
   const sampleTitle = "Crea una gara con dati aperti (tracking o eventi) per provare l'analisi: serve Internet la prima volta";
 
   return (
-    <div className="projects">
+    <div className={`projects${dropping ? " dropping" : ""}`}>
+      {dropping && <div className="projects-drop" aria-hidden>Rilascia il video per creare una nuova gara</div>}
       <header className="projects-head">
         <div className="brand">
           <PitchMark />
           <h1>MatchMind</h1>
         </div>
         <div className="projects-actions">
-          <button className="btn primary" onClick={() => setCreating(true)}>
+          <button className="btn ghost sm projects-key" onClick={() => commands.run("app:palette")} title="Cerca un comando o una gara (⌘K)" aria-label="Cerca un comando o una gara">
+            <span aria-hidden>⌘K</span>
+          </button>
+          <button className="btn ghost sm projects-key" onClick={() => commands.run("help:shortcuts")} title="Scorciatoie da tastiera (?)" aria-label="Scorciatoie da tastiera">
+            <span aria-hidden>⌨</span>
+          </button>
+          <button className="btn primary" onClick={() => setCreating(true)} title="Nuova gara (⌘N)">
             Nuova gara
           </button>
         </div>
@@ -132,9 +191,6 @@ export function ProjectsScreen() {
                   </option>
                 ))}
               </select>
-              <button className="btn ghost bordered" onClick={createSample} disabled={sampling} title={sampleTitle}>
-                Partita di esempio
-              </button>
             </div>
           )}
         </div>
@@ -166,8 +222,15 @@ export function ProjectsScreen() {
             </button>
           </p>
         )}
+        {projects && projects.length > 0 && (
+          <p className="muted hint projects-foot">
+            Per provare l'analisi senza un video tuo: Aiuto › Partita di esempio, oppure ⌘K e scrivi «esempio».
+          </p>
+        )}
         <ul className="match-grid">
-          {shown.map((p) => (
+          {shown.map((p) => {
+            const step = nextStep(p.work);
+            return (
             <li key={p.id} className="match-card">
               <button className="match-open" onClick={() => open(p.id)} aria-label={`Apri ${p.name}`}>
                 <div className="match-meta eyebrow">
@@ -201,6 +264,13 @@ export function ProjectsScreen() {
                   <span>Modificata {formatDate(p.updated_at)}</span>
                 </div>
               </button>
+              {step && (
+                <button className={`match-next${step.tone ? ` ${step.tone}` : ""}`} onClick={() => take(p.id, step)} title={step.title} aria-label={`Prossimo passo per ${p.name}: ${step.label}`}>
+                  <span className="match-next-eyebrow">Prossimo passo</span>
+                  <span className="match-next-label">{step.label}</span>
+                  <span aria-hidden>→</span>
+                </button>
+              )}
               <button
                 className="btn ghost sm match-delete"
                 onClick={() => setDeleting(p)}
@@ -210,13 +280,15 @@ export function ProjectsScreen() {
                 Elimina
               </button>
             </li>
-          ))}
+            );
+          })}
         </ul>
       </main>
 
       {sampling && <SampleDialog onClose={() => setSampling(false)} onCreated={open} />}
-      {creating && (
+      {creating !== false && (
         <NewMatchDialog
+          initialVideo={creating || undefined}
           onClose={() => setCreating(false)}
           onCreated={(project) => {
             setCreating(false);

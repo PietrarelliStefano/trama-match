@@ -6,6 +6,7 @@ import base64
 import bisect
 import binascii
 import json
+import logging
 import os
 import re
 import secrets
@@ -267,6 +268,31 @@ def default_export_folder(settings: Settings, project_name: str) -> Path:
     return base / (re.sub(r'[\\/:*?"<>|]+', " ", project_name).strip() or "Gara")
 
 
+def export_folder_problem(folder: Path, default: Path) -> str:
+    """Why an export cannot be written to this folder, in Italian for the analyst; empty when it can.
+    A folder that is not there yet is created by the export only if it is the one MatchMind proposes or a
+    new folder inside one that exists: a longer path that does not exist is nearly always a typing mistake."""
+    if not folder.is_absolute():
+        return "La cartella di destinazione deve essere un percorso completo"
+    try:
+        if folder.exists():
+            if not folder.is_dir():
+                return f"«{folder}» è un file, non una cartella: scegli una cartella."
+            if not os.access(folder, os.W_OK | os.X_OK):
+                return f"Non si può scrivere nella cartella «{folder}»: scegline un'altra."
+            return ""
+        parent = folder.parent
+        while not parent.exists() and parent != parent.parent:
+            parent = parent.parent
+        if folder != default and parent != folder.parent:
+            return f"La cartella «{folder}» non esiste: scegline una che c'è già (pulsante «Scegli…») o creala prima."
+        if not parent.is_dir() or not os.access(parent, os.W_OK | os.X_OK):
+            return f"Non si può creare la cartella «{folder}»: qui non si può scrivere. Scegline un'altra."
+    except OSError:
+        return f"La cartella «{folder}» non si può usare: scegline un'altra."
+    return ""
+
+
 # Names the engine answers to. A web page open in the browser could otherwise reach it through DNS rebinding
 # (a name of its own that resolves to 127.0.0.1) and read files and videos or delete matches.
 # "testserver" is the name the test client uses.
@@ -288,6 +314,12 @@ def _host_name(header: str) -> str:
     if header.startswith("["):
         return header[1:].split("]", 1)[0]
     return header.rsplit(":", 1)[0] if header.count(":") == 1 else header
+
+
+log = logging.getLogger("matchmind.api")
+
+# After FotMob did not answer for a match, how long before it is asked again.
+FOTMOB_RETRY_S = 600
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -337,6 +369,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/projects/{project_id}")
     def get_project(project_id: str) -> dict[str, Any]:
         return store.get_project(project_id)
+
+    @app.get("/api/projects/{project_id}/work")
+    def project_work(project_id: str) -> dict[str, Any]:
+        """What has been done on the match so far (the same summary as in the list of matches)."""
+        return store.project_work(project_id)
 
     @app.patch("/api/projects/{project_id}")
     def update_project(project_id: str, body: ProjectPatch) -> dict[str, Any]:
@@ -570,9 +607,32 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         project = store.get_project(project_id, with_videos=False)
         return {"folder": str(default_export_folder(settings, project["name"]))}
 
+    @app.get("/api/projects/{project_id}/export-folder/check")
+    def check_export_folder(project_id: str, folder: str = Query(max_length=2000)) -> dict[str, str]:
+        """Asked before the graphics are prepared: a folder that cannot be written is said at once, in Italian."""
+        project = store.get_project(project_id, with_videos=False)
+        default = default_export_folder(settings, project["name"])
+        target = Path(folder).expanduser() if folder.strip() else default
+        problem = export_folder_problem(target, default)
+        if problem:
+            raise HTTPException(422, problem)
+        return {"folder": str(target)}
+
     @app.get("/api/projects/{project_id}/exports")
     def list_exports(project_id: str) -> list[dict[str, Any]]:
-        return store.list_exports(project_id)
+        # The step in progress («Clip 3 di 8») is only known to the runner, and only while the export runs.
+        return [{**job, "step": jobs.export_step(project_id, job["id"])} for job in store.list_exports(project_id)]
+
+    @app.post("/api/projects/{project_id}/exports/{export_id}/cancel")
+    def cancel_export(project_id: str, export_id: str) -> dict[str, Any]:
+        """«Annulla»: stops the export queued or running. Nothing of it stays in the destination folder."""
+        job = store.get_export(project_id, export_id)
+        if job["status"] not in ("pending", "running"):
+            raise HTTPException(409, "Questo export è già finito.")
+        # Not known to the runner (left behind by a crash) or still waiting for its turn: marked here, at once.
+        if not jobs.cancel_export(project_id, export_id) or job["status"] == "pending":
+            store.set_export_state(project_id, export_id, status="cancelled", error="")
+        return {**store.get_export(project_id, export_id), "step": ""}
 
     @app.post("/api/projects/{project_id}/exports", status_code=202)
     def create_export(project_id: str, body: ExportIn) -> dict[str, Any]:
@@ -594,9 +654,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             for overlay in [*item.overlays, *item.under]:
                 if overlay.file not in body.files and not (layers and (layers / overlay.file).is_file()):
                     raise HTTPException(422, f"Grafica mancante: {overlay.file}")
-        folder = Path(body.folder).expanduser() if body.folder else default_export_folder(settings, project["name"])
-        if not folder.is_absolute():
-            raise HTTPException(422, "La cartella di destinazione deve essere un percorso completo")
+        default_folder = default_export_folder(settings, project["name"])
+        folder = Path(body.folder).expanduser() if body.folder else default_folder
+        problem = export_folder_problem(folder, default_folder)
+        if problem:
+            raise HTTPException(422, problem)
         # Everything checked before the job exists: a refused export must not stay in the list as "pending".
         decoded: dict[str, bytes] = {}
         for name, data in body.files.items():
@@ -623,7 +685,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             store.delete_export(project_id, job["id"])
             raise HTTPException(500, f"Grafiche non salvate: {exc}") from exc
         jobs.enqueue_export(project_id, job["id"])
-        return job
+        return {**job, "step": ""}
 
     @app.delete("/api/projects/{project_id}/exports/{export_id}", status_code=204)
     def delete_export(project_id: str, export_id: str) -> None:
@@ -1067,6 +1129,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         updated = store.update_project(project_id, changes)
         return {"project": updated, "players": store.list_players(project_id)}
 
+    # Matches whose FotMob search failed (no network, service blocked): monotonic time before which it is not tried again.
+    fotmob_retry_after: dict[str, float] = {}
+    app.state.fotmob_retry_after = fotmob_retry_after
+
     def _fotmob_doc(project: dict[str, Any]) -> tuple[dict[str, Any], bool]:
         """The saved FotMob match, and whether FotMob lists the teams the other way round from the project."""
         doc = fotmob.details(project["fotmob_event"], opendata_cache)
@@ -1082,6 +1148,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         day = project.get("match_date") or ""
         if project.get("fotmob_event") or not day:
             return {"project": store.get_project(project_id), "players": store.list_players(project_id)}
+        if time.monotonic() < fotmob_retry_after.get(project_id, 0.0):
+            # It did not answer a moment ago: the page asks at every opening of Analisi, FotMob is asked again later.
+            return {"project": store.get_project(project_id), "players": store.list_players(project_id), "unavailable": True}
         try:
             match = fotmob.find_match(project["home_name"], project["away_name"], day, opendata_cache)
             if not match:
@@ -1091,7 +1160,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             doc, swapped = _fotmob_doc(project)
             lu = fotmob.lineup(doc)
         except (opendata.SourceError, ValueError, KeyError, TypeError) as exc:
-            raise HTTPException(502, f"FotMob non raggiungibile: {exc}") from exc
+            # An optional second source (the match stays on ESPN and the roles): not an error for the page, which
+            # would show it in the console at every opening. One line in the log, and no new attempt for a while.
+            fotmob_retry_after[project_id] = time.monotonic() + FOTMOB_RETRY_S
+            log.warning("FotMob non raggiungibile per la gara %s (riprovo tra %d minuti): %s", project_id, FOTMOB_RETRY_S // 60, exc)
+            return {"project": store.get_project(project_id), "players": store.list_players(project_id), "unavailable": True}
+        fotmob_retry_after.pop(project_id, None)
         if swapped:
             lu = {"home": lu["away"], "away": lu["home"]}
         players = store.list_players(project_id)
@@ -1228,11 +1302,39 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             headers["Access-Control-Expose-Headers"] = "X-MatchMind-Warning"
         return FileResponse(result.path, media_type="application/pdf", filename=name, headers=headers)
 
+    @app.post("/api/reports/{report_id}/preview")
+    def report_preview(report_id: str, body: PdfIn) -> dict[str, Any]:
+        """Builds the PDF behind the preview: page count and where the blocks with a "ref" were drawn."""
+        _report(report_id)
+        if not report_pdf.can_render():
+            raise HTTPException(501, "Anteprima a pagine non disponibile: manca la libreria pypdfium2")
+        try:
+            result = report_pdf.build_pdf(body.blocks, reports.preview_path(report_id), body.title, body.footer)
+        except report_pdf.PdfError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001 - as the export
+            raise HTTPException(422, f"PDF non creato: {str(exc).strip() or type(exc).__name__}") from exc
+        return {"pages": result.pages, "marks": result.marks, "version": secrets.token_hex(4)}
+
+    @app.get("/api/reports/{report_id}/preview/{page}")
+    def report_preview_page(report_id: str, page: int, width: int = Query(default=1240, ge=200, le=2400)) -> Response:
+        """A page of the preview PDF as a PNG."""
+        _report(report_id)
+        try:
+            png = report_pdf.render_page(reports.preview_path(report_id), page, width)
+        except (KeyError, FileNotFoundError) as exc:
+            raise HTTPException(404, "Pagina non trovata") from exc
+        except report_pdf.PdfPreviewUnavailable as exc:
+            raise HTTPException(501, str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001 - a PDF being replaced, a broken file
+            raise HTTPException(422, f"Pagina non disegnata: {str(exc).strip() or type(exc).__name__}") from exc
+        return Response(png, media_type="image/png", headers={"Cache-Control": "no-store"})
+
     # -- local files -------------------------------------------------------
     @app.get("/api/fs")
     def browse(path: str | None = Query(default=None), kind: Literal["video", "data"] = "video") -> dict[str, Any]:
         try:
-            return fs.list_dir(path, kind)
+            return fs.list_dir(path, kind, settings.home)
         except FileNotFoundError as exc:
             raise HTTPException(404, f"Cartella non trovata: {exc}") from exc
         except PermissionError as exc:

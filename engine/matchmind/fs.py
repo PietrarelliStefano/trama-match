@@ -14,9 +14,29 @@ from typing import Any
 from .media import VIDEO_EXTENSIONS
 
 
-def shortcuts() -> list[dict[str, str]]:
+def video_folders(data_home: Path | None) -> list[Path]:
+    """Where the analyst keeps the match videos: a `Video` folder next to the data folder (`Dati`) or next to the
+    program (on the Mac: ~/Desktop/MatchMind/{Programma, Dati, Video})."""
+    program = Path(__file__).resolve().parents[2]
+    places = [program.parent / "Video", program / "Video"]
+    if data_home is not None:
+        places = [data_home.parent / "Video", data_home / "Video", *places]
+    found: list[Path] = []
+    for place in places:
+        try:
+            place = place.resolve()
+        except OSError:
+            continue
+        if place.is_dir() and place not in found:
+            found.append(place)
+    return found
+
+
+def shortcuts(data_home: Path | None = None) -> list[dict[str, str]]:
     home = Path.home()
-    candidates = [
+    candidates = [(("Video" if i == 0 else f"Video ({folder.parent.name})"), folder)
+                  for i, folder in enumerate(video_folders(data_home))]
+    candidates += [
         ("Home", home),
         ("Scrivania", home / "Desktop"),
         ("Download", home / "Downloads"),
@@ -32,10 +52,17 @@ def shortcuts() -> list[dict[str, str]]:
 DATA_EXTENSIONS = {".json", ".jsonl", ".xml", ".txt", ".csv", ".dat"}
 
 
-def list_dir(path: str | None, kind: str = "video") -> dict[str, Any]:
-    """Folders and the files of one kind ("video" or "data") in a folder."""
+def list_dir(path: str | None, kind: str = "video", data_home: Path | None = None) -> dict[str, Any]:
+    """Folders and the files of one kind ("video" or "data") in a folder.
+
+    Without a path it opens where the videos are (the `Video` folder, when there is one), otherwise the home.
+    """
     wanted = DATA_EXTENSIONS if kind == "data" else VIDEO_EXTENSIONS
-    folder = Path(path).expanduser() if path else Path.home()
+    if path:
+        folder = Path(path).expanduser()
+    else:
+        videos = video_folders(data_home) if kind == "video" else []
+        folder = videos[0] if videos else Path.home()
     folder = folder.resolve()
     if not folder.is_dir():
         raise FileNotFoundError(str(folder))
@@ -62,4 +89,4 @@ def list_dir(path: str | None, kind: str = "video") -> dict[str, Any]:
             continue
     entries.sort(key=lambda e: (not e["is_dir"], e["name"].lower()))
     parent = str(folder.parent) if folder.parent != folder else None
-    return {"path": str(folder), "parent": parent, "entries": entries, "shortcuts": shortcuts()}
+    return {"path": str(folder), "parent": parent, "entries": entries, "shortcuts": shortcuts(data_home)}

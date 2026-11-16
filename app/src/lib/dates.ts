@@ -2,6 +2,12 @@
  * Dates as the analyst writes them: day/month/year. Everything is done by hand
  * (no Intl, no locale of the system), so it reads the same in every WebKit.
  * The stored form is ISO, "yyyy-mm-dd".
+ *
+ * Two written forms in the whole app (see GLOSSARIO.md), and no others:
+ *  - `shortItalianDate`  «7 nov 2026»: lists, cards, headers, sentences («Modificata 7 nov 2026»);
+ *    with the time `dateTimeLabel` «7 nov 2026, 14:32» where the hour matters (exports, jobs, reports).
+ *  - `formatItalianDate` «07/11/2026»: compact and aligned contexts (tables, the date field, file names with «-»).
+ * `longItalianDate` «giovedì 5 novembre 2026» only for labels read aloud.
  */
 
 const pad = (n: number, size = 2) => String(n).padStart(size, "0");
@@ -131,4 +137,31 @@ export function monthGrid(year: number, month: number): string[][] {
   const rows: string[][] = [];
   for (let i = 0; i < cells.length; i += 7) rows.push(cells.slice(i, i + 7));
   return rows;
+}
+
+const MONTHS_SHORT = ["gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic"];
+
+/** The local day and time of a timestamp of the engine ("2026-11-07T13:32:10+00:00"); a plain date stays that day. */
+function localParts(value: string): { iso: string; hour: number; minute: number; timed: boolean } | null {
+  if (!value) return null;
+  if (isoParts(value)) return { iso: value, hour: 0, minute: 0, timed: false };
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return null;
+  return { iso: toIso(d.getFullYear(), d.getMonth() + 1, d.getDate()), hour: d.getHours(), minute: d.getMinutes(), timed: true };
+}
+
+/** «7 nov 2026», from a date or a timestamp: the form for lists, cards and headers. "" when empty; the text itself if it is not a date. */
+export function shortItalianDate(value: string): string {
+  const local = localParts(value);
+  const p = local && isoParts(local.iso);
+  if (!p) return value || "";
+  return `${p.day} ${MONTHS_SHORT[p.month - 1]} ${p.year}`;
+}
+
+/** «7 nov 2026, 14:32» from a timestamp (a plain date gives only the day). */
+export function dateTimeLabel(value: string): string {
+  const local = localParts(value);
+  if (!local) return value || "";
+  const day = shortItalianDate(local.iso);
+  return local.timed ? `${day}, ${pad(local.hour)}:${pad(local.minute)}` : day;
 }

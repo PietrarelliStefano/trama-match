@@ -379,10 +379,13 @@ def test_fotmob_not_found_is_not_asked_again_and_failure_is(client, monkeypatch)
         raise SourceError("offline")
 
     monkeypatch.setattr(fotmob, "fetch", down)
-    assert client.post(url).status_code == 502
+    quiet = client.post(url)
+    assert quiet.status_code == 200 and quiet.json()["unavailable"] is True   # optional source: no error for the page
     assert client.get(f"/api/projects/{project['id']}").json()["fotmob_event"] == ""   # no answer: it will try again
     calls = []
     monkeypatch.setattr(fotmob, "fetch", _fotmob_fetch(calls))
+    assert client.post(url).json().get("unavailable") is True and calls == []   # …but not at once: no storm
+    client.app.state.fotmob_retry_after.clear()
     assert client.post(url).json()["project"]["fotmob_event"] == "none"
     asked = len(calls)
     assert asked == 3                                            # the day and the two around it

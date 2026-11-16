@@ -26,6 +26,16 @@ from . import media
 from .media import MediaError
 
 Progress = Callable[[float], None]
+# Called with the step in progress, in Italian, as the Export page shows it («Clip 3 di 8», «Unisco»).
+Step = Callable[[str], None]
+
+# What a frame costs compared with encoding one, so that the bar moves at about the same pace through every
+# step: a frame with a graphic under the players is masked here (the slow part); the other frames of such an
+# item only pass through one more encoding; joining by copy only rewrites the file.
+UNDER_COST = 8.0
+PASS_COST = 1.0
+XFADE_COST = 0.6
+COPY_COST = 0.02
 
 
 @dataclass(frozen=True)
@@ -346,11 +356,17 @@ def _composite_under(item: Item, out: Output, dest: Path, workdir: Path, progres
     previous_n = -2
     previous_t = 0.0
     count = item.frames(out.fps)
+    # The bar by what each frame costs: the masked ones are most of the time.
+    whole = count * PASS_COST + under_frames(item, out.fps) * UNDER_COST
+    spent = 0.0
     failed = True
     try:
         for n, raw in enumerate(_frames_of(item, out, workdir, dest.stem)):
             t = n / out.fps
             span = next((o for o in spans if o.start <= t < o.end), None)
+            if progress and n % 10 == 0:
+                progress(min(1.0, spent / whole))
+            spent += PASS_COST + (UNDER_COST if span is not None else 0)
             glasses = [(lens["square"], rows[n]) for lens, rows in lens_rows if n in rows]
             if span is None and not glasses:
                 writer.stdin.write(raw)
@@ -396,8 +412,6 @@ def _composite_under(item: Item, out: Output, dest: Path, workdir: Path, progres
             for is_square, row in glasses:
                 apply_lens(frame, row, is_square)
             writer.stdin.write(frame.tobytes())
-            if progress and n % 10 == 0:
-                progress(n / count)
         failed = False
     finally:
         with contextlib.suppress(OSError):
@@ -439,11 +453,13 @@ def render_segment(item: Item, out: Output, dest: Path, workdir: Path, progress:
     next_input = 1
     # A card has no players and no picture to magnify: what lies under them is not drawn (as in the preview).
     if item.kind != "card" and (item.under or item.lenses):
-        half = (lambda f: progress(f * 0.5)) if progress else None
-        prepared = _composite_under(item, out, dest, workdir, half)
+        frames = item.frames(out.fps)
+        share = (item_cost(item, out.fps) - frames) / item_cost(item, out.fps)
+        first = (lambda f: progress(f * share)) if progress else None
+        prepared = _composite_under(item, out, dest, workdir, first)
         if progress:
             outer = progress
-            progress = lambda f: outer(0.5 + f * 0.5)  # noqa: E731
+            progress = lambda f: outer(share + f * (1 - share))  # noqa: E731
         inputs += ["-i", str(prepared)]
         video = f"[{next_input}:v]fps={out.fps},setsar=1,format=yuv420p,tpad=stop_mode=clone:stop_duration=0.5[base]"
         next_input += 1
@@ -553,23 +569,54 @@ def _written_as(dest: Path) -> Iterator[Path]:
         raise
 
 
+def under_frames(item: Item, fps: int) -> int:
+    """Frames of an item that have a graphic under the players: the ones masked one by one."""
+    if item.kind == "card" or not item.under:
+        return 0
+    return sum(1 for n in range(item.frames(fps)) if any(o.start <= n / fps < o.end for o in item.under))
+
+
+def item_cost(item: Item, fps: int) -> float:
+    """How long an item takes to render, in frames to encode."""
+    frames = item.frames(fps)
+    if item.kind == "card" or not (item.under or item.lenses):
+        return float(frames)
+    return frames * (1 + PASS_COST) + under_frames(item, fps) * UNDER_COST
+
+
+def join_cost(items: list[Item], fps: int) -> float:
+    """The same for joining the segments of a sequence: nearly nothing by copy, a second encoding with dissolves."""
+    if len(items) < 2:
+        return 0.0
+    frames = sequence_length(items, fps) * fps
+    return frames * (XFADE_COST if any(overlap_frames(items, fps)) else COPY_COST)
+
+
+def step_text(index: int, count: int) -> str:
+    return f"Clip {index + 1} di {count}"
+
+
+JOIN_STEP = "Unisco"
+
+
 def run_export(name: str, mode: Literal["sequence", "clips"], items: list[Item], out: Output,
-               folder: Path, workdir: Path, progress: Progress | None = None) -> list[Path]:
+               folder: Path, workdir: Path, progress: Progress | None = None, step: Step | None = None) -> list[Path]:
     """Render a sequence (one file) or each item (one file per clip). The work folder goes in any case."""
     try:
-        return _export(name, mode, items, out, folder, workdir, progress)
+        return _export(name, mode, items, out, folder, workdir, progress, step)
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
 
 
 def _export(name: str, mode: Literal["sequence", "clips"], items: list[Item], out: Output,
-            folder: Path, workdir: Path, progress: Progress | None) -> list[Path]:
+            folder: Path, workdir: Path, progress: Progress | None, step: Step | None = None) -> list[Path]:
     if not items:
         raise MediaError("Niente da esportare: la sequenza è vuota.")
+    made_folder = not folder.exists()
     folder.mkdir(parents=True, exist_ok=True)
     workdir.mkdir(parents=True, exist_ok=True)
-    weights = [it.frames(out.fps) / out.fps for it in items]
-    join_weight = sequence_length(items, out.fps) if mode == "sequence" and len(items) > 1 else 0.0
+    weights = [item_cost(it, out.fps) for it in items]
+    join_weight = join_cost(items, out.fps) if mode == "sequence" else 0.0
     total = sum(weights) + join_weight
     done = 0.0
 
@@ -581,23 +628,36 @@ def _export(name: str, mode: Literal["sequence", "clips"], items: list[Item], ou
 
     outputs: list[Path] = []
     segments: list[Path] = []
-    for index, item in enumerate(items):
-        if mode == "clips":
-            dest = unique_path(folder, f"{index + 1:02d} {safe_name(item.name)}")
-            with _written_as(dest) as part:
-                render_segment(item, out, part, workdir, stage(weights[index]))
-            outputs.append(dest)
-        else:
-            dest = workdir / f"seg_{index:03d}.mp4"
-            render_segment(item, out, dest, workdir, stage(weights[index]))
-            segments.append(dest)
-        done += weights[index]
+    try:
+        for index, item in enumerate(items):
+            if step:
+                step(step_text(index, len(items)))
+            if mode == "clips":
+                dest = unique_path(folder, f"{index + 1:02d} {safe_name(item.name)}")
+                with _written_as(dest) as part:
+                    render_segment(item, out, part, workdir, stage(weights[index]))
+                outputs.append(dest)
+            else:
+                dest = workdir / f"seg_{index:03d}.mp4"
+                render_segment(item, out, dest, workdir, stage(weights[index]))
+                segments.append(dest)
+            done += weights[index]
 
-    if mode == "sequence":
-        dest = unique_path(folder, safe_name(name, "sequenza"))
-        with _written_as(dest) as part:
-            join_segments(segments, items, out, part, workdir, stage(join_weight or 1))
-        outputs.append(dest)
+        if mode == "sequence":
+            if step and len(items) > 1:
+                step(JOIN_STEP)
+            dest = unique_path(folder, safe_name(name, "sequenza"))
+            with _written_as(dest) as part:
+                join_segments(segments, items, out, part, workdir, stage(join_weight) if join_weight else None)
+            outputs.append(dest)
+    except media.Cancelled:
+        # Stopped by the analyst (or by closing): nothing of this export stays, not even the clips already written.
+        for path in outputs:
+            path.unlink(missing_ok=True)
+        if made_folder:
+            with contextlib.suppress(OSError):
+                folder.rmdir()
+        raise
     if progress:
         progress(1.0)
     return outputs

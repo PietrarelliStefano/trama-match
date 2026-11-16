@@ -59,6 +59,8 @@ SELECT
   (SELECT COUNT(*) FROM sequence) AS sequences,
   (SELECT COUNT(*) FROM export_job WHERE status = 'done') AS exports,
   (SELECT COUNT(*) FROM video WHERE part != 'CLIP') AS videos,
+  (SELECT COUNT(*) FROM video WHERE part != 'CLIP' AND kickoff_offset IS NOT NULL) AS kickoffs,
+  (SELECT COUNT(*) FROM player) AS players,
   (SELECT COUNT(*) FROM analysis a JOIN video v ON v.id = a.video_id
     WHERE v.part != 'CLIP' AND a.status = 'done') AS analysed,
   (SELECT COUNT(*) FROM analysis a JOIN video v ON v.id = a.video_id
@@ -69,7 +71,7 @@ SELECT
     WHERE v.part != 'CLIP' AND a.status = 'error') AS analysis_errors
 """
 EMPTY_WORK = {"tags": 0, "proposals": 0, "sequences": 0, "exports": 0, "reports": 0,
-              "analysis": "none", "analysis_progress": 0.0, "analysed": 0, "videos": 0}
+              "analysis": "none", "analysis_progress": 0.0, "analysed": 0, "videos": 0, "kickoffs": 0, "players": 0}
 
 
 def _work_summary(conn: sqlite3.Connection) -> dict[str, Any]:
@@ -93,7 +95,9 @@ def _work_summary(conn: sqlite3.Connection) -> dict[str, Any]:
     progress = (done + min(max(row["analysing_progress"], 0.0), running)) / videos if videos else 0.0
     return {"tags": row["tags"], "proposals": row["proposals"], "sequences": row["sequences"],
             "exports": row["exports"], "reports": 0, "analysis": state,
-            "analysis_progress": round(min(progress, 1.0), 3), "analysed": done, "videos": videos}
+            "analysis_progress": round(min(progress, 1.0), 3), "analysed": done, "videos": videos,
+            # For the «next step» of the match: videos with the kickoff set, players in the rosters.
+            "kickoffs": row["kickoffs"], "players": row["players"]}
 
 
 class ProjectStore:
@@ -152,6 +156,13 @@ class ProjectStore:
             project["work"]["reports"] = reports.get(project["id"], 0)
         projects.sort(key=lambda p: p["updated_at"], reverse=True)
         return projects
+
+    def project_work(self, project_id: str) -> dict[str, Any]:
+        """The work summary of one project, as in the list (for the header of the open match)."""
+        with self._closing(project_id) as conn:
+            work = _work_summary(conn)
+        work["reports"] = self._reports_by_project().get(project_id, 0)
+        return work
 
     def _reports_by_project(self) -> dict[str, int]:
         """How many reports use each project as one of their matches (`matches[].project_id`).
@@ -440,7 +451,7 @@ class ProjectStore:
 
     def set_export_state(self, project_id: str, export_id: str, *, status: str, progress: float | None = None,
                          outputs: list[str] | None = None, error: str = "") -> None:
-        finished = _now() if status in ("done", "error") else None
+        finished = _now() if status in ("done", "error", "cancelled") else None
         with self._closing(project_id) as conn, conn:
             conn.execute(
                 "UPDATE export_job SET status=?, progress=COALESCE(?, progress), "

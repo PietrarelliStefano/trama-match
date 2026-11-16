@@ -1,0 +1,702 @@
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { api, ApiError } from "../api/client";
+import type { ClaudeStatus, Project, ProjectSummary, ReportDoc, ReportMatch, ReportSection, SetPieceDoc, SetPieceItem, SquadRow } from "../api/types";
+import { blocks as buildBlocks, COMMENT_BLOCKS, dateIt, facts, score, type ComposeInput, type ReportImages } from "./compose";
+import type { Computed } from "./compute";
+import { probableXI, playerLine } from "./formations";
+import { reportImages } from "./images";
+import { dayAfter, findProject, matchesFromProjects, sideOf } from "./inputs";
+import { DEFAULT_SPLIT, MIN_FORM, MIN_PREVIEW, NARROW_WIDTH, splitAt } from "./layout";
+import { autoName, isAutoName, withAutoName } from "./listing";
+import { mergeSquad, seasonOf } from "./model";
+import { sameTeam as sameName } from "./names";
+import type { Target } from "./pageMap";
+import { PagedPreview, pdfTexts } from "./PagedPreview";
+import { EDITOR_SECTIONS, neighbour, sectionStatuses, STATE_LABEL, type EditorSection, type SectionStatus } from "./sections";
+import { defaultSetPieces } from "./setPieces";
+import { SetPieceColumn, type SetPieceChange } from "./SetPieceEditor";
+import { SquadEditor, type SquadChange } from "./SquadEditor";
+import type { WorkerIn, WorkerOut } from "./report.worker";
+import { DateField } from "../components/DateField";
+import { Autosave } from "../lib/autosave";
+import { useCommands } from "../lib/useCommands";
+import { FORMATIONS } from "../editor/lineupCard";
+
+const errorText = (e: unknown) => (e instanceof ApiError ? e.message : String(e));
+const today = () => new Date().toISOString().slice(0, 10);
+
+const read = (key: string) => {
+  try { return localStorage.getItem(key); } catch { return null; }
+};
+const write = (key: string, value: string) => {
+  try { localStorage.setItem(key, value); } catch { /* private window: not remembered */ }
+};
+const SPLIT_KEY = "matchmind.report.split";
+const HIDDEN_KEY = "matchmind.report.previewHidden";
+
+interface EditorProps {
+  initial: ReportDoc;
+  project: Project;
+  onSaved: () => void;
+  isDeleted: (id: string) => boolean;
+  onBack: () => void;
+}
+
+/** The report worker: one at a time, the latest request wins. */
+function useReportWorker() {
+  const worker = useRef<Worker | null>(null);
+  const seq = useRef(0);
+  useEffect(() => () => worker.current?.terminate(), []);
+  return useCallback((matches: WorkerIn["matches"]): Promise<Computed> => {
+    if (!worker.current) worker.current = new Worker(new URL("./report.worker.ts", import.meta.url), { type: "module" });
+    const id = ++seq.current;
+    const w = worker.current;
+    return new Promise((resolve, reject) => {
+      const onMessage = ({ data }: MessageEvent<WorkerOut>) => {
+        if (data.id !== id) return;
+        w.removeEventListener("message", onMessage);
+        if (data.ok) resolve(data.result);
+        else reject(new Error(data.error));
+      };
+      w.addEventListener("message", onMessage);
+      w.postMessage({ id, matches } satisfies WorkerIn);
+    });
+  }, []);
+}
+
+/** True while the window is too narrow for the form and the preview side by side. */
+function useNarrow(): boolean {
+  const query = `(max-width: ${NARROW_WIDTH - 1}px)`;
+  const [narrow, setNarrow] = useState(() => typeof matchMedia !== "undefined" && matchMedia(query).matches);
+  useEffect(() => {
+    const mq = matchMedia(query);
+    const on = () => setNarrow(mq.matches);
+    on();
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, [query]);
+  return narrow;
+}
+
+type Patch = (p: Partial<ReportDoc> | ((d: ReportDoc) => Partial<ReportDoc>)) => void;
+
+export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: EditorProps) {
+  // A report still carrying the old automatic name reads like the new ones as soon as it is opened.
+  const [doc, setDoc] = useState<ReportDoc>(() => (isAutoName(initial.name, initial.team, initial.next) ? { ...initial, name: autoName(initial.team, initial.next) } : initial));
+  const [saved, setSaved] = useState(true);
+  const [projects, setProjects] = useState<ProjectSummary[]>([]);
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const [claude, setClaude] = useState<ClaudeStatus | null>(null);
+  const [computed, setComputed] = useState<Computed | null>(null);
+  const [computing, setComputing] = useState(false);
+  const [images, setImages] = useState<ReportImages>({});
+  const [espnLeagues, setEspnLeagues] = useState<{ id: string; name: string }[]>([]);
+  // One part of the report open at a time; the preview follows it, and a click on a page comes back here.
+  const [section, setSection] = useState<EditorSection>(() => (initial.matches.length || initial.squad?.length ? "cover" : "setup"));
+  const [follow, setFollow] = useState(0);
+  const [focus, setFocus] = useState<{ field?: string; n: number } | null>(null);
+  const [split, setSplit] = useState(() => Number(read(SPLIT_KEY)) || DEFAULT_SPLIT);
+  const [hidden, setHidden] = useState(() => read(HIDDEN_KEY) === "1");
+  const [tab, setTab] = useState<"edit" | "preview">("edit");
+  const narrow = useNarrow();
+  const first = useRef(true);
+  const savedCallback = useRef(onSaved);
+  savedCallback.current = onSaved;
+  const compute = useReportWorker();
+  const formRef = useRef<HTMLDivElement>(null);
+  const hasDataRef = useRef(false);
+  const paneRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    api.listProjects().then(setProjects).catch(() => undefined);
+    api.espnLeagues().then(setEspnLeagues).catch(() => undefined);
+    api.claudeStatus().then(setClaude).catch(() => undefined);
+  }, []);
+
+  // Autosave: shortly after the last change, and at once when the editor goes away.
+  const alive = useRef(true);
+  const deletedRef = useRef(isDeleted);
+  deletedRef.current = isDeleted;
+  const [autosave] = useState(() => new Autosave<ReportDoc>(
+    (d) => api.saveReport(d),
+    700,
+    () => {
+      if (alive.current && !autosave.dirty) setSaved(true);
+      savedCallback.current();
+    },
+    (e) => alive.current && setError(errorText(e)),
+  ));
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    setSaved(false);
+    autosave.change(doc);
+  }, [doc, autosave]);
+  useEffect(() => {
+    alive.current = true;
+    const onHide = () => void autosave.flush();
+    window.addEventListener("pagehide", onHide);
+    return () => {
+      window.removeEventListener("pagehide", onHide);
+      alive.current = false;
+      if (deletedRef.current(initial.id)) autosave.discard();
+      else void autosave.flush();
+    };
+  }, [autosave, initial.id]);
+
+  // Every change goes through here: the callbacks handed to the fields never change, so a keystroke draws
+  // again only the field it was typed in (and the name follows team and next match while it is the automatic one).
+  const patch: Patch = useCallback((p) => setDoc((d) => withAutoName(d, { ...d, ...(typeof p === "function" ? p(d) : p) })), []);
+  const setComment = useCallback((id: string, text: string) => patch((d) => ({ comments: { ...d.comments, [id]: text } })), [patch]);
+  const changeSquad: SquadChange = useCallback((change) => patch((d) => ({ squad: change(d.squad ?? []) })), [patch]);
+
+  // Everything derived from the document (maps, pictures, states, preview) follows a moment later: typing comes first.
+  const slow = useDeferredValue(doc);
+
+  // Linked matches → maps, shapes, figures and set plays (worker).
+  const linked = doc.matches.filter((m) => m.project_id && m.side);
+  const linkKey = linked.map((m) => `${m.project_id}:${m.side}:${m.sheet ? 1 : 0}`).join(",");
+  useEffect(() => {
+    let live = true;
+    if (!linked.length) {
+      setComputed(null);
+      return;
+    }
+    setComputing(true);
+    compute(linked.map((m) => ({ project_id: m.project_id!, side: m.side!, sheet: m.sheet ?? null })))
+      .then((r) => live && setComputed(r))
+      .catch((e) => live && setError(`Calcolo delle mappe non riuscito: ${errorText(e)}`))
+      .finally(() => live && setComputing(false));
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [linkKey, compute]);
+
+  // What is shown when the analyst has not edited it: the probable formation and the set pieces from the data.
+  const sheets = useMemo(() => slow.matches.flatMap((m) => (m.sheet ? [{ ...m.sheet, side: m.side ?? m.sheet.side }] : [])), [slow.matches]);
+  const autoXI = useMemo(() => probableXI(sheets, slow.squad ?? [], slow.overview?.formation ?? ""), [sheets, slow.squad, slow.overview?.formation]);
+  const autoSetPieces: SetPieceDoc = useMemo(() => defaultSetPieces(computed?.setPlays ?? { plays: [], tags: [] }, slow.squad ?? [], sheets), [computed, slow.squad, sheets]);
+  const setPieces = doc.set_pieces ?? autoSetPieces;
+  const shownSetPieces = slow.set_pieces ?? autoSetPieces;
+  const view: ReportDoc = useMemo(() => ({
+    ...slow,
+    overview: {
+      ...slow.overview!,
+      formation: slow.overview?.formation || autoXI?.formation || "",
+      slots: slow.overview?.slots ?? autoXI?.slots ?? null,
+    },
+  }), [slow, autoXI]);
+
+  const autoRef = useRef(autoSetPieces);
+  autoRef.current = autoSetPieces;
+  const changeSetPiece: SetPieceChange = useCallback((side, id, change) => patch((d) => {
+    const base = d.set_pieces ?? autoRef.current;
+    return { set_pieces: { ...base, [side]: base[side].map((it: SetPieceItem) => (it.id === id ? change(it) : it)) } };
+  }), [patch]);
+
+  // Pictures: redrawn a moment after the last change.
+  useEffect(() => {
+    let live = true;
+    const t = setTimeout(() => {
+      reportImages(view, computed).then((im) => live && setImages(im)).catch((e) => live && setError(errorText(e)));
+    }, 350);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [view, computed]);
+
+  const day = useMemo(today, []);
+  const input: ComposeInput = useMemo(() => ({ doc: view, computed, images, setPieces: shownSetPieces, today: day }), [view, computed, images, shownSetPieces, day]);
+  const statuses = useMemo(() => sectionStatuses({ doc: slow, computed, setPieces: shownSetPieces }), [slow, computed, shownSetPieces]);
+
+  const link = (matches: ReportMatch[]) =>
+    matches.map((m) => {
+      const found = m.project_id ? null : findProject(m, doc.team, projects);
+      return found ? { ...m, project_id: found.id, side: found.side } : m;
+    });
+
+  const loadEspn = async () => {
+    if (!doc.espn_league || !doc.team.trim()) return;
+    setBusy("espn");
+    setError("");
+    const before = doc.until ? dayAfter(doc.until) : undefined;
+    try {
+      const [form, squad] = await Promise.all([
+        api.teamForm(doc.espn_league, doc.team.trim(), before),
+        api.teamSquad(doc.espn_league, doc.team.trim(), before).catch((e) => {
+          setError(`Rosa non caricata: ${errorText(e)}`);
+          return null;
+        }),
+      ]);
+      if (!form.matches.length) setError(`Nessuna partita giocata di ${form.team} in ${form.league_name}${doc.until ? ` fino al ${dateIt(doc.until)}` : ""}.`);
+      patch((d) => {
+        const p: Partial<ReportDoc> = {
+          matches: link(form.matches), warnings: [...form.warnings, ...(squad?.warnings ?? [])], sources: form.sources,
+          league: form.league_name, logo: form.logo || squad?.logo, players: form.players, formations: form.formations, formation: form.formation, source_team: "",
+        };
+        if (squad) {
+          p.squad = mergeSquad(d.squad ?? [], squad.players);
+          p.squad_info = { coach: squad.coach, color: squad.color, season_matches: squad.season_matches, sources: squad.sources, warnings: squad.warnings };
+          p.next = squad.next;
+          p.cover = { ...d.cover!, season: d.cover?.season || seasonOf(squad.next?.date || d.until || today()) };
+          const injured = squad.players.filter((x) => x.injured).map((x) => `${x.name} (${x.injured})`).join(", ");
+          if (injured && !d.overview?.injured) p.overview = { ...d.overview!, injured };
+        }
+        return p;
+      });
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy("");
+    }
+  };
+  const teamProjects = projects.filter((p) => sideOf(p, doc.team));
+
+  const writeComments = async () => {
+    setBusy("claude");
+    setError("");
+    try {
+      const out = (await api.reportSummary(doc.id, facts(view, computed))) as unknown as Record<string, unknown>;
+      patch((d) => {
+        const comments = { ...(d.comments ?? {}) };
+        for (const b of COMMENT_BLOCKS) {
+          const text = out[b.id];
+          if (typeof text === "string" && text.trim() && !comments[b.id]?.trim()) comments[b.id] = text.trim();
+        }
+        return { comments, summary_at: new Date().toISOString() };
+      });
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const exportPdf = async () => {
+    setBusy("pdf");
+    setError("");
+    try {
+      // The pictures of the current state, drawn now (the preview may still be waiting for its redraw).
+      const full: ReportDoc = { ...doc, overview: { ...doc.overview!, formation: doc.overview?.formation || autoXI?.formation || "", slots: doc.overview?.slots ?? autoXI?.slots ?? null } };
+      const im = await reportImages(full, computed);
+      const final = buildBlocks({ doc: full, computed, images: im, setPieces, today: today() });
+      const file = `Team Report ${doc.team} ${today()}.pdf`;
+      const blob = await api.reportPdf(doc.id, { blocks: final, ...pdfTexts(doc.team), file_name: file });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = file;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy("");
+    }
+  };
+
+  useCommands({ "report:pdf": () => { if (hasDataRef.current && busy !== "pdf") void exportPdf(); } });
+
+  // Index → the preview goes to that part. A page of the preview → the form opens the part, on the field clicked.
+  const open = useCallback((id: EditorSection) => {
+    setSection(id);
+    setFollow((n) => n + 1);
+    setFocus((f) => ({ n: (f?.n ?? 0) + 1 }));
+  }, []);
+  const narrowRef = useRef(narrow);
+  narrowRef.current = narrow;
+  const onPick = useCallback((t: Target) => {
+    setSection(t.section);
+    if (narrowRef.current) setTab("edit");
+    setFocus((f) => ({ field: t.field, n: (f?.n ?? 0) + 1 }));
+  }, []);
+  useEffect(() => {
+    if (!focus) return;
+    const form = formRef.current;
+    if (!form) return;
+    const frame = requestAnimationFrame(() => {
+      if (!focus.field) {
+        form.scrollTop = 0;
+        return;
+      }
+      const at = form.querySelector<HTMLElement>(`[data-field="${focus.field.replace(/"/g, "")}"]`);
+      if (!at) return;
+      const control = at.matches("input, textarea, select") ? at : at.querySelector<HTMLElement>("input:not([type=checkbox]), textarea, select") ?? at;
+      at.scrollIntoView({ block: "center" });
+      control.focus({ preventScroll: true });
+      at.classList.add("report-flash");
+      setTimeout(() => at.classList.remove("report-flash"), 1400);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focus, tab]);
+
+  // The divider between form and preview: dragged, or ← → when it has the focus; double click = back to the start.
+  const dragTo = (clientX: number) => {
+    const r = paneRef.current?.getBoundingClientRect();
+    if (r) setSplit(splitAt(clientX - r.left, r.width));
+  };
+  const keepSplit = (v: number) => {
+    setSplit(v);
+    write(SPLIT_KEY, String(v));
+  };
+
+  const gameTeams = [project.home_name, project.away_name].filter(Boolean);
+  const espnReason = !doc.espn_league ? "Scegli la competizione ESPN." : !doc.team.trim() ? "Scrivi il nome della squadra." : "";
+  const comment = (id: string, label: string) => <CommentField key={id} id={id} label={label} value={doc.comments?.[id] ?? ""} onChange={setComment} />;
+  const hasData = doc.matches.length > 0 || (doc.squad?.length ?? 0) > 0;
+  hasDataRef.current = hasData;
+  const showForm = !narrow || tab === "edit";
+  const showPreview = narrow ? tab === "preview" : !hidden;
+  const meta = EDITOR_SECTIONS.find((s) => s.id === section)!;
+  const inPdf = (["rosa", "overview", "dati", "formazioni", "inattive"] as string[]).includes(section) ? (section as ReportSection) : null;
+  const prev = neighbour(section, -1);
+  const next = neighbour(section, 1);
+
+  let body: React.ReactNode = null;
+  if (section === "setup") {
+    body = (
+      <>
+        <div className="report-grid">
+          <label className="field"><span>Squadra del report</span>
+            <input className="input" value={doc.team} onChange={(e) => patch({ team: e.target.value })} list="report-teams" />
+            <datalist id="report-teams">{gameTeams.map((t) => <option key={t} value={t} />)}</datalist>
+          </label>
+          {gameTeams.length > 0 && (
+            <div className="field">
+              <span>Squadre di questa gara</span>
+              <div className="report-teams" role="group" aria-label="Squadre di questa gara">
+                {gameTeams.map((t) => (
+                  <button key={t} className={`btn sm${sameName(t, doc.team) ? " active" : ""}`} aria-pressed={sameName(t, doc.team)} onClick={() => patch({ team: t })}>{t}</button>
+                ))}
+              </div>
+            </div>
+          )}
+          <label className="field"><span>Competizione (ESPN)</span>
+            <select className="select" value={doc.espn_league ?? ""} onChange={(e) => patch({ espn_league: e.target.value })}>
+              <option value="">Nessuna</option>
+              {espnLeagues.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+            </select>
+          </label>
+          <DateField label="Partite fino al" value={doc.until ?? ""} onChange={(iso) => patch({ until: iso })} />
+        </div>
+        <div className="report-actions">
+          <button className="btn primary sm" onClick={() => void loadEspn()} disabled={!!espnReason || busy === "espn"}>
+            {busy === "espn" ? "Scarico da ESPN… (la prima volta fino a un minuto)" : "Carica da ESPN: ultime 5, rosa e prossima partita"}
+          </button>
+          <button className="btn sm" onClick={() => patch({ matches: matchesFromProjects(doc.team, projects) })} disabled={!teamProjects.length} title="Le gare in MatchMind in cui compare la squadra">
+            Usa le gare in MatchMind ({teamProjects.length})
+          </button>
+          {espnReason && <span className="hint report-reason">{espnReason}</span>}
+        </div>
+        {!doc.matches.length ? <p className="muted">Nessuna partita.</p> : (
+          <table className="report-table">
+            <thead><tr><th>Data</th><th>Avversario</th><th>Ris.</th><th>Gara in MatchMind (tag e AI)</th><th /></tr></thead>
+            <tbody>
+              {doc.matches.map((m, i) => (
+                <tr key={`${m.date}-${i}`}>
+                  <td className="tabular">{dateIt(m.date)}</td>
+                  <td>{m.opponent} <span className="muted">({m.venue || "–"})</span></td>
+                  <td className="tabular">{score(m)} {m.result}</td>
+                  <td>
+                    <select className="select sm" value={m.project_id ?? ""} onChange={(e) => {
+                      const p = projects.find((x) => x.id === e.target.value);
+                      patch((d) => ({ matches: d.matches.map((x, k) => (k === i ? { ...x, project_id: p?.id ?? null, side: p ? sideOf(p, d.team) : null } : x)) }));
+                    }}>
+                      <option value="">— solo dati ESPN</option>
+                      {teamProjects.map((p) => <option key={p.id} value={p.id}>{p.home_name} – {p.away_name}{p.match_date ? ` · ${dateIt(p.match_date)}` : ""}</option>)}
+                    </select>
+                  </td>
+                  <td><button className="btn ghost sm icon" title="Togli la gara dal report" aria-label={`Togli la gara dal report: ${m.opponent}`} onClick={() => patch((d) => ({ matches: d.matches.filter((_, k) => k !== i) }))}>✕</button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        {doc.warnings.map((w) => <p key={w} className="muted report-warn">{w}</p>)}
+        {computing ? <p className="muted">Calcolo mappe e formazioni dalle gare collegate…</p> : computed && (
+          <p className="muted">Dalle gare collegate: {computed.zones.matches} gare, {computed.zones.analysed} con pre-analisi AI, {computed.setPlays.plays.length} palle inattive lette.</p>
+        )}
+      </>
+    );
+  } else if (section === "cover") {
+    body = (
+      <>
+        <div className="report-grid three">
+          <label className="field"><span>Stagione</span><input className="input" value={doc.cover?.season ?? ""} placeholder="2026-27" onChange={(e) => patch((d) => ({ cover: { ...d.cover!, season: e.target.value } }))} /></label>
+          <label className="field"><span>Allenatore</span><input className="input" value={doc.cover?.coach || doc.squad_info?.coach || ""} onChange={(e) => patch((d) => ({ cover: { ...d.cover!, coach: e.target.value } }))} /></label>
+          <label className="field"><span>Colore della squadra</span>
+            <input className="input report-colour" type="color" value={doc.cover?.color || doc.squad_info?.color || "#123a5a"} onChange={(e) => patch((d) => ({ cover: { ...d.cover!, color: e.target.value } }))} />
+          </label>
+        </div>
+        <h4 className="report-sub">Prossima partita</h4>
+        <NextMatchEditor doc={doc} onChange={(n) => patch({ next: n })} />
+      </>
+    );
+  } else if (section === "rosa") {
+    body = (
+      <>
+        <SquadEditor rows={doc.squad ?? EMPTY_SQUAD} onChange={changeSquad} />
+        {doc.squad_info?.warnings.map((w) => <p key={w} className="muted report-warn">{w}</p>)}
+        {comment("rosa", "Commento alla rosa")}
+      </>
+    );
+  } else if (section === "overview") {
+    body = (
+      <>
+        <OverviewEditor doc={doc} auto={autoXI} onChange={(overview) => patch({ overview })} />
+        {comment("overview", "Commento")}
+      </>
+    );
+  } else if (section === "dati") {
+    body = (
+      <>
+        <p className="muted">Mappe di squadra dai tag confermati delle gare collegate e, dove mancano, dalla pre-analisi AI. I commenti entrano nel PDF sotto ogni mappa.</p>
+        <ClaudeKey status={claude} onChange={setClaude} />
+        <div className="report-actions">
+          <button className="btn sm" onClick={() => void writeComments()} disabled={!claude?.configured || !doc.matches.length || busy === "claude"}>
+            {busy === "claude" ? "Claude sta scrivendo… (fino a un minuto)" : "Proponi i commenti vuoti con Claude"}
+          </button>
+          <span className="muted">A Claude vanno solo conteggi e numeri, mai i video; riempie solo i commenti vuoti.</span>
+        </div>
+        <div className="report-grid">{COMMENT_BLOCKS.filter((b) => b.section === "dati").map((b) => comment(b.id, b.label))}</div>
+      </>
+    );
+  } else if (section === "formazioni") {
+    body = (
+      <>
+        <ul className="report-matchlist">
+          {doc.matches.map((m, i) => {
+            const sh = m.project_id ? computed?.shapes[m.project_id] : undefined;
+            return (
+              <li key={i}>
+                {m.sheet ? `${m.sheet.home} – ${m.sheet.away}` : m.opponent} · {dateIt(m.date)}:{" "}
+                <span className="muted">
+                  {!m.sheet ? "senza distinta ESPN (non entra)" : sh?.analysed ? `posizioni medie FP/FNP in ${sh.stretches.length} tratti tra i cambi` : m.project_id ? "gara senza pre-analisi: formazione iniziale ESPN" : "non collegata: formazione iniziale ESPN"}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+        {!doc.matches.length && <p className="muted">Nessuna partita: caricale in «Squadra e partite».</p>}
+        {comment("formazioni", "Commento")}
+      </>
+    );
+  } else if (section === "inattive") {
+    body = (
+      <>
+        <div className="report-actions">
+          <span className="muted">{doc.set_pieces ? "Modificate a mano." : "Calcolate dai dati: diventano tue alla prima modifica."}</span>
+          {doc.set_pieces && <button className="btn ghost sm" onClick={() => patch({ set_pieces: null })}>Ricalcola dai dati</button>}
+        </div>
+        <div className="report-sp">
+          <SetPieceColumn title="A favore" side="for" items={setPieces.for} hasSquad={!!doc.squad?.length} onChange={changeSetPiece} />
+          <SetPieceColumn title="Contro" side="against" items={setPieces.against} hasSquad={!!doc.squad?.length} onChange={changeSetPiece} />
+        </div>
+        <div className="report-grid">
+          {comment("inattive_favore", "Commento: a favore")}
+          {comment("inattive_contro", "Commento: contro")}
+        </div>
+      </>
+    );
+  } else {
+    body = (
+      <textarea className="input report-notes" data-field="notes" value={doc.notes} onChange={(e) => patch({ notes: e.target.value })} placeholder="Osservazioni tue: entrano in fondo al PDF e Claude le tiene in conto." />
+    );
+  }
+
+  return (
+    <div className="report-main">
+      <div className="report-head">
+        <button className="btn ghost bordered sm" onClick={onBack} title="Torna all'elenco dei report">‹ Report</button>
+        <input className="input report-name" value={doc.name} onChange={(e) => patch({ name: e.target.value })} aria-label="Nome del report" />
+        <span className="muted save-ok">{saved ? "Salvato" : "Salvataggio…"}</span>
+        {narrow ? (
+          <div className="report-tabs" role="tablist" aria-label="Vista del report">
+            <button role="tab" aria-selected={tab === "edit"} className={`btn sm${tab === "edit" ? " on" : ""}`} onClick={() => setTab("edit")}>Modifica</button>
+            <button role="tab" aria-selected={tab === "preview"} className={`btn sm${tab === "preview" ? " on" : ""}`} onClick={() => { setTab("preview"); setFollow((n) => n + 1); }}>Anteprima</button>
+          </div>
+        ) : (
+          <button className="btn ghost bordered sm" aria-pressed={hidden} onClick={() => { setHidden(!hidden); write(HIDDEN_KEY, hidden ? "0" : "1"); if (hidden) setFollow((n) => n + 1); }}>
+            {hidden ? "Mostra anteprima" : "Nascondi anteprima"}
+          </button>
+        )}
+        {!hasData && <span className="hint report-reason">Carica prima i dati.</span>}
+        <button className="btn primary sm" onClick={() => void exportPdf()} disabled={!hasData || busy === "pdf"}>
+          {busy === "pdf" ? "Creo il PDF…" : "Esporta PDF"}
+        </button>
+      </div>
+      {error && <p className="report-error" role="alert">{error}</p>}
+
+      <div className="report-body">
+        <SectionIndex current={section} statuses={statuses} computing={computing} onOpen={open} />
+        <div className={`report-pane${showForm && showPreview ? "" : " single"}`} ref={paneRef} style={{ ["--split" as string]: `${split * 100}%`, ["--min-form" as string]: `${MIN_FORM}px`, ["--min-preview" as string]: `${MIN_PREVIEW}px` }}>
+          {showForm && (
+            <div className="report-form" ref={formRef}>
+              <section className="report-sec report-panel" aria-label={meta.title}>
+                <header className="report-panel-head">
+                  <h3>{meta.number ? `${meta.number} · ` : ""}{meta.title}</h3>
+                  <span className={`report-state ${statuses[section].state}`}>{statuses[section].text}</span>
+                  {inPdf && (
+                    <label className="report-include">
+                      <input type="checkbox" checked={doc.sections?.[inPdf] !== false} onChange={(e) => patch((d) => ({ sections: { ...d.sections!, [inPdf]: e.target.checked } }))} /> nel PDF
+                    </label>
+                  )}
+                </header>
+                {body}
+              </section>
+              <div className="report-step">
+                {prev ? <button className="btn ghost bordered sm" onClick={() => open(prev)}>‹ {EDITOR_SECTIONS.find((s) => s.id === prev)!.label}</button> : <span />}
+                {next && <button className="btn ghost bordered sm" onClick={() => open(next)}>{EDITOR_SECTIONS.find((s) => s.id === next)!.label} ›</button>}
+              </div>
+            </div>
+          )}
+          {showForm && showPreview && (
+            <div
+              className="report-divider" role="separator" aria-orientation="vertical" aria-label="Larghezza di modulo e anteprima" tabIndex={0}
+              title="Trascina per allargare il modulo o l'anteprima (doppio clic: torna all'inizio)"
+              onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); e.preventDefault(); }}
+              onPointerMove={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) dragTo(e.clientX); }}
+              onPointerUp={(e) => { e.currentTarget.releasePointerCapture(e.pointerId); write(SPLIT_KEY, String(split)); }}
+              onDoubleClick={() => keepSplit(DEFAULT_SPLIT)}
+              onKeyDown={(e) => {
+                const r = paneRef.current?.getBoundingClientRect();
+                if (!r || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
+                e.preventDefault();
+                keepSplit(splitAt(split * r.width + (e.key === "ArrowLeft" ? -24 : 24), r.width));
+              }}
+            />
+          )}
+          {showPreview && (hasData ? (
+            <PagedPreview reportId={doc.id} input={input} section={section} follow={follow} onPick={onPick} />
+          ) : (
+            <div className="report-preview-empty">
+              <b>Carica i dati per vedere l'anteprima</b>
+              <span>Qui compare il report pagina per pagina, come sarà nel PDF.</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const EMPTY_SQUAD: SquadRow[] = [];
+
+/** The fixed index: every part of the report with its state; one is open at a time. */
+const SectionIndex = memo(function SectionIndex({ current, statuses, computing, onOpen }: { current: EditorSection; statuses: Record<EditorSection, SectionStatus>; computing: boolean; onOpen: (id: EditorSection) => void }) {
+  return (
+    <nav className="report-index" aria-label="Sezioni del report">
+      {EDITOR_SECTIONS.map((s) => {
+        const st = statuses[s.id];
+        return (
+          <button key={s.id} className={`report-index-item${current === s.id ? " active" : ""}`} aria-current={current === s.id ? "true" : undefined} onClick={() => onOpen(s.id)} title={STATE_LABEL[st.state] ? `${s.title}: ${STATE_LABEL[st.state]}` : s.title}>
+            <span className={`report-dot ${st.state}`} aria-hidden />
+            <b>{s.number ? `${s.number} ` : ""}{s.label}</b>
+            <span className="report-index-state">{st.text}</span>
+          </button>
+        );
+      })}
+      {computing && <p className="muted report-index-note">Calcolo le mappe…</p>}
+    </nav>
+  );
+});
+
+const CommentField = memo(function CommentField({ id, label, value, onChange }: { id: string; label: string; value: string; onChange: (id: string, text: string) => void }) {
+  return (
+    <label className="field"><span>{label}</span>
+      <textarea className="input report-comment" data-field={`comment:${id}`} rows={3} value={value} onChange={(e) => onChange(id, e.target.value)} placeholder="Commento (entra nel PDF)" />
+    </label>
+  );
+});
+
+function NextMatchEditor({ doc, onChange }: { doc: ReportDoc; onChange: (n: ReportDoc["next"]) => void }) {
+  const n = doc.next ?? { date: "", time: "", home: doc.team, away: "", team_is_home: true, stadium: "", city: "", matchday: null, competition: doc.league || "" };
+  const patch = (p: Partial<NonNullable<ReportDoc["next"]>>) => onChange({ ...n, ...p });
+  return (
+    <div className="report-grid" data-field="next">
+      <label className="field"><span>Casa</span><input className="input" value={n.home} onChange={(e) => patch({ home: e.target.value })} /></label>
+      <label className="field"><span>Ospiti</span><input className="input" value={n.away} onChange={(e) => patch({ away: e.target.value })} /></label>
+      <DateField label="Data" value={n.date} onChange={(iso) => patch({ date: iso })} />
+      <label className="field"><span>Ora</span><input className="input" value={n.time} placeholder="18:00" onChange={(e) => patch({ time: e.target.value })} /></label>
+      <label className="field"><span>Stadio</span><input className="input" value={n.stadium} onChange={(e) => patch({ stadium: e.target.value })} /></label>
+      <label className="field"><span>Città</span><input className="input" value={n.city} onChange={(e) => patch({ city: e.target.value })} /></label>
+      <label className="field"><span>Competizione</span><input className="input" value={n.competition} onChange={(e) => patch({ competition: e.target.value })} /></label>
+      <label className="field"><span>Giornata</span><input className="input" inputMode="numeric" value={n.matchday ?? ""} onChange={(e) => patch({ matchday: Number(e.target.value) || null })} /></label>
+    </div>
+  );
+}
+
+function OverviewEditor({ doc, auto, onChange }: { doc: ReportDoc; auto: ReturnType<typeof probableXI>; onChange: (o: NonNullable<ReportDoc["overview"]>) => void }) {
+  const ov = doc.overview!;
+  const slots = ov.slots ?? auto?.slots ?? [];
+  const squad = doc.squad ?? [];
+  const patch = (p: Partial<NonNullable<ReportDoc["overview"]>>) => onChange({ ...ov, ...p });
+  const setSlot = (i: number, p: Partial<(typeof slots)[number]>) => patch({ slots: slots.map((s, k) => (k === i ? { ...s, ...p } : s)) });
+  const formations = [...new Set([auto?.formation, ...FORMATIONS].filter((x): x is string => !!x))];
+  return (
+    <div className="report-overview">
+      <div className="report-actions" data-field="formation">
+        <label className="field"><span>Sistema</span>
+          <select className="select sm" value={ov.formation || auto?.formation || ""} onChange={(e) => patch({ formation: e.target.value, slots: null })}>
+            <option value="">automatico</option>
+            {formations.map((f) => <option key={f} value={f}>1-{f}</option>)}
+          </select>
+        </label>
+        <span className="muted">{ov.slots ? "Formazione modificata a mano." : "Dalle distinte delle ultime partite (titolare = chi ha giocato di più in quel posto)."}</span>
+        {ov.slots && <button className="btn ghost sm" onClick={() => patch({ slots: null })}>Ricalcola</button>}
+      </div>
+      {slots.length > 0 && (
+        <table className="report-table report-edit" data-field="slots">
+          <thead><tr><th>Posto</th><th>Titolare</th><th>Alternative (una per riga: «14 Shomurodov 190 Dx»)</th></tr></thead>
+          <tbody>
+            {slots.map((s, i) => (
+              <tr key={i}>
+                <td className="muted tabular">{Math.round(s.y * 100)}/{Math.round(s.x * 100)}</td>
+                <td>
+                  <input className="input sm" list="report-squad-names" value={s.starter} onChange={(e) => setSlot(i, { starter: e.target.value })} />
+                  <span className="muted report-line">{playerLine(s.starter, squad, null, true)}</span>
+                </td>
+                <td><textarea className="input sm" rows={2} value={s.alternatives} onChange={(e) => setSlot(i, { alternatives: e.target.value })} /></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <datalist id="report-squad-names">{squad.map((r) => <option key={r.name} value={r.name} />)}</datalist>
+      <div className="report-grid three" data-field="absences">
+        <label className="field"><span>Infortunati</span><textarea className="input" rows={2} value={ov.injured} onChange={(e) => patch({ injured: e.target.value })} /></label>
+        <label className="field"><span>Squalificati</span><textarea className="input" rows={2} value={ov.suspended} onChange={(e) => patch({ suspended: e.target.value })} /></label>
+        <label className="field"><span>Dubbi</span><textarea className="input" rows={2} value={ov.doubts} onChange={(e) => patch({ doubts: e.target.value })} /></label>
+      </div>
+    </div>
+  );
+}
+
+function ClaudeKey({ status, onChange }: { status: ClaudeStatus | null; onChange: (s: ClaudeStatus) => void }) {
+  const [key, setKey] = useState("");
+  const [error, setError] = useState("");
+  if (status?.configured) {
+    return (
+      <p className="muted report-key">
+        Chiave API impostata ({status.hint}) · modello {status.model}{" "}
+        <button className="btn ghost sm" onClick={() => api.removeClaudeKey().then(onChange).catch((e) => setError(errorText(e)))}>Togli</button>
+        {error && <span className="report-error"> {error}</span>}
+      </p>
+    );
+  }
+  return (
+    <div className="report-key">
+      <p className="muted">Per i commenti proposti da Claude serve una chiave API di Anthropic: platform.claude.com → Settings → API keys. Resta salvata solo su questo Mac. Senza chiave i commenti si scrivono a mano.</p>
+      <div className="report-actions">
+        <input className="input" type="password" placeholder="sk-ant-…" value={key} onChange={(e) => setKey(e.target.value)} autoComplete="off" />
+        <button className="btn sm" disabled={!key.trim()} onClick={() => api.setClaudeKey(key.trim()).then((s) => { setKey(""); onChange(s); }).catch((e) => setError(errorText(e)))}>Salva chiave</button>
+      </div>
+      {error && <p className="report-error">{error}</p>}
+    </div>
+  );
+}

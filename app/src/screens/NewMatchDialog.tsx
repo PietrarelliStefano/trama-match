@@ -1,4 +1,4 @@
-import { useState, type ChangeEvent } from "react";
+import { useEffect, useState, type ChangeEvent } from "react";
 import { api } from "../api/client";
 import type { Project, ProjectInput, VideoGuess } from "../api/types";
 import { DateField } from "../components/DateField";
@@ -9,6 +9,8 @@ import { todayIso } from "../lib/dates";
 interface Props {
   onCreated: (project: Project) => void;
   onClose: () => void;
+  /** A video already chosen (dropped on the window): the dialog opens with it. */
+  initialVideo?: string;
 }
 
 /** A video longer than this holds the whole match, both halves. */
@@ -21,7 +23,7 @@ type Found = VideoGuess["matches"][number];
  * the competition, colours, rosters, substitutions and logos. Without a match
  * found (or without a video) the form is filled in by hand.
  */
-export function NewMatchDialog({ onCreated, onClose }: Props) {
+export function NewMatchDialog({ onCreated, onClose, initialVideo }: Props) {
   const [form, setForm] = useState<ProjectInput>({
     home_name: "",
     away_name: "",
@@ -55,6 +57,11 @@ export function NewMatchDialog({ onCreated, onClose }: Props) {
       setBusy("");
     }
   };
+
+  useEffect(() => {
+    if (initialVideo) void pickVideo(initialVideo);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialVideo]);
 
   const choose = (m: Found) => {
     setChosen(m);

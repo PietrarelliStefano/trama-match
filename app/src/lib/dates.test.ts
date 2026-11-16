@@ -100,3 +100,21 @@ describe("moving through the calendar", () => {
     expect(grid.flat().filter(Boolean)).toHaveLength(30);
   });
 });
+
+import { dateTimeLabel, shortItalianDate } from "./dates";
+
+describe("le due forme scritte", () => {
+  it("«7 nov 2026» per elenchi e intestazioni, senza Intl", () => {
+    expect(shortItalianDate("2026-11-07")).toBe("7 nov 2026");
+    expect(shortItalianDate("2026-01-31")).toBe("31 gen 2026");
+    expect(shortItalianDate("")).toBe("");
+    expect(shortItalianDate("presto")).toBe("presto");
+  });
+  it("da un istante del motore prende il giorno e l'ora del computer", () => {
+    const local = new Date(2026, 10, 7, 14, 5, 9);
+    expect(shortItalianDate(local.toISOString())).toBe("7 nov 2026");
+    expect(dateTimeLabel(local.toISOString())).toBe("7 nov 2026, 14:05");
+    expect(dateTimeLabel("2026-11-07")).toBe("7 nov 2026");
+    expect(dateTimeLabel("")).toBe("");
+  });
+});

@@ -1,4 +1,4 @@
-"""The menu bar of the Mac app window (File, Vai, Analisi, Aiuto), in Italian.
+"""The menu bar of the Mac app window (File, Vai, Analisi, Montaggio, Report, Aiuto), in Italian.
 
 The menu is native: macOS draws it, outside the page. Choosing an item makes the page run a command
 (`window.matchmind.command("<id>")`, app/src/lib/commands.ts); a few items are the engine's own (open the data
@@ -23,7 +23,10 @@ COMMANDS = (
     "projects:new", "projects:list",
     "go:gara", "go:analisi", "go:editor", "go:export", "go:report",
     "analisi:propose", "analisi:rules", "analisi:team", "analisi:codebook", "analisi:export",
-    "help:shortcuts",
+    "editor:new", "editor:export",
+    "report:new", "report:pdf",
+    "app:palette",
+    "help:shortcuts", "help:sample",
 )
 
 # Titles of the menus pywebview draws itself ({app name} is added after "about", "hide" and "quit").
@@ -75,6 +78,7 @@ def build_menu(send: Callable[[str], None], home: Path, log_file: Path | None = 
 
     help_items = [
         command("Scorciatoie da tastiera", "help:shortcuts"),
+        command("Partita di esempio…", "help:sample"),
         MenuSeparator(),
         Action("Mostra la cartella dei dati", reveal(home)),
     ]
@@ -95,6 +99,8 @@ def build_menu(send: Callable[[str], None], home: Path, log_file: Path | None = 
             command("Editor", "go:editor", "cmd+3"),
             command("Export", "go:export", "cmd+4"),
             command("Report", "go:report", "cmd+5"),
+            MenuSeparator(),
+            command("Cerca un comando o una gara…", "app:palette", "cmd+k"),
         ]),
         Menu("Analisi", [
             command("Rifai le proposte AI", "analisi:propose"),
@@ -103,8 +109,53 @@ def build_menu(send: Callable[[str], None], home: Path, log_file: Path | None = 
             command("Cambia squadra analizzata", "analisi:team"),
             command("Personalizza la pulsantiera…", "analisi:codebook"),
         ]),
+        Menu("Montaggio", [
+            command("Nuovo montaggio", "editor:new"),
+            command("Esporta il montaggio…", "editor:export", "shift+cmd+e"),
+        ]),
+        Menu("Report", [
+            command("Nuovo report", "report:new"),
+            command("Esporta PDF", "report:pdf", "shift+cmd+p"),
+        ]),
         Menu("Aiuto", help_items),
     ]
+
+
+def drop_js(path: str) -> str:
+    """The script that tells the page a video file was dropped on the window, with its real path."""
+    return f"window.matchmind && window.matchmind.dropFile && window.matchmind.dropFile({json.dumps(path)})"
+
+
+def install_file_drop(window, run_js: Callable[[str], None]) -> bool:
+    """A file dragged from the Finder onto the window: the page gets its path (`window.matchmind.dropFile`).
+
+    A page never sees the path of a dropped file; pywebview gives it (`pywebviewFullPath`) only to a drop handler
+    registered from Python, once the page has loaded. Returns False where that is not there (another pywebview,
+    no window): dropping then does nothing, and the file is chosen with the file browser as always.
+    """
+    try:
+        from webview.dom import DOMEventHandler
+
+        def on_drop(event) -> None:
+            try:
+                files = (event.get("dataTransfer") or {}).get("files") or []
+                paths = [f.get("pywebviewFullPath") for f in files if isinstance(f, dict) and f.get("pywebviewFullPath")]
+                if paths:
+                    run_js(drop_js(str(paths[0])))
+            except Exception:  # noqa: BLE001 - a convenience: never break the window for it
+                log.exception("File trascinato non letto")
+
+        def bind(*_args) -> None:
+            try:
+                # prevent_default, so the window does not open the file itself; the page still sees the event.
+                window.dom.document.events.drop += DOMEventHandler(on_drop, True, False)
+            except Exception:  # noqa: BLE001
+                log.exception("Trascinamento dei file non attivo")
+
+        window.events.loaded += bind
+        return True
+    except Exception:  # noqa: BLE001 - ImportError, an older pywebview, no window
+        return False
 
 
 def shortcut_parts(shortcut: str) -> tuple[str, set[str]]:

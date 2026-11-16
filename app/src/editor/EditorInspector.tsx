@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { TagEvent } from "../api/types";
 import { formatTime } from "../lib/format";
-import { canFlash, canGoUnder, canLabel, darkens, canRing, canRotate, GRAPHIC_LABELS, PALETTE, resize, RING_BAND, SPOT_BAND, sizeOf, withSize, LENS_RADIUS, LENS_ZOOM } from "./graphics";
+import { darkens, GRAPHIC_LABELS, PALETTE, resize, RING_BAND, SPOT_BAND, sizeOf, withSize, LENS_RADIUS, LENS_ZOOM } from "./graphics";
+import { controlsFor, GROUP_TITLES, groupOrder, groupSummary, loadOpen, saveOpen, type ControlId, type GroupId, type OpenGroups } from "./inspectorModel";
 import { dominantColor, isHex, type Side, type StudioLook, type StudioTheme } from "./theme";
 import { addToBench, editPlayer, FORMATIONS, LINEUP_LABEL, removeFromBench, setFormation, swapPlayers, toBench, toEleven, type LineupCard, type LineupPlayer } from "./lineupCard";
 import { ANIM_PRESETS, FREEZE_PRESETS, itemLength, keyframeCount, SPEEDS, straightenArrow, titleLabel, type BannerInfo, type BannerSettings, type CardItem, type ClipItem, type TitleCard, type Graphic, type Item } from "./model";
@@ -198,7 +199,7 @@ function LineupRow({ card, player, starter, onLineup }: { card: LineupCard; play
       ) : card.starters.length < 11 ? (
         <button className="btn sm" onClick={() => onLineup(toEleven(card, player.id))} title="Metti tra i titolari, al centro del campo: poi trascinalo al suo posto" aria-label={`Metti ${playerName(player)} tra i titolari`}>↑</button>
       ) : (
-        <button className="btn sm" onClick={() => onLineup(removeFromBench(card, player.id))} title="Elimina dalla panchina" aria-label={`Elimina ${playerName(player)} dalla panchina`}>×</button>
+        <button className="btn sm" onClick={() => onLineup(removeFromBench(card, player.id))} title="Togli dalla panchina" aria-label={`Togli ${playerName(player)} dalla panchina`}>×</button>
       )}
     </div>
   );
@@ -343,7 +344,7 @@ function StudioLookFields({ look, theme, teams, onTheme }: Props) {
         <div className="ei-buttons">
           {theme?.logo && <button className="btn sm" onClick={() => onTheme({ logo: undefined, logoAccent: undefined })}>Logo della squadra</button>}
           {look.logo
-            ? <button className="btn sm" onClick={() => onTheme({ noLogo: true })}>Elimina il logo</button>
+            ? <button className="btn sm" onClick={() => onTheme({ noLogo: true })}>Togli il logo</button>
             : <button className="btn sm" onClick={() => onTheme({ noLogo: undefined })}>Rimetti il logo</button>}
         </div>
       </div>
@@ -473,8 +474,8 @@ function ItemPanel(props: Props & { item: Item }) {
             disabled={isFirst || item.transition !== "dissolve"} onChange={(e) => onItem({ transition_duration: Math.max(0.2, Number(e.target.value) || 0.2) })} />
         </label>
       </div>
-      <div className="ei-actions">
-        <button className="btn sm danger" onClick={onDeleteItem}>Elimina dal montaggio</button>
+      <div className="ei-foot">
+        <button className="btn sm danger" onClick={onDeleteItem} title="Toglie dal montaggio (Canc): tag e video restano">Togli dal montaggio</button>
       </div>
     </div>
   );
@@ -512,246 +513,220 @@ function DurationField({ value, onCommit }: { value: number; onCommit: (seconds:
 
 const deg = (r: number) => Math.round((r * 180) / Math.PI);
 
+/** One of the three groups of a graphic's inspector: a header that opens and closes it, and says the essential when closed. */
+function Group({ id, open, summary, onToggle, children }: { id: GroupId; open: boolean; summary: string; onToggle: (id: GroupId) => void; children: React.ReactNode }) {
+  return (
+    <section className={`ei-group${open ? " open" : ""}`} id={`eg-group-${id}`}>
+      <button type="button" className="ei-group-head" aria-expanded={open} aria-controls={`eg-group-${id}-body`} onClick={() => onToggle(id)}>
+        <span className="ei-group-caret" aria-hidden>{open ? "▾" : "▸"}</span>
+        <span className="ei-group-title">{GROUP_TITLES[id]}</span>
+        {summary && <span className="ei-group-sum muted tabular">{summary}</span>}
+      </button>
+      {open && <div className="ei-group-body" id={`eg-group-${id}-body`}>{children}</div>}
+    </section>
+  );
+}
+
+/** A slider on one line: its name, then the slider. */
+function Slide({ id, label, ...range }: { id: string; label: string; min: number; max: number; step?: number; value: number; onChange: (v: number) => void }) {
+  const { onChange, ...rest } = range;
+  return (
+    <label className="ei-slide">
+      <span>{label}</span>
+      <input id={id} type="range" {...rest} onChange={(e) => onChange(Number(e.target.value))} />
+    </label>
+  );
+}
+
+function Check({ id, label, checked, onChange }: { id: string; label: string; checked: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <label className="ei-check">
+      <input id={id} type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      {label}
+    </label>
+  );
+}
+
 function GraphicPanel(props: Props & { graphic: Graphic; item: Item }) {
   const { graphic: g, item, localTime, onGraphic, onDuplicateGraphic, onDeleteGraphic, playersKnown, analysisStatus, onAnalyse, groundKnown, onGround, trackingId, trackStatus, trackBusy, onTrackMode, onAutoTrack } = props;
   const max = itemLength(item);
-  const textual = g.type === "text" || g.type === "timer";
-  const fillable = (g.type === "circle" || g.type === "disc" || g.type === "rect" || g.type === "zone" || g.type === "spotlight") && !(g.ring && g.type === "circle");
-  const dashable = g.type === "line" || g.type === "arrow" || g.type === "curve" || g.type === "freehand";
-  const attached = g.fillOnly || (g.type === "line" && g.anchors?.every(Boolean));
   const tracking = trackingId === g.id;
   const size = sizeOf(g);
   const keys = keyframeCount(g);
   const fade = g.fadeIn === g.fadeOut ? g.fadeIn : -1;
+  const shown = controlsFor(g, { kind: item.kind, playersKnown });
+  const has = (id: ControlId) => shown.head.includes(id) || shown.look.includes(id) || shown.time.includes(id) || shown.follow.includes(id);
+  const [open, setOpen] = useState<OpenGroups>(() => loadOpen(storage()));
+  const [eachFade, setEachFade] = useState(false);
+  const toggle = (id: GroupId) => setOpen((now) => {
+    const next = { ...now, [id]: !now[id] };
+    saveOpen(storage(), next);
+    return next;
+  });
   const here = () => {
     const t = localTime();
     return t == null ? null : Math.max(0, Math.min(max, t));
   };
-  return (
-    <div className="ei">
-      <div className="ei-head">
-        <span className="badge">{g.fillOnly ? "Area colorata" : GRAPHIC_LABELS[g.type]}</span>
-        <span className="muted ei-sub">su: {item.label}</span>
-      </div>
-      {g.type === "text" && (
+
+  const follow = (
+    <>
+      {has("attached") && <p className="muted ei-note">Segue da solo i pallini a cui è collegata.</p>}
+      {(has("auto") || has("manual")) && (
+        <div className="ei-buttons">
+          {has("auto") && (
+            <button id="eg-follow" className={`btn sm${keys === 0 && !tracking ? " primary" : ""}`} disabled={trackBusy} onClick={() => onAutoTrack([g.id], true)}
+              title="Segue il giocatore dal fotogramma in cui è stata disegnata fino a quando sparisce: con la pre-analisi AI se c'è, altrimenti sull'immagine">
+              {trackBusy ? "Tracciamento in corso…" : keys > 0 ? "Segui di nuovo" : "Segui il giocatore"}
+            </button>
+          )}
+          <button id="eg-track" className={`btn sm${tracking ? " on" : ""}`} aria-pressed={tracking} onClick={() => onTrackMode(tracking ? null : g.id)}
+            title="Dai tu le posizioni: vai ai vari momenti e trascina il pallino numerato sul giocatore">
+            {tracking ? "Fine" : has("auto") ? "A mano" : "Sposta nel tempo"}
+          </button>
+          {has("clearTrack") && <button id="eg-untrack" className="btn sm" onClick={() => onGraphic({ tracks: undefined })} title="Torna ferma dov'è stata disegnata">Lascia ferma</button>}
+        </div>
+      )}
+      {tracking && (
         <>
-          <label className="field">
-            <span>Testo</span>
-            <textarea id="eg-text" className="input ei-text" rows={2} value={g.text ?? ""} onChange={(e) => onGraphic({ text: e.target.value })} />
-          </label>
-          <label className="ei-check">
-            <input id="eg-nobox" type="checkbox" checked={!!g.noBox} onChange={(e) => onGraphic({ noBox: e.target.checked })} />
-            Senza sfondo
-          </label>
+          <p className="muted ei-note">Vai ai vari momenti e trascina il pallino numerato sul giocatore: ogni rilascio salva una posizione, in mezzo il movimento è calcolato.</p>
+          {has("auto") && (
+            <button id="eg-autotrack" className="btn sm" disabled={trackBusy} onClick={() => onAutoTrack([g.id], false)} title="Dalla testina alla fine del disegno">
+              {trackBusy ? "Tracciamento in corso…" : "Traccia da qui in automatico"}
+            </button>
+          )}
         </>
       )}
-      {canLabel(g) && (
-        <label className="field">
-          <span>Etichetta</span>
-          <input id="eg-label" className="input" placeholder="es. 2 contro 2" value={g.label ?? ""} onChange={(e) => onGraphic({ label: e.target.value })} />
-        </label>
-      )}
-      <div className="field">
-        <span>Colore</span>
-        <div className="ei-swatches">
-          {PALETTE.map((c) => (
-            <button key={c} className={`ei-swatch${g.color === c ? " on" : ""}`} style={{ background: c }} onClick={() => onGraphic({ color: c })} aria-label={c} />
-          ))}
-          <input id="eg-color" type="color" className="color-input sm" value={g.color} onChange={(e) => onGraphic({ color: e.target.value })} aria-label="Altro colore" />
-        </div>
+      {has("auto") && !playersKnown && keys === 0 && !tracking && <p className="muted ei-note">Senza pre-analisi AI il giocatore è seguito sull'immagine: funziona, ma si perde più spesso.</p>}
+      {trackStatus && <p className="ei-note" role="status">{trackStatus}</p>}
+    </>
+  );
+
+  const look = (
+    <>
+      <div className="ei-swatches">
+        {PALETTE.map((c) => (
+          <button key={c} className={`ei-swatch${g.color === c ? " on" : ""}`} style={{ background: c }} onClick={() => onGraphic({ color: c })} aria-label={`Colore ${c}`} aria-pressed={g.color === c} />
+        ))}
+        <input id="eg-color" type="color" className="color-input sm" value={g.color} onChange={(e) => onGraphic({ color: e.target.value })} aria-label="Altro colore" title="Altro colore" />
       </div>
-      {textual ? (
-        <label className="field">
-          <span>Dimensione</span>
-          <input id="eg-size" type="range" min={24} max={110} value={g.size ?? 44} onChange={(e) => onGraphic({ size: Number(e.target.value) })} />
-        </label>
-      ) : g.type === "spotlight" ? (
-        <label className="field">
-          <span>Spessore del bordo</span>
-          <input id="eg-band" type="range" min={0} max={0.6} step={0.02} value={g.band ?? SPOT_BAND} onChange={(e) => onGraphic({ band: Number(e.target.value) })} />
-        </label>
-      ) : g.ring && !g.beam ? (
-        <label className="field">
-          <span>Spessore dell'anello</span>
-          <input id="eg-band" type="range" min={0.1} max={0.7} step={0.02} value={g.band ?? RING_BAND} onChange={(e) => onGraphic({ band: Number(e.target.value) })} />
-        </label>
-      ) : !g.fillOnly && !g.beam && (
-        <label className="field">
-          <span>Spessore</span>
-          <input id="eg-width" type="range" min={2} max={30} value={g.width} onChange={(e) => onGraphic({ width: Number(e.target.value) })} />
-        </label>
+      {has("size") && <Slide id="eg-size" label="Dimensione" min={24} max={110} value={g.size ?? 44} onChange={(v) => onGraphic({ size: v })} />}
+      {has("band") && <Slide id="eg-band" label="Bordo" min={0} max={0.6} step={0.02} value={g.band ?? SPOT_BAND} onChange={(v) => onGraphic({ band: v })} />}
+      {has("ringBand") && <Slide id="eg-band" label="Anello" min={0.1} max={0.7} step={0.02} value={g.band ?? RING_BAND} onChange={(v) => onGraphic({ band: v })} />}
+      {has("width") && <Slide id="eg-width" label="Spessore" min={2} max={30} value={g.width} onChange={(v) => onGraphic({ width: v })} />}
+      {has("fill") && (
+        <Slide id="eg-fill" label={g.type === "spotlight" ? "Scurisci" : g.beam ? "Luce" : "Riempimento"} min={0} max={0.9} step={0.05} value={g.fill ?? 0} onChange={(v) => onGraphic({ fill: v })} />
       )}
-      {fillable && (g.type !== "spotlight" || darkens(g)) && (
-        <label className="field">
-          <span>{g.type === "spotlight" ? "Quanto scurire" : g.beam ? "Intensità della luce" : "Opacità riempimento"}</span>
-          <input id="eg-fill" type="range" min={0} max={0.9} step={0.05} value={g.fill ?? 0} onChange={(e) => onGraphic({ fill: Number(e.target.value) })} />
-        </label>
-      )}
-      {g.label && canLabel(g) && (
-        <label className="field">
-          <span>Dimensione etichetta</span>
-          <input id="eg-lsize" type="range" min={18} max={90} value={g.size ?? 34} onChange={(e) => onGraphic({ size: Number(e.target.value) })} />
-        </label>
-      )}
-      {dashable && (
-        <label className="ei-check">
-          <input id="eg-dash" type="checkbox" checked={!!g.dashed} onChange={(e) => onGraphic({ dashed: e.target.checked })} />
-          Tratteggiata
-        </label>
-      )}
-      {g.type === "curve" && (
-        <div className="ei-buttons">
-          <button className="btn sm" onClick={() => { const s = straightenArrow(g); onGraphic({ type: s.type, points: s.points, tracks: s.tracks, anchors: s.anchors }); }}>Raddrizza freccia</button>
+      {has("labelSize") && <Slide id="eg-lsize" label="Etichetta" min={18} max={90} value={g.size ?? 34} onChange={(v) => onGraphic({ size: v })} />}
+      {(has("dashed") || has("straighten")) && (
+        <div className="ei-pair">
+          {has("dashed") && <Check id="eg-dash" label="Tratteggiata" checked={!!g.dashed} onChange={(on) => onGraphic({ dashed: on })} />}
+          {has("straighten") && (
+            <button className="btn sm" onClick={() => { const s = straightenArrow(g); onGraphic({ type: s.type, points: s.points, tracks: s.tracks, anchors: s.anchors }); }}>Raddrizza</button>
+          )}
         </div>
       )}
-      {canGoUnder(g.type) && (
-        <div className="field">
-          <label className="ei-check">
-            <input id="eg-under" type="checkbox" checked={!!g.under} onChange={(e) => onGraphic({ under: e.target.checked })} />
-            Sotto ai giocatori
-          </label>
+      {has("under") && (
+        <>
+          <div className="ei-pair">
+            <Check id="eg-under" label="Sotto ai giocatori" checked={!!g.under} onChange={(on) => onGraphic({ under: on })} />
+            <Check id="eg-ground" label="Sul campo (3D)" checked={g.ground !== undefined} onChange={onGround} />
+          </div>
           {g.under && !playersKnown && (
             <>
               <p className="muted ei-note">Serve la pre-analisi AI di questo video: senza, il disegno resta sopra ai giocatori.</p>
               <button id="eg-analyse" className="btn sm" disabled={!!analysisStatus} onClick={onAnalyse}>{analysisStatus || "Avvia la pre-analisi"}</button>
             </>
           )}
-        </div>
-      )}
-      {canGoUnder(g.type) && (
-        <div className="field">
-          <label className="ei-check">
-            <input id="eg-ground" type="checkbox" checked={g.ground !== undefined} onChange={(e) => onGround(e.target.checked)} />
-            Sul campo (3D)
-          </label>
           {g.ground !== undefined && !groundKnown && <p className="muted ei-note">Qui la prospettiva del campo non è affidabile (o manca la pre-analisi): il disegno resta piatto.</p>}
-        </div>
-      )}
-      {g.type === "spotlight" && (
-        <>
-          <label className="ei-check">
-            <input id="eg-cone" type="checkbox" checked={!!g.cone} onChange={(e) => onGraphic({ cone: e.target.checked })} />
-            Cono di luce
-          </label>
-          <label className="ei-check">
-            <input id="eg-darken" type="checkbox" checked={darkens(g)} onChange={(e) => onGraphic({ darken: e.target.checked })} />
-            Scurisci il resto
-          </label>
         </>
       )}
-      {(canRing(g) || canFlash(g)) && !g.fillOnly && (
-        <div className="ei-section">
-          <h4>Stile</h4>
-          {canRing(g) && (
-            <label className="ei-check">
-              <input id="eg-ring" type="checkbox" checked={!!g.ring && !g.beam} onChange={(e) => onGraphic({ ring: e.target.checked, beam: false, glow: e.target.checked ? g.glow : undefined })} />
-              Stile ad anello (pallino spesso)
-            </label>
-          )}
-          {g.ring && !g.beam && (
-            <div className="ei-listrow">
-              <label className="ei-check">
-                <input id="eg-glow" type="checkbox" checked={!!g.glow} onChange={(e) => onGraphic({ glow: e.target.checked ? "white" : undefined })} />
-                Luce che ruota
-              </label>
-              {g.glow && (
-                <select id="eg-glowc" className="select" value={g.glow} onChange={(e) => onGraphic({ glow: e.target.value as Graphic["glow"] })} aria-label="Colore della luce">
-                  <option value="white">Bianca</option>
-                  <option value="match">Colore dell'anello</option>
-                </select>
-              )}
-            </div>
-          )}
-          {g.type === "circle" && (
-            <label className="ei-check">
-              <input id="eg-beam" type="checkbox" checked={!!g.beam} onChange={(e) => onGraphic({ beam: e.target.checked, ring: e.target.checked ? false : g.ring })} />
-              Faro 3D (fascio di luce)
-            </label>
-          )}
-          {canFlash(g) && (
-            <label className="ei-check">
-              <input id="eg-flash" type="checkbox" checked={!!g.flash} onChange={(e) => onGraphic({ flash: e.target.checked })} />
-              Flash all'entrata
-            </label>
+      {has("cone") && (
+        <div className="ei-pair">
+          <Check id="eg-cone" label="Cono di luce" checked={!!g.cone} onChange={(on) => onGraphic({ cone: on })} />
+          <Check id="eg-darken" label="Scurisci il resto" checked={darkens(g)} onChange={(on) => onGraphic({ darken: on })} />
+        </div>
+      )}
+      {(has("ring") || has("beam") || has("flash")) && (
+        <div className="ei-pair">
+          {has("ring") && <Check id="eg-ring" label="Anello" checked={!!g.ring && !g.beam} onChange={(on) => onGraphic({ ring: on, beam: false, glow: on ? g.glow : undefined })} />}
+          {has("beam") && <Check id="eg-beam" label="Faro 3D" checked={!!g.beam} onChange={(on) => onGraphic({ beam: on, ring: on ? false : g.ring })} />}
+          {has("flash") && <Check id="eg-flash" label="Flash all'entrata" checked={!!g.flash} onChange={(on) => onGraphic({ flash: on })} />}
+        </div>
+      )}
+      {has("glow") && (
+        <div className="ei-listrow">
+          <Check id="eg-glow" label="Luce che ruota" checked={!!g.glow} onChange={(on) => onGraphic({ glow: on ? "white" : undefined })} />
+          {g.glow && (
+            <select id="eg-glowc" className="select" value={g.glow} onChange={(e) => onGraphic({ glow: e.target.value as Graphic["glow"] })} aria-label="Colore della luce">
+              <option value="white">Bianca</option>
+              <option value="match">Colore dell'anello</option>
+            </select>
           )}
         </div>
       )}
-      {canRotate(g) && !g.fillOnly && (
-        <div className="field">
-          <span>Rotazione: {deg(g.rotation ?? 0)}°</span>
-          <div className="ei-listrow">
-            <input id="eg-rot" type="range" min={-180} max={180} value={deg(g.rotation ?? 0)} onChange={(e) => onGraphic({ rotation: (Number(e.target.value) * Math.PI) / 180 })} />
-            <button className="btn sm" disabled={!g.rotation} onClick={() => onGraphic({ rotation: 0 })} title="Azzera la rotazione">↺</button>
-          </div>
+      {has("rotation") && (
+        <div className="ei-listrow">
+          <Slide id="eg-rot" label={`Rotazione ${deg(g.rotation ?? 0)}°`} min={-180} max={180} value={deg(g.rotation ?? 0)} onChange={(v) => onGraphic({ rotation: (v * Math.PI) / 180 })} />
+          <button className="btn sm" disabled={!g.rotation} onClick={() => onGraphic({ rotation: 0 })} title="Azzera la rotazione" aria-label="Azzera la rotazione">↺</button>
         </div>
       )}
-      {g.type === "lens" && (
-        <div className="ei-section">
-          <h4>Lente</h4>
-          <label className="field">
-            <span>Ingrandimento: {(g.zoom ?? LENS_ZOOM).toFixed(1).replace(".", ",")}×</span>
-            <input id="eg-zoom" type="range" min={1.5} max={4} step={0.1} value={g.zoom ?? LENS_ZOOM} onChange={(e) => onGraphic({ zoom: Number(e.target.value) })} />
-          </label>
-          <label className="field">
-            <span>Grandezza</span>
-            <input id="eg-radius" type="range" min={0.02} max={0.4} step={0.005} value={g.radius ?? LENS_RADIUS} onChange={(e) => onGraphic({ radius: Number(e.target.value) })} />
-          </label>
-          <label className="ei-check">
-            <input id="eg-square" type="checkbox" checked={!!g.square} onChange={(e) => onGraphic({ square: e.target.checked })} />
-            Rettangolare
-          </label>
-          <div className="ei-buttons">
+      {has("zoom") && (
+        <>
+          <Slide id="eg-zoom" label={`Zoom ${(g.zoom ?? LENS_ZOOM).toFixed(1).replace(".", ",")}×`} min={1.5} max={4} step={0.1} value={g.zoom ?? LENS_ZOOM} onChange={(v) => onGraphic({ zoom: v })} />
+          <Slide id="eg-radius" label="Grandezza" min={0.02} max={0.4} step={0.005} value={g.radius ?? LENS_RADIUS} onChange={(v) => onGraphic({ radius: v })} />
+          <div className="ei-pair">
+            <Check id="eg-square" label="Rettangolare" checked={!!g.square} onChange={(on) => onGraphic({ square: on })} />
             <button className="btn sm" onClick={() => onGraphic({ points: [g.points[0], g.points[0]] })}>Riporta sul punto</button>
           </div>
+        </>
+      )}
+      {has("sizeWH") && size && (
+        <>
+          <Slide id="eg-size-w" label="Larghezza" min={0.005} max={0.6} step={0.005} value={size.w} onChange={(v) => onGraphic({ points: withSize(g, v, size.h).points })} />
+          <Slide id="eg-size-h" label="Profondità" min={0.005} max={0.6} step={0.005} value={size.h} onChange={(v) => onGraphic({ points: withSize(g, size.w, v).points })} />
+        </>
+      )}
+      {has("resize") && (
+        <div className="ei-listrow">
+          <span>Grandezza</span>
+          <button className="btn sm" onClick={() => onGraphic({ points: resize(g, 0.85).points })} title="Più piccolo" aria-label="Più piccolo">−</button>
+          <button className="btn sm" onClick={() => onGraphic({ points: resize(g, 1.18).points })} title="Più grande" aria-label="Più grande">+</button>
         </div>
       )}
-      {size && (
-        <div className="ei-row">
-          <label className="field">
-            <span>Larghezza</span>
-            <input id="eg-size-w" type="range" min={0.005} max={0.6} step={0.005} value={size.w} onChange={(e) => onGraphic({ points: withSize(g, Number(e.target.value), size.h).points })} />
-          </label>
-          <label className="field">
-            <span>Profondità</span>
-            <input id="eg-size-h" type="range" min={0.005} max={0.6} step={0.005} value={size.h} onChange={(e) => onGraphic({ points: withSize(g, size.w, Number(e.target.value)).points })} />
-          </label>
-        </div>
-      )}
-      {(size || g.type === "disc" || (g.type === "zone" && !g.anchors?.some(Boolean))) && (
-        <div className="ei-buttons">
-          <button className="btn sm" onClick={() => onGraphic({ points: resize(g, 0.85).points })}>− Più piccolo</button>
-          <button className="btn sm" onClick={() => onGraphic({ points: resize(g, 1.18).points })}>+ Più grande</button>
-        </div>
-      )}
+    </>
+  );
 
-      <div className="ei-section">
-        <h4>Tempi</h4>
-        <div className="ei-row">
-          <label className="field">
-            <span>Compare a (s)</span>
-            <input id="eg-start" className="input" type="number" min={0} max={max} step={0.1} value={num(g.start)}
-              onChange={(e) => onGraphic({ start: Math.max(0, Math.min(max - 0.1, Number(e.target.value) || 0)) })} />
-          </label>
-          <label className="field">
-            <span>Durata (s)</span>
-            <input id="eg-dur" className="input" type="number" min={0.1} max={max} step={0.1} value={num(g.duration)}
-              onChange={(e) => onGraphic({ duration: Math.max(0.1, Math.min(max - g.start, Number(e.target.value) || 0.1)) })} />
-          </label>
+  const time = (
+    <>
+      <div className="ei-row">
+        <label className="field">
+          <span>Compare a (s)</span>
+          <input id="eg-start" className="input" type="number" min={0} max={max} step={0.1} value={num(g.start)}
+            onChange={(e) => onGraphic({ start: Math.max(0, Math.min(max - 0.1, Number(e.target.value) || 0)) })} />
+        </label>
+        <label className="field">
+          <span>Durata (s)</span>
+          <input id="eg-dur" className="input" type="number" min={0.1} max={max} step={0.1} value={num(g.duration)}
+            onChange={(e) => onGraphic({ duration: Math.max(0.1, Math.min(max - g.start, Number(e.target.value) || 0.1)) })} />
+        </label>
+      </div>
+      <div className="ei-buttons">
+        <button className="btn sm" onClick={() => { const t = here(); if (t != null) onGraphic({ start: t, duration: Math.max(0.1, g.start + g.duration - t) }); }}>Compare qui</button>
+        <button className="btn sm" onClick={() => { const t = here(); if (t != null && t > g.start) onGraphic({ duration: t - g.start }); }}>Sparisce qui</button>
+        <button className="btn sm" onClick={() => onGraphic({ start: 0, duration: max })}>{item.kind === "clip" ? "Tutta la clip" : "Tutta la durata"}</button>
+      </div>
+      <div className="field">
+        <span>Entrata e uscita (s)</span>
+        <div className="ei-chips">
+          <button className={`btn sm${fade === 0 ? " on" : ""}`} onClick={() => onGraphic({ fadeIn: 0, fadeOut: 0 })}>Nessuna</button>
+          {ANIM_PRESETS.map((v) => (
+            <button key={v} className={`btn sm${fade === v ? " on" : ""}`} onClick={() => onGraphic({ fadeIn: v, fadeOut: v })}>{String(v).replace(".", ",")}</button>
+          ))}
+          <button id="eg-fade-each" className={`btn sm${has("fadeEach") || eachFade ? " on" : ""}`} aria-pressed={has("fadeEach") || eachFade} disabled={has("fadeEach")} onClick={() => setEachFade((on) => !on)}
+            title="Entrata e uscita con durate diverse">Diverse…</button>
         </div>
-        <div className="ei-buttons">
-          <button className="btn sm" onClick={() => { const t = here(); if (t != null) onGraphic({ start: t, duration: Math.max(0.1, g.start + g.duration - t) }); }}>Compare qui</button>
-          <button className="btn sm" onClick={() => { const t = here(); if (t != null && t > g.start) onGraphic({ duration: t - g.start }); }}>Sparisce qui</button>
-          <button className="btn sm" onClick={() => onGraphic({ start: 0, duration: max })}>{item.kind === "clip" ? "Tutta la clip" : "Tutta la durata"}</button>
-        </div>
-        <div className="field">
-          <span>Animazione di entrata e uscita (s)</span>
-          <div className="ei-chips">
-            <button className={`btn sm${fade === 0 ? " on" : ""}`} onClick={() => onGraphic({ fadeIn: 0, fadeOut: 0 })}>Nessuna</button>
-            {ANIM_PRESETS.map((v) => (
-              <button key={v} className={`btn sm${fade === v ? " on" : ""}`} onClick={() => onGraphic({ fadeIn: v, fadeOut: v })}>{String(v).replace(".", ",")}</button>
-            ))}
-          </div>
-        </div>
+      </div>
+      {(has("fadeEach") || eachFade) && (
         <div className="ei-row">
           <label className="field">
             <span>Entrata (s)</span>
@@ -762,41 +737,54 @@ function GraphicPanel(props: Props & { graphic: Graphic; item: Item }) {
             <input id="eg-fout" className="input" type="number" min={0} max={5} step={0.1} value={num(g.fadeOut)} onChange={(e) => onGraphic({ fadeOut: Math.max(0, Number(e.target.value) || 0) })} />
           </label>
         </div>
-      </div>
+      )}
+    </>
+  );
 
-      <div className="ei-section">
-        <h4>Segui il giocatore</h4>
-        {attached ? (
-          <p className="muted ei-note">Segue da solo i pallini a cui è collegata.</p>
-        ) : (
-          <>
-            <div className="ei-buttons">
-              <button className={`btn sm${tracking ? " primary" : ""}`} onClick={() => onTrackMode(tracking ? null : g.id)}>{tracking ? "Fine tracciamento" : "Segui il giocatore"}</button>
-              {keys > 0 && <button className="btn sm" onClick={() => onGraphic({ tracks: undefined })}>Elimina tracciamento</button>}
-            </div>
-            {tracking && (
-              <>
-                <p className="muted ei-note">Vai ai vari momenti e trascina il pallino numerato sul giocatore: ogni rilascio salva una posizione, in mezzo il movimento è calcolato.</p>
-                <button id="eg-autotrack" className="btn sm" disabled={trackBusy || item.kind !== "clip"} onClick={() => onAutoTrack([g.id], false)}
-                  title={item.kind === "clip" ? "Dalla testina alla fine del disegno" : "Su un fermo immagine non c'è nulla da inseguire"}>
-                  {trackBusy ? "Tracciamento in corso…" : "Traccia automaticamente"}
-                </button>
-              </>
-            )}
-            {keys > 0 && <p className="muted ei-note tabular">{keys} posizioni salvate</p>}
-          </>
-        )}
-        {trackStatus && <p className="ei-note">{trackStatus}</p>}
+  const bodies: Record<GroupId, React.ReactNode> = { follow, look, time };
+  return (
+    <div className="ei ei-graphic">
+      <div className="ei-head">
+        <span className="badge">{g.fillOnly ? "Area colorata" : GRAPHIC_LABELS[g.type]}</span>
+        <span className="muted ei-sub">su: {item.label}</span>
       </div>
+      {has("text") && (
+        <>
+          <label className="field">
+            <span>Testo</span>
+            <textarea id="eg-text" className="input ei-text" rows={2} value={g.text ?? ""} onChange={(e) => onGraphic({ text: e.target.value })} />
+          </label>
+          <Check id="eg-nobox" label="Senza sfondo" checked={!!g.noBox} onChange={(on) => onGraphic({ noBox: on })} />
+        </>
+      )}
+      {has("label") && (
+        <label className="ei-slide">
+          <span>Etichetta</span>
+          <input id="eg-label" className="input" placeholder="es. 2 contro 2" value={g.label ?? ""} onChange={(e) => onGraphic({ label: e.target.value })} />
+        </label>
+      )}
+      {groupOrder(item.kind).filter((id) => shown[id].length > 0).map((id) => (
+        <Group key={id} id={id} open={open[id]} onToggle={toggle} summary={open[id] && id !== "follow" ? "" : groupSummary(id, g, max, keys)}>
+          {bodies[id]}
+        </Group>
+      ))}
 
       {g.group && <GroupPanel {...props} />}
 
-      <div className="ei-actions">
-        <button className="btn sm" onClick={onDuplicateGraphic}>Duplica</button>
-        <button className="btn sm danger" onClick={onDeleteGraphic}>{g.group ? "Elimina tutto il gruppo" : "Elimina grafica"}</button>
+      <div className="ei-foot">
+        <button id="eg-duplicate" className="btn sm" onClick={onDuplicateGraphic}>Duplica</button>
+        <button id="eg-delete" className="btn sm danger" onClick={onDeleteGraphic} title="Elimina (Canc)">{g.group ? "Elimina tutto il gruppo" : "Elimina grafica"}</button>
       </div>
     </div>
   );
+}
+
+function storage(): Storage | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
 }
 
 /** Linked markers: each one, the lines between them, the area inside. */

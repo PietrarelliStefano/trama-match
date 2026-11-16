@@ -1,7 +1,15 @@
+.gara-page { display: grid; gap: 12px; align-content: start; }
+.gara-tabs { display: flex; gap: 4px; flex-wrap: wrap; }
+.gara-tab-note { font-weight: 400; color: var(--muted); }
+.gara-tab-note.warn { color: var(--warn); }
+.gara-rosters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
+.gara-rosters .lineup-finder { margin-top: 0; }
+.gara-data { max-width: 980px; }
+@media (max-width: 900px) { .gara-rosters { grid-template-columns: 1fr; } }
 .gara { display: grid; grid-template-columns: minmax(300px, 400px) minmax(0, 1fr); gap: 14px; align-items: start; }
 .gara-side { display: grid; gap: 14px; }
 .gara-preview { display: grid; gap: 12px; position: sticky; top: 0; }
-.gara-player { height: min(62vh, 640px); min-height: 280px; }
+.gara-player { height: min(calc(100vh - 320px), 720px); min-height: 280px; }
 .gara-empty { margin: 0; }
 .save-state { font-size: var(--fs-sm); }
 
@@ -36,9 +44,9 @@
 .roster-tabs { display: flex; gap: 4px; }
 .roster { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); table-layout: fixed; }
 .roster th:nth-child(1) { width: 56px; }
-.roster th:nth-child(3) { width: 70px; }
+.roster th:nth-child(3) { width: 64px; }
 .roster th:nth-child(4) { width: 34px; }
-.roster th:nth-child(5) { width: 48px; }
+.roster th:nth-child(5) { width: 62px; }
 .roster th:nth-child(6) { width: 30px; }
 .roster td:nth-child(4) { text-align: center; }
 .roster td:nth-child(6) { text-align: right; }
@@ -70,3 +78,5 @@
 .roster-sub.out { color: var(--danger); }
 /* No minutes known for anyone (roster typed by hand): hide the empty "Min" column. */
 .roster:not(:has(td.roster-min:not(:empty))) :is(th, td):nth-child(5) { display: none; }
+.roster-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.gara-rosters .panel-head { min-height: 52px; }

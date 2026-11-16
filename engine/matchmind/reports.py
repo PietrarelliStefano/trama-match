@@ -65,7 +65,12 @@ class ReportStore:
                     doc = json.loads(f.read_text(encoding="utf-8"))
                 except json.JSONDecodeError:
                     continue
-                out.append({k: doc.get(k) for k in ("id", "name", "team", "updated_at", "created_at")})
+                item = {k: doc.get(k) for k in ("id", "name", "team", "updated_at", "created_at")}
+                # What tells two reports of the same team apart in the list: the match they prepare, how much is in.
+                nxt = doc.get("next") if isinstance(doc.get("next"), dict) else None
+                item["next"] = {k: nxt.get(k) for k in ("home", "away", "date", "matchday")} if nxt else None
+                item["matches"] = len(doc.get("matches") or []) if isinstance(doc.get("matches"), list) else 0
+                out.append(item)
         return sorted(out, key=lambda d: d.get("updated_at") or "", reverse=True)
 
     def get(self, report_id: str) -> dict[str, Any]:
@@ -101,3 +106,7 @@ class ReportStore:
 
     def pdf_path(self, report_id: str) -> Path:
         return self._dir(report_id) / "report.pdf"
+
+    def preview_path(self, report_id: str) -> Path:
+        """The PDF behind the preview pages (kept apart from the exported one)."""
+        return self._dir(report_id) / "preview.pdf"

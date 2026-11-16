@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
 import type { EspnMatch, Player, Project, TeamSide } from "../../api/types";
+import { TeamMark } from "../../components/TeamMark";
+import { formatItalianDate } from "../../lib/dates";
+import { notify } from "../../lib/notify";
 
 type Draft = Pick<Player, "number" | "name" | "role" | "starter" | "minutes" | "sub_in" | "sub_out" | "pos" | "slot_x" | "slot_y"> & { id?: string };
 
@@ -62,10 +65,16 @@ interface Props {
   project: Project;
   /** The project changed (ESPN match and logos). */
   onChange?: (p: Project) => void;
+  /** Only this team, without the team tabs (the Gara page shows the two rosters side by side). */
+  side?: TeamSide;
+  /** With «Cerca formazioni» (ESPN): once on the page, it fills both teams. */
+  finder?: boolean;
+  /** Rosters of both teams were replaced (ESPN): whoever shows the other team reads it again. */
+  onImported?: () => void;
 }
 
-export function RosterPanel({ project, onChange }: Props) {
-  const [team, setTeam] = useState<TeamSide>(project.analysis_team || "home");
+export function RosterPanel({ project, onChange, side, finder: withFinder = true, onImported }: Props) {
+  const [team, setTeam] = useState<TeamSide>(side ?? (project.analysis_team || "home"));
   const [all, setAll] = useState<Player[]>([]);
   const [draft, setDraft] = useState<Draft[]>([]);
   const [pasting, setPasting] = useState(false);
@@ -109,6 +118,11 @@ export function RosterPanel({ project, onChange }: Props) {
       setFinder(false);
       setFound(null);
       setState("saved");
+      // The outcome at the top of the window, wherever the page is scrolled.
+      const n = (t: TeamSide) => players.filter((p) => p.team === t).length;
+      const shape = (t: TeamSide) => (f?.[t] ? ` (${f[t]})` : "");
+      notify(`Rose importate da ESPN: ${updated.home_name} ${n("home")} giocatori${shape("home")}, ${updated.away_name} ${n("away")}${shape("away")}, con cambi, minuti e loghi.`, { tone: "ok", ms: 9000 });
+      onImported?.();
     } catch (e) {
       setFinderError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -181,17 +195,26 @@ export function RosterPanel({ project, onChange }: Props) {
   return (
     <section className="panel">
       <div className="panel-head">
-        <h2>Rose</h2>
+        <h2 className="roster-title">
+          {side ? (
+            <>
+              <TeamMark color={project[`${side}_color`]} logo={project[`${side}_logo`]} size={18} />
+              {names[side]} <span className="muted tabular">{all.filter((p) => p.team === side).length || ""}</span>
+            </>
+          ) : "Rose"}
+        </h2>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
         <span className="muted save-state">
           {state === "saving" && "Salvataggio…"}
           {state === "saved" && "Salvato"}
           {state === "error" && "Non salvato"}
         </span>
-        <button className={`btn sm${finder ? " on" : ""}`} aria-pressed={finder} aria-expanded={finder} onClick={() => setFinder((f) => !f)}
-          title="Rose, cambi, minuti e loghi da ESPN">
-          Cerca formazioni
-        </button>
+        {withFinder && (
+          <button className={`btn sm${finder ? " on" : ""}`} aria-pressed={finder} aria-expanded={finder} onClick={() => setFinder((f) => !f)}
+            title="Rose delle due squadre, cambi, minuti e loghi da ESPN">
+            Cerca formazioni
+          </button>
+        )}
         </div>
       </div>
       <div className="panel-body">
@@ -211,7 +234,7 @@ export function RosterPanel({ project, onChange }: Props) {
             {found && !found.length && <p className="muted">Nessuna partita giocata tra queste squadre. Controlla i nomi, la data o la competizione.</p>}
             {found?.map((m) => (
               <div key={m.id} className="lineup-match">
-                <span className="tabular">{m.date.split("-").reverse().join("/")}</span>
+                <span className="tabular">{formatItalianDate(m.date) || m.date}</span>
                 <span>{m.home} – {m.away} <b className="tabular">{m.home_goals}-{m.away_goals}</b></span>
                 <button className="btn sm" disabled={busy} onClick={() => void importMatch(m)}>
                   {all.length ? "Importa (sostituisce le rose)" : "Importa"}
@@ -222,13 +245,16 @@ export function RosterPanel({ project, onChange }: Props) {
             <p className="muted hint">Fonte: ESPN (servizio non ufficiale: se un giorno non risponde, le rose si possono sempre scrivere o incollare a mano).</p>
           </div>
         )}
-        <div className="roster-tabs" role="tablist">
+        {!side && <div className="roster-tabs" role="tablist">
           {(["home", "away"] as const).map((t) => (
             <button key={t} role="tab" aria-selected={team === t} className={`part-tab${team === t ? " active" : ""}`} onClick={() => switchTeam(t)}>
               {names[t]} <span className="muted tabular">{all.filter((p) => p.team === t).length}</span>
             </button>
           ))}
-        </div>
+        </div>}
+        {draft.length === 0 && side && !pasting && (
+          <p className="muted gara-empty">Nessun giocatore: cerca le formazioni da ESPN, incolla un elenco o aggiungili a mano.</p>
+        )}
         {draft.length > 0 && (
           <table className="roster">
             <thead>
@@ -253,7 +279,7 @@ export function RosterPanel({ project, onChange }: Props) {
                     {p.sub_in != null && <span className="roster-sub in">↑</span>}
                     {p.sub_out != null && <span className="roster-sub out">↓</span>}
                   </td>
-                  <td><button className="btn ghost sm" onClick={() => save(draft.filter((_, j) => j !== i))} aria-label="Togli">✕</button></td>
+                  <td><button className="btn ghost sm" onClick={() => save(draft.filter((_, j) => j !== i))} aria-label={`Togli ${p.name || "il giocatore"} dalla rosa`} title="Togli dalla rosa">✕</button></td>
                 </tr>
               ))}
             </tbody>

@@ -71,6 +71,7 @@ export const EDITOR_SHORTCUTS: ShortcutSection = {
   rows: [
     ["Spazio", "Riproduci / pausa"],
     ["← →", "1 secondo indietro / avanti (⇧ = 5 secondi)"],
+    ["← → ↑ ↓", "Con una grafica selezionata sul video: la spostano (⇧ = passo grande). Dopo un clic sulla timeline, o Esc, ← → tornano alla testina"],
     [", .", "Un fotogramma indietro / avanti"],
     ["S", "Taglia la clip alla testina"],
     ["F", "Fermo immagine alla testina"],

@@ -1,3 +1,5 @@
+import { dateTimeLabel, shortItalianDate } from "./dates";
+
 const pad = (n: number) => String(n).padStart(2, "0");
 
 /** Video time as H:MM:SS or MM:SS, optionally with frames (MM:SS.ff). */
@@ -27,11 +29,14 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / 1024 ** 3).toFixed(1).replace(".", ",")} GB`;
 }
 
+/** «7 nov 2026»: the date of lists and headers (lib/dates.ts has the rule and the other forms). */
 export function formatDate(iso: string): string {
-  if (!iso) return "";
-  const d = new Date(iso.length === 10 ? `${iso}T12:00:00` : iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleDateString("it-IT", { day: "numeric", month: "short", year: "numeric" });
+  return shortItalianDate(iso);
+}
+
+/** «7 nov 2026, 14:32»: date and time, where the hour matters (exports, jobs). */
+export function formatDateTime(iso: string): string {
+  return dateTimeLabel(iso);
 }
 
 export function resolutionLabel(width: number, height: number): string {

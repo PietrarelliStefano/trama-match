@@ -91,7 +91,7 @@ export function squadTable(rows: SquadRow[], day: string): ReportBlock {
   const size = visible.length <= 23 ? 8 : visible.length <= 27 ? 7.5 : visible.length <= 29 ? 7 : 6.8;
   return {
     type: "table", style: "model", numbered: true, size,
-    columns: ["#", "Giocatori", "Nato il", "Naz", "Altezza", "Piede", "Pres", "Goal", "Min", "Tiri p90", "Assist p90", "Falli sub. p90"],
+    columns: ["#", "Giocatori", "Nato il", "Naz", "Altezza", "Piede", "Pres", "Gol", "Min", "Tiri p90", "Assist p90", "Falli sub. p90"],
     widths: [0.045, 0.2, 0.105, 0.06, 0.07, 0.075, 0.05, 0.05, 0.06, 0.085, 0.095, 0.105],
     align: ["center", "left", "center", "center", "center", "center", "center", "center", "center", "center", "center", "center"],
     bold: [1],
@@ -117,7 +117,7 @@ export function squadTable(rows: SquadRow[], day: string): ReportBlock {
 
 function comment(doc: ReportDoc, id: string): ReportBlock[] {
   const text = doc.comments?.[id]?.trim();
-  return text ? [{ type: "comment", text }] : [];
+  return text ? [{ type: "comment", text, ref: `comment:${id}` }] : [];
 }
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
@@ -165,7 +165,7 @@ export const matchdayText = (n: number | null | undefined, capital = true) => (n
 /** Section title: "1 - La Rosa – 2026-27". */
 function sectionTitle(id: (typeof SECTIONS)[number]["id"], suffix = ""): ReportBlock {
   const s = SECTIONS.find((x) => x.id === id)!;
-  return { type: "section", text: `${s.number} - ${s.title.toUpperCase()}${suffix ? ` – ${suffix}` : ""}`, color: s.color };
+  return { type: "section", text: `${s.number} - ${s.title.toUpperCase()}${suffix ? ` – ${suffix}` : ""}`, color: s.color, ref: `section:${id}` };
 }
 
 /** "Marcatori: 27° Hermoso (R), 30° a.g. Walukiewicz (R)…". */
@@ -182,17 +182,17 @@ export function scorersLine(sheet: MatchSheet): string {
     .join(", ");
 }
 
-function setPieceBlocks(items: SetPieceItem[]): ReportBlock[] {
+function setPieceBlocks(items: SetPieceItem[], side: "for" | "against"): ReportBlock[] {
   const out: ReportBlock[] = [];
   for (const it of items) {
     if (it.kind === "text") {
       if (!it.text.trim()) continue;
-      out.push({ type: "fields", items: [{ label: it.title, text: it.text }] });
+      out.push({ type: "fields", items: [{ label: it.title, text: it.text }], ref: `field:inattive:sp-${side}-${it.id}` });
     } else {
       if (!it.rows.some((r) => r.cells.some((c) => c.trim()))) continue;
       out.push({ type: "subheading", text: it.title });
       out.push({
-        type: "table", style: "grid", size: 8,
+        type: "table", style: "grid", size: 8, ref: `field:inattive:sp-${side}-${it.id}`,
         columns: ["", ...it.columns],
         widths: [0.46, ...it.columns.map(() => 0.54 / it.columns.length)],
         rows: it.rows.map((r) => [r.label, ...r.cells]),
@@ -239,7 +239,7 @@ export function blocks({ doc, computed, images, setPieces, today }: ComposeInput
     lines: headerLines(doc),
   });
   out.push({
-    type: "cover", title: "Team Report", matchday: matchdayText(n?.matchday), season: season ? `Stagione ${season}` : "",
+    type: "cover", ref: "section:cover", title: "Team Report", matchday: matchdayText(n?.matchday), season: season ? `Stagione ${season}` : "",
     competition: n?.competition || doc.league || "", ...(images.logo ? { logo: images.logo } : {}), team: doc.team, color: colour,
     coach: coach ? coach.replace(/(\S+)$/, (s) => s.toUpperCase()) : "",
     when: n ? `${longDay(n.date)}${n.time ? ` – h.${n.time.replace(":", ".")}` : ""}` : "",
@@ -252,7 +252,7 @@ export function blocks({ doc, computed, images, setPieces, today }: ComposeInput
   if (on("rosa")) {
     out.push(sectionTitle("rosa", season));
     if (squad.length) {
-      out.push(squadTable(squad, n?.date || today));
+      out.push({ ...squadTable(squad, n?.date || today), ref: "field:rosa:squad" });
       const info = doc.squad_info;
       out.push({ type: "note", text: `Presenze, gol, minuti e valori per 90' nel campionato${info?.season_matches ? ` (${info.season_matches} partite)` : ""}; per 90' solo con almeno 90 minuti. Fonti: ${(info?.sources ?? ["ESPN"]).join(", ")}.` });
     } else {
@@ -271,13 +271,13 @@ export function blocks({ doc, computed, images, setPieces, today }: ComposeInput
     out.push({
       type: "columns", widths: [0.32, 0.68], border: true,
       items: [
-        [{ type: "fields", items: [{ label: "Allenatore", text: coach || "–" }, { label: "Sistema", text: ov.formation ? `1-${ov.formation}` : "–" }, ...(formations.length ? [{ label: "Moduli (ultime gare)", text: formationsText(formations) }] : [])] }],
+        [{ type: "fields", ref: "field:overview:formation", items: [{ label: "Allenatore", text: coach || "–" }, { label: "Sistema", text: ov.formation ? `1-${ov.formation}` : "–" }, ...(formations.length ? [{ label: "Moduli (ultime gare)", text: formationsText(formations) }] : [])] }],
         comment(doc, "overview").length ? comment(doc, "overview") : [{ type: "spacer", height: 12 }],
       ],
     });
-    if (images.overview) out.push({ type: "image", src: images.overview, width: 0.86 });
+    if (images.overview) out.push({ type: "image", src: images.overview, width: 0.86, ref: "field:overview:slots" });
     else out.push({ type: "note", text: "Probabile formazione: servono le distinte ESPN delle partite (Carica le ultime 5)." });
-    out.push({ type: "fields", items: [{ label: "Infortunati", text: ov.injured }, { label: "Squalificati", text: ov.suspended }, { label: "Dubbi", text: ov.doubts }] });
+    out.push({ type: "fields", ref: "field:overview:absences", items: [{ label: "Infortunati", text: ov.injured }, { label: "Squalificati", text: ov.suspended }, { label: "Dubbi", text: ov.doubts }] });
   }
 
   // 3 · Data analysis.
@@ -431,8 +431,8 @@ export function blocks({ doc, computed, images, setPieces, today }: ComposeInput
       out.push({ type: "columns", widths: [0.5, 0.5], valign: "middle", items: [pic(images.corner_left, "da sinistra"), pic(images.corner_right, "da destra")] });
     }
     if (setPieces) {
-      const left = setPieceBlocks(setPieces.for);
-      const right = setPieceBlocks(setPieces.against);
+      const left = setPieceBlocks(setPieces.for, "for");
+      const right = setPieceBlocks(setPieces.against, "against");
       out.push({
         type: "columns", widths: [0.5, 0.5], border: true,
         items: [
@@ -443,7 +443,7 @@ export function blocks({ doc, computed, images, setPieces, today }: ComposeInput
       out.push({ type: "note", text: "Numeri dalla pre-analisi sulle palle inattive taggate (media dei giocatori in area e al limite, marcatura letta dal movimento dei difensori) e dai tag; saltatori suggeriti dalle altezze della rosa. Tutto modificabile." });
     }
   }
-  if (doc.notes?.trim()) out.push({ type: "subheading", text: "Note dell'analista" }, { type: "paragraph", text: doc.notes });
+  if (doc.notes?.trim()) out.push({ type: "subheading", text: "Note dell'analista" }, { type: "paragraph", text: doc.notes, ref: "field:note:notes" });
   const sources = [...new Set([...(doc.sources ?? []), ...(doc.squad_info?.sources ?? [])])];
   out.push({ type: "note", text: `Report del ${dateIt(today)}. Fonti: ${sources.join(", ") || "–"}${z?.analysed ? `; video: ${z.analysed} gar${z.analysed === 1 ? "a" : "e"} con pre-analisi AI` : ""}.${Object.keys(doc.comments ?? {}).length && doc.summary_at ? " Commenti proposti da Claude (Anthropic) e rivisti dall'analista." : ""}` });
   return out;

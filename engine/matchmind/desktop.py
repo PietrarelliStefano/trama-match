@@ -98,6 +98,7 @@ def run() -> None:
         from . import menus
 
         menus.install_shortcuts()
+        menus.install_file_drop(window, window.run_js if window is not None else (lambda _js: None))
         menu = menus.build_menu(lambda command: window.run_js(menus.command_js(command)), settings.home, logs / "matchmind.log")
     else:
         log.error("Il motore non risponde su %s", url)

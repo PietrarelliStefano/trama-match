@@ -1,6 +1,6 @@
 /** Team names across open sources and the analyst's spelling (same rules as engine/matchmind/opendata/names.py). */
 
-const NOISE = new Set(["fc", "ac", "as", "ss", "us", "sc", "cf", "afc", "ssc", "acf", "calcio", "club", "de", "di", "fk", "sv", "vfb", "vfl", "rc", "cd", "ud", "sd", "ogc", "stade", "1"]);
+export const NOISE = new Set(["fc", "ac", "as", "ss", "us", "sc", "cf", "afc", "ssc", "acf", "calcio", "club", "de", "di", "fk", "sv", "vfb", "vfl", "rc", "cd", "ud", "sd", "ogc", "stade", "1"]);
 
 const ALIASES: Record<string, string> = {
   "bayern monaco": "bayern munich", "fc bayern munchen": "bayern munich", "bayern munchen": "bayern munich",

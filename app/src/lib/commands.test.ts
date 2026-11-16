@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CommandBus, COMMANDS, isCommand, type CommandEnv } from "./commands";
+import { COMMAND_INFO, CommandBus, COMMANDS, isCommand, type CommandEnv } from "./commands";
 import type { Route } from "./router";
 
 /** A bus on a pretend window: the route is a variable, time moves when the test says so. */
@@ -133,5 +133,48 @@ describe("comandi e dati della pagina", () => {
     release();
     state.timers.splice(0).forEach((t) => t());
     expect(state.notices).toEqual(["La pagina non ha finito di caricare: riprova."]);
+  });
+});
+
+describe("comandi di Montaggio, Report e Aiuto", () => {
+  it("ogni comando ha un nome per i menu e la paletta", () => {
+    for (const id of COMMANDS) expect(COMMAND_INFO[id].label, id).toBeTruthy();
+    const keys = COMMANDS.map((id) => COMMAND_INFO[id].keys).filter(Boolean);
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  it("un comando del montaggio porta all'Editor e parte quando la pagina lo registra", () => {
+    const { bus, state } = setup(inProject("gara"));
+    const done: string[] = [];
+    bus.run("editor:new");
+    expect(state.route).toEqual(inProject("editor"));
+    bus.register("editor:new", () => done.push("nuovo"));
+    expect(done).toEqual(["nuovo"]);
+    state.timers.forEach((t) => t());
+    expect(state.notices).toEqual([]);
+  });
+
+  it("finché la pagina non lo registra, il comando dice che qui non è disponibile", () => {
+    const { bus, state } = setup(inProject("report"));
+    bus.run("report:pdf");
+    expect(state.route).toEqual(inProject("report"));
+    state.timers.forEach((t) => t());
+    expect(state.notices).toEqual(["Questo comando non è disponibile qui: usa i pulsanti della pagina Report."]);
+  });
+
+  it("senza una gara aperta chiedono di aprirne una", () => {
+    const { bus, state } = setup({ screen: "projects" });
+    bus.run("editor:export");
+    bus.run("report:new");
+    expect(state.notices).toEqual(["Apri prima una gara.", "Apri prima una gara."]);
+  });
+
+  it("«Partita di esempio» da una gara apre l'elenco e poi la finestra", () => {
+    const { bus, state } = setup(inProject("analisi"));
+    const done: string[] = [];
+    bus.run("help:sample");
+    expect(state.route).toEqual({ screen: "projects" });
+    bus.register("help:sample", () => done.push("esempio"));
+    expect(done).toEqual(["esempio"]);
   });
 });

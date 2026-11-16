@@ -442,7 +442,7 @@ describe("composizione dei blocchi", () => {
     const bs = blocks({ doc: d, computed: null, images: {}, setPieces: null, today: "2026-11-14" });
     const sections = bs.filter((b) => b.type === "section");
     expect(sections).toHaveLength(1);
-    expect(bs).toContainEqual({ type: "comment", text: "Rosa giovane." });
+    expect(bs).toContainEqual({ type: "comment", text: "Rosa giovane.", ref: "comment:rosa" });
     expect((bs[1] as Extract<ReportBlock, { type: "cover" }>).sections).toHaveLength(1);
   });
 

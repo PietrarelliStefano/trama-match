@@ -1848,7 +1848,20 @@ export function translate(g: Graphic, dx: number, dy: number): Graphic {
   return moved;
 }
 
-/** Bigger or smaller around the centre, for shapes made of centre/corners. */
+/**
+ * Where the bar of quick edits goes, in pixels of the frame (its top left corner): centred above the graphic's box,
+ * below it when there is no room above, inside the picture in any case.
+ */
+export function barPlace(box: { x0: number; y0: number; x1: number; y1: number }, frame: { w: number; h: number }, bar: { w: number; h: number }, gap = 14): Point {
+  const edge = 6;
+  const cx = ((box.x0 + box.x1) / 2) * frame.w;
+  const x = Math.max(edge, Math.min(frame.w - bar.w - edge, cx - bar.w / 2));
+  const above = box.y0 * frame.h - gap - bar.h;
+  const below = box.y1 * frame.h + gap;
+  const y = above >= edge ? above : below + bar.h <= frame.h - edge ? below : edge;
+  return { x, y: Math.max(edge, Math.min(frame.h - bar.h - edge, y)) };
+}
+
 /** Whole width and height of a shape in frame units, for those with a simple box. */
 export function sizeOf(g: Graphic): { w: number; h: number } | null {
   const [a, b] = [g.points[0], g.points[1] ?? g.points[0]];

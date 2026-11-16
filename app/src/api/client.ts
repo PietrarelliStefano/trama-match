@@ -10,7 +10,7 @@ import type {
   ExternalJob,
   SportscodeFile,
   SportscodeSettings,
-  AiStatus, AnalysisData, AnalysisInfo, ClaudeStatus, LineupMatch, OpenForm, ReportBlock, ReportDoc, ReportListItem, ReportSummary, TeamForm, TeamSquad, EventOps, ExportJob, FsListing, Health, Part, Player, Project, ProjectInput, ProjectSummary, Sequence, TagEvent, TeamSide, Video,
+  AiStatus, AnalysisData, AnalysisInfo, ClaudeStatus, LineupMatch, OpenForm, ReportBlock, ReportDoc, ReportListItem, ReportPreviewInfo, ReportSummary, TeamForm, TeamSquad, EventOps, ExportJob, FsListing, Health, Part, Player, Project, ProjectInput, ProjectSummary, ProjectWork, Sequence, TagEvent, TeamSide, Video,
 } from "./types";
 
 export class ApiError extends Error {
@@ -93,6 +93,8 @@ export const api = {
     request<{ project: Project; job: ExternalJob }>("POST", `/api/external/samples/${enc(sample)}`),
   createProject: (input: ProjectInput) => request<Project>("POST", "/api/projects", input),
   getProject: (id: string) => request<Project>("GET", `/api/projects/${enc(id)}`),
+  /** The work summary of one match (the same as `ProjectSummary.work` in the list). */
+  projectWork: (id: string) => request<ProjectWork>("GET", `/api/projects/${enc(id)}/work`),
   updateProject: (id: string, patch: Partial<ProjectInput> & { analysis_team?: "" | TeamSide; rules_profile?: string; rules_overrides?: Record<string, number | boolean> }) =>
     request<Project>("PATCH", `/api/projects/${enc(id)}`, patch),
   deleteProject: (id: string) => request<void>("DELETE", `/api/projects/${enc(id)}`),
@@ -163,6 +165,11 @@ export const api = {
   exportFolder: (projectId: string) => request<{ folder: string }>("GET", `/api/projects/${enc(projectId)}/export-folder`),
   listExports: (projectId: string) => request<ExportJob[]>("GET", `/api/projects/${enc(projectId)}/exports`),
   createExport: (projectId: string, body: object) => request<ExportJob>("POST", `/api/projects/${enc(projectId)}/exports`, body),
+  /** The folder an export would write to, or an error in Italian when it cannot be used (asked before preparing the graphics). */
+  checkExportFolder: (projectId: string, folder: string) =>
+    request<{ folder: string }>("GET", `/api/projects/${enc(projectId)}/export-folder/check?folder=${encodeURIComponent(folder)}`),
+  /** «Annulla»: stops an export queued or running; nothing of it stays in the folder. */
+  cancelExport: (projectId: string, id: string) => request<ExportJob>("POST", `/api/projects/${enc(projectId)}/exports/${enc(id)}/cancel`),
   deleteExport: (projectId: string, id: string) => request<void>("DELETE", `/api/projects/${enc(projectId)}/exports/${enc(id)}`),
   revealExport: (projectId: string, id: string) =>
     request<void>("POST", `/api/projects/${enc(projectId)}/exports/${enc(id)}/reveal`),
@@ -220,6 +227,14 @@ export const api = {
     }
     return blob;
   },
+  /** Builds the PDF behind the preview pages (501 when the engine cannot draw pages: the preview falls back). */
+  reportPreview: async (id: string, body: { blocks: ReportBlock[]; title: string; footer: string }, signal?: AbortSignal): Promise<ReportPreviewInfo> => {
+    const res = await fetch(`/api/reports/${enc(id)}/preview`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new ApiError(errorMessage(data?.detail, "Anteprima non creata"), res.status);
+    return data as ReportPreviewInfo;
+  },
+  reportPreviewPageUrl: (id: string, page: number, version: string, width = 1240) => `/api/reports/${enc(id)}/preview/${page}?width=${width}&v=${enc(version)}`,
   reportSummary: (id: string, facts: unknown) => request<ReportSummary>("POST", `/api/reports/${enc(id)}/summary`, { facts }),
 
   browse: (path?: string, kind: "video" | "data" = "video") =>

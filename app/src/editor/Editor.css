@@ -68,7 +68,9 @@
 .bin-head h2 { font-size: var(--fs-md); }
 .bin-filters { display: grid; gap: 6px; }
 .bin-filters .input, .bin-filters .select { height: 28px; font-size: var(--fs-sm); }
-.bin-check { display: flex; align-items: center; gap: 6px; font-size: var(--fs-sm); color: var(--muted); }
+.bin-search { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; }
+.bin-search .btn { height: 28px; min-width: 28px; padding: 0; justify-content: center; }
+.bin-all { margin-left: auto; align-self: center; }
 .bin-list { list-style: none; margin: 0; padding: 0; flex: 1; min-height: 0; overflow: auto; display: grid; align-content: start; gap: 1px; }
 .bin-row { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 5px 4px 5px 6px; border-radius: var(--r-sm); }
 .bin-row { cursor: default; user-select: none; -webkit-user-select: none; }
@@ -123,6 +125,31 @@
 .ei-listrow { display: flex; align-items: center; gap: 4px; font-size: var(--fs-sm); }
 .ei-listrow > span { flex: 1; min-width: 0; }
 .ei-note { font-size: var(--fs-xs); margin: 0; }
+/* Inspector of a graphic: three groups that open and close, and the way out always in sight at the bottom. */
+.ei-graphic { gap: 8px; }
+.ei-graphic .ei-swatches { gap: 5px; flex-wrap: nowrap; }
+.ei-graphic .ei-swatch { width: 22px; height: 22px; flex: none; }
+.ei-graphic .ei-swatches .color-input { flex: none; }
+.ei-group { border-top: 1px solid var(--line); }
+.ei-group-head {
+  display: flex; align-items: baseline; gap: 6px; width: 100%; padding: 7px 0 5px; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-align: left;
+}
+.ei-group-head:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; border-radius: var(--r-sm); }
+.ei-group-caret { width: 10px; color: var(--muted); font-size: var(--fs-xs); }
+.ei-group-title { font-size: var(--fs-sm); font-weight: 600; }
+.ei-group-sum { margin-left: auto; font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ei-group-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; padding-bottom: 8px; }
+.ei-slide { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 8px; align-items: center; font-size: var(--fs-sm); flex: 1; min-width: 0; }
+.ei-slide > span { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ei-slide input[type="range"] { width: 100%; min-width: 0; }
+.ei-slide .input { height: 28px; }
+.ei-pair { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
+.ei-foot {
+  position: sticky; bottom: -12px; z-index: 2; display: flex; gap: 6px; justify-content: space-between; margin: auto -12px -12px; padding: 8px 12px;
+  background: var(--panel); border-top: 1px solid var(--line);
+}
+.ei:has(> .ei-foot) { display: flex; flex-direction: column; min-height: 100%; }
+.ei > .ei-foot { margin-top: auto; }
 .ei-more summary { cursor: pointer; font-size: var(--fs-sm); color: var(--muted); }
 .ei-more[open] summary { margin-bottom: 8px; }
 .ei-text { height: auto; padding: 8px 10px; resize: vertical; }

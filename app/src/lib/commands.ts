@@ -7,7 +7,7 @@
  * Keep the ids in step with `COMMANDS` in menus.py: a test compares them.
  */
 import { notify as showNotice } from "./notify";
-import { navigate, parseRoute, type Route } from "./router";
+import { navigate, parseRoute, type Page, type Route } from "./router";
 
 export const COMMANDS = [
   "projects:new",
@@ -22,11 +22,47 @@ export const COMMANDS = [
   "analisi:team",
   "analisi:codebook",
   "analisi:export",
+  "editor:new",
+  "editor:export",
+  "report:new",
+  "report:pdf",
+  "app:palette",
   "help:shortcuts",
+  "help:sample",
 ] as const;
 export type CommandId = (typeof COMMANDS)[number];
 
 export const isCommand = (id: string): id is CommandId => (COMMANDS as readonly string[]).includes(id);
+
+/** What each command is called (menu bar, command palette ⌘K) and its shortcut, if any. */
+export const COMMAND_INFO: Record<CommandId, { label: string; group: string; keys?: string }> = {
+  "projects:new": { label: "Nuova gara…", group: "Gare", keys: "⌘N" },
+  "projects:list": { label: "Tutte le gare", group: "Gare" },
+  "go:gara": { label: "Vai a Gara", group: "Vai", keys: "⌘1" },
+  "go:analisi": { label: "Vai ad Analisi", group: "Vai", keys: "⌘2" },
+  "go:editor": { label: "Vai all'Editor", group: "Vai", keys: "⌘3" },
+  "go:export": { label: "Vai a Export", group: "Vai", keys: "⌘4" },
+  "go:report": { label: "Vai a Report", group: "Vai", keys: "⌘5" },
+  "analisi:propose": { label: "Rifai le proposte AI", group: "Analisi" },
+  "analisi:rules": { label: "Regole delle proposte…", group: "Analisi" },
+  "analisi:team": { label: "Cambia squadra analizzata", group: "Analisi" },
+  "analisi:codebook": { label: "Personalizza la pulsantiera…", group: "Analisi" },
+  "analisi:export": { label: "Esporta i tag…", group: "Analisi" },
+  "editor:new": { label: "Nuovo montaggio", group: "Montaggio" },
+  "editor:export": { label: "Esporta il montaggio…", group: "Montaggio", keys: "⇧⌘E" },
+  "report:new": { label: "Nuovo report", group: "Report" },
+  "report:pdf": { label: "Esporta PDF", group: "Report", keys: "⇧⌘P" },
+  "app:palette": { label: "Cerca un comando o una gara…", group: "Vai", keys: "⌘K" },
+  "help:shortcuts": { label: "Scorciatoie da tastiera", group: "Aiuto", keys: "?" },
+  "help:sample": { label: "Partita di esempio…", group: "Aiuto" },
+};
+
+/** The page that owns the commands with this prefix, and what to say when it does not answer. */
+const OWNERS: Record<string, { page: Page; missing: string }> = {
+  analisi: { page: "analisi", missing: "Collega prima il video nella pagina Gara." },
+  editor: { page: "editor", missing: "Questo comando non è disponibile qui: usa i pulsanti della pagina Editor." },
+  report: { page: "report", missing: "Questo comando non è disponibile qui: usa i pulsanti della pagina Report." },
+};
 
 type Handler = () => void;
 
@@ -88,20 +124,22 @@ export class CommandBus {
       return;
     }
     const route = this.env.route();
-    if (id === "projects:new") {
+    // Commands of the list of matches: from a match, go there first.
+    if (id === "projects:new" || id === "help:sample") {
       if (route.screen === "project") {
         this.wait(id, "Non riesco ad aprire l'elenco delle gare.");
         this.env.navigate({ screen: "projects" });
       }
       return;
     }
-    if (route.screen === "projects" && (id.startsWith("go:") || id.startsWith("analisi:"))) {
+    const owner = OWNERS[id.split(":")[0]];
+    if (route.screen === "projects" && (id.startsWith("go:") || owner)) {
       this.env.notice("Apri prima una gara.");
       return;
     }
-    if (route.screen === "project" && id.startsWith("analisi:")) {
-      this.wait(id, "Collega prima il video nella pagina Gara.");
-      if (route.page !== "analisi") this.env.navigate({ ...route, page: "analisi" });
+    if (route.screen === "project" && owner) {
+      this.wait(id, owner.missing);
+      if (route.page !== owner.page) this.env.navigate({ ...route, page: owner.page });
     }
   }
 
@@ -144,11 +182,26 @@ export const commands = new CommandBus({
 
 declare global {
   interface Window {
-    /** Called by the menu bar of the Mac app. */
-    matchmind?: { command: (id: string) => void };
+    /** Called by the Mac app: the menu bar, and a file dropped on the window (its real path: the page cannot read it). */
+    matchmind?: { command: (id: string) => void; dropFile?: (path: string) => void };
   }
 }
 
+type DropListener = (path: string) => void;
+const dropListeners = new Set<DropListener>();
+
+/** A video file dropped on the window of the Mac app, with its path. Returns the way to stop listening. */
+export function onFileDrop(listener: DropListener): () => void {
+  dropListeners.add(listener);
+  return () => void dropListeners.delete(listener);
+}
+
 export function exposeToMenu(): void {
-  window.matchmind = { command: (id) => commands.run(id) };
+  window.matchmind = {
+    command: (id) => commands.run(id),
+    dropFile: (path) => {
+      if (dropListeners.size === 0) showNotice("Per aggiungere un video trascinalo sull'elenco delle gare, o usa «Aggiungi video» in Gara.");
+      dropListeners.forEach((l) => l(path));
+    },
+  };
 }

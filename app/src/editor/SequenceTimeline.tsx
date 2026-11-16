@@ -19,6 +19,30 @@ export function barLabel(g: Graphic): string {
   return words ? `${kind} · ${words}` : kind;
 }
 
+/** Pixels per second at a zoom of 0…1: from the whole montage in the box («Adatta») to `MAX_PPS`. */
+export function ppsAt(zoom: number, width: number, total: number): number {
+  const fit = fitPps(width, total);
+  return fit * Math.pow(Math.max(MAX_PPS / fit, 1), zoom);
+}
+
+// Content stays narrower than the box at "fit", so no scrollbar can resize it again.
+const fitPps = (width: number, total: number) => Math.max(1, (width - 40 - LABEL_W) / Math.max(total, 10));
+
+/**
+ * The zoom (0…1) that shows a stretch of `seconds` across the box with a little room on both sides, and where to
+ * scroll to. A stretch as long as the montage gives 0: there is nothing to zoom into.
+ */
+export function zoomToSpan(start: number, end: number, width: number, total: number, margin = 0.1): { zoom: number; scrollLeft: number } {
+  const fit = fitPps(width, total);
+  const room = Math.max(1, width - 40 - LABEL_W);
+  const wanted = room / (Math.max(0.2, end - start) * (1 + 2 * margin));
+  const pps = Math.max(fit, Math.min(MAX_PPS, wanted));
+  const zoom = MAX_PPS > fit ? Math.max(0, Math.min(1, Math.log(pps / fit) / Math.log(MAX_PPS / fit))) : 0;
+  // Centred: at the top zoom a long stretch does not fit, and its middle is what to look at.
+  const scrollLeft = zoom === 0 ? 0 : Math.max(0, ((start + end) / 2) * pps - room / 2);
+  return { zoom: Math.round(zoom * 1000) / 1000, scrollLeft: Math.round(scrollLeft) };
+}
+
 const TICK_STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600];
 
 interface Props {
@@ -89,11 +113,33 @@ export function SequenceTimeline(props: Props) {
   const [barDrag, setBarDrag] = useState<{ id: string; start: number; end: number } | null>(null);
 
   const span = Math.max(total, 10);
-  // Content stays narrower than the box at "fit", so no scrollbar can resize it again.
-  const fit = Math.max(1, (width - 40 - LABEL_W) / span);
-  const pps = fit * Math.pow(Math.max(MAX_PPS / fit, 1), zoom);
+  const pps = ppsAt(zoom, width, total);
   const content = span * pps;
   const { bars, lanes } = useMemo(() => graphicLanes(placed), [placed]);
+
+  // What is selected, as a stretch of the montage: «Selezione» brings it to the full width.
+  const selectedSpan = useMemo(() => {
+    const bar = bars.find((b) => b.graphic.id === selectedGraphicId);
+    if (bar) return { start: bar.start, end: bar.end };
+    const item = placed.find((p) => p.item.id === selectedItemId);
+    return item ? { start: item.start, end: item.end } : null;
+  }, [bars, placed, selectedGraphicId, selectedItemId]);
+  const toSelection = selectedSpan ? zoomToSpan(selectedSpan.start, selectedSpan.end, width, total) : null;
+  const whyNoSelection = !selectedSpan
+    ? "Seleziona una clip o una grafica: lo zoom la porta a tutta larghezza"
+    : toSelection!.zoom === 0 ? "La selezione è lunga quanto il montaggio: è già a tutta larghezza" : "";
+  const pendingScroll = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (pendingScroll.current === null || !scroll.current) return;
+    scroll.current.scrollLeft = pendingScroll.current;
+    pendingScroll.current = null;
+  }, [zoom]);
+  const zoomSelection = () => {
+    if (!toSelection || whyNoSelection) return;
+    pendingScroll.current = toSelection.scrollLeft;
+    if (toSelection.zoom === zoom && scroll.current) scroll.current.scrollLeft = toSelection.scrollLeft;
+    setZoom(toSelection.zoom);
+  };
 
   // The gesture under way: its window listeners, removed at its end, on pointercancel and when the timeline goes away.
   const gesture = useRef<(() => void) | null>(null);
@@ -237,7 +283,11 @@ export function SequenceTimeline(props: Props) {
           {placed.length} elementi · {formatTime(total)}
         </span>
         <div className="st-zoom">
-          <button className="btn ghost bordered sm" onClick={() => setZoom(0)} disabled={zoom === 0}>Adatta</button>
+          {/* Not `disabled`: a disabled button shows no tooltip, and the tooltip is what says why. */}
+          <button id="st-fit" className="btn ghost bordered sm" aria-disabled={zoom === 0} onClick={() => setZoom(0)}
+            title={zoom === 0 ? "Il montaggio è già tutto visibile: usa il cursore o «Selezione» per ingrandire" : "Mostra tutto il montaggio"}>Adatta</button>
+          <button id="st-zoom-sel" className="btn ghost bordered sm" aria-disabled={!!whyNoSelection} onClick={zoomSelection}
+            title={whyNoSelection || "Ingrandisce la clip o la grafica selezionata a tutta larghezza"}>Selezione</button>
           <input id="st-zoom" type="range" min={0} max={1} step={0.01} value={zoom} onChange={(e) => setZoom(Number(e.target.value))} aria-label="Zoom" />
         </div>
       </div>

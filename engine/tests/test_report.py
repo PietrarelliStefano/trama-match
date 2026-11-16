@@ -104,3 +104,28 @@ def test_summary_without_key_and_with_a_fake_client(client, monkeypatch):
     assert sent["model"] == "claude-opus-5-5" and sent["fallbacks"] == "default"
     assert sent["output_config"]["format"]["type"] == "json_schema"
     assert "Napoli" in sent["messages"][0]["content"]
+
+
+def test_report_list_tells_reports_apart_and_preview_pages(client):
+    import pytest
+
+    nxt = {"home": "Parma", "away": "AS Roma", "date": "2026-11-22", "matchday": 12, "stadium": "Tardini"}
+    rid = client.post("/api/reports", json={"name": "AS Roma · Team Report", "team": "AS Roma", "matches": [{"date": "2026-11-07"}], "next": nxt}).json()["id"]
+    item = next(r for r in client.get("/api/reports").json() if r["id"] == rid)
+    assert item["next"] == {"home": "Parma", "away": "AS Roma", "date": "2026-11-22", "matchday": 12}
+    assert item["matches"] == 1 and item["team"] == "AS Roma" and item["created_at"]
+
+    pytest.importorskip("pypdfium2")
+    assert client.get(f"/api/reports/{rid}/preview/1").status_code == 404      # nothing built yet
+    blocks = [{"type": "section", "text": "1 - LA ROSA", "ref": "section:rosa"}, {"type": "comment", "text": "Bene.", "ref": "comment:rosa"},
+              {"type": "pagebreak"}, {"type": "paragraph", "text": "Seconda pagina"}]
+    info = client.post(f"/api/reports/{rid}/preview", json={"blocks": blocks, "title": "T"}).json()
+    assert info["pages"] == 2 and info["version"]
+    assert {m["ref"] for m in info["marks"]} == {"section:rosa", "comment:rosa"}
+    page = client.get(f"/api/reports/{rid}/preview/2?width=400")
+    assert page.status_code == 200 and page.headers["content-type"] == "image/png" and page.content[:4] == b"\x89PNG"
+    assert client.get(f"/api/reports/{rid}/preview/3").status_code == 404
+    assert client.post(f"/api/reports/{rid}/preview", json={"blocks": [{"type": "table", "columns": [], "rows": []}]}).status_code == 422
+    assert client.post("/api/reports/nope/preview", json={"blocks": []}).status_code == 404
+    # The preview file goes away with the report.
+    assert client.delete(f"/api/reports/{rid}").status_code == 204

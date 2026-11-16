@@ -1,15 +1,24 @@
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
+import { api } from "../api/client";
+import type { ProjectWork } from "../api/types";
+import { JobsIndicator } from "../components/JobsIndicator";
 import { TeamMark } from "../components/TeamMark";
 import { formatDate } from "../lib/format";
 import { commands } from "../lib/commands";
+import { onJobEnd, useJobs, type Job } from "../lib/jobs";
+import { notify } from "../lib/notify";
 import { navigate, PAGES, type Page } from "../lib/router";
 import { useCommands } from "../lib/useCommands";
 import { PitchMark } from "../screens/ProjectsScreen";
+import { nextStep, type NextStep } from "../screens/workStatus";
 import { AnalisiPage } from "./pages/AnalisiPage";
 import { EditorPage } from "./pages/EditorPage";
 import { ExportPage } from "./pages/ExportPage";
+import { summaryText } from "./pages/ExternalDataPanel";
 import { GaraPage } from "./pages/GaraPage";
+import { setGaraTab } from "./pages/garaTabs";
 import { ReportPage } from "../report/ReportPage";
+import { useExportWatch } from "../editor/useExportWatch";
 import { useProject } from "./useProject";
 import "./Workspace.css";
 
@@ -47,32 +56,124 @@ export function Workspace({ projectId, page }: Props) {
     return () => window.removeEventListener("keydown", onKey);
   }, [projectId]);
 
+  // Background jobs of the match (lib/jobs.ts): the indicator in the bar, and a notice when one ends elsewhere.
+  const jobs = useJobs(project ? projectId : null, project?.videos);
+  // A dot on the Export tab while an export runs, and a notice when it ends on whatever page (editor/useExportWatch.ts).
+  const exporting = useExportWatch(project ? projectId : null, page, go);
+  // Bumped when an import ends: the Gara page reads rosters and data again.
+  const [dataVersion, setDataVersion] = useState(0);
+  const here = useRef(page);
+  here.current = page;
+  const reloadRef = useRef(reload);
+  reloadRef.current = reload;
+  useEffect(
+    () =>
+      onJobEnd((job, id) => {
+        if (id !== projectId) return;
+        const open = (p: Page, job: Job) => ({ label: `Apri ${PAGE_LABELS[p]}`, run: () => openJob(p, job) });
+        if (job.kind === "import") {
+          void reloadRef.current();
+          setDataVersion((v) => v + 1);
+          if (job.status === "done") {
+            api.externalJobs(projectId)
+              .then((all) => all.find((j) => j.id === job.rawId))
+              .catch(() => undefined)
+              .then((raw) => notify((raw && summaryText(raw)) || "Importazione finita.", { tone: "ok", ms: 10000, action: here.current === "analisi" ? undefined : open("analisi", job) }));
+          } else if (job.status === "error") notify(job.error || "Importazione non riuscita.", { tone: "error", ms: 12000, action: open("gara", job) });
+          else notify("Importazione annullata.");
+        } else if (job.kind === "analysis" && here.current !== "analisi") {
+          if (job.status === "done") notify("Pre-analisi AI finita: puoi fare le proposte.", { tone: "ok", ms: 10000, action: open("analisi", job) });
+          else if (job.status === "error") notify(`Pre-analisi AI non riuscita${job.error ? `: ${job.error}` : "."}`, { tone: "error", ms: 12000, action: open("analisi", job) });
+        } else if (job.kind === "proxy" && job.status === "error") {
+          notify(`Preparazione del video non riuscita${job.error ? `: ${job.error}` : "."}`, { tone: "error", ms: 12000, action: open("gara", job) });
+        }
+        // Exports: the Export page (and its own app-wide poll) says when one ends.
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [projectId],
+  );
+  const openJob = (p: Page, job: Job) => {
+    if (p === "gara") setGaraTab(job.kind === "import" ? "dati" : "video");
+    go(p);
+  };
+
+  // The work summary of the match, for the «next step»: read again when the page, the project or the jobs change.
+  const [work, setWork] = useState<ProjectWork | undefined>();
+  const jobsKey = jobs.jobs.map((j) => `${j.id}:${j.status}`).join(",");
+  useEffect(() => {
+    if (!project) return;
+    let alive = true;
+    api.projectWork(projectId).then((w) => alive && setWork(w)).catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [projectId, project, page, jobsKey]);
+  // While an import fills the match, what is missing is about to arrive: no step to suggest yet.
+  const step = project && !jobs.active.some((j) => j.kind === "import") ? nextStep(work) : null;
+  const takeStep = (s: NextStep) => {
+    if (s.tab) setGaraTab(s.tab);
+    go(s.page);
+  };
+
   return (
     <div className="ws">
       <header className="ws-head">
-        <button className="btn ghost sm" onClick={() => navigate({ screen: "projects" })} title="Torna alle gare">
-          ← Gare
+        <button className="btn ghost sm ws-back" onClick={() => navigate({ screen: "projects" })} title="Torna alle gare" aria-label="Torna alle gare">
+          ← <span className="ws-back-text">Gare</span>
         </button>
         <PitchMark />
         {project && (
-          <div className="ws-title">
+          <div className="ws-title" title={[`${project.home_name} – ${project.away_name}`, project.competition, formatDate(project.match_date)].filter(Boolean).join(" · ")}>
             <span className="team">
               <TeamMark color={project.home_color} logo={project.home_logo} size={18} />
-              {project.home_name}
+              <span className="team-name">{project.home_name}</span>
             </span>
             <span className="muted">–</span>
             <span className="team">
               <TeamMark color={project.away_color} logo={project.away_logo} size={18} />
-              {project.away_name}
+              <span className="team-name">{project.away_name}</span>
             </span>
             <span className="ws-sub muted">
               {[project.competition, formatDate(project.match_date)].filter(Boolean).join(" · ")}
             </span>
           </div>
         )}
-        <button className="btn ghost sm ws-keys" onClick={() => commands.run("help:shortcuts")} title="Scorciatoie da tastiera (?)" aria-label="Scorciatoie da tastiera">
-          <span aria-hidden="true">⌨</span>
-        </button>
+        <nav className="ws-pages" aria-label="Pagine">
+          {PAGES.map((p, i) => (
+            <button
+              key={p}
+              className={`ws-tab${p === page ? " active" : ""}`}
+              onClick={() => go(p)}
+              aria-current={p === page ? "page" : undefined}
+              title={`${PAGE_LABELS[p]} (⌘${i + 1})`}
+            >
+              <PageIcon page={p} />
+              <span>{PAGE_LABELS[p]}</span>
+              {p === "export" && exporting && <i className="ws-tab-dot" role="status" aria-label="Export in corso" title="Export in corso" />}
+            </button>
+          ))}
+        </nav>
+        <div className="ws-tools">
+          {step && (
+            <button
+              className={`ws-next${step.tone ? ` ${step.tone}` : ""}`}
+              onClick={() => takeStep(step)}
+              title={`Prossimo passo: ${step.title}`}
+              aria-label={`Prossimo passo: ${step.label}`}
+            >
+              <span className="ws-next-eyebrow" aria-hidden>Prossimo passo</span>
+              <span className="ws-next-label">{step.label}</span>
+              <span aria-hidden>→</span>
+            </button>
+          )}
+          {project && <JobsIndicator projectId={projectId} state={jobs} onOpen={openJob} />}
+          <button className="btn ghost sm ws-keys" onClick={() => commands.run("app:palette")} title="Cerca un comando o una gara (⌘K)" aria-label="Cerca un comando o una gara">
+            <span aria-hidden>⌘K</span>
+          </button>
+          <button className="btn ghost sm ws-keys" onClick={() => commands.run("help:shortcuts")} title="Scorciatoie da tastiera (?)" aria-label="Scorciatoie da tastiera">
+            <span aria-hidden="true">⌨</span>
+          </button>
+        </div>
       </header>
 
       <main className="ws-page">
@@ -89,27 +190,12 @@ export function Workspace({ projectId, page }: Props) {
             <div className="spinner" />
           </div>
         )}
-        {project && page === "gara" && <GaraPage project={project} onChange={setProject} reload={reload} />}
+        {project && page === "gara" && <GaraPage project={project} onChange={setProject} reload={reload} dataVersion={dataVersion} />}
         {project && page === "analisi" && <AnalisiPage project={project} onChange={setProject} goToGara={() => go("gara")} />}
         {project && page === "editor" && <EditorPage project={project} goTo={go} />}
         {project && page === "export" && <ExportPage project={project} />}
         {project && page === "report" && <ReportPage project={project} />}
       </main>
-
-      <nav className="ws-pages" aria-label="Pagine">
-        {PAGES.map((p, i) => (
-          <button
-            key={p}
-            className={`ws-tab${p === page ? " active" : ""}`}
-            onClick={() => go(p)}
-            aria-current={p === page ? "page" : undefined}
-            title={`${PAGE_LABELS[p]} (⌘${i + 1})`}
-          >
-            <PageIcon page={p} />
-            <span>{PAGE_LABELS[p]}</span>
-          </button>
-        ))}
-      </nav>
     </div>
   );
 }

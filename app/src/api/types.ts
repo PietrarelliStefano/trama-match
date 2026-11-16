@@ -51,6 +51,9 @@ export interface ProjectWork {
   analysis_progress: number;
   analysed: number;
   videos: number;
+  /** Match videos with the kickoff set, and players in the rosters (absent from an older engine). */
+  kickoffs?: number;
+  players?: number;
 }
 
 export interface ProjectSummary {
@@ -188,8 +191,10 @@ export interface ExportJob {
   id: string;
   name: string;
   mode: "sequence" | "clips";
-  status: "pending" | "running" | "done" | "error";
+  status: "pending" | "running" | "done" | "error" | "cancelled";
   progress: number;
+  /** The step a running export is at, as the engine says it («Clip 3 di 8», «Unisco»); empty otherwise. */
+  step?: string;
   folder: string;
   outputs: string[];
   error: string;
@@ -224,7 +229,7 @@ export interface AnalysisStats {
   calibration?: Partial<Record<"lines" | "keypoints" | "propagated" | "backfilled" | "replaced", number>>;
   keypoints_only_share?: number;
   align?: { p10: number; median: number };
-  /** Times the ball is lost for up to 0.4 / 1 / 2 / 5 s and longer. */
+  /** Times the ball is lost for up to 0.4 / 1 / 2 / 5 s and longer, and `lost`: not seen again before the shot ends. */
   ball_gaps?: Record<string, number>;
   ball_estimated?: number;
   ball_between_samples?: number;
@@ -543,7 +548,15 @@ export interface ReportListItem {
   name: string;
   team: string;
   updated_at: string;
+  created_at?: string;
+  /** The match the report prepares, when known. */
+  next?: { home: string; away: string; date: string; matchday: number | null } | null;
+  matches?: number;
 }
+
+/** Where a block with a `ref` was drawn in the PDF: page from 1, rectangle as fractions of the page. */
+export interface ReportMark { ref: string; page: number; x: number; y: number; w: number; h: number }
+export interface ReportPreviewInfo { pages: number; marks: ReportMark[]; version: string }
 
 export interface OpenForm {
   league: string;
@@ -592,7 +605,9 @@ export interface ClaudeStatus {
   model: string;
 }
 
-export type ReportBlock =
+/** `ref`: a name the engine gives back with the place where the block was drawn (preview → field). */
+export type ReportBlock = ReportBlockBody & { ref?: string };
+type ReportBlockBody =
   | { type: "title"; text: string; subtitle?: string; logo?: string }
   | { type: "heading" | "paragraph" | "note"; text: string }
   | { type: "bullets"; items: string[] }

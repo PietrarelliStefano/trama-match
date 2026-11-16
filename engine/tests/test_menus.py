@@ -34,7 +34,7 @@ def test_the_commands_are_the_ones_of_the_page():
 def test_every_item_runs_a_known_command_or_the_engine_s_own_action(tmp_path):
     sent: list[str] = []
     bar = menus.build_menu(sent.append, tmp_path, tmp_path / "matchmind.log")
-    assert [m.title for m in bar] == ["File", "Vai", "Analisi", "Aiuto"]
+    assert [m.title for m in bar] == ["File", "Vai", "Analisi", "Montaggio", "Report", "Aiuto"]
     own = {"Mostra la cartella dei dati", "Mostra il registro"}
     for path, item in flatten(bar):
         if item.title in own:
@@ -46,7 +46,7 @@ def test_every_item_runs_a_known_command_or_the_engine_s_own_action(tmp_path):
 
 def test_vai_has_the_five_pages_with_command_1_to_5(tmp_path):
     vai = next(m for m in menus.build_menu(lambda c: None, tmp_path) if m.title == "Vai")
-    assert [(i.title, i.shortcut) for i in vai.items] == [
+    assert [(i.title, i.shortcut) for i in vai.items if hasattr(i, "shortcut")][:5] == [
         ("Gara", "cmd+1"), ("Analisi", "cmd+2"), ("Editor", "cmd+3"), ("Export", "cmd+4"), ("Report", "cmd+5")]
 
 
@@ -68,3 +68,9 @@ def test_an_unknown_command_is_refused_when_the_menu_is_built(tmp_path, monkeypa
     monkeypatch.setattr(menus, "COMMANDS", ("go:gara",))
     with pytest.raises(ValueError):
         menus.build_menu(lambda c: None, tmp_path)
+
+
+def test_a_dropped_file_reaches_the_page_with_its_path():
+    assert menus.drop_js('/Users/a/Video/"x".mp4') == (
+        'window.matchmind && window.matchmind.dropFile && window.matchmind.dropFile("/Users/a/Video/\\"x\\".mp4")')
+    assert menus.install_file_drop(None, lambda js: None) is False   # no window, or a pywebview without DOM events

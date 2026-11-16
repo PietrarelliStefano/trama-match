@@ -40,6 +40,7 @@ import { formatTime } from "../../lib/format";
 import { isTyping } from "../../lib/keys";
 import { notify } from "../../lib/notify";
 import { useCommands } from "../../lib/useCommands";
+import { useSeekRequests } from "../../lib/seekRequest";
 import { MatchLineups } from "../../analysis/Lineup";
 import { RecordingBadge, type RecordingHandle } from "../../analysis/RecordingBadge";
 import "../../analysis/Analysis.css";
@@ -232,6 +233,8 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
     const t = startTime(video, videoEvents);
     if (t > 0) player.current?.seek(t);
   }, [state.loaded, metaFor, video, videoEvents]);
+  // «Vai al minuto» of the command palette (after the video has been placed, so that it wins).
+  useSeekRequests(project.id, video.id, (t) => player.current?.seek(t), onVideo, state.loaded && metaFor === video.id);
   const selected = videoEvents.find((e) => e.id === selectedId) ?? null;
   const possession = useMemo(() => possessionNumbers(videoEvents), [videoEvents]);
 

@@ -95,6 +95,13 @@ export function Bin({ entries, videos, onAdd, external, usedExternal, onAddExter
       <div className="bin-head">
         <h2>Clip taggate</h2>
         <span className="muted tabular">{visible.length}</span>
+        {/* In the header, so that the list keeps the room: with clips chosen, the button for them comes under the list. */}
+        {chosen.length === 0 && (
+          <button id="bin-add" className="btn ghost bordered sm bin-all" disabled={!visible.length} onClick={() => onAdd(visible)}
+            title={`Aggiunge in fondo al montaggio ${visible.length === 1 ? "la clip filtrata" : `le ${visible.length} clip filtrate`}. Per sceglierne alcune: clic su una clip, ⇧-clic per un tratto, ⌘-clic per aggiungerne o toglierne una`}>
+            + Tutte
+          </button>
+        )}
       </div>
       <div className="bin-filters">
         <select id="bin-code" className="select" value={code} onChange={(e) => setCode(e.target.value)} aria-label="Codice">
@@ -107,11 +114,11 @@ export function Bin({ entries, videos, onAdd, external, usedExternal, onAddExter
             {videos.map((v) => <option key={v.id} value={v.id}>{PART_LABELS[v.part]}</option>)}
           </select>
         )}
-        <input id="bin-search" className="input" placeholder="Cerca (esito, nota…)" value={query} onChange={(e) => setQuery(e.target.value)} />
-        <label className="bin-check">
-          <input id="bin-flag" type="checkbox" checked={flagged} onChange={(e) => setFlagged(e.target.checked)} />
-          Solo segnalate
-        </label>
+        <div className="bin-search">
+          <input id="bin-search" className="input" placeholder="Cerca (esito, nota…)" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <button id="bin-flag" className={`btn sm${flagged ? " on" : ""}`} aria-pressed={flagged} onClick={() => setFlagged((on) => !on)}
+            title="Solo le clip segnalate (★)" aria-label="Solo le clip segnalate">★</button>
+        </div>
       </div>
       <ul className="bin-list">
         {entries.length === 0 && <li className="muted bin-empty">Nessun tag: le clip nascono dai tag della pagina Analisi.</li>}
@@ -136,18 +143,13 @@ export function Bin({ entries, videos, onAdd, external, usedExternal, onAddExter
           </li>
         ))}
       </ul>
-      {chosen.length > 0 ? (
+      {chosen.length > 0 && (
         <div className="bin-add">
           <button id="bin-add" className="btn sm primary" onClick={addChosen} title="In fondo al montaggio, nell'ordine dell'elenco">
             {chosen.length === 1 ? "Aggiungi la selezionata" : `Aggiungi le ${chosen.length} selezionate`}
           </button>
           <button className="btn ghost sm" onClick={() => setSelection(NO_SELECTION)} title="Lascia la selezione">Nessuna</button>
         </div>
-      ) : (
-        <button id="bin-add" className="btn sm" disabled={!visible.length} onClick={() => onAdd(visible)}
-          title="Clic su una clip per sceglierla, ⇧-clic per sceglierne un tratto, ⌘-clic per aggiungerne o toglierne una">
-          {visible.length === 1 ? "Aggiungi la filtrata" : `Aggiungi le ${visible.length} filtrate`}
-        </button>
       )}
       {/* With no clip from outside this is one line: the room goes to the tagged clips. */}
       <div className="bin-head bin-external">
@@ -174,7 +176,7 @@ export function Bin({ entries, videos, onAdd, external, usedExternal, onAddExter
             <span className="bin-actions">
               <button className="btn ghost sm icon" disabled={!v.ready} onClick={() => onAddExternal(v)} title="Aggiungi in fondo al montaggio" aria-label="Aggiungi">+</button>
               <button className="btn ghost sm icon" disabled={usedExternal.has(v.id)} onClick={() => onRemoveExternal(v)}
-                title={usedExternal.has(v.id) ? "È usata in un montaggio" : "Elimina dall'elenco (il file resta dov'è)"} aria-label="Elimina dall'elenco">✕</button>
+                title={usedExternal.has(v.id) ? "È usata in un montaggio" : "Togli dall'elenco (il file resta dov'è)"} aria-label="Togli dall'elenco">✕</button>
             </span>
           </li>
         ))}

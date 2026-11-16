@@ -6,13 +6,15 @@ import { buildCodebook, type CodebookSettings } from "../../analysis/codebook";
 import { newId } from "../../analysis/tagging";
 import { Bin, binEntries, type BinEntry } from "../../editor/Bin";
 import { EditorInspector, rememberedCredits } from "../../editor/EditorInspector";
-import { bannerFonts, lineupAssets, titleAssets, pointsAt, rebase, sceneOf, settledAt, trackHandles } from "../../editor/graphics";
+import { alphaAt, bannerFonts, GRAPHIC_LABELS, lineupAssets, titleAssets, pointsAt, rebase, sceneOf, settledAt, trackHandles } from "../../editor/graphics";
+import { GraphicBar } from "../../editor/GraphicBar";
+import { arrowAction, canNudge, offersFollow } from "../../editor/inspectorModel";
 import { studioLook } from "../../editor/theme";
 import { lineupFromRoster, movePlayer } from "../../editor/lineupCard";
 import { shouldLoad, useGroundViews } from "../../editor/useGroundViews";
 import {
   addGraphic, addGraphics, addItems, applyTheme, bannerInfos, cardIndex, playheadFor, newTitleCard, setBanner, clipFromEvent, clipFromVideo, connectMarkers, findGraphic, insertFreeze, isStale, layout, mergeTrack, moveGraphic, moveItem, newCard, newLineupCard, setLineup,
-  patchGraphic, removeGraphic, removeItem, removeWithGroup, setDuration, setGroupFill, splitAt, totalLength, trackClock, trimItem, updateGraphic, updateGraphics, updateItem, normalizeDoc, videoTime, type Graphic, type Item,
+  keyframeCount, itemLength, patchGraphic, removeGraphic, removeItem, removeWithGroup, setDuration, setGroupFill, splitAt, totalLength, trackClock, trimItem, updateGraphic, updateGraphics, updateItem, normalizeDoc, videoTime, type Graphic, type Item,
 } from "../../editor/model";
 import { SequenceTimeline } from "../../editor/SequenceTimeline";
 import { useSequences, type EditOptions } from "../../editor/useSequences";
@@ -21,6 +23,7 @@ import { TOOLS, TOOL_KEYS, TOOL_NAMES, toolOfCode, toolTitle, type Tool } from "
 import { ToolIcon } from "../../editor/ToolIcon";
 import { barLabel } from "../../editor/SequenceTimeline";
 import { notify } from "../../lib/notify";
+import { useCommands } from "../../lib/useCommands";
 import type { BoxSample } from "../../editor/playerMask";
 import { ConfirmDialog } from "../../components/Dialog";
 import { FileBrowser } from "../../components/FileBrowser";
@@ -57,6 +60,10 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
   const [trackBusy, setTrackBusy] = useState(false);
   const [trackStatus, setTrackStatus] = useState("");
   const [linked, setLinked] = useState<string[] | null>(null);
+  // A circle or a spotlight just drawn on a clip: «follow the player?» is asked once, as for linked markers.
+  const [followOffer, setFollowOffer] = useState<string | null>(null);
+  // Where the last click was: on the picture the arrow keys move the selected graphic, on the timeline the playhead.
+  const [arrowsOn, setArrowsOn] = useState<"viewer" | "timeline">("timeline");
   const [presenting, setPresenting] = useState(false);
   const [playing, setPlaying] = useState(false);
   const docRef = useRef(seq.doc);
@@ -360,11 +367,42 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
       if (gone) notify(`Eliminata: ${barLabel(gone.graphic)}`, { subtle: true, action: undo });
     } else if (selectedItemId) {
       const gone = docRef.current.items.find((it) => it.id === selectedItemId);
-      seq.edit((doc) => removeItem(doc, selectedItemId), { label: "Elimina dal montaggio" });
+      seq.edit((doc) => removeItem(doc, selectedItemId), { label: "Togli dal montaggio" });
       setSelectedItemId(null);
-      if (gone) notify(`Eliminato dal montaggio: ${gone.label || "elemento"}`, { subtle: true, action: undo });
+      if (gone) notify(`Tolto dal montaggio: ${gone.label || "elemento"}`, { subtle: true, action: undo });
     }
   }, [seq, selectedGraphicId, selectedItemId]);
+
+  useEffect(() => {
+    const onDown = (e: PointerEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (el?.closest?.(".editor-viewer")) setArrowsOn("viewer");
+      else if (el?.closest?.(".editor-timeline, .editor-bin")) setArrowsOn("timeline");
+    };
+    window.addEventListener("pointerdown", onDown, true);
+    return () => window.removeEventListener("pointerdown", onDown, true);
+  }, []);
+
+  /** The selected graphic where it can be pushed with the arrows: on screen under the playhead, and not tied to markers. */
+  const nudgeable = useCallback(() => {
+    if (!selectedGraphicId || arrowsOn !== "viewer" || tool || trackingId || presenting) return null;
+    const found = findGraphic(docRef.current, selectedGraphicId);
+    const place = found && layout(docRef.current).find((p) => p.item.id === found.item.id);
+    if (!found || !place || !canNudge(found.graphic)) return null;
+    const local = getTime() - place.start;
+    if (local < 0 || local > place.end - place.start || alphaAt(found.graphic, local) <= 0) return null;
+    return { found, local };
+  }, [selectedGraphicId, arrowsOn, tool, trackingId, presenting, getTime]);
+
+  const nudge = useCallback((dx: number, dy: number) => {
+    const target = nudgeable();
+    if (!target) return false;
+    const { found, local } = target;
+    const scene = sceneOf(found.item.graphics, trackClock(found.item, local), ground.viewOf(found.item), videoTime(found.item, local));
+    // Like a drag: from where it is on screen now. Presses in a row are one step of undo.
+    seq.edit((doc) => moveGraphic(doc, found.graphic.id, dx, dy, (o) => rebase(o, scene)), { coalesce: `nudge:${found.graphic.id}`, label: "Sposta grafica" });
+    return true;
+  }, [nudgeable, seq, ground]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -390,10 +428,18 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
         v.pause();
         v.seek(v.time() + d);
       };
+      if (e.code.startsWith("Arrow")) {
+        // On the picture with a graphic selected the arrows move it; otherwise ← → move the playhead (editor/inspectorModel.ts).
+        const action = arrowAction(e.code, e.shiftKey, !!nudgeable());
+        if (action?.kind === "nudge") {
+          e.preventDefault();
+          v.pause();
+          nudge(action.dx, action.dy);
+        } else if (action?.kind === "seek") step(action.seconds);
+        return;
+      }
       switch (e.code) {
         case "Space": e.preventDefault(); v.toggle(); break;
-        case "ArrowLeft": step(e.shiftKey ? -5 : -1); break;
-        case "ArrowRight": step(e.shiftKey ? 5 : 1); break;
         case "Comma": step(-1 / 25); break;
         case "Period": step(1 / 25); break;
         case "KeyS": e.preventDefault(); split(); break;
@@ -415,7 +461,18 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [seq, split, freeze, deleteSelected, tool, presenting, trackingId, pickTool, leaveTool, cardMenu]);
+  }, [seq, split, freeze, deleteSelected, tool, presenting, trackingId, pickTool, leaveTool, cardMenu, nudge, nudgeable]);
+
+  // The same from the menu bar and the command palette (Montaggio).
+  useCommands({
+    "editor:new": () => void seq.create(`Montaggio ${(seq.list?.length ?? 0) + 1}`),
+    "editor:export": async () => {
+      if (!total) return void notify("Il montaggio è vuoto: aggiungi clip prima di esportare.");
+      // Export reads the montage from the engine: the last change must be there first.
+      await seq.flush();
+      goTo("export");
+    },
+  }, !!seq.list);
 
   useEffect(() => {
     if (!cardMenu) return;
@@ -439,6 +496,15 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
   }
 
   const current = seq.list.find((s) => s.id === seq.currentId);
+  /** Where the playhead is in the item of the selected graphic. */
+  const localOf = () => {
+    if (!found) return null;
+    const p = placed.find((x) => x.item.id === found.item.id);
+    return p ? getTime() - p.start : null;
+  };
+  // The prompt stays while the graphic just drawn is selected, is still, and the pre-analysis knows the players there.
+  const offer = followOffer && followOffer === selectedGraphicId ? findGraphic(seq.doc, followOffer) : null;
+  const offered = offer && keyframeCount(offer.graphic) === 0 && boxesOf(offer.item.id) ? offer : null;
   const itemIndex = selectedItem ? seq.doc.items.indexOf(selectedItem) : -1;
 
   return (
@@ -522,6 +588,13 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
               <button className="btn sm" onClick={() => setLinked(null)}>Lascia fissi</button>
             </div>
           )}
+          {offered && !linked && !trackBusy && !presenting && (
+            <div className="editor-banner" id="follow-offer">
+              <span>Far seguire il giocatore a questo {GRAPHIC_LABELS[offered.graphic.type].toLowerCase()}? Usa la pre-analisi AI; nel frattempo puoi continuare a lavorare.</span>
+              <button id="follow-track" className="btn sm primary" onClick={() => { setFollowOffer(null); void autoTrack([offered.graphic.id], true); }}>Segui il giocatore</button>
+              <button className="btn sm" onClick={() => setFollowOffer(null)}>Lascia fermo</button>
+            </div>
+          )}
           {trackBusy && !linked && !presenting && <div className="editor-banner"><span>Tracciamento in corso…</span></div>}
           {presenting && <button className="btn sm viewer-exit" onClick={() => setPresenting(false)}>Esci (Esc)</button>}
           <Viewer
@@ -547,7 +620,24 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
               if (id) setSelectedItemId(null);
               setTrackStatus("");
             }}
-            onCreateGraphics={(itemId, list) => seq.edit((doc) => addGraphics(doc, itemId, list), { label: `Disegna ${toolLabelOf(list)}` })}
+            onCreateGraphics={(itemId, list) => {
+              seq.edit((doc) => addGraphics(doc, itemId, list), { label: `Disegna ${toolLabelOf(list)}` });
+              const onClip = seq.doc.items.find((it) => it.id === itemId)?.kind === "clip";
+              setFollowOffer(onClip && list.length === 1 && offersFollow(list[0]) ? list[0].id : null);
+            }}
+            graphicBar={found && !playing ? (
+              <GraphicBar
+                graphic={found.graphic}
+                item={found.item}
+                length={itemLength(found.item)}
+                localTime={localOf}
+                arrows={arrowsOn === "viewer" && canNudge(found.graphic)}
+                trackBusy={trackBusy}
+                onGraphic={(patch) => seq.edit((doc) => patchGraphic(doc, found.graphic.id, patch), coalesce(`g:${found.graphic.id}`, patch, "Modifica grafica"))}
+                onFollow={() => { setFollowOffer(null); void autoTrack([found.graphic.id], true); }}
+                onDelete={deleteSelected}
+              />
+            ) : null}
             onUpdateGraphic={(id, patch) => seq.edit((doc) => updateGraphic(doc, id, patch), { label: "Modifica grafica" })}
             onMoveGraphic={(id, dx, dy, base) => seq.edit((doc) => moveGraphic(doc, id, dx, dy, base), { label: "Sposta grafica" })}
             onDeleteGraphic={(id) => {
@@ -588,11 +678,7 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
           isFirst={itemIndex === 0}
           sourceEvent={selectedItem?.kind === "clip" && selectedItem.event_id ? (eventsById.get(selectedItem.event_id) ?? null) : null}
           stale={!!selectedItem && stale.has(selectedItem.id)}
-          localTime={() => {
-            if (!found) return null;
-            const p = placed.find((x) => x.item.id === found.item.id);
-            return p ? getTime() - p.start : null;
-          }}
+          localTime={localOf}
           onItem={(patch) => selectedItem && seq.edit((doc) => updateItem(doc, selectedItem.id, patch), coalesce(`item:${selectedItem.id}`, patch, selectedItem.kind === "card" ? "Modifica cartello" : selectedItem.kind === "freeze" ? "Modifica fermo immagine" : "Modifica clip"))}
           onDuration={(seconds) => selectedItem && seq.edit((doc) => setDuration(doc, selectedItem.id, seconds), { label: "Durata" })}
           onSelectGraphic={setSelectedGraphicId}

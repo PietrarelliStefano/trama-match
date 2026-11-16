@@ -1,0 +1,109 @@
+/**
+ * The parts of the report editor (the fixed index on the left) and how far each one is: complete, to be
+ * completed, or without the data it needs. Pure logic: the index only shows it.
+ */
+import type { ReportDoc, ReportSection, SetPieceItem } from "../api/types";
+import { COMMENT_BLOCKS } from "./compose";
+import type { Computed } from "./compute";
+
+export type EditorSection = "setup" | "cover" | ReportSection | "note";
+
+export const EDITOR_SECTIONS: { id: EditorSection; label: string; title: string; number?: number }[] = [
+  { id: "setup", label: "Squadra e partite", title: "Squadra e partite" },
+  { id: "cover", label: "Copertina", title: "Copertina e prossima partita" },
+  { id: "rosa", number: 1, label: "Rosa", title: "Rosa e statistiche" },
+  { id: "overview", number: 2, label: "Overview", title: "Team overview" },
+  { id: "dati", number: 3, label: "Analisi dati", title: "Analisi dati" },
+  { id: "formazioni", number: 4, label: "Formazioni", title: "Formazioni schierate" },
+  { id: "inattive", number: 5, label: "Palle inattive", title: "Palle inattive" },
+  { id: "note", label: "Note", title: "Note dell'analista" },
+];
+
+/** ok = complete · todo = something of the analyst's is missing · missing = no data · off = left out of the PDF · none = optional. */
+export type SectionState = "ok" | "todo" | "missing" | "off" | "none";
+export interface SectionStatus { state: SectionState; text: string }
+
+export const STATE_LABEL: Record<SectionState, string> = {
+  ok: "completa", todo: "da completare", missing: "dati mancanti", off: "non nel PDF", none: "",
+};
+
+const filled = (s: string | null | undefined) => !!s?.trim();
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+const hasRows = (items: SetPieceItem[]) =>
+  items.some((it) => (it.kind === "text" ? filled(it.text) : it.rows.some((r) => r.cells.some(filled))));
+
+export interface StatusInput {
+  doc: ReportDoc;
+  computed: Computed | null;
+  /** The set pieces as shown (edited or computed). */
+  setPieces: { for: SetPieceItem[]; against: SetPieceItem[] } | null;
+}
+
+function missingComments(doc: ReportDoc, section: ReportSection): { missing: number; total: number } {
+  const ids = COMMENT_BLOCKS.filter((b) => b.section === section).map((b) => b.id);
+  return { missing: ids.filter((id) => !filled(doc.comments?.[id])).length, total: ids.length };
+}
+
+function commentStatus(doc: ReportDoc, section: ReportSection, done: string): SectionStatus {
+  const { missing, total } = missingComments(doc, section);
+  if (!missing) return { state: "ok", text: done };
+  if (total === 1) return { state: "todo", text: "manca il commento" };
+  return { state: "todo", text: `${total - missing} commenti su ${total}` };
+}
+
+export function sectionStatus(id: EditorSection, { doc, computed, setPieces }: StatusInput): SectionStatus {
+  if (id !== "setup" && id !== "cover" && id !== "note" && doc.sections?.[id] === false) return { state: "off", text: STATE_LABEL.off };
+  switch (id) {
+    case "setup": {
+      if (!filled(doc.team)) return { state: "missing", text: "manca la squadra" };
+      if (!doc.matches.length) return { state: "missing", text: "nessuna partita" };
+      const linked = doc.matches.filter((m) => m.project_id).length;
+      return { state: "ok", text: `${plural(doc.matches.length, "partita", "partite")}, ${linked} con video` };
+    }
+    case "cover": {
+      const n = doc.next;
+      if (!n || !filled(n.home) || !filled(n.away)) return { state: "missing", text: "manca la prossima partita" };
+      const lacks = [
+        !filled(n.date) && "data", !filled(n.time) && "ora", !filled(n.stadium) && "stadio",
+        !filled(doc.cover?.season) && "stagione", !filled(doc.cover?.coach) && !filled(doc.squad_info?.coach) && "allenatore",
+      ].filter((x): x is string => !!x);
+      return lacks.length ? { state: "todo", text: `manca: ${lacks.join(", ")}` } : { state: "ok", text: STATE_LABEL.ok };
+    }
+    case "rosa": {
+      const shown = (doc.squad ?? []).filter((r) => !r.hidden).length;
+      if (!shown) return { state: "missing", text: "rosa non caricata" };
+      return commentStatus(doc, "rosa", plural(shown, "giocatore", "giocatori"));
+    }
+    case "overview": {
+      const sheets = doc.matches.some((m) => m.sheet);
+      if (!sheets && !doc.overview?.slots?.length) return { state: "missing", text: "servono le distinte ESPN" };
+      return commentStatus(doc, "overview", STATE_LABEL.ok);
+    }
+    case "dati": {
+      if (!computed?.zones?.matches) return { state: "missing", text: "nessuna gara collegata" };
+      return commentStatus(doc, "dati", STATE_LABEL.ok);
+    }
+    case "formazioni": {
+      const shown = doc.matches.filter((m) => m.sheet || (m.project_id && computed?.shapes[m.project_id]?.anonymous)).length;
+      if (!shown) return { state: "missing", text: "nessuna distinta" };
+      return commentStatus(doc, "formazioni", plural(shown, "gara", "gare"));
+    }
+    case "inattive": {
+      if (!setPieces || (!hasRows(setPieces.for) && !hasRows(setPieces.against))) return { state: "missing", text: "nessun dato" };
+      return commentStatus(doc, "inattive", STATE_LABEL.ok);
+    }
+    case "note":
+      return filled(doc.notes) ? { state: "ok", text: "scritte" } : { state: "none", text: "facoltative" };
+  }
+}
+
+export function sectionStatuses(input: StatusInput): Record<EditorSection, SectionStatus> {
+  return Object.fromEntries(EDITOR_SECTIONS.map((s) => [s.id, sectionStatus(s.id, input)])) as Record<EditorSection, SectionStatus>;
+}
+
+/** The part before / after one in the index (null at the ends). */
+export function neighbour(id: EditorSection, step: -1 | 1): EditorSection | null {
+  const i = EDITOR_SECTIONS.findIndex((s) => s.id === id);
+  return EDITOR_SECTIONS[i + step]?.id ?? null;
+}

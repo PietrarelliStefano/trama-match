@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "./api/client";
 import type { Health } from "./api/types";
 import { CommandNotice } from "./components/CommandNotice";
+import { CommandPalette } from "./components/CommandPalette";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { isTyping } from "./lib/keys";
 import { useCommands } from "./lib/useCommands";
@@ -14,7 +15,22 @@ export function App() {
   const [health, setHealth] = useState<Health | null>(null);
   const [offline, setOffline] = useState(false);
   const [shortcuts, setShortcuts] = useState(false);
-  useCommands({ "help:shortcuts": () => setShortcuts(true), "projects:list": () => navigate({ screen: "projects" }) });
+  const [palette, setPalette] = useState(false);
+  useCommands({ "help:shortcuts": () => setShortcuts(true), "projects:list": () => navigate({ screen: "projects" }), "app:palette": () => setPalette(true) });
+
+  // ⌘K opens the command palette anywhere, also while typing in a field; again closes it. Not over another dialog.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "k") return;
+      const open = !!document.querySelector(".palette");
+      if (!open && document.querySelector(".scrim")) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      setPalette(!open);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
 
   // «?» opens the shortcuts anywhere (in the browser there is no menu bar to open them from).
   useEffect(() => {
@@ -59,6 +75,7 @@ export function App() {
   return (
     <>
       <CommandNotice />
+      {palette && <CommandPalette route={route} onClose={() => setPalette(false)} />}
       {shortcuts && <ShortcutsDialog onClose={() => setShortcuts(false)} />}
       {!health.ffmpeg && (
         <div className="notice error app-banner">ffmpeg non è installato: i video non possono essere analizzati.</div>

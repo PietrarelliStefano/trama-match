@@ -14,6 +14,8 @@ dependencies = [
     # Opponent report (phase 5): written summary and PDF
     "anthropic>=2.3",
     "reportlab>=4.2",
+    # Report preview in real pages: the PDF's pages as pictures (PDFium, Apache-2.0/BSD, wheels for macOS arm64)
+    "pypdfium2>=4.30",
     # Outside tracking and event data (Metrica, SkillCorner, StatsBomb, Sportec…)
     "kloppy>=3.19",
 ]

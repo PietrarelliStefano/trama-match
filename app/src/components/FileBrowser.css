@@ -18,6 +18,8 @@
   background: transparent; text-align: left; cursor: pointer;
 }
 .fb-row:hover { background: var(--raise); }
+.fb-row.cursor { box-shadow: inset 0 0 0 1px var(--focus); }
+.fb-shortcut.video { color: var(--fg); font-weight: 600; }
 .fb-row.selected { background: color-mix(in srgb, var(--primary) 26%, transparent); }
 .fb-icon { color: var(--muted); font-size: var(--fs-xs); }
 .fb-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

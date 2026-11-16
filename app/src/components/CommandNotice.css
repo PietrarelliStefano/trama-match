@@ -1,9 +1,9 @@
 /*
  * Above dialogs (z-index 50) and floating cards: a notice must be seen wherever it comes from.
- * At the top, over the empty middle of the header: at the bottom it covered buttons («Imposta qui», the page tabs).
+ * At the top, just under the bar of the match (which now holds the page tabs): at the bottom it covered buttons.
  */
 .notices {
-  position: fixed; left: 50%; top: 4px; transform: translateX(-50%); z-index: 2000;
+  position: fixed; left: 50%; top: 50px; transform: translateX(-50%); z-index: 2000;
   display: flex; flex-direction: column; align-items: center; gap: 6px;
   width: max-content; max-width: min(560px, calc(100vw - 32px)); pointer-events: none;
 }
