@@ -71,6 +71,8 @@ class Calibration:
     inliers: int
     error_m: float       # mean reprojection error of the inliers, in metres
     align: float | None = None  # share of the visible pitch lines matched, after refining on the lines
+    # Where it comes from: "l" fitted on the lines, "k" keypoints only, "p" the previous one moved with the camera.
+    source: str = "k"
 
     def to_pitch(self, points: np.ndarray) -> np.ndarray:
         pts = np.asarray(points, dtype=np.float32).reshape(-1, 1, 2)

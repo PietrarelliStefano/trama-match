@@ -12,10 +12,10 @@ WIDE, MEDIUM, CLOSE, OTHER = "campo_largo", "campo_medio", "primo_piano", "altro
 REPLAY = "replay"  # set afterwards, from the on-screen graphics (see overlay.py)
 
 
-def grass_ratio(frame: np.ndarray) -> float:
-    """Share of grass-coloured pixels in the lower two thirds of the picture."""
+def grass_ratio(frame: np.ndarray, hsv: np.ndarray | None = None) -> float:
+    """Share of grass-coloured pixels in the lower two thirds of the picture. `hsv`: the whole frame already converted."""
     h = frame.shape[0]
-    hsv = cv2.cvtColor(frame[h // 3:], cv2.COLOR_BGR2HSV)
+    hsv = cv2.cvtColor(frame[h // 3:], cv2.COLOR_BGR2HSV) if hsv is None else hsv[h // 3:]
     mask = cv2.inRange(hsv, (30, 40, 40), (90, 255, 255))
     return float(mask.mean() / 255)
 

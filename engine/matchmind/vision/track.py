@@ -80,6 +80,30 @@ def distance_cost(predicted: np.ndarray, boxes: np.ndarray) -> np.ndarray:
     return d + 0.5 * size - 0.3 * iou_matrix(predicted, boxes)
 
 
+# Shirt colours (Lab) in the association cost: two boxes of clearly different colour are
+# unlikely to be the same player. The lightness counts less (sun and shadow change it).
+COLOR_L_WEIGHT = 0.5
+COLOR_SAME = 12.0     # Lab distance up to which two colours are the same shirt
+COLOR_OTHER = 35.0    # ... from which they are surely two shirts
+COLOR_MIN_SEEN = 3    # colours a track needs before its own colour counts
+COLOR_BLEND = 0.15    # weight of a new colour in the track's own
+
+
+def color_cost(track_colors: list[np.ndarray | None], det_colors: list[np.ndarray | None]) -> np.ndarray:
+    """0 (same shirt, or unknown) … 1 (surely another shirt) for every track × detection."""
+    out = np.zeros((len(track_colors), len(det_colors)), np.float32)
+    rows = [i for i, c in enumerate(track_colors) if c is not None]
+    cols = [j for j, c in enumerate(det_colors) if c is not None]
+    if not rows or not cols:
+        return out
+    scale = np.array([COLOR_L_WEIGHT, 1.0, 1.0], np.float32)
+    a = np.array([track_colors[i] for i in rows], np.float32) * scale
+    b = np.array([det_colors[j] for j in cols], np.float32) * scale
+    d = np.linalg.norm(a[:, None] - b[None], axis=2)
+    out[np.ix_(rows, cols)] = np.clip((d - COLOR_SAME) / (COLOR_OTHER - COLOR_SAME), 0, 1)
+    return out
+
+
 @dataclass
 class Track:
     id: int
@@ -87,14 +111,52 @@ class Track:
     velocity: np.ndarray = field(default_factory=lambda: np.zeros(4, np.float32))
     last_t: float = 0.0
     hits: int = 1
+    color: np.ndarray | None = None
+    colors_seen: int = 0
+    # Kalman filter on the box (constant velocity), used with Tracker(kalman=True):
+    # variance of position, of velocity and their covariance, the same for the four sides.
+    cov: tuple[float, float, float] = (4.0, 0.0, 400.0)
 
     def predicted(self, t: float) -> np.ndarray:
         return self.box + self.velocity * (t - self.last_t)
 
+    def own_color(self) -> np.ndarray | None:
+        return self.color if self.colors_seen >= COLOR_MIN_SEEN else None
+
+    def add_color(self, color: np.ndarray | None) -> None:
+        if color is None:
+            return
+        c = np.asarray(color, np.float32)
+        # The first few colours are averaged, then the colour follows slowly (light changes
+        # along the pitch); one odd colour (another player in front) moves it little.
+        w = max(COLOR_BLEND, 1.0 / (self.colors_seen + 1))
+        self.color = c if self.color is None else (1 - w) * self.color + w * c
+        self.colors_seen += 1
+
+    def correct(self, t: float, box: np.ndarray, accel: float, noise: float) -> None:
+        """Kalman step: the box moves on with its speed, then is pulled towards the one seen."""
+        dt = max(t - self.last_t, 1e-3)
+        a, b, c = self.cov
+        q = accel * accel
+        a, b, c = a + 2 * dt * b + dt * dt * c + q * dt ** 4 / 4, b + dt * c + q * dt ** 3 / 2, c + q * dt * dt
+        r = noise * noise
+        k0, k1 = a / (a + r), b / (a + r)
+        residual = box - (self.box + self.velocity * dt)
+        self.box = (self.box + self.velocity * dt + k0 * residual).astype(np.float32)
+        self.velocity = (self.velocity + k1 * residual).astype(np.float32)
+        self.cov = (a - k0 * a, b - k0 * b, c - k1 * b)
+        self.last_t = t
+
 
 class Tracker:
-    def __init__(self, high: float = 0.5, low: float = 0.2, max_distance: float = 0.9, max_age: float = 1.5):
+    """`team_weight`: what a surely different shirt adds to the cost (0 = shirts ignored, as before;
+    the cost is in body heights and a match needs less than `max_distance`). `kalman`: the box and its
+    speed come from a Kalman filter instead of a running mean of the last displacements."""
+
+    def __init__(self, high: float = 0.5, low: float = 0.2, max_distance: float = 0.9, max_age: float = 1.5,
+                 team_weight: float = 0.0, kalman: bool = False):
         self.high, self.low, self.max_distance, self.max_age = high, low, max_distance, max_age
+        self.team_weight, self.kalman = team_weight, kalman
         self.tracks: list[Track] = []
         self._next = 1
 
@@ -102,13 +164,15 @@ class Tracker:
         """After a shot change nothing can be matched with what came before."""
         self.tracks = []
 
-    def update(self, t: float, boxes: np.ndarray, scores: np.ndarray, camera: np.ndarray | None = None) -> np.ndarray:
-        """Returns a track id for each detection (0 = not tracked)."""
+    def update(self, t: float, boxes: np.ndarray, scores: np.ndarray, camera: np.ndarray | None = None,
+               colors: list[np.ndarray | None] | None = None) -> np.ndarray:
+        """Returns a track id for each detection (0 = not tracked). `colors`: the shirt colour (Lab) of each, or None."""
         ids = np.zeros(len(boxes), dtype=int)
         self.tracks = [tr for tr in self.tracks if t - tr.last_t <= self.max_age]
         if camera is not None:
             for tr in self.tracks:
                 tr.box = warp_boxes(tr.box[None], camera)[0]
+        use_colors = self.team_weight > 0 and colors is not None
         pending = list(range(len(self.tracks)))
         for stage in ("high", "low"):
             det_idx = np.where(scores >= self.high)[0] if stage == "high" else np.where((scores >= self.low) & (scores < self.high))[0]
@@ -117,22 +181,38 @@ class Tracker:
                 continue
             predicted = np.array([self.tracks[i].predicted(t) for i in pending])
             cost = distance_cost(predicted, boxes[det_idx])
-            rows, cols = linear_sum_assignment(cost)
+            choice = cost
+            if use_colors:
+                # The shirts only choose between boxes that are both near enough: whether a box is
+                # near enough is still a matter of distance alone, or one odd colour (another
+                # player in front for a frame) would end the track.
+                choice = cost + self.team_weight * color_cost([self.tracks[i].own_color() for i in pending], [colors[d] for d in det_idx])
+            rows, cols = linear_sum_assignment(choice)
             matched_tracks = set()
             for r, c in zip(rows, cols):
                 if cost[r, c] > self.max_distance:
                     continue
                 track = self.tracks[pending[r]]
                 d = det_idx[c]
-                dt = max(t - track.last_t, 1e-3)
-                track.velocity = 0.6 * track.velocity + 0.4 * (boxes[d] - track.box) / dt
-                track.box, track.last_t = boxes[d].astype(np.float32), t
+                if self.kalman:
+                    height = max(float(boxes[d][3] - boxes[d][1]), 8.0)
+                    # A player changes speed by a few m/s² (a body height is about 1.8 m); a box is off by a few px.
+                    track.correct(t, boxes[d].astype(np.float32), accel=2.0 * height, noise=0.06 * height + 1.0)
+                else:
+                    dt = max(t - track.last_t, 1e-3)
+                    track.velocity = 0.6 * track.velocity + 0.4 * (boxes[d] - track.box) / dt
+                    track.box, track.last_t = boxes[d].astype(np.float32), t
                 track.hits += 1
+                if use_colors:
+                    track.add_color(colors[d])
                 ids[d] = track.id
                 matched_tracks.add(pending[r])
             pending = [p for p in pending if p not in matched_tracks]
         for d in np.where((ids == 0) & (scores >= self.high))[0]:
-            self.tracks.append(Track(id=self._next, box=boxes[d].astype(np.float32), last_t=t))
+            track = Track(id=self._next, box=boxes[d].astype(np.float32), last_t=t)
+            if use_colors:
+                track.add_color(colors[d])
+            self.tracks.append(track)
             ids[d] = self._next
             self._next += 1
         return ids

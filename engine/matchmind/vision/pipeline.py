@@ -13,11 +13,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+import cv2
 import numpy as np
 
-from . import lines, relink, shots, teams
+from . import calibtime, lines, relink, shots, smooth, teams
+from . import options as vision_options
 from .ball import OUTSIDE_MARGIN, BallPicker, distance_outside
-from .detect import KINDS, Detector, ball_tiles
+from .detect import KINDS, Detections, Detector, ball_tiles, detect_tiles
 from .frames import read_frames
 from .overlay import ReplayFinder
 from .pitch import LENGTH, PENALTY_L, PENALTY_W, VERTICES, WIDTH, Calibration, PitchModel, calibrate
@@ -42,7 +44,8 @@ def propagate(cal: Calibration, camera: np.ndarray, age: float) -> Calibration:
     H = cal.H @ np.linalg.inv(A)
     decay = max(0.0, 1 - age / PROPAGATE_FOR)
     align = cal.align * decay if cal.align is not None else None
-    return Calibration(H=H / H[2, 2], inliers=int(cal.inliers * decay), error_m=cal.error_m + 0.15 * age, align=align)
+    return Calibration(H=H / H[2, 2], inliers=int(cal.inliers * decay), error_m=cal.error_m + 0.15 * age, align=align,
+                       source=calibtime.PROPAGATED)
 
 
 def _h(v: float) -> float:
@@ -65,26 +68,38 @@ class Calibrator:
     def reset(self) -> None:
         self.last = None
 
-    def __call__(self, t: float, frame: np.ndarray, camera: np.ndarray, region: np.ndarray | None = None) -> Calibration | None:
-        region = lines.pitch_region(frame) if region is None else region
-        mask = lines.line_mask(frame, region)
+    def __call__(self, t: float, frame: np.ndarray, camera: np.ndarray, region: np.ndarray | None = None,
+                 hsv: np.ndarray | None = None) -> Calibration | None:
+        if region is None:
+            region = lines.pitch_region(frame) if hsv is None else lines.pitch_region(frame, hsv)
+        mask = lines.line_mask(frame, region) if hsv is None else lines.line_mask(frame, region, hsv)
+        # The distance from the lines is the same for the two fits of a frame: computed once, when needed.
+        distance: list[np.ndarray] = []
+
+        def fit(H: np.ndarray, anchors: tuple[np.ndarray, np.ndarray] | None, passes: int) -> tuple[np.ndarray, float] | None:
+            if mask is None or mask.sum() / 255 < 200:
+                return lines.refine(H, frame, anchors, mask, passes=passes, region=region)   # too few lines: None
+            if not distance:
+                distance.append(lines.distance_map(mask))
+            return lines.refine(H, frame, anchors, mask, passes=passes, region=region, distance=distance[0])
+
         cal: Calibration | None = None
         moved = propagate(self.last[1], camera, t - self.last[0]) if self.last and t - self.last[0] <= PROPAGATE_FOR else None
         if moved is not None and not lines.sane(moved.H, region):
             moved = None
         if moved is not None and self.last[1].align is not None and t - self.last[0] <= 1.0:
-            r = lines.refine(moved.H, frame, None, mask, passes=1, region=region)
+            r = fit(moved.H, None, 1)
             if r is not None and r[1] >= MIN_ALIGN and lines.sane(r[0], region):
-                cal = Calibration(H=r[0], inliers=10, error_m=0.0, align=r[1])
+                cal = Calibration(H=r[0], inliers=10, error_m=0.0, align=r[1], source=calibtime.LINES)
         if cal is None or t - self.last_keypoints >= KEYPOINTS_EVERY:
             self.last_keypoints = t
             kp = self.pitch.keypoints(frame)
             found = calibrate(kp) if kp is not None else None
             if found is not None:
                 vis = kp.conf >= 0.5
-                r = lines.refine(found.H, frame, (VERTICES[vis], kp.xy[vis]), mask, region=region)
+                r = fit(found.H, (VERTICES[vis], kp.xy[vis]), 2)
                 if r is not None and r[1] >= MIN_ALIGN and lines.sane(r[0], region):
-                    found = Calibration(H=r[0], inliers=found.inliers, error_m=found.error_m, align=r[1])
+                    found = Calibration(H=r[0], inliers=found.inliers, error_m=found.error_m, align=r[1], source=calibtime.LINES)
                 if not lines.sane(found.H, region):
                     found = None
             if found is not None and (cal is None or (found.align or 0) > (cal.align or 0)):
@@ -115,10 +130,61 @@ def _r(v: float, nd: int = 3) -> float:
     return round(float(v), nd)
 
 
+BALL_FAST_MS = 12.0      # m/s: from here the ball is also looked for between two samples (option ball_fps)
+BALL_NEW_PX = 12.0       # a tile candidate this far from every candidate of the full frame is a new one
+FULL_W, FULL_H = 1920, 1080
+
+
+def _pick_ball(picker: BallPicker, t: float, balls: Detections, cal: Calibration | None) -> tuple[list[Any] | None, list[Any] | None]:
+    """The ball in play among the candidates as a sample entry, and all of them when it was chosen blind."""
+    if not len(balls):
+        return None, None
+    centres = np.stack([(balls.boxes[:, 0] + balls.boxes[:, 2]) / 2, (balls.boxes[:, 1] + balls.boxes[:, 3]) / 2], 1)
+    on_pitch = cal.to_pitch(centres) if cal is not None else None
+    k = picker.pick(t, balls.scores, on_pitch)
+    if k is None:
+        return None, None
+    (bx, by), pos = centres[k], on_pitch[k] if on_pitch is not None else None
+    entry = [_r(bx / WORK_W), _r(by / WORK_H), _r(float(balls.scores[k]), 2), [_r(pos[0], 2), _r(pos[1], 2)] if pos is not None else None]
+    blind = None
+    if pos is None and len(balls) > 1:
+        # Chosen blind: the backfill can re-check them once the pitch is known.
+        blind = [[_r(x / WORK_W), _r(y / WORK_H), _r(float(c), 2)] for (x, y), c in zip(centres, balls.scores)]
+    return entry, blind
+
+
+def _new_candidates(tiles: Detections, seen: Detections) -> Detections:
+    """The tile candidates that the full frame had not already given (and the picker already judged)."""
+    if not len(tiles) or not len(seen):
+        return tiles
+    c = lambda d: np.stack([(d.boxes[:, 0] + d.boxes[:, 2]) / 2, (d.boxes[:, 1] + d.boxes[:, 3]) / 2], 1)  # noqa: E731
+    far = np.linalg.norm(c(tiles)[:, None] - c(seen)[None], axis=2).min(1) > BALL_NEW_PX
+    return Detections(tiles.boxes[far], tiles.scores[far], tiles.kinds[far])
+
+
+def _ball_speed(samples: list[dict[str, Any]]) -> float | None:
+    """m/s of the ball over the last two samples, when both saw it on the pitch."""
+    if len(samples) < 2:
+        return None
+    a, b = samples[-2], samples[-1]
+    if not (a["ball"] and b["ball"] and a["ball"][3] and b["ball"][3]) or b["cut"] or b["t"] <= a["t"]:
+        return None
+    return float(np.hypot(b["ball"][3][0] - a["ball"][3][0], b["ball"][3][1] - a["ball"][3][1]) / (b["t"] - a["t"]))
+
+
 def analyze(path: Path, models: Models, fps: float = 5.0, duration: float | None = None,
-            progress: Callable[[float], None] | None = None) -> dict[str, Any]:
+            progress: Callable[[float], None] | None = None, options: dict[str, Any] | None = None,
+            start: float = 0.0) -> dict[str, Any]:
+    """`options`: see options.py (None = the defaults). `start`: seconds skipped at the beginning (for trials on a
+    stretch of a video: the frames are then not exactly those of an analysis from the start)."""
+    opts, _ = vision_options.resolve(options)
     started = time.monotonic()
-    tracker = Tracker()
+    low_conf = opts["detect_low_conf"]
+    conf = float(getattr(models.detector, "conf", 0.3))
+    if hasattr(models.detector, "low_conf"):
+        models.detector.low_conf = low_conf   # the detector is shared between analyses: set every time
+    tracker = Tracker(team_weight=float(opts["track_team_weight"]), kalman=bool(opts["track_kalman"]),
+                      low=min(0.2, low_conf) if low_conf else 0.2)
     ball_picker = BallPicker()
     replays = ReplayFinder()
     motion = CameraMotion()
@@ -129,8 +195,30 @@ def analyze(path: Path, models: Models, fps: float = 5.0, duration: float | None
     calibrator = Calibrator(models.pitch)
     cameras: list[np.ndarray] = []           # camera motion into each sample
     total = duration or 0
+    tiles_always = bool(opts["detect_tiles"])
+    full = tiles_always and opts["detect_height"] > WORK_H
+    # Frames between two samples, read only for the ball (option ball_fps).
+    between = int(round(opts["ball_fps"] / fps)) if opts["ball_fps"] and opts["ball_fps"] > fps else 1
+    size = (FULL_W, FULL_H) if full else (WORK_W, WORK_H)
+    last_cal: Calibration | None = None
+    last_analysable = False
 
-    for t, frame in read_frames(path, fps, WORK_W, WORK_H, duration=duration):
+    frames = read_frames(path, fps * between, *size, start=start, duration=duration) if start else \
+        read_frames(path, fps * between, *size, duration=duration)
+    for index, (t, picture) in enumerate(frames):
+        frame = cv2.resize(picture, (WORK_W, WORK_H), interpolation=cv2.INTER_AREA) if full else picture
+        if index % between:
+            # Between two samples: only the ball, and only when it is lost or fast (a shot lasts a few samples).
+            speed = _ball_speed(samples)
+            if samples and last_analysable and (samples[-1]["ball"] is None or (speed is not None and speed >= BALL_FAST_MS)):
+                balls = models.detector(frame).of("ball")
+                if not len(balls):
+                    balls = ball_tiles(models.detector, frame)
+                entry, _ = _pick_ball(ball_picker, t, balls, last_cal)
+                if entry is not None:
+                    samples[-1].setdefault("ball_mid", []).append([_r(t - samples[-1]["t"]), *entry])
+            continue
+        hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)   # once per frame: grass share, playing surface, lines
         replays.update(frame)
         hist = shots.histogram(frame)
         cut = shots.is_cut(prev_hist, hist)
@@ -141,82 +229,109 @@ def analyze(path: Path, models: Models, fps: float = 5.0, duration: float | None
             ball_picker.reset()
             calibrator.reset()
 
-        det = models.detector(frame)
+        found = detect_tiles(models.detector, picture, (WORK_W, WORK_H)) if tiles_always else models.detector(frame)
+        # Weak boxes (below the detector's own threshold, option detect_low_conf) only continue a track.
+        is_ball = found.kinds == BALL
+        strong = is_ball | (found.scores >= conf)
+        det = found if strong.all() else Detections(found.boxes[strong], found.scores[strong], found.kinds[strong])
         camera = motion.update(frame, det.boxes)
-        region = lines.pitch_region(frame)
-        cal = calibrator(t, frame, camera, region)
+        region = lines.pitch_region(frame, hsv)
+        cal = calibrator(t, frame, camera, region, hsv)
         grass = teams.grass_reference(frame, region)
 
         people = np.isin(det.kinds, list(PERSON | {REFEREE}))
         heights = det.boxes[people, 3] - det.boxes[people, 1]
-        shot = shots.classify(shots.grass_ratio(frame), heights, WORK_H, cal is not None)
+        shot = shots.classify(shots.grass_ratio(frame, hsv), heights, WORK_H, cal is not None)
         analysable = shot in ANALYSABLE
+        last_cal, last_analysable = cal, analysable
 
         sample: dict[str, Any] = {"t": _r(t), "shot": shot, "cut": cut, "q": _r(cal.quality, 2) if cal else 0, "objs": [], "ball": None}
         cameras.append(camera)
         if cal is not None and analysable:
             sample["H"] = [_h(v) for v in cal.H.ravel()]
+            sample["cs"] = cal.source
+            if cal.align is not None:
+                sample["al"] = _r(cal.align, 2)
 
         if analysable:
             person_idx = np.where(people)[0]
-            ids = tracker.update(t, det.boxes[person_idx], det.scores[person_idx], camera)
-            feet = np.stack([(det.boxes[person_idx, 0] + det.boxes[person_idx, 2]) / 2, det.boxes[person_idx, 3]], 1) if len(person_idx) else np.zeros((0, 2))
+            boxes, scores, kinds = det.boxes[person_idx], det.scores[person_idx], det.kinds[person_idx]
+            if not strong.all():
+                weak = np.isin(found.kinds, list(PERSON | {REFEREE})) & ~strong
+                boxes = np.vstack([boxes, found.boxes[weak]])
+                scores, kinds = np.concatenate([scores, found.scores[weak]]), np.concatenate([kinds, found.kinds[weak]])
+            shirt = [teams.jersey_color(frame, b, grass) for b in boxes]
+            ids = tracker.update(t, boxes, scores, camera, shirt if tracker.team_weight > 0 else None)
+            feet = np.stack([(boxes[:, 0] + boxes[:, 2]) / 2, boxes[:, 3]], 1) if len(boxes) else np.zeros((0, 2))
             on_pitch = cal.to_pitch(feet) if cal is not None and len(feet) else None
-            for j, (i, track_id) in enumerate(zip(person_idx, ids)):
-                kind = int(det.kinds[i])
-                b = det.boxes[i] / [WORK_W, WORK_H, WORK_W, WORK_H]
+            for j, track_id in enumerate(ids):
+                if j >= len(person_idx) and not track_id:
+                    continue   # a weak box that continues nothing: thrown away, as before
+                kind = int(kinds[j])
+                b = boxes[j] / [WORK_W, WORK_H, WORK_W, WORK_H]
                 pos = None
                 if on_pitch is not None:
                     px, py = on_pitch[j]
                     if -5 <= px <= LENGTH + 5 and -5 <= py <= WIDTH + 5:
                         pos = [_r(px, 2), _r(py, 2)]
-                sample["objs"].append([int(track_id), kind, -2, *[_r(v) for v in b], pos])
-                if kind in PERSON or kind == REFEREE:
-                    color = teams.jersey_color(frame, det.boxes[i], grass)
-                    if color is not None:
-                        colors.append(color)
-                        color_refs.append((len(samples), len(sample["objs"]) - 1))
-            balls = det.of("ball")
-            if not len(balls):
+                sample["objs"].append([int(track_id), kind, -2, *[_r(v) for v in b], pos, _r(float(scores[j]), 2)])
+                if shirt[j] is not None:
+                    colors.append(shirt[j])
+                    color_refs.append((len(samples), len(sample["objs"]) - 1))
+            balls = found.of("ball")
+            looked_at_tiles = tiles_always
+            if not len(balls) and not looked_at_tiles:
                 # Small, far balls (720p footage) are often missed on the shrunk full
                 # frame: look again on two tiles at about twice the resolution.
                 balls = ball_tiles(models.detector, frame)
-            if len(balls):
-                centres = np.stack([(balls.boxes[:, 0] + balls.boxes[:, 2]) / 2, (balls.boxes[:, 1] + balls.boxes[:, 3]) / 2], 1)
-                on_pitch_balls = cal.to_pitch(centres) if cal is not None else None
-                k = ball_picker.pick(t, balls.scores, on_pitch_balls)
-                if k is not None:
-                    (bx, by), pos = centres[k], on_pitch_balls[k] if on_pitch_balls is not None else None
-                    sample["ball"] = [_r(bx / WORK_W), _r(by / WORK_H), _r(float(balls.scores[k]), 2),
-                                      [_r(pos[0], 2), _r(pos[1], 2)] if pos is not None else None]
-                    if pos is None and len(balls) > 1:
-                        # Chosen blind: the backfill can re-check them once the pitch is known.
-                        sample["_balls"] = [[_r(x / WORK_W), _r(y / WORK_H), _r(float(c), 2)] for (x, y), c in zip(centres, balls.scores)]
+                looked_at_tiles = True
+            entry, blind = _pick_ball(ball_picker, t, balls, cal)
+            if entry is None and len(balls) and opts["ball_tiles_after_reject"] and not looked_at_tiles:
+                # Every candidate of the full frame was a spare ball or off the pitch: the
+                # ball in play may be one the full frame does not show.
+                entry, blind = _pick_ball(ball_picker, t, _new_candidates(ball_tiles(models.detector, frame), balls), cal)
+            if entry is not None:
+                sample["ball"] = entry
+                if blind is not None:
+                    sample["_balls"] = blind
         samples.append(sample)
         if progress and total:
-            progress(min(0.95, t / total * 0.95))
+            progress(min(0.95, (t - start) / total * 0.95))
 
     # Replays show past action: nothing in them is placed on the pitch or counted.
     replay = replays.finish([s["t"] for s in samples], [s["t"] for s in samples if s["cut"]])
     for s, flag in zip(samples, replay):
         if flag:
             s.update(shot=shots.REPLAY, objs=[], ball=None, q=0)
-            s.pop("H", None)
-            s.pop("_balls", None)
+            for key in ("H", "_balls", "cs", "al", "ball_mid"):
+                s.pop(key, None)
     kept = [i for i, (si, _) in enumerate(color_refs) if not replay[si]]
     colors = [colors[i] for i in kept]
     color_refs = [color_refs[i] for i in kept]
     _backfill_calibration(samples, cameras, fps)
     for s in samples:
         s.pop("_balls", None)
+    checked = None
+    if opts["calib_check_neighbours"]:
+        checked = calibtime.check_neighbours(samples, cameras, (WORK_W, WORK_H))
+    if opts["calib_smooth"]:
+        calibtime.smooth(samples, cameras, (WORK_W, WORK_H))
+    _place_mid_balls(samples, fps)
     # The two kits are learnt from players only; referees' shirts are then judged against them.
-    player_colors = [c for c, (si, oi) in zip(colors, color_refs) if samples[si]["objs"][oi][1] in PERSON]
-    team_model = teams.fit(np.array(player_colors)) if player_colors else None
-    joined = _assign_teams(samples, team_model, colors, color_refs, relink_tracks=True)
+    is_player = [samples[si]["objs"][oi][1] in PERSON for si, oi in color_refs]
+    player_colors = [c for c, ok in zip(colors, is_player) if ok]
+    player_times = np.array([samples[si]["t"] for (si, _), ok in zip(color_refs, is_player) if ok], float)
+    team_model = teams.fit(np.array(player_colors), l_weight=float(opts["team_l_weight"]), times=player_times,
+                           window_s=float(opts["team_window_s"])) if player_colors else None
+    lives = _track_lives(samples)
+    joined = _assign_teams(samples, team_model, colors, color_refs, relink_tracks=True, split_on_color=bool(opts["team_split_on_color"]))
+    smoothed = smooth.apply(samples) if opts["smooth_positions"] else None
+    estimated = _estimate_ball(samples, float(opts["ball_estimate_max_gap_s"])) if opts["ball_estimate"] else 0
     if progress:
         progress(1.0)
-    return {
-        "relinked": {"version": relink.VERSION, "joined": joined},
+    result = {
+        "relinked": {"version": relink.VERSION, "joined": joined, "tracks_before": len(lives),
+                     "median_before_s": _r(float(np.median(lives)), 1) if lives else 0},
         "version": FORMAT_VERSION,
         "fps": fps,
         "pitch": [LENGTH, WIDTH],
@@ -224,7 +339,75 @@ def analyze(path: Path, models: Models, fps: float = 5.0, duration: float | None
         "samples": samples,
         "elapsed": round(time.monotonic() - started, 1),
         "spare_balls": ball_picker.rejected,
+        "options": vision_options.changed(opts),
     }
+    if smoothed is not None:
+        result["smoothed"] = smoothed
+    if checked is not None:
+        result["calibration_checked"] = checked
+    if estimated:
+        result["ball_estimated"] = estimated
+    return result
+
+
+def _track_lives(samples: list[dict[str, Any]]) -> list[float]:
+    """Seconds between the first and the last sample of every track (plus one sample)."""
+    span: dict[int, list[float]] = {}
+    step = min((b["t"] - a["t"] for a, b in zip(samples, samples[1:]) if b["t"] > a["t"]), default=0.2)
+    for s in samples:
+        for o in s["objs"]:
+            if o[0]:
+                span.setdefault(o[0], [s["t"], s["t"]])[1] = s["t"]
+    return [b - a + step for a, b in span.values()]
+
+
+def _place_mid_balls(samples: list[dict[str, Any]], fps: float) -> None:
+    """Balls seen between two samples (option ball_fps) get their place on the pitch from the calibrations around them."""
+    for i, s in enumerate(samples):
+        if not s.get("ball_mid"):
+            continue
+        nxt = samples[i + 1] if i + 1 < len(samples) and not samples[i + 1]["cut"] else None
+        for entry in s["ball_mid"]:
+            dt, x, y = entry[0], entry[1], entry[2]
+            H = np.array(s["H"], float).reshape(3, 3) if "H" in s else None
+            if H is not None and nxt is not None and "H" in nxt:
+                f = min(1.0, max(0.0, dt * fps))
+                H = H * (1 - f) + np.array(nxt["H"], float).reshape(3, 3) * f
+            if H is None:
+                entry[4] = None
+                continue
+            p = Calibration(H=H / H[2, 2], inliers=0, error_m=0).to_pitch(np.array([[x * WORK_W, y * WORK_H]]))[0]
+            entry[4] = [_r(p[0], 2), _r(p[1], 2)] if distance_outside(p) <= OUTSIDE_MARGIN else None
+
+
+def _estimate_ball(samples: list[dict[str, Any]], max_gap_s: float) -> int:
+    """`ball_est` = [x m, y m] where the ball is not seen for a moment, between two places where it was.
+
+    A straight line between the last and the next position seen, inside the same
+    shot and only over gaps up to `max_gap_s`: beyond that a pass may have
+    happened in between and the line would be an invention. It is an estimate:
+    it never goes in `ball`, so whoever reads the analysis can tell them apart.
+    """
+    def seen(s: dict[str, Any]) -> list[float] | None:
+        return s["ball"][3] if s.get("ball") and s["ball"][3] else None
+
+    count = 0
+    last: int | None = None
+    for i, s in enumerate(samples):
+        s.pop("ball_est", None)
+        if s["cut"] or s["shot"] not in ANALYSABLE:
+            last = None
+        here = seen(s)
+        if here is None:
+            continue
+        if last is not None and i - last > 1 and s["t"] - samples[last]["t"] <= max_gap_s + 1e-6:
+            a, t0, span = seen(samples[last]), samples[last]["t"], s["t"] - samples[last]["t"]
+            for j in range(last + 1, i):
+                f = (samples[j]["t"] - t0) / span
+                samples[j]["ball_est"] = [_r(a[0] + (here[0] - a[0]) * f, 2), _r(a[1] + (here[1] - a[1]) * f, 2)]
+                count += 1
+        last = i
+    return count
 
 
 def _backfill_calibration(samples: list[dict[str, Any]], cameras: list[np.ndarray], fps: float) -> None:
@@ -238,6 +421,7 @@ def _backfill_calibration(samples: list[dict[str, Any]], cameras: list[np.ndarra
         H = np.array(nxt["H"], dtype=np.float64).reshape(3, 3) @ A  # pixels of i → pixels of i+1 → pitch
         H /= H[2, 2]
         s["H"] = [_h(v) for v in H.ravel()]
+        s["cs"] = calibtime.BACKFILLED
         s["back"] = nxt.get("back", 0) + 1
         s["q"] = _r(max(0.0, nxt["q"] * (1 - 1 / max(limit, 1))), 2)
         cal = Calibration(H=H, inliers=0, error_m=0)
@@ -260,10 +444,51 @@ REFEREE_SHARE = 0.5         # of nearby detections labelled referee: a referee w
 REFEREE_SHARE_ODD = 0.25    # enough when the shirt matches neither team
 REFEREE_WINDOW = 7          # detections on each side (~1.5 s at 5 per second) for the share
 SPLIT_OFFSET = 100_000      # new track ids for the pieces of a split track
+COLOR_SPLIT_MIN = 8         # detections with a team colour on each side of a change of shirt (1.6 s at 5 per second)
+COLOR_SPLIT_PURITY = 0.8    # share of them that must agree, on each side
+
+
+def _color_changes(labels: list[int], depth: int = 3) -> list[int]:
+    """Where along a track the shirt changes for good: indices at which a new piece starts.
+
+    `labels`: the team colour of each detection (0 / 1, anything else = unknown).
+    The tracker sometimes carries an id from a player to an opponent who crosses
+    him: before the crossing the colours say one team, after it the other. A
+    change counts only with COLOR_SPLIT_MIN coloured detections on both sides,
+    COLOR_SPLIT_PURITY of them agreeing: one odd colour, or a second behind an
+    opponent, does not split anything.
+    """
+    v = np.array([1 if x == 1 else -1 if x == 0 else 0 for x in labels])
+    known = np.cumsum(v != 0)
+    ones = np.cumsum(v == 1)
+    n = len(v)
+    if n < 2 * COLOR_SPLIT_MIN or known[-1] < 2 * COLOR_SPLIT_MIN:
+        return []
+    k = np.arange(1, n)                      # the first piece is [0, k)
+    left_n, left_1 = known[k - 1], ones[k - 1]
+    right_n, right_1 = known[-1] - left_n, ones[-1] - left_1
+    with np.errstate(divide="ignore", invalid="ignore"):
+        left_share, right_share = left_1 / left_n, right_1 / right_n
+    ok = (left_n >= COLOR_SPLIT_MIN) & (right_n >= COLOR_SPLIT_MIN)
+    a = ok & (left_share >= COLOR_SPLIT_PURITY) & (right_share <= 1 - COLOR_SPLIT_PURITY)
+    b = ok & (left_share <= 1 - COLOR_SPLIT_PURITY) & (right_share >= COLOR_SPLIT_PURITY)
+    if not (a | b).any():
+        # No clean cut in two: the track may still change twice (A, B, A). Try the halves.
+        if depth <= 0 or n < 4 * COLOR_SPLIT_MIN:
+            return []
+        mid = n // 2
+        return _color_changes(labels[:mid], depth - 1) + [mid + c for c in _color_changes(labels[mid:], depth - 1)]
+    # The cut that leaves the fewest detections on the wrong side.
+    agree = np.where(a, left_1 + (right_n - right_1), np.where(b, (left_n - left_1) + right_1, -1))
+    cut = int(k[int(agree.argmax())])
+    if depth <= 0:
+        return [cut]
+    return _color_changes(labels[:cut], depth - 1) + [cut] + [cut + c for c in _color_changes(labels[cut:], depth - 1)]
 
 
 def _assign_teams(samples: list[dict[str, Any]], model: teams.TeamModel | None,
-                  colors: list[np.ndarray], refs: list[tuple[int, int]], relink_tracks: bool = False) -> int:
+                  colors: list[np.ndarray], refs: list[tuple[int, int]], relink_tracks: bool = False,
+                  split_on_color: bool = False) -> int:
     """Team 0/1, referee (-3) or unknown (-1) for every detection, consistent along each track.
 
     The detector calls a player "referee" in a few frames (and the other way
@@ -276,10 +501,16 @@ def _assign_teams(samples: list[dict[str, Any]], model: teams.TeamModel | None,
 
     `relink_tracks`: broken tracks are joined first (relink.py), on the shirt
     colours of each detection, so the teams are voted on the whole track.
+    `split_on_color`: a piece whose shirts change team for good (`_color_changes`)
+    is split there too, each part voting on its own.
     Returns the number of joins.
     """
     if model is not None and colors:
-        labels, _ = model.assign(np.array(colors))
+        if getattr(model, "windows", None):
+            # Colours that follow the light: each one judged against the centres of its part of the match.
+            labels, _ = model.assign(np.array(colors), np.array([float(samples[si].get("t", si)) for si, _ in refs]))
+        else:
+            labels, _ = model.assign(np.array(colors))
         for (si, oi), label in zip(refs, labels):
             samples[si]["objs"][oi][2] = int(label)
     joined = relink.relink(samples)["joined"] if relink_tracks else 0
@@ -312,8 +543,19 @@ def _assign_teams(samples: list[dict[str, Any]], model: teams.TeamModel | None,
         referee = (share >= REFEREE_SHARE) | ((share >= REFEREE_SHARE_ODD) & (odd_share >= 0.5))
         # Pieces: runs of the same referee flag.
         piece, pieces = tid, []
+        starts: set[int] = set()
+        if split_on_color:
+            # Inside every stretch that is not a referee, where the shirt changes team.
+            run_start = 0
+            for i in range(1, len(objs) + 1):
+                if i < len(objs) and referee[i] == referee[run_start]:
+                    continue
+                if not referee[run_start]:
+                    run = [o[2] if o[1] != REFEREE else -1 for o in objs[run_start:i]]
+                    starts.update(run_start + c for c in _color_changes(run))
+                run_start = i
         for i, (o, r) in enumerate(zip(objs, referee)):
-            if i and r != referee[i - 1]:
+            if i and (r != referee[i - 1] or i in starts):
                 next_piece[tid] = next_piece.get(tid, 0) + 1
                 piece = new_id(tid, next_piece[tid])
             piece_of[id(o)] = piece
@@ -538,8 +780,12 @@ def heatmap(samples: list[dict[str, Any]], team: int, track: int | None = None, 
     return grid
 
 
-def summary(result: dict[str, Any]) -> dict[str, Any]:
-    """Figures shown to the analyst to judge how reliable the analysis is."""
+def summary(result: dict[str, Any], diagnose: bool = False) -> dict[str, Any]:
+    """Figures shown to the analyst to judge how reliable the analysis is.
+
+    `diagnose`: with the figures of `diagnostics` too (the pre-analysis of a video saves them in the
+    project; the documents made from external tracking keep the short form).
+    """
     samples = result["samples"]
     analysable = [s for s in samples if s["shot"] in ANALYSABLE]
     objs = [o for s in analysable for o in s["objs"]]
@@ -559,4 +805,91 @@ def summary(result: dict[str, Any]) -> dict[str, Any]:
     }
     if result.get("relinked"):
         out["relinked"] = result["relinked"]   # tracks already joined (relink.py)
+    if diagnose:
+        out.update(diagnostics(result))
+    return out
+
+
+BALL_GAP_BUCKETS = (0.4, 1.0, 2.0, 5.0)   # s: gaps of the ball up to each, then longer
+
+
+def diagnostics(result: dict[str, Any]) -> dict[str, Any]:
+    """What the analyst's zip must tell about a real video: where the pre-analysis is weak.
+
+    All from the saved document, so it also works on the analyses made before
+    (the figures that need the new fields are simply missing there).
+    - `cuts`, `cuts_per_min`: changes of shot found (a tactical camera should have about none);
+    - `persons_per_sample`: people seen in an analysable sample (median, and share of samples with fewer than 16);
+    - `calibration`: how each calibrated sample got its homography (lines / keypoints only / carried by the
+      camera / walked back / replaced), `keypoints_only_share`, and the alignment score (10th percentile, median);
+    - `ball_gaps`: how many times the ball is lost for up to 0.4 / 1 / 2 / 5 s and longer, inside a shot
+      (from the last sample with it to the next), and `lost`: lost and not seen again before the shot ends;
+    - `ball_estimated`: samples with an estimated ball position (`ball_est`);
+    - `confidence`: the detector's score of the people kept (10th percentile, median) and share below 0.5;
+    - `track_median_s`: median life of a track, and before joining the broken ones when known.
+    """
+    samples = result["samples"]
+    analysable = [s for s in samples if s["shot"] in ANALYSABLE]
+    out: dict[str, Any] = {}
+    if not samples:
+        return out
+    minutes = max((samples[-1]["t"] - samples[0]["t"]) / 60, 1e-6)
+    cuts = sum(1 for s in samples[1:] if s["cut"])
+    out["cuts"] = cuts
+    out["cuts_per_min"] = _r(cuts / minutes, 2)
+    if analysable:
+        people = np.array([sum(1 for o in s["objs"] if o[1] != REFEREE) for s in analysable])
+        out["persons_per_sample"] = {"median": float(np.median(people)), "mean": _r(float(people.mean()), 1),
+                                     "under_16": _r(float(np.mean(people < 16)), 3)}
+    sources = [s["cs"] for s in analysable if "H" in s and "cs" in s]
+    if sources:
+        names = {calibtime.LINES: "lines", calibtime.KEYPOINTS: "keypoints", calibtime.PROPAGATED: "propagated",
+                 calibtime.BACKFILLED: "backfilled", calibtime.REPLACED: "replaced"}
+        out["calibration"] = {name: sources.count(code) for code, name in names.items()}
+        out["keypoints_only_share"] = _r(sources.count(calibtime.KEYPOINTS) / len(sources), 3)
+        align = [s["al"] for s in analysable if "al" in s]
+        if align:
+            out["align"] = {"p10": _r(float(np.quantile(align, 0.1)), 2), "median": _r(float(np.median(align)), 2)}
+    # Gaps of the ball: runs of analysable samples without it, between two samples with it, with no cut inside.
+    gaps: list[float] = []
+    last_seen: float | None = None
+    missing = False
+    lost = 0   # seen, then not seen again before the shot ends
+    for s in samples:
+        if s["cut"] or s["shot"] not in ANALYSABLE:
+            lost += last_seen is not None and missing
+            last_seen, missing = None, False
+            if s["shot"] not in ANALYSABLE:
+                continue
+        if s["ball"]:
+            if last_seen is not None and missing:
+                gaps.append(s["t"] - last_seen)
+            last_seen, missing = s["t"], False
+        else:
+            missing = True
+    lost += last_seen is not None and missing
+    hist = {}
+    lower = 0.0
+    for upper in BALL_GAP_BUCKETS:
+        hist[f"<={upper:g}s"] = sum(1 for g in gaps if lower < g - 1e-6 <= upper)   # the gap is last seen → seen again
+        lower = upper
+    hist[f">{BALL_GAP_BUCKETS[-1]:g}s"] = sum(1 for g in gaps if g - 1e-6 > BALL_GAP_BUCKETS[-1])
+    hist["lost"] = int(lost)
+    out["ball_gaps"] = hist
+    estimated = sum(1 for s in samples if s.get("ball_est"))
+    if estimated:
+        out["ball_estimated"] = estimated
+    mid = sum(len(s.get("ball_mid") or ()) for s in samples)
+    if mid:
+        out["ball_between_samples"] = mid
+    conf = [o[8] for s in analysable for o in s["objs"] if len(o) > 8 and o[8] is not None]
+    if conf:
+        out["confidence"] = {"p10": _r(float(np.quantile(conf, 0.1)), 2), "median": _r(float(np.median(conf)), 2),
+                             "under_0.5": _r(float(np.mean(np.array(conf) < 0.5)), 3)}
+    lives = _track_lives(analysable)
+    if lives:
+        out["track_median_s"] = _r(float(np.median(lives)), 1)
+    for key in ("smoothed", "calibration_checked", "options"):
+        if result.get(key):
+            out[key] = result[key]
     return out

@@ -79,9 +79,9 @@ def pitch_region(frame: np.ndarray, hsv: np.ndarray | None = None) -> np.ndarray
     return cv2.erode(region, cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5)))
 
 
-def line_mask(frame: np.ndarray, region: np.ndarray | None = None) -> np.ndarray:
-    """White, thin, low-saturation marks on the playing surface."""
-    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+def line_mask(frame: np.ndarray, region: np.ndarray | None = None, hsv: np.ndarray | None = None) -> np.ndarray:
+    """White, thin, low-saturation marks on the playing surface. `hsv`: the frame already converted."""
+    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV) if hsv is None else hsv
     region = pitch_region(frame, hsv) if region is None else region
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
     tophat = cv2.morphologyEx(gray, cv2.MORPH_TOPHAT, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
@@ -135,6 +135,32 @@ def _project(G: np.ndarray, pts: np.ndarray) -> np.ndarray:
     return p[:, :2] / p[:, 2:3]
 
 
+def _padded(img: np.ndarray, border: float) -> np.ndarray:
+    """The picture with one pixel of `border` all around, for `_sample`."""
+    return cv2.copyMakeBorder(img.astype(np.float64), 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=float(border))
+
+
+def _sample(padded: np.ndarray, pts: np.ndarray, border: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Bilinear value of a picture (given `_padded`) at `pts`, with its exact slope along x and y.
+
+    The same reading as `_bilinear` (cv2.remap with a constant border) without
+    its 1/32 px rounding, so value and slope belong to the same surface.
+    """
+    h, w = padded.shape[0] - 2, padded.shape[1] - 2
+    x, y = pts[:, 0], pts[:, 1]
+    ok = (x > -1) & (x < w) & (y > -1) & (y < h)   # False for NaN too
+    xs, ys = np.where(ok, x, 0.0), np.where(ok, y, 0.0)
+    x0, y0 = np.floor(xs), np.floor(ys)
+    fx, fy = xs - x0, ys - y0
+    i = (y0.astype(np.intp) + 1) * (w + 2) + x0.astype(np.intp) + 1   # in the padded picture
+    flat = padded.reshape(-1)
+    v00, v10, v01, v11 = flat[i], flat[i + 1], flat[i + w + 2], flat[i + w + 3]
+    top, bottom = v00 + (v10 - v00) * fx, v01 + (v11 - v01) * fx
+    dx = (v10 - v00) * (1 - fy) + (v11 - v01) * fy
+    dy = bottom - top
+    return np.where(ok, top + dy * fy, border), np.where(ok, dx, 0.0), np.where(ok, dy, 0.0)
+
+
 def alignment(G: np.ndarray, dist: np.ndarray) -> tuple[float, int]:
     """Share of the model points in the picture that sit on a white line, and how many are in the picture."""
     h, w = dist.shape
@@ -164,12 +190,18 @@ def _area_on_pitch(H: np.ndarray, pts: np.ndarray) -> float:
     return float(cv2.contourArea(cv2.convexHull(q)))
 
 
+def distance_map(mask: np.ndarray) -> np.ndarray:
+    """Distance in px of every pixel from the nearest white line of `line_mask`."""
+    return cv2.distanceTransform(255 - mask, cv2.DIST_L2, 5).astype(np.float32)
+
+
 # The fit may change the area of grass in view by at most this factor, either way.
 AREA_FACTOR = 2.0
 
 
 def refine(H: np.ndarray, frame: np.ndarray, anchors: tuple[np.ndarray, np.ndarray] | None = None,
-           mask: np.ndarray | None = None, passes: int = 2, region: np.ndarray | None = None) -> tuple[np.ndarray, float] | None:
+           mask: np.ndarray | None = None, passes: int = 2, region: np.ndarray | None = None,
+           analytic: bool | None = None, distance: np.ndarray | None = None) -> tuple[np.ndarray, float] | None:
     """Homography image → pitch adjusted on the visible lines, with its alignment score (0..1).
 
     `anchors` are (pitch points, image points) from the keypoints, kept as a
@@ -179,11 +211,21 @@ def refine(H: np.ndarray, frame: np.ndarray, anchors: tuple[np.ndarray, np.ndarr
     not shrink or stretch that area beyond AREA_FACTOR: lines alone also fit
     perfectly a pitch squeezed onto a single white line. When the fit does not improve the alignment the
     starting homography is returned with its own score; None when too few lines are in view.
+
+    `analytic`: the derivatives of the fit are computed exactly (one evaluation
+    per step) instead of by moving each of the eight parameters in turn (nine).
+    False keeps the old numeric fit, as the reference for tests and comparisons.
+    None (default) = exact, except from a rough start with no anchors (two passes: ground.py), where
+    the two fits were not equivalent on synthetic frames (scripts/eval/refine_equivalence.py: the exact
+    one ended more than 0.3 m worse in 29 cases of 400 and better in 16) and the numeric one stays.
+    `distance`: `distance_map(mask)` when the caller already has it.
     """
+    if analytic is None:
+        analytic = passes == 1 or anchors is not None
     mask = line_mask(frame) if mask is None else mask
     if mask.sum() / 255 < 200:
         return None
-    full = cv2.distanceTransform(255 - mask, cv2.DIST_L2, 5).astype(np.float32)
+    full = distance_map(mask) if distance is None else distance
     dist = np.minimum(full, CLIP_PX)
     h, w = dist.shape
     G0 = np.linalg.inv(H)
@@ -215,25 +257,74 @@ def refine(H: np.ndarray, frame: np.ndarray, anchors: tuple[np.ndarray, np.ndarr
         # The keypoints weigh as a group, whatever the number of model points in view.
         anchor_w = weight * np.sqrt(len(model) / (2 * len(anchors[0]))) if anchors is not None and len(anchors[0]) else 0.0
 
+        def out_of_bounds(Gx: np.ndarray) -> bool:
+            if area0 <= 0:
+                return False
+            try:
+                area = _area_on_pitch(np.linalg.inv(Gx), grass)
+            except np.linalg.LinAlgError:
+                area = 0.0
+            return not area0 / AREA_FACTOR <= area <= area0 * AREA_FACTOR
+
         def residuals(x: np.ndarray) -> np.ndarray:
             Gx = unpack(x)
             pts = _project(Gx, model)
             r = _bilinear(capped, pts, clip)
-            if area0 > 0:
-                try:
-                    area = _area_on_pitch(np.linalg.inv(Gx), grass)
-                except np.linalg.LinAlgError:
-                    area = 0.0
-                if not area0 / AREA_FACTOR <= area <= area0 * AREA_FACTOR:
-                    r = np.full_like(r, clip)  # out of bounds: as bad as no line found at all
+            if out_of_bounds(Gx):
+                r = np.full_like(r, clip)  # out of bounds: as bad as no line found at all
             if anchors is not None:
                 r = np.r_[r, anchor_w * (_project(Gx, anchors[0]) - anchors[1]).ravel()]
             return r
 
+        # Exact derivatives. A model point q (normalised pitch) goes to u = Gn·q and to the
+        # picture at (w/2·u0/u2 + w/2, w/2·u1/u2 + h/2): the slope of the distance map there
+        # times the derivative of that point by each of the eight entries of Gn.
+        q_model = np.c_[model, np.ones(len(model))] @ Tp.T
+        q_anchor = np.c_[anchors[0], np.ones(len(anchors[0]))] @ Tp.T if anchors is not None else None
+        padded = _padded(capped, clip) if analytic else None
+        memo: dict[bytes, tuple[np.ndarray, np.ndarray]] = {}
+
+        def point_jacobian(x: np.ndarray, q: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+            u = q @ np.append(x, 1.0).reshape(3, 3).T
+            with np.errstate(divide="ignore", invalid="ignore"):
+                k = (w / 2) / u[:, 2]
+                px, py = k * u[:, 0], k * u[:, 1]
+                kq = k[:, None] * q
+                jx, jy = np.zeros((len(q), 8)), np.zeros((len(q), 8))
+                jx[:, 0:3] = kq
+                jx[:, 6:8] = -(px / u[:, 2])[:, None] * q[:, :2]
+                jy[:, 3:6] = kq
+                jy[:, 6:8] = -(py / u[:, 2])[:, None] * q[:, :2]
+            return np.stack([px + w / 2, py + h / 2], 1), jx, jy
+
+        def both(x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+            key = x.tobytes()
+            if key not in memo:
+                memo.clear()
+                pts, jx, jy = point_jacobian(x, q_model)
+                r, gx, gy = _sample(padded, pts, clip)
+                J = gx[:, None] * jx + gy[:, None] * jy
+                if out_of_bounds(unpack(x)):
+                    r, J = np.full_like(r, clip), np.zeros_like(J)
+                if q_anchor is not None:
+                    apts, ax, ay = point_jacobian(x, q_anchor)
+                    r = np.concatenate([r, anchor_w * (apts - anchors[1]).ravel()])
+                    Ja = np.empty((2 * len(apts), 8))
+                    Ja[0::2], Ja[1::2] = ax, ay
+                    J = np.vstack([J, anchor_w * Ja])
+                if not (np.isfinite(r).all() and np.isfinite(J).all()):
+                    r, J = np.nan_to_num(r, nan=clip, posinf=clip, neginf=clip), np.nan_to_num(J, posinf=0.0, neginf=0.0)
+                memo[key] = (r, J)
+            return memo[key]
+
         x0 = (Ti @ G @ np.linalg.inv(Tp)).ravel()
         x0 = (x0 / x0[8])[:8]
         try:
-            res = least_squares(residuals, x0, loss="soft_l1", f_scale=scale, diff_step=1e-4, max_nfev=60 * passes)
+            if analytic:
+                res = least_squares(lambda x: both(x)[0], x0, jac=lambda x: both(x)[1], loss="soft_l1", f_scale=scale,
+                                    max_nfev=60 * passes)
+            else:
+                res = least_squares(residuals, x0, loss="soft_l1", f_scale=scale, diff_step=1e-4, max_nfev=60 * passes)
         except (ValueError, np.linalg.LinAlgError):
             return None
         G = unpack(res.x)
