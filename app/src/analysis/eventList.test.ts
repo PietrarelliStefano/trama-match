@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { stepSelection } from "./EventList";
+import { stepSelection } from "./reviewList";
 
 describe("stepSelection (↑ ↓ in Eventi)", () => {
   const ids = ["a", "b", "c"];

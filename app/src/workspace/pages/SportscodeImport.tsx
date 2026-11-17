@@ -65,7 +65,7 @@ export function SportscodeImport({ project, onRoster }: Props) {
       <div className="sc-import-head">
         <div>
           <strong>Tag da Sportscode (.xml)</strong>
-          <p className="muted external-help">I tuoi tag fatti in Sportscode o Hudl: arrivano in Analisi › Proposte, da accettare anche tutti insieme.</p>
+          <p className="muted external-help">I tuoi tag fatti in Sportscode o Hudl: arrivano in Analisi › Rivedere come proposte, da accettare anche tutte insieme.</p>
         </div>
         <button className="btn sm" onClick={() => setPicking(true)} disabled={reading || !project.videos.length}>
           {reading ? "Lettura…" : "Scegli il file…"}
@@ -76,7 +76,7 @@ export function SportscodeImport({ project, onRoster }: Props) {
       {done && (
         <div className="notice sc-done">
           <span>
-            {done.tags} tag da Sportscode nella coda Proposte ({done.video})
+            {done.tags} tag da Sportscode tra le proposte (Analisi › Rivedere) ({done.video})
             {done.replaced ? `; sostituite le ${done.replaced} proposte ancora da rivedere della volta precedente` : ""}
             {done.kept ? `; ${done.kept} già accettati o scartati non riproposti` : ""}
             {done.skipped ? `; ${done.skipped} uguali a tag già confermati non importate` : ""}
@@ -93,7 +93,7 @@ export function SportscodeImport({ project, onRoster }: Props) {
         setDone(d);
         if (d.players) onRoster?.();
         // The panel is far down the page: the outcome also where it is seen, with the way to the queue.
-        notify(`${d.tags} tag da Sportscode nella coda Proposte${d.skipped ? ` (${d.skipped} uguali a tag già confermati non importate)` : ""}.`, {
+        notify(`${d.tags} tag da Sportscode tra le proposte (Analisi › Rivedere)${d.skipped ? ` (${d.skipped} uguali a tag già confermati non importate)` : ""}.`, {
           tone: "ok",
           ms: 10000,
           action: { label: "Apri Analisi", run: () => navigate({ screen: "project", projectId: project.id, page: "analisi" }) },
@@ -493,7 +493,7 @@ function MappingDialog({ project, file, onClose, onDone }: DialogProps) {
         <div className="notice sc-same" role="status">
           <span>
             <b>{same} clip coincidono con tag già confermati</b> su questo video (stesso codice, stessa squadra, stessi tempi): importandole
-            avresti dei doppioni nella coda Proposte.
+            avresti dei doppioni tra le proposte.
           </span>
           <label className="sc-same-check">
             <input type="checkbox" checked={skipSame} onChange={(e) => setSkipSame(e.target.checked)} />

@@ -74,3 +74,13 @@ def test_a_dropped_file_reaches_the_page_with_its_path():
     assert menus.drop_js('/Users/a/Video/"x".mp4') == (
         'window.matchmind && window.matchmind.dropFile && window.matchmind.dropFile("/Users/a/Video/\\"x\\".mp4")')
     assert menus.install_file_drop(None, lambda js: None) is False   # no window, or a pywebview without DOM events
+
+
+def test_analisi_has_the_two_modes_and_the_ai_settings(tmp_path):
+    sent: list[str] = []
+    analisi = next(m for m in menus.build_menu(sent.append, tmp_path) if m.title == "Analisi")
+    items = [i for i in analisi.items if hasattr(i, "function")]
+    assert [(i.title, i.shortcut) for i in items[:2]] == [("Taggare / Rivedere", "shift+cmd+r"), ("Impostazioni AI…", "")]
+    for item in items[:2]:
+        item.function()
+    assert sent == ["analisi:mode", "analisi:ai"]

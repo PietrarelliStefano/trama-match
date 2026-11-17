@@ -108,6 +108,8 @@ export interface RankingSettings {
   setFlightS: number;
   /** Experimental: share of the probability learned from the analyst's choices in the order (the rest is the rank). */
   learnedShare: number;
+  /** «Ultime gare della squadra»: how many other matches of the team are read with this one (useOtherMatches). */
+  otherMatches: number;
 }
 
 export const RANKING_DEFAULTS: RankingSettings = {
@@ -144,6 +146,7 @@ export const RANKING_DEFAULTS: RankingSettings = {
   setShotS: 8,
   setFlightS: 3,
   learnedShare: 0.5,
+  otherMatches: 4,
 };
 
 export const RANKING_LABELS: Record<keyof RankingSettings, string> = {
@@ -180,6 +183,7 @@ export const RANKING_LABELS: Record<keyof RankingSettings, string> = {
   setShotS: "Palla inattiva: tiro o gol entro (s)",
   setFlightS: "Palla inattiva: battuta letta nei primi (s)",
   learnedShare: "Quota delle mie scelte nell'ordine (0-1, sperimentale)",
+  otherMatches: "Ultime gare: altre gare della squadra lette con questa",
 };
 
 export function mergeRanking(partial?: unknown): RankingSettings {

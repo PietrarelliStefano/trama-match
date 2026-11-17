@@ -3,7 +3,7 @@ import { api } from "../api/client";
 import type { Project, TeamSide } from "../api/types";
 import { learn, type Example, type LearnResult } from "./learn";
 import type { MatchClips } from "./matchClips";
-import { featureKey, type CodedClips } from "./patterns";
+import { featureKey, mergeRanking, type CodedClips } from "./patterns";
 import { otherTeamMatches, type OthersState } from "./teamMatches";
 import type { MatchReader } from "./useProposer";
 
@@ -42,6 +42,8 @@ const OFF: OtherMatches = { state: { status: "off" }, clips: [], key: "" };
 export function useOtherMatches(enabled: boolean, project: Project, team: TeamSide, settings: unknown, read: MatchReader, restart: unknown, ruleSettings?: unknown): OtherMatches {
   const [result, setResult] = useState<OtherMatches>(OFF);
   const features = `${featureKey(settings)}|${ruleSettings === undefined ? "" : JSON.stringify(ruleSettings)}`;
+  // «Ultime gare»: how many of the team's other matches («Pesi dell'importanza»).
+  const count = mergeRanking(settings).otherMatches;
   useEffect(() => {
     if (!enabled) {
       setResult(OFF);
@@ -50,7 +52,7 @@ export function useOtherMatches(enabled: boolean, project: Project, team: TeamSi
     let live = true;
     setResult({ state: { status: "loading", done: 0, total: 0 }, clips: [], key: "" });
     (async () => {
-      const matches = otherTeamMatches(project, team, await api.listProjects());
+      const matches = otherTeamMatches(project, team, await api.listProjects(), count);
       const used: { label: string; match: MatchClips }[] = [];
       for (let i = 0; i < matches.length && live; i++) {
         setResult({ state: { status: "loading", done: i, total: matches.length }, clips: [], key: "" });
@@ -71,7 +73,7 @@ export function useOtherMatches(enabled: boolean, project: Project, team: TeamSi
     };
     // The weights only matter here through what is read of a clip (`features`).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, project.id, project.home_name, project.away_name, project.match_date, team, features, read, restart]);
+  }, [enabled, project.id, project.home_name, project.away_name, project.match_date, team, features, count, read, restart]);
   return result;
 }
 

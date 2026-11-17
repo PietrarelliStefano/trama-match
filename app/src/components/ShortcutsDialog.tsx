@@ -2,7 +2,7 @@ import { EDITOR_SHORTCUTS } from "../editor/shortcuts";
 import { Dialog } from "./Dialog";
 import "./ShortcutsDialog.css";
 
-/** What the keys really do: keep it in step with VideoPlayer, AnalisiPage, EventList, ReviewQueue and editor/shortcuts.ts. */
+/** What the keys really do: keep it in step with VideoPlayer, AnalisiPage, ReviewQueue and editor/shortcuts.ts. */
 const SECTIONS: { title: string; rows: [string, string][] }[] = [
   {
     title: "Ovunque",
@@ -40,12 +40,19 @@ const SECTIONS: { title: string; rows: [string, string][] }[] = [
     ],
   },
   {
-    title: "Analisi, scheda Eventi",
-    rows: [["↑ ↓", "Tag precedente / successivo (il video lo segue)"], ["Doppio clic", "Riproduci il tag"]],
+    title: "Analisi, modalità",
+    rows: [["⇧⌘R", "Taggare ↔ Rivedere"], ["Lettere e cifre", "Taggano anche in «Rivedere»"]],
   },
   {
-    title: "Analisi, coda delle proposte",
-    rows: [["← →", "Proposta precedente / successiva"], ["A", "Accetta"], ["E", "Accetta e modifica"], ["X", "Scarta"], ["Invio", "Riproduci"]],
+    title: "Analisi, Rivedere",
+    rows: [
+      ["↑ ↓", "Elemento precedente / successivo (il video lo segue)"],
+      ["← →", "Proposta precedente / successiva"],
+      ["A", "Accetta la proposta"],
+      ["E", "Accetta e modifica"],
+      ["X", "Scarta"],
+      ["Invio · doppio clic", "Riproduci"],
+    ],
   },
   EDITOR_SHORTCUTS,
 ];

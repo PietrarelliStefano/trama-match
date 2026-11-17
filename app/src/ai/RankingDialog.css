@@ -1,0 +1,29 @@
+/* Pesi dell'importanza: essentials in two columns, the rest under «Avanzate». Overrides the older rk- rules in Ai.css. */
+.dialog.wide:has(.rk-root) { width: min(980px, 100%); }
+.rk-root { display: grid; gap: 10px; min-width: 0; }
+.rk-root .rk-intro { margin: 0; }
+.rk-main { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 28px; align-items: start; }
+.rk-col { display: grid; gap: 12px; min-width: 0; align-content: start; }
+.rk-root .rk-group { display: grid; gap: 4px; min-width: 0; }
+.rk-group-head { display: flex; align-items: center; gap: 8px; min-height: 22px; }
+.rk-root .rk-group h3 { margin: 0; font-size: var(--fs-sm); text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.rk-reset { margin-left: auto; height: 22px; padding: 0 6px; font-size: var(--fs-xs); }
+.rk-root .rk-row { display: grid; grid-template-columns: minmax(0, 1fr) 64px 48px 72px; gap: 8px; align-items: center; font-size: var(--fs-sm); }
+.rk-root .rk-num { width: 64px; height: 28px; }
+.rk-label { display: grid; min-width: 0; }
+.rk-label-text, .rk-row .rk-hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rk-root .rk-hint { font-size: var(--fs-xs); line-height: 1.25; margin: 0; }
+.rk-root .rk-default { font-size: var(--fs-xs); white-space: nowrap; }
+.rk-repeat { display: inline-flex; }
+.rk-repeat .btn { border-radius: 0; min-width: 76px; }
+.rk-repeat .btn:first-child { border-radius: var(--r-sm) 0 0 var(--r-sm); }
+.rk-repeat .btn:last-child { border-radius: 0 var(--r-sm) var(--r-sm) 0; }
+.rk-repeat .btn + .btn { margin-left: -1px; }
+.rk-advanced { display: grid; gap: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
+.rk-adv-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.rk-adv-toggle { font-weight: 600; }
+.rk-caret { display: inline-block; width: 1em; }
+.rk-search { width: 240px; height: 28px; }
+.rk-adv-head .rk-reset { margin-left: auto; }
+.rk-root .rk-groups .hint { margin: 0; }
+@media (max-width: 760px) { .rk-main { grid-template-columns: minmax(0, 1fr); } }

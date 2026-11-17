@@ -43,9 +43,22 @@
 .rq { height: 100%; min-height: 0; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
 .rq > * { flex: none; min-width: 0; }
 .rq-head, .rq-bulk { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.rq-head .select.sm, .rq-by { height: 26px; width: auto; flex: 1 1 120px; max-width: 170px; margin-left: auto; padding: 0 6px; font-size: var(--fs-sm); }
-.rq-count { margin-right: auto; white-space: nowrap; }
-.rq-empty { margin: 0; font-size: var(--fs-sm); }
+.rq-head { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(132px, auto) minmax(0, 0.8fr); gap: 6px; }
+.rq-head .select.sm, .rq-head .input.sm { height: 26px; width: 100%; min-width: 0; padding: 0 6px; font-size: var(--fs-sm); }
+.rq-count { margin-right: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; font-size: var(--fs-sm); }
+.rq-empty { display: grid; gap: 8px; font-size: var(--fs-sm); }
+.rq-empty p { margin: 0; }
+.rq-empty-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+/* The origin chips of «Rivedere»: combinable, with how many each would show. */
+.rq-facets { display: flex; gap: 4px; flex-wrap: wrap; }
+.rq-facet {
+  display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 999px;
+  border: 1px solid var(--line-strong); background: transparent; color: var(--muted); cursor: pointer; font-size: var(--fs-sm); font-weight: 600;
+}
+.rq-facet:hover { color: var(--fg); }
+.rq-facet.on { color: var(--fg); background: var(--raise); border-color: var(--accent); }
+.rq-facet .tabular { font-weight: 400; color: var(--muted); }
+.rq-link { padding: 0; border: 0; background: none; color: var(--accent); cursor: pointer; font: inherit; text-decoration: underline; }
 .rq > .rq-list { flex: 1 1 0; min-height: 60px; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; margin: 0 -4px; padding: 0 4px; }
 /* Rows of fixed height (ITEM_H, HEAD_H, REST_HEAD_H in ReviewQueue.tsx): the list is drawn only where it is seen. */
 .rq-item {
@@ -57,7 +70,14 @@
 .rq-line { display: flex; align-items: center; gap: 8px; font-size: var(--fs-sm); min-width: 0; }
 .rq-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rq-times { flex: none; white-space: nowrap; }
-.rq-chip { flex: none; font-size: var(--fs-xs); font-weight: 700; border: 1px solid; border-radius: 3px; padding: 0 4px; }
+.rq-chip { flex: none; min-width: 30px; text-align: center; font-size: var(--fs-xs); font-weight: 700; border: 1px solid; border-radius: 3px; padding: 0 4px; }
+/* A confirmed tag: filled chip; a proposal: outlined chip and a dashed edge. */
+.rq-chip.solid { color: var(--accent-ink); }
+.rq-item.proposal { border-style: dashed; }
+.rq-item.proposal.selected { border-style: solid; }
+.rq-origin { flex: none; min-width: 26px; text-align: right; font-size: var(--fs-xs); font-weight: 700; }
+.rq-origin.ok { color: var(--ok); }
+.rq-flag { flex: none; color: var(--accent); }
 .rq-edge { flex: none; color: var(--warn); font-weight: 700; cursor: help; }
 .rq-score { flex: none; font-weight: 700; font-size: var(--fs-xs); }
 .rq-score.ok { color: var(--ok); }
@@ -113,7 +133,7 @@
 .rq-patterns-toggle:disabled { cursor: default; }
 .rq-patterns { margin: 0 0 4px; padding: 4px 6px 6px 22px; display: grid; gap: 3px; font-size: var(--fs-xs); line-height: 1.35; overflow-wrap: anywhere; }
 .rq-rankno { flex: none; min-width: 20px; font-size: var(--fs-xs); font-weight: 700; text-align: right; color: var(--accent); }
-.rq-minute { flex: none; min-width: 34px; color: var(--muted); }
+.rq-minute { flex: none; min-width: 40px; color: var(--muted); font-size: var(--fs-xs); }
 .rq-eff { flex: none; display: inline-flex; align-items: center; gap: 6px; min-width: 34px; justify-content: flex-end; font-size: var(--fs-xs); white-space: nowrap; }
 .rq-bar { display: block; width: 44px; height: 5px; border-radius: 3px; background: var(--raise); overflow: hidden; }
 .rq-bar > i { display: block; height: 100%; background: var(--ok); }
@@ -143,3 +163,11 @@
 .rq-sub { flex: none; white-space: nowrap; font-size: var(--fs-xs); }
 .rq-suggestion { margin: 0; font-size: var(--fs-xs); line-height: 1.4; }
 .rq-order-note { margin: 0; padding: 0; font-size: var(--fs-xs); line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* «Impostazioni AI»: over the right column of Analisi, from both modes */
+.ai-settings { display: grid; gap: 12px; align-content: start; min-width: 0; }
+.ai-settings-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ai-settings-head h3 { margin: 0; font-size: var(--fs-lg); }
+.ai-settings-section { display: grid; gap: 8px; min-width: 0; padding-top: 10px; border-top: 1px solid var(--line); }
+.ai-settings-section h4 { margin: 0; font-size: var(--fs-xs); font-weight: 600; color: var(--muted); letter-spacing: 0.04em; text-transform: uppercase; }
+.ai-settings-row { display: flex; gap: 6px; flex-wrap: wrap; }

@@ -177,7 +177,7 @@ export function ExternalDataPanel({ project, onImported }: Props) {
           <label className="field">
             <span>Eventi</span>
             <select className="select" value={form.events} onChange={(e) => setForm({ ...form, events: e.target.value as ExternalImport["events"] })}>
-              <option value="proposed">Da rivedere, nella coda Proposte</option>
+              <option value="proposed">Da rivedere, tra le proposte (Analisi › Rivedere)</option>
               <option value="confirmed">Già confermati come tag</option>
               <option value="none">Non importare</option>
             </select>

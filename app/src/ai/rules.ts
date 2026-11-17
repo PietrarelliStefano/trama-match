@@ -7,6 +7,7 @@
  * Distances are from the own goal line of the team they are about, along the pitch.
  */
 import type { TagEvent } from "../api/types";
+import type { Level } from "./settingsLevels";
 
 export interface PhaseRules {
   // Without the ball: the height of the block, from the 4 deepest outfield players of the team defending.
@@ -161,6 +162,8 @@ type NumericKey = { [K in keyof PhaseRules]: PhaseRules[K] extends number ? K : 
 
 export interface RuleField {
   key: NumericKey;
+  /** `essential`: in the first view of the window, with the pitch; `advanced`: under «Avanzate». */
+  level: Level;
   label: string;
   unit: string;
   min: number;
@@ -173,6 +176,8 @@ export interface RuleField {
 
 export interface RuleGroup {
   title: string;
+  /** The heading over its essential values, in the first view (the full title is for «Avanzate»). */
+  short?: string;
   note?: string;
   fields: RuleField[];
 }
@@ -180,86 +185,90 @@ export interface RuleGroup {
 export const RULE_GROUPS: RuleGroup[] = [
   {
     title: "Senza palla: altezza del blocco",
+    short: "Senza palla",
     note: "Misurata sui 4 giocatori di movimento più arretrati di chi difende, in metri dalla propria porta.",
     fields: [
-      { key: "lineLowM", label: "Blocco basso sotto", unit: "m", min: 10, max: 45, step: 1, hint: "Linea più bassa di così: blocco basso." },
-      { key: "lineHighM", label: "Alto da", unit: "m", min: 30, max: 70, step: 1, hint: "Linea alta così o più, con abbastanza giocatori avanti: pressing alto. Senza: blocco medio." },
-      { key: "pressPlayers", label: "Giocatori avanti per il pressing alto", unit: "", min: 1, max: 10, step: 1 },
-      { key: "pressZoneM", label: "«Avanti» = nei primi", unit: "m", min: 20, max: 60, step: 1, hint: "Metri dalla porta di chi ha palla: è la zona dove devono stare." },
+      { key: "lineLowM", level: "essential", label: "Blocco basso sotto", unit: "m", min: 10, max: 45, step: 1, hint: "Linea di chi difende più bassa: blocco basso." },
+      { key: "lineHighM", level: "essential", label: "Linea alta da", unit: "m", min: 30, max: 70, step: 1, hint: "Con giocatori avanti è pressing alto, senza è medio." },
+      { key: "pressPlayers", level: "essential", label: "Giocatori avanti per il pressing alto", unit: "giocatori", min: 1, max: 10, step: 1, hint: "Di chi difende, nella zona del pressing." },
+      { key: "pressZoneM", level: "essential", label: "Zona del pressing: i primi", unit: "m", min: 20, max: 60, step: 1, hint: "Metri dalla porta di chi ha palla." },
     ],
   },
   {
     title: "Con palla: zone del campo",
+    short: "Con palla",
     note: "Dove sta la palla, in metri dalla porta di chi attacca.",
     fields: [
-      { key: "buildUpEndM", label: "Costruzione bassa fino a", unit: "m", min: 20, max: 50, step: 1 },
-      { key: "finalThirdStartM", label: "Sviluppo alto da", unit: "m", min: 55, max: 90, step: 1, hint: "Vale anche per «ultimo terzo» nei contropiedi." },
+      { key: "buildUpEndM", level: "essential", label: "Costruzione bassa fino a", unit: "m", min: 20, max: 50, step: 1, hint: "Poi sviluppo medio, fino allo sviluppo alto." },
+      { key: "finalThirdStartM", level: "essential", label: "Sviluppo alto da", unit: "m", min: 55, max: 90, step: 1, hint: "L'ultimo terzo, anche per i contropiedi." },
     ],
   },
   {
     title: "Dopo un recupero",
+    short: "Contropiede",
     fields: [
-      { key: "possessionReachM", label: "Possesso: palla entro", unit: "m da un giocatore", min: 0, max: 6, step: 0.5, hint: "Chi ha la palla si decide da quanto è vicino il giocatore più vicino di ogni squadra, campione per campione. 0 = regola di prima (due tocchi di fila dell'altra squadra)." },
-      { key: "counterM", label: "Contropiede: palla avanti di", unit: "m", min: 10, max: 50, step: 1 },
-      { key: "counterS", label: "entro", unit: "s", min: 3, max: 20, step: 1 },
-      { key: "transitionLeadS", label: "La clip parte prima del recupero di", unit: "s", min: 0, max: 10, step: 1 },
-      { key: "transitionS", label: "e dura dopo il recupero", unit: "s", min: 4, max: 30, step: 1 },
-      { key: "counterpressPlayers", label: "Riaggressione: giocatori", unit: "", min: 1, max: 6, step: 1 },
-      { key: "counterpressM", label: "entro", unit: "m dalla palla", min: 2, max: 15, step: 1 },
+      { key: "possessionReachM", level: "advanced", label: "Possesso: palla entro", unit: "m da un giocatore", min: 0, max: 6, step: 0.5, hint: "Chi ha la palla si decide da quanto è vicino il giocatore più vicino di ogni squadra, campione per campione. 0 = regola di prima (due tocchi di fila dell'altra squadra)." },
+      { key: "counterM", level: "essential", label: "Contropiede: palla avanti di", unit: "m", min: 10, max: 50, step: 1, hint: "Dal recupero, arrivando nell'ultimo terzo." },
+      { key: "counterS", level: "essential", label: "Contropiede: entro", unit: "s", min: 3, max: 20, step: 1, hint: "Secondi dal recupero." },
+      { key: "transitionLeadS", level: "advanced", label: "La clip parte prima del recupero di", unit: "s", min: 0, max: 10, step: 1 },
+      { key: "transitionS", level: "advanced", label: "e dura dopo il recupero", unit: "s", min: 4, max: 30, step: 1 },
+      { key: "counterpressPlayers", level: "advanced", label: "Riaggressione: giocatori", unit: "", min: 1, max: 6, step: 1 },
+      { key: "counterpressM", level: "advanced", label: "entro", unit: "m dalla palla", min: 2, max: 15, step: 1 },
     ],
   },
   {
     title: "Durate e affidabilità",
+    short: "Durata delle clip",
     fields: [
-      { key: "minPhaseS", label: "Una fase più corta di", unit: "s", min: 3, max: 60, step: 1, hint: "Si unisce alla precedente." },
-      { key: "minClipS", label: "Clip più corta di", unit: "s", min: 3, max: 30, step: 1, hint: "Non viene proposta." },
-      { key: "minScore", label: "Affidabilità minima", unit: "%", min: 0.1, max: 0.95, step: 0.05, scale: 100, hint: "Palla vista poco, calibrazione scarsa o palla contesa abbassano l'affidabilità." },
-      { key: "edgeMarginM", label: "Fase «al limite» entro", unit: "m da una soglia", min: 0, max: 8, step: 0.5, hint: "Linea difensiva o palla così vicine a una soglia: la fase potrebbe essere quella accanto. L'affidabilità scende e la motivazione lo dice. 0 = non usare." },
+      { key: "minPhaseS", level: "advanced", label: "Una fase più corta di", unit: "s", min: 3, max: 60, step: 1, hint: "Si unisce alla precedente." },
+      { key: "minClipS", level: "essential", label: "Clip più corta di", unit: "s", min: 3, max: 30, step: 1, hint: "Più corta non viene proposta." },
+      { key: "minScore", level: "advanced", label: "Affidabilità minima", unit: "%", min: 0.1, max: 0.95, step: 0.05, scale: 100, hint: "Palla vista poco, calibrazione scarsa o palla contesa abbassano l'affidabilità." },
+      { key: "edgeMarginM", level: "advanced", label: "Fase «al limite» entro", unit: "m da una soglia", min: 0, max: 8, step: 0.5, hint: "Linea difensiva o palla così vicine a una soglia: la fase potrebbe essere quella accanto. L'affidabilità scende e la motivazione lo dice. 0 = non usare." },
     ],
   },
   {
     title: "Gioco fermo",
     note: "Fallo, palla fuori, gol, cambio: lì non viene proposto nulla, e la ripresa non conta come recupero.",
     fields: [
-      { key: "stopPlayerMs", label: "Giocatori sotto", unit: "m/s", min: 0.5, max: 3, step: 0.1, hint: "Velocità mediana dei giocatori, con la palla ferma o non vista." },
-      { key: "stopMinS", label: "per almeno", unit: "s", min: 2, max: 15, step: 1 },
-      { key: "stopStillS", label: "Oppure palla ferma per", unit: "s", min: 0, max: 15, step: 1, hint: "Palla ferma nello stesso punto così a lungo: gioco fermo anche se i giocatori si muovono. 0 = non usare." },
-      { key: "stopOutS", label: "Palla uscita e non vista per", unit: "s", min: 0, max: 15, step: 0.5, hint: "Palla vista l'ultima volta vicino a una linea, o diretta fuori: il gioco è fermo da quel momento. 0 = non usare." },
+      { key: "stopPlayerMs", level: "advanced", label: "Giocatori sotto", unit: "m/s", min: 0.5, max: 3, step: 0.1, hint: "Velocità mediana dei giocatori, con la palla ferma o non vista." },
+      { key: "stopMinS", level: "advanced", label: "per almeno", unit: "s", min: 2, max: 15, step: 1 },
+      { key: "stopStillS", level: "advanced", label: "Oppure palla ferma per", unit: "s", min: 0, max: 15, step: 1, hint: "Palla ferma nello stesso punto così a lungo: gioco fermo anche se i giocatori si muovono. 0 = non usare." },
+      { key: "stopOutS", level: "advanced", label: "Palla uscita e non vista per", unit: "s", min: 0, max: 15, step: 0.5, hint: "Palla vista l'ultima volta vicino a una linea, o diretta fuori: il gioco è fermo da quel momento. 0 = non usare." },
     ],
   },
   {
     title: "Tiri, cross e ingressi in area",
     note: "Letti sul percorso della palla, da quando lascia i piedi di un giocatore.",
     fields: [
-      { key: "shotMs", label: "Tiro: palla verso la porta più veloce di", unit: "m/s", min: 6, max: 25, step: 1 },
-      { key: "shotRangeM", label: "da non più di", unit: "m dalla porta", min: 15, max: 50, step: 1 },
-      { key: "shotGapS", label: "Tiro col volo non visto: in porta entro", unit: "s", min: 0, max: 5, step: 0.5, hint: "Palla dai piedi di chi attacca, non vista, poi davanti alla porta. 0 = non usare." },
-      { key: "shotOutS", label: "Tiro non visto, poi rimessa dal fondo entro", unit: "s", min: 0, max: 90, step: 5, hint: "Palla dai piedi di chi attacca, sparita, e ritrovata ferma davanti alla porta. 0 = non usare." },
-      { key: "shotCloseM", label: "Tiro di prima o di testa: da non più di", unit: "m dalla porta", min: 0, max: 20, step: 1, hint: "Palla che arriva in volo a chi attacca e riparte verso la porta, anche piano. 0 = non usare." },
-      { key: "shotHolderS", label: "Niente tiro se chi difende ha la palla da", unit: "s", min: 0, max: 10, step: 0.5, hint: "Una palla veloce verso la propria porta da chi è in possesso da un po' è un retropassaggio o un rinvio. 0 = non usare." },
-      { key: "crossDepthM", label: "Cross: dagli ultimi", unit: "m di campo", min: 15, max: 50, step: 1 },
-      { key: "crossWideM", label: "ad almeno", unit: "m dal centro", min: 10, max: 30, step: 1, hint: "20 m dal centro è il lato dell'area di rigore." },
-      { key: "crossS", label: "in area entro", unit: "s", min: 0.8, max: 4, step: 0.2 },
-      { key: "crossGapS", label: "Cross col volo non visto: in area entro", unit: "s", min: 0, max: 5, step: 0.5, hint: "Palla dai piedi sulla fascia, non vista, poi in area. 0 = non usare." },
-      { key: "entryGapS", label: "Ingresso in area con la palla non vista per al massimo", unit: "s", min: 0, max: 5, step: 0.5, hint: "Palla fuori area, non vista, poi ritrovata in area vicino a un giocatore. 0 = solo con la palla vista di continuo." },
+      { key: "shotMs", level: "advanced", label: "Tiro: palla verso la porta più veloce di", unit: "m/s", min: 6, max: 25, step: 1 },
+      { key: "shotRangeM", level: "advanced", label: "da non più di", unit: "m dalla porta", min: 15, max: 50, step: 1 },
+      { key: "shotGapS", level: "advanced", label: "Tiro col volo non visto: in porta entro", unit: "s", min: 0, max: 5, step: 0.5, hint: "Palla dai piedi di chi attacca, non vista, poi davanti alla porta. 0 = non usare." },
+      { key: "shotOutS", level: "advanced", label: "Tiro non visto, poi rimessa dal fondo entro", unit: "s", min: 0, max: 90, step: 5, hint: "Palla dai piedi di chi attacca, sparita, e ritrovata ferma davanti alla porta. 0 = non usare." },
+      { key: "shotCloseM", level: "advanced", label: "Tiro di prima o di testa: da non più di", unit: "m dalla porta", min: 0, max: 20, step: 1, hint: "Palla che arriva in volo a chi attacca e riparte verso la porta, anche piano. 0 = non usare." },
+      { key: "shotHolderS", level: "advanced", label: "Niente tiro se chi difende ha la palla da", unit: "s", min: 0, max: 10, step: 0.5, hint: "Una palla veloce verso la propria porta da chi è in possesso da un po' è un retropassaggio o un rinvio. 0 = non usare." },
+      { key: "crossDepthM", level: "advanced", label: "Cross: dagli ultimi", unit: "m di campo", min: 15, max: 50, step: 1 },
+      { key: "crossWideM", level: "advanced", label: "ad almeno", unit: "m dal centro", min: 10, max: 30, step: 1, hint: "20 m dal centro è il lato dell'area di rigore." },
+      { key: "crossS", level: "advanced", label: "in area entro", unit: "s", min: 0.8, max: 4, step: 0.2 },
+      { key: "crossGapS", level: "advanced", label: "Cross col volo non visto: in area entro", unit: "s", min: 0, max: 5, step: 0.5, hint: "Palla dai piedi sulla fascia, non vista, poi in area. 0 = non usare." },
+      { key: "entryGapS", level: "advanced", label: "Ingresso in area con la palla non vista per al massimo", unit: "s", min: 0, max: 5, step: 0.5, hint: "Palla fuori area, non vista, poi ritrovata in area vicino a un giocatore. 0 = solo con la palla vista di continuo." },
     ],
   },
   {
     title: "Gioco diretto e difesa su palla lunga",
     note: "Una palla lunga in un solo volo: gioco diretto per chi la gioca, difesa su palla lunga per chi la subisce.",
     fields: [
-      { key: "directFromM", label: "Palla lunga: giocata entro i primi", unit: "m", min: 20, max: 60, step: 1, hint: "Metri dalla porta di chi la gioca." },
-      { key: "directM", label: "in avanti di almeno", unit: "m", min: 15, max: 60, step: 1 },
-      { key: "directToM", label: "arrivando oltre", unit: "m", min: 40, max: 95, step: 1, hint: "Metri dalla porta di chi la gioca." },
-      { key: "directS", label: "entro", unit: "s", min: 0, max: 8, step: 0.5, hint: "0 = il gioco diretto non viene proposto." },
-      { key: "directTailS", label: "La clip continua dopo l'arrivo per", unit: "s", min: 2, max: 15, step: 1, hint: "Per vedere il duello e la seconda palla." },
+      { key: "directFromM", level: "advanced", label: "Palla lunga: giocata entro i primi", unit: "m", min: 20, max: 60, step: 1, hint: "Metri dalla porta di chi la gioca." },
+      { key: "directM", level: "advanced", label: "in avanti di almeno", unit: "m", min: 15, max: 60, step: 1 },
+      { key: "directToM", level: "advanced", label: "arrivando oltre", unit: "m", min: 40, max: 95, step: 1, hint: "Metri dalla porta di chi la gioca." },
+      { key: "directS", level: "advanced", label: "entro", unit: "s", min: 0, max: 8, step: 0.5, hint: "0 = il gioco diretto non viene proposto." },
+      { key: "directTailS", level: "advanced", label: "La clip continua dopo l'arrivo per", unit: "s", min: 2, max: 15, step: 1, hint: "Per vedere il duello e la seconda palla." },
     ],
   },
   {
     title: "Informazioni di ogni proposta",
     fields: [
-      { key: "pressurePlayers", label: "Pressione sul portatore: avversari", unit: "", min: 1, max: 5, step: 1, hint: "«Contrastata» se in media ce ne sono almeno così." },
-      { key: "pressureM", label: "entro", unit: "m dalla palla", min: 4, max: 20, step: 1 },
+      { key: "pressurePlayers", level: "advanced", label: "Pressione sul portatore: avversari", unit: "", min: 1, max: 5, step: 1, hint: "«Contrastata» se in media ce ne sono almeno così." },
+      { key: "pressureM", level: "advanced", label: "entro", unit: "m dalla palla", min: 4, max: 20, step: 1 },
     ],
   },
 ];

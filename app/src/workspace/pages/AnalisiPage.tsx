@@ -6,7 +6,8 @@ import { CodebookEditor } from "../../analysis/CodebookEditor";
 import { CodeWindow } from "../../analysis/CodeWindow";
 import { matchMinute, placeMatchEvents, teamMatchEvents, possessionNumbers, situationAt, startTime, type PlacedMatchEvent } from "../../analysis/derive";
 import type { TimelineMark } from "../../analysis/Timeline";
-import { EventList } from "../../analysis/EventList";
+import { LastTags } from "../../analysis/LastTags";
+import { lastTags, localStore, readMode, writeMode, type AnalisiMode } from "../../analysis/reviewList";
 import { ExportDialog } from "../../analysis/ExportDialog";
 import { groupsFor, Inspector } from "../../analysis/Inspector";
 import { other, readEvent } from "../../analysis/perspective";
@@ -16,7 +17,7 @@ import { FLAGS } from "../../analysis/codebook";
 import { isConfirmed, keyForCode, openMoment, pressEvent, pressMoment, resize, toggleLabel, type TagContext } from "../../analysis/tagging";
 import { Timeline } from "../../analysis/Timeline";
 import { VideoPlayer, type PlayerHandle } from "../../components/VideoPlayer";
-import { AiPanel, teamColors } from "../../ai/AiPanel";
+import { AiPanel, AiSettings, teamColors } from "../../ai/AiPanel";
 import { AiViews, MetricsPanel } from "../../ai/MetricsPanel";
 import { DetectionOverlay } from "../../ai/DetectionOverlay";
 import { HeatmapDialog } from "../../ai/HeatmapDialog";
@@ -46,6 +47,7 @@ import { RecordingBadge, type RecordingHandle } from "../../analysis/RecordingBa
 import "../../analysis/Analysis.css";
 import "./AnalisiPage.css";
 
+/** Keys of the selected proposal in «Rivedere» (ReviewQueue): they do not tag while a proposal is selected. */
 const QUEUE_KEYS = new Set(["KeyA", "KeyE", "KeyX", "ArrowLeft", "ArrowRight", "Enter"]);
 
 interface Props {
@@ -126,7 +128,20 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
   const [players, setPlayers] = useState<Player[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [activeGroup, setActiveGroup] = useState(0);
-  const [tab, setTab] = useState<"codes" | "list" | "ai" | "queue">("codes");
+  // Two modes for the right column, the last one chosen remembered on this computer: «Taggare» (pulsantiera, last
+  // tags, formations) and «Rivedere» (one list of tags and proposals). «Impostazioni AI» opens over either.
+  const [mode, setModeState] = useState<AnalisiMode>(() => readMode(localStore()));
+  const setMode = useCallback((m: AnalisiMode) => {
+    setModeState(m);
+    writeMode(localStore(), m);
+  }, []);
+  const [aiOpen, setAiOpen] = useState(false);
+  const chooseMode = useCallback((m: AnalisiMode) => {
+    setMode(m);
+    setAiOpen(false);
+  }, [setMode]);
+  // Tags made in this session, oldest first: the «Ultimi tag» of «Taggare».
+  const recent = useRef<string[]>([]);
   const [proposalId, setProposalId] = useState<string | null>(null);
   const [dialog, setDialog] = useState<"" | "players" | "export" | "editor" | "heatmap" | "rules" | "ranking">("");
   // The weights of the order of importance (and «Usa le mie scelte»), one file per installation like the rules.
@@ -250,26 +265,34 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
     setActiveGroup(0);
   }, []);
 
+  const remember = useCallback((upsert: TagEvent[]) => {
+    const known = new Set(store.events.map((e) => e.id));
+    const made = upsert.filter((e) => !known.has(e.id)).map((e) => e.id);
+    if (made.length) recent.current = [...recent.current.filter((id) => !made.includes(id)), ...made].slice(-20);
+  }, [store]);
+
   // Tagging never opens the inspector: details are added later, by selecting
   // the tag from the list or the timeline.
   const tagMoment = useCallback(
     (code: MomentCode, shift: boolean) => {
       const res = pressMoment(ctx(), code, shift);
+      remember(res.ops.upsert);
       store.apply(res.ops);
       // A one-touch code leaves nothing open to look at: say on the picture that the key was taken.
       const made = code.oneTouch ? res.ops.upsert.find((e) => e.id === res.select) : null;
       if (made) badge.current?.flash(readEvent(made, team, book).name);
     },
-    [ctx, store, team, book],
+    [ctx, store, team, book, remember],
   );
 
   const tagEvent = useCallback(
     (code: EventCode, shift: boolean) => {
       const res = pressEvent(ctx(), code, shift);
+      remember(res.ops.upsert);
       store.apply(res.ops);
       badge.current?.flash(code.kind === "marker" || !shift ? code.name : code.nameOpp);
     },
-    [ctx, store],
+    [ctx, store, remember],
   );
 
   const update = useCallback(
@@ -280,12 +303,14 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
     [store, selectedId],
   );
 
-  const remove = useCallback(() => {
-    if (!selectedId) return;
-    store.apply({ upsert: [], delete: [selectedId] });
-    select(null);
+  const removeTag = useCallback((id: string) => {
+    store.apply({ upsert: [], delete: [id] });
+    if (id === selectedId) select(null);
     notify("Tag eliminato", { action: { label: "Annulla", run: () => store.undo() } });
   }, [store, selectedId, select]);
+  const remove = useCallback(() => {
+    if (selectedId) removeTag(selectedId);
+  }, [selectedId, removeTag]);
 
   const play = useCallback((items: TagEvent[]) => {
     const list = [...items].filter((e) => e.end > e.start).sort((a, b) => a.start - b.start);
@@ -322,6 +347,10 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
   const selectedReading = selected ? readEvent(selected, team, book) : null;
   const groups = selected && selectedReading ? groupsFor(selected, selectedReading, book) : [];
 
+  const proposalSelected = !!proposalId && state.events.some((e) => e.id === proposalId && e.status === "proposed");
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+
   // Keyboard: letters = moments, digits = events, ⌥ + digit = descriptors.
   // Captured on the window so that the pulsantiera keys reach nothing else
   // (browser extensions such as speed controllers also listen to S, D…).
@@ -329,9 +358,16 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
     const onKey = (e: KeyboardEvent) => {
       if (isTyping(e.target) || document.querySelector(".scrim")) return;
       if (e.key === "?") return; // the shortcuts window (App)
-      // In the review queue these keys belong to the queue (it captures them too).
-      if (tab === "queue" && QUEUE_KEYS.has(e.code)) return;
       const meta = e.metaKey || e.ctrlKey;
+      // ⇧⌘R: «Taggare» ↔ «Rivedere» (in the Mac app the menu item answers first).
+      if (meta && e.shiftKey && !e.altKey && e.code === "KeyR") {
+        e.preventDefault();
+        e.stopPropagation();
+        chooseMode(modeRef.current === "tag" ? "review" : "tag");
+        return;
+      }
+      // In «Rivedere» these keys belong to the selected proposal (the list captures them too).
+      if (mode === "review" && !aiOpen && proposalSelected && QUEUE_KEYS.has(e.code)) return;
       if (meta && e.code === "KeyZ") {
         e.preventDefault();
         if (e.shiftKey) store.redo();
@@ -397,7 +433,7 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [store, book, selected, groups, activeGroup, playlist, update, remove, play, ctx, getTime, select, tagMoment, tagEvent, tab]);
+  }, [store, book, selected, groups, activeGroup, playlist, update, remove, play, ctx, getTime, select, tagMoment, tagEvent, mode, aiOpen, proposalSelected, chooseMode]);
 
   const clip = playlist ? playlist.items[playlist.index] : null;
 
@@ -544,15 +580,26 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
   useCommands({
     "analisi:propose": () => {
       if (analysis.data && analysis.info) {
-        setTab("queue");
+        chooseMode("review");
         void makeProposals();
-      } else notify("Serve prima la pre-analisi AI: avviala nella scheda AI.");
+      } else {
+        setAiOpen(true);
+        notify("Serve prima la pre-analisi AI: avviala in «Impostazioni AI».");
+      }
     },
+    "analisi:mode": () => chooseMode(mode === "tag" ? "review" : "tag"),
+    "analisi:ai": () => setAiOpen(true),
     "analisi:rules": () => setDialog("rules"),
     "analisi:team": () => void switchTeam(),
     "analisi:codebook": () => setDialog("editor"),
     "analisi:export": () => (confirmed.length ? setDialog("export") : notify("Non ci sono ancora tag da esportare.")),
   }, state.loaded && analysis.loaded); // a command from another page waits for the tags and the pre-analysis
+
+  // «Rivedere» lists every item of the video; «Taggare» the last five tags under the pulsantiera.
+  const reviewEvents = useMemo(() => state.events.filter((e) => e.video_id === video.id), [state.events, video.id]);
+  const recentTags = lastTags(videoEvents, recent.current);
+  // Formations belong to «Taggare»: in «Rivedere» and in the AI settings the list gets the whole column.
+  const showLineups = !(selected && selectedReading) && mode === "tag" && !aiOpen;
 
   return (
     <div className="analisi">
@@ -656,51 +703,91 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
             onPlay={play}
             proposals={proposals}
             onProposal={(p) => {
-              setTab("queue");
+              chooseMode("review");
               showProposal(p);
             }}
           />
         </div>
       </div>
 
-      <div className={`analisi-side${selected && selectedReading ? " inspecting" : ""}`}>
+      <div className={`analisi-side${selected && selectedReading ? " inspecting" : ""}${showLineups ? "" : " no-lineups"}`}>
       <aside className="analisi-right">
-        <div className="side-tabs" role="tablist">
-          <button role="tab" aria-selected={tab === "codes"} className={`side-tab${tab === "codes" ? " active" : ""}`} onClick={() => setTab("codes")}>
-            Pulsantiera
-          </button>
-          <button role="tab" aria-selected={tab === "list"} className={`side-tab${tab === "list" ? " active" : ""}`} onClick={() => setTab("list")}>
-            Eventi <span className="muted tabular">{videoEvents.length}</span>
-          </button>
-          <button role="tab" aria-selected={tab === "ai"} className={`side-tab${tab === "ai" ? " active" : ""}`} onClick={() => setTab("ai")}>
-            AI{(analysis.info?.status === "pending" || analysis.info?.status === "running") && <span className="muted tabular"> {Math.round(analysis.info.progress * 100)}%</span>}
-          </button>
-          <button role="tab" aria-selected={tab === "queue"} className={`side-tab${tab === "queue" ? " active" : ""}`} onClick={() => setTab("queue")}>
-            Proposte {proposals.length > 0 && <span className="muted tabular">{proposals.length}</span>}
+        <div className="mode-bar">
+          <div className="view-mode mode-switch" role="tablist" aria-label="Modalità della colonna">
+            <button role="tab" aria-selected={mode === "tag" && !aiOpen} className={mode === "tag" && !aiOpen ? "active" : ""} onClick={() => chooseMode("tag")} title="Pulsantiera, ultimi tag e formazioni (⇧⌘R per passare all'altra)">
+              Taggare
+            </button>
+            <button role="tab" aria-selected={mode === "review" && !aiOpen} className={mode === "review" && !aiOpen ? "active" : ""} onClick={() => chooseMode("review")} title="Un solo elenco di tag e proposte, con filtri e ordine (⇧⌘R per passare all'altra)">
+              Rivedere {proposals.length > 0 && <span className="muted tabular">{proposals.length}</span>}
+            </button>
+          </div>
+          <button className={`btn ghost bordered sm mode-ai${aiOpen ? " on" : ""}`} aria-pressed={aiOpen} onClick={() => setAiOpen((o) => !o)} title="Pre-analisi, metriche di squadra, proposte dell'AI, regole, pesi, qualità, heat map">
+            Impostazioni AI{(analysis.info?.status === "pending" || analysis.info?.status === "running") && <span className="muted tabular"> {Math.round(analysis.info.progress * 100)}%</span>}
           </button>
         </div>
         <div className="side-body">
           {!state.loaded ? (
             <div className="ws-center"><div className="spinner" /></div>
-          ) : tab === "queue" ? (
-            <ReviewQueue
-              proposals={proposals}
+          ) : aiOpen ? (
+            <AiSettings
+              onClose={() => setAiOpen(false)}
+              canPropose={!!analysis.data}
+              proposing={proposing}
+              hasProposals={proposals.some((p) => p.origin !== "import")}
+              onPropose={() => {
+                chooseMode("review");
+                void makeProposals();
+              }}
+              onRules={() => setDialog("rules")}
+              onWeights={() => setDialog("ranking")}
               events={state.events}
+              team={team}
+              book={book}
               benchmark={benchmarkImported}
+            >
+              <AiViews
+                metrics={proposalInput && (
+                  <MetricsPanel source={proposalInput} load={readMetrics} rules={rules} video={video} team={team} names={teamNames} colors={colors} events={matchEvents} getTime={getTime} onSeek={(t) => player.current?.seek(t)} />
+                )}
+              >
+                <AiPanel
+                  project={project}
+                  analysis={analysis}
+                  overlay={showDetections}
+                  onOverlay={setShowDetections}
+                  teamRight={teamRight}
+                  onTeamRight={setTeamRight}
+                  teamName={teamNames[team]}
+                  onHeatmap={() => setDialog("heatmap")}
+                  getTime={getTime}
+                  secondHalf={video.second_half}
+                />
+              </AiViews>
+            </AiSettings>
+          ) : mode === "review" ? (
+            <ReviewQueue
+              events={reviewEvents}
               team={team}
               book={book}
               canPropose={!!analysis.data}
               proposing={proposing}
-              selectedId={proposalId}
-              onSelect={showProposal}
+              selectedId={selectedId ?? proposalId}
+              onSelect={(ev) => {
+                if (!ev) showProposal(null);
+                else if (ev.status === "proposed") showProposal(ev);
+                else {
+                  setProposalId(null);
+                  select(ev.id);
+                  player.current?.seek(ev.start);
+                }
+              }}
               onPropose={() => void makeProposals()}
-              onRules={() => setDialog("rules")}
+              onSettings={() => setAiOpen(true)}
               onAccept={acceptProposals}
               onReject={rejectProposals}
-              onPlay={(p) => play([p])}
+              onPlay={play}
               rankings={currentRankings}
               ranking={rankingNow}
-              onWeights={() => setDialog("ranking")}
               scope={rankScope}
               onScope={setRankScope}
               scopeNote={othersMessage(others.state, team === "home" ? project.home_name : project.away_name)}
@@ -711,48 +798,35 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
               onSuggestions={applySubphases}
               onAcceptPlain={(items) => acceptProposals(items, false, true)}
             />
-          ) : tab === "ai" ? (
-            <AiViews
-              metrics={proposalInput && (
-                <MetricsPanel source={proposalInput} load={readMetrics} rules={rules} video={video} team={team} names={teamNames} colors={colors} events={matchEvents} getTime={getTime} onSeek={(t) => player.current?.seek(t)} />
-              )}
-            >
-              <AiPanel
-                project={project}
-                analysis={analysis}
-                overlay={showDetections}
-                onOverlay={setShowDetections}
-                teamRight={teamRight}
-                onTeamRight={setTeamRight}
-                teamName={teamNames[team]}
-                onHeatmap={() => setDialog("heatmap")}
-                getTime={getTime}
-                secondHalf={video.second_half}
-              />
-            </AiViews>
-          ) : tab === "codes" ? (
-            <CodeWindow
-              book={book}
-              open={open}
-              team={team}
-              teamName={teamNames[team]}
-              opponentName={teamNames[opponent]}
-              onMoment={tagMoment}
-              onEvent={tagEvent}
-            />
           ) : (
-            <EventList
-              events={videoEvents}
-              video={video}
-              team={team}
-              book={book}
-              selectedId={selectedId}
-              onSelect={(ev) => {
-                select(ev.id);
-                player.current?.seek(ev.start);
-              }}
-              onPlay={play}
-            />
+            <div className="tag-mode">
+              <CodeWindow
+                book={book}
+                open={open}
+                team={team}
+                teamName={teamNames[team]}
+                opponentName={teamNames[opponent]}
+                onMoment={tagMoment}
+                onEvent={tagEvent}
+              />
+              <LastTags
+                tags={recentTags}
+                openId={open?.id ?? null}
+                video={video}
+                team={team}
+                book={book}
+                selectedId={selectedId}
+                onSelect={(ev) => {
+                  setProposalId(null);
+                  select(ev.id);
+                  player.current?.seek(ev.start);
+                }}
+                onPlay={(ev) => play([ev])}
+                onDelete={(ev) => removeTag(ev.id)}
+                onAll={() => chooseMode("review")}
+                total={videoEvents.length}
+              />
+            </div>
           )}
         </div>
         {selected && selectedReading && (
@@ -792,7 +866,7 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
           </div>
         )}
       </aside>
-      {!(selected && selectedReading) && (
+      {showLineups && (
         <MatchLineups
           players={players}
           project={project}

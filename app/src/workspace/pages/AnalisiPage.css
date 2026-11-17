@@ -30,19 +30,20 @@
 
 /* Right column: buttons (scrolling) on top, lineups beside the timeline, same height as its row. */
 .analisi-side { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(190px, 40%); gap: 8px; min-height: 0; min-width: 0; }
-.analisi-side.inspecting { grid-template-rows: minmax(0, 1fr); }
+.analisi-side.inspecting, .analisi-side.no-lineups { grid-template-rows: minmax(0, 1fr); }
 /* No lineups: a slim bar, the buttons get the room. */
 .analisi-side:has(> .lineups.empty), .analisi-side:has(> .lineups.collapsed) { grid-template-rows: minmax(0, 1fr) auto; }
 .analisi-right {
   display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-height: 0;
   background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden;
 }
-.side-tabs { display: flex; border-bottom: 1px solid var(--line); }
-.side-tab {
-  flex: 1; padding: 9px 10px; border: 0; background: transparent; color: var(--muted); cursor: pointer;
-  font-weight: 600; font-size: var(--fs-sm); border-bottom: 2px solid transparent;
-}
-.side-tab.active { color: var(--fg); border-bottom-color: var(--accent); }
+/* The two modes of the column («Taggare · Rivedere») and the way to the AI settings, always on top. */
+.mode-bar { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-bottom: 1px solid var(--line); min-width: 0; }
+.mode-switch { flex: 1 1 auto; min-width: 0; }
+.mode-switch button { flex: 1 1 0; padding: 4px 10px; white-space: nowrap; }
+.mode-ai { flex: none; white-space: nowrap; }
+/* «Taggare»: the pulsantiera, then the last tags. */
+.tag-mode { display: grid; gap: 8px; align-content: start; min-width: 0; }
 .side-body { min-height: 0; overflow: auto; padding: 10px; }
 /* The review queue scrolls its own list: its head and actions never leave the view. */
 .side-body:has(> .rq) { overflow: hidden; }
@@ -70,7 +71,8 @@
   .analisi { padding-top: 8px; padding-bottom: 8px; }
   .analisi-left { grid-template-rows: auto minmax(200px, 1fr) minmax(150px, 30%); gap: 6px; }
   .analisi-side { grid-template-rows: minmax(0, 1fr) minmax(150px, 30%); gap: 6px; }
-  .analisi-side .side-tab { padding: 7px 8px; }
+  .analisi-side .mode-bar { padding: 3px 6px; }
+  .analisi-side .tag-mode { gap: 6px; }
   .analisi-side .side-body { padding: 8px; }
   .analisi-side .cw { gap: 6px; --cw-h: 24px; }
   .analisi-bar { gap: 8px; }

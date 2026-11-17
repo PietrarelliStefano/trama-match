@@ -133,8 +133,8 @@ export function nextStep(work: ProjectWork | undefined): NextStep | null {
     };
   }
   if (work.tags === 0) {
-    if (work.analysis === "none") return { key: "analysis", label: "Avvia la pre-analisi", title: "La pre-analisi AI trova giocatori e pallone e prepara le proposte di tag (scheda AI di Analisi)", page: "analisi", tone: "" };
-    if (work.analysis === "error") return { key: "analysis", label: "Riprova la pre-analisi", title: "La pre-analisi AI si è fermata con un errore: riprova dalla scheda AI di Analisi", page: "analisi", tone: "warn" };
+    if (work.analysis === "none") return { key: "analysis", label: "Avvia la pre-analisi", title: "La pre-analisi AI trova giocatori e pallone e prepara le proposte di tag (Analisi › Impostazioni AI)", page: "analisi", tone: "" };
+    if (work.analysis === "error") return { key: "analysis", label: "Riprova la pre-analisi", title: "La pre-analisi AI si è fermata con un errore: riprova da Analisi › Impostazioni AI", page: "analisi", tone: "warn" };
     if (work.analysis === "partial") return { key: "analysis", label: "Completa la pre-analisi", title: `Pre-analisi AI fatta su ${work.analysed} video su ${work.videos}`, page: "analisi", tone: "" };
     return { key: "tag", label: "Proponi i tag", title: "Pre-analisi fatta: fai le proposte o inizia a taggare in Analisi", page: "analisi", tone: "" };
   }

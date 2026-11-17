@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { api } from "../api/client";
 import type { AnalysisData, AnalysisInfo } from "../api/types";
 import { ConfirmDialog, Dialog, useCloseGuard } from "../components/Dialog";
 import { FileBrowser } from "../components/FileBrowser";
 import { download } from "../analysis/exporters";
 import type { PreviewIn, PreviewOut } from "./phasePreview.worker";
-import { changedRules, DEFAULT_RULES, phaseSummary, RULE_GROUPS, ruleProblems, type PhaseRules, type PhaseSummary } from "./rules";
+import { changedRules, DEFAULT_RULES, phaseSummary, RULE_GROUPS, ruleProblems, type PhaseRules, type PhaseSummary, type RuleField } from "./rules";
+import { groupsAt, searchGroups } from "./settingsLevels";
 import {
   effectiveRules,
   nameProblem,
@@ -183,12 +184,112 @@ export function PhaseRulesDialog({ settings: savedSettings, match, analysis, onS
   const guard = useCloseGuard(changed && !busy, onClose, () => save(false), problems.length === 0);
   const ownCount = Object.keys(eff.overrides).length;
   const nameError = naming ? nameProblem(settings, naming.name, naming.mode === "rename" ? profile.id : undefined) : "";
+  const canSave = !busy && problems.length === 0 && changed;
+
+  /** Back to the defaults (profile) or to the profile (this match), for some values only: a section's «Ripristina». */
+  const resetKeys = (keys: (keyof PhaseRules)[]) => {
+    if (scope === "profile") {
+      const values = { ...profile.values } as Record<string, unknown>;
+      for (const k of keys) delete values[k];
+      setProfileValues(values as Partial<PhaseRules>);
+    } else {
+      setOverrides((o) => {
+        const next = { ...o };
+        for (const k of keys) delete next[k];
+        return next;
+      });
+    }
+  };
+  /** What a «Ripristina» would change in this scope. */
+  const resettable = (keys: (keyof PhaseRules)[]) => keys.some((k) => (scope === "profile" ? k in profile.values : k in eff.overrides));
+
+  const [hover, setHover] = useState<keyof PhaseRules | null>(null);
+  const [focused, setFocused] = useState<keyof PhaseRules | null>(null);
+  const active = hover ?? focused;
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [menuOpen, setMenuOpen] = useState(false);
+  const essentials = groupsAt(RULE_GROUPS, "essential");
+  const advanced = groupsAt(RULE_GROUPS, "advanced");
+  const advancedKeys = [...advanced.flatMap((g) => g.fields.map((f) => f.key as keyof PhaseRules)), "fillLabels" as const];
+  const advancedChanged = advancedKeys.filter((k) => resettable([k])).length;
+  const found = searchGroups(advanced, query);
+  const showAdvanced = advancedOpen || query.trim() !== "";
+  // Opening «Avanzate» (or searching) brings its row to the top of the window: the values appear under it.
+  const advancedHead = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (showAdvanced) advancedHead.current?.scrollIntoView({ block: "start", behavior: "smooth" });
+  }, [showAdvanced]);
+
+  const row = (f: RuleField, essential: boolean) => {
+    const scale = f.scale ?? 1;
+    const value = Math.round(shown[f.key] * scale * 100) / 100;
+    const source = ruleSource(f.key, profile, eff.overrides);
+    const mark = scope === "match" ? (source === "match" ? " own" : source === "profile" ? " changed" : "") : source !== "default" ? " changed" : "";
+    return (
+      <label key={f.key} className={`pr-row${essential ? " essential" : ""}${active === f.key ? " active" : ""}`} title={f.hint ?? f.label}
+        onMouseEnter={() => setHover(f.key)} onMouseLeave={() => setHover(null)}>
+        <span className="pr-label">
+          <span className="pr-label-text">{f.label}</span>
+          {essential && f.hint && <span className="pr-hint muted">{f.hint}</span>}
+        </span>
+        <input
+          className={`input pr-num${mark}`}
+          type="number"
+          min={f.min * scale}
+          max={f.max * scale}
+          step={f.step * scale}
+          value={value}
+          onFocus={() => setFocused(f.key)}
+          onBlur={() => setFocused((k) => (k === f.key ? null : k))}
+          onChange={(e) => {
+            const n = Number(e.target.value);
+            if (Number.isFinite(n) && e.target.value !== "") set({ [f.key]: n / scale } as Partial<PhaseRules>);
+          }}
+        />
+        <span className="pr-unit muted">{f.unit}</span>
+        <RowNote rkey={f.key} scope={scope} source={source} profileRules={eff.profileRules} overrides={eff.overrides} profileName={profile.name} />
+      </label>
+    );
+  };
+
+  const resetButton = (keys: (keyof PhaseRules)[], what: string) => (
+    <button className="btn ghost sm pr-reset" onClick={() => resetKeys(keys)} disabled={!resettable(keys)}
+      title={scope === "profile" ? `${what}: i valori del profilo tornano ai predefiniti` : `${what}: questa gara torna ai valori del profilo`}>
+      Ripristina
+    </button>
+  );
+
+  const menuItems: MenuItem[] = [
+    { label: "Nuovo profilo…", hint: "Con le regole che questa gara usa adesso", run: () => setNaming({ mode: "new", name: uniqueName(settings.profiles.map((p) => p.name), "Nuovo profilo") }) },
+    { label: "Rinomina…", run: () => setNaming({ mode: "rename", name: profile.name }) },
+    { label: "Duplica…", run: () => setNaming({ mode: "duplicate", name: uniqueName(settings.profiles.map((p) => p.name), `${profile.name} copia`) }) },
+    {
+      label: isDefaultProfile ? "È il profilo predefinito" : "Predefinito per le gare nuove", disabled: isDefaultProfile,
+      hint: "Lo usano le gare nuove e quelle che non hanno scelto un profilo", run: () => setSettings((s) => ({ ...s, default: profile.id })),
+    },
+    { label: "Esporta profilo…", hint: "Scarica il file .json, da passare a un altro staff", run: () => void exportFile(), separator: true },
+    { label: "Salva in una cartella…", hint: "Scrive il file .json in una cartella a scelta", run: () => setPickFolder(true) },
+    { label: "Importa profilo…", hint: "Aggiunge un profilo da un file .json", run: () => fileInput.current?.click() },
+    {
+      label: "Elimina profilo…", danger: true, separator: true, disabled: isDefaultProfile || settings.profiles.length < 2,
+      hint: isDefaultProfile ? "Il predefinito non si elimina: prima scegline un altro come predefinito" : undefined, run: () => setConfirmDelete(true),
+    },
+  ];
+
+  // Enter in a value saves (as «Salva»): the window is a form of numbers.
+  const onKeyDown = (e: ReactKeyboardEvent) => {
+    const t = e.target as HTMLElement;
+    if (e.key !== "Enter" || e.nativeEvent.isComposing || !(t instanceof HTMLInputElement) || t.type !== "number") return;
+    e.preventDefault();
+    if (canSave) void save(false);
+  };
 
   return (
     <Dialog
       title="Regole delle proposte AI"
       wide
-      onClose={guard.requestClose}
+      onClose={() => (menuOpen ? setMenuOpen(false) : guard.requestClose())}
       footer={
         <>
           {scope === "profile" ? (
@@ -204,7 +305,7 @@ export function PhaseRulesDialog({ settings: savedSettings, match, analysis, onS
           )}
           <span className="pr-spacer" />
           <button className="btn" onClick={onClose}>Annulla</button>
-          <button className="btn" onClick={() => void save(false)} disabled={busy || problems.length > 0 || !changed}>Salva</button>
+          <button className="btn" onClick={() => void save(false)} disabled={!canSave} title="Salva (Invio in un valore)">Salva</button>
           <button className="btn primary" onClick={() => void save(true)} disabled={busy || problems.length > 0 || !analysis}
             title={analysis ? "Salva e rifà le proposte di questa gara con queste regole" : "Serve prima la pre-analisi AI"}>
             Salva e rifai le proposte
@@ -212,29 +313,36 @@ export function PhaseRulesDialog({ settings: savedSettings, match, analysis, onS
         </>
       }
     >
-      <section className="pr-profiles" aria-label="Profilo delle regole">
-        <div className="pr-profile-row">
+      <div className="pr-root" onKeyDown={onKeyDown}>
+        <section className="pr-head" aria-label="Profilo delle regole">
           <label className="pr-profile-pick">
-            <span className="muted">Profilo di questa gara</span>
+            <span className="muted">Profilo</span>
             <select className="select" value={profile.id} onChange={(e) => chooseProfile(e.target.value)} aria-label="Profilo di questa gara">
               {settings.profiles.map((p) => (
                 <option key={p.id} value={p.id}>{p.name}{p.id === settings.default ? " (predefinito)" : ""}</option>
               ))}
             </select>
           </label>
-          <div className="pr-profile-actions">
-            <button className="btn sm" onClick={() => setNaming({ mode: "new", name: uniqueName(settings.profiles.map((p) => p.name), "Nuovo profilo") })}
-              title="Un profilo nuovo con le regole che questa gara usa adesso">Nuovo</button>
-            <button className="btn sm" onClick={() => setNaming({ mode: "rename", name: profile.name })}>Rinomina</button>
-            <button className="btn sm" onClick={() => setNaming({ mode: "duplicate", name: uniqueName(settings.profiles.map((p) => p.name), `${profile.name} copia`) })}>Duplica</button>
-            <button className="btn sm danger" onClick={() => setConfirmDelete(true)} disabled={isDefaultProfile || settings.profiles.length < 2}
-              title={isDefaultProfile ? "Il profilo predefinito non si elimina: prima scegline un altro come predefinito" : "Elimina il profilo"}>Elimina</button>
-            <button className="btn sm" onClick={() => setSettings((s) => ({ ...s, default: profile.id }))} disabled={isDefaultProfile}
-              title="Lo usano le gare nuove e quelle che non hanno scelto un profilo">
-              {isDefaultProfile ? "È il predefinito" : "Predefinito per le gare nuove"}
+          <div className="pr-scope" role="group" aria-label="Dove valgono le modifiche">
+            <button className={`btn sm${scope === "profile" ? " on" : ""}`} aria-pressed={scope === "profile"} onClick={() => setScope("profile")}
+              title={`Le modifiche valgono per tutte le gare che usano «${profile.name}»`}>
+              Tutte le gare del profilo
+            </button>
+            <button className={`btn sm${scope === "match" ? " on" : ""}`} aria-pressed={scope === "match"} onClick={() => setScope("match")}
+              title="Le modifiche valgono solo per questa gara, sopra al profilo">
+              Solo per questa gara{ownCount ? ` (${ownCount})` : ""}
             </button>
           </div>
-        </div>
+          <p className="muted pr-scope-note">
+            {scope === "profile"
+              ? <>Modifichi «{profile.name}», per tutte le gare che lo usano.{ownCount ? ` Questa gara ha ${ownCount === 1 ? "un valore suo" : `${ownCount} valori suoi`} (blu), che restano sopra.` : ""}</>
+              : <>Modifichi solo questa gara, sopra a «{profile.name}»: in blu i valori della gara, in giallo quelli del profilo.</>}
+            {" "}Non rifà la pre-analisi.
+          </p>
+          <MoreMenu open={menuOpen} setOpen={setMenuOpen} items={menuItems} label="Azioni sui profili" />
+          <input ref={fileInput} type="file" accept=".json,application/json" hidden tabIndex={-1} aria-hidden
+            onChange={(e) => { void importFile(e.target.files?.[0]); e.target.value = ""; }} />
+        </section>
         {naming && (
           <form className="pr-naming" onSubmit={(e) => { e.preventDefault(); commitName(); }}>
             <label>
@@ -246,88 +354,74 @@ export function PhaseRulesDialog({ settings: savedSettings, match, analysis, onS
             {nameError && <span className="pr-name-error">{nameError}</span>}
           </form>
         )}
-        <div className="pr-profile-row">
-          <div className="pr-scope" role="group" aria-label="Dove valgono le modifiche">
-            <button className={`btn sm${scope === "profile" ? " on" : ""}`} aria-pressed={scope === "profile"} onClick={() => setScope("profile")}>
-              Per tutte le gare (profilo)
-            </button>
-            <button className={`btn sm${scope === "match" ? " on" : ""}`} aria-pressed={scope === "match"} onClick={() => setScope("match")}>
-              Solo per questa gara{ownCount ? ` (${ownCount})` : ""}
-            </button>
-          </div>
-          <span className="pr-spacer" />
-          <button className="btn sm ghost bordered" onClick={() => void exportFile()} title="Scarica il profilo come file .json, da passare a un altro staff">Esporta profilo…</button>
-          <button className="btn sm ghost bordered" onClick={() => setPickFolder(true)} title="Scrive il file .json in una cartella a scelta">Salva in una cartella…</button>
-          <button className="btn sm ghost bordered" onClick={() => fileInput.current?.click()} title="Aggiunge un profilo da un file .json">Importa profilo…</button>
-          <input ref={fileInput} type="file" accept=".json,application/json" hidden tabIndex={-1} aria-hidden
-            onChange={(e) => { void importFile(e.target.files?.[0]); e.target.value = ""; }} />
-        </div>
-        <p className="muted hint">
-          {scope === "profile"
-            ? <>Le modifiche valgono per tutte le gare che usano «{profile.name}». {ownCount ? `Questa gara ha ${ownCount === 1 ? "un valore suo" : `${ownCount} valori suoi`}, che restano sopra al profilo.` : ""}</>
-            : <>Le modifiche valgono solo per questa gara, sopra al profilo «{profile.name}». I valori della gara sono segnati in blu, quelli del profilo in giallo.</>}
-          {" "}Cambiarle non rifà la pre-analisi: le proposte si ricalcolano in qualche secondo.
-        </p>
         {eff.missingProfile && <div className="notice">Il profilo scelto per questa gara non esiste più: uso «{profile.name}».</div>}
-      </section>
-      {error && <div className="notice error">{error}</div>}
-      {notices.length > 0 && (
-        <div className="notice pr-notice" role="status">
-          {notices.map((n) => <p key={n}>{n}</p>)}
+        {error && <div className="notice error">{error}</div>}
+        {notices.length > 0 && (
+          <div className="notice pr-notice" role="status">
+            {notices.map((n) => <p key={n}>{n}</p>)}
+          </div>
+        )}
+        {problems.map((p) => <div key={p} className="notice error">{p}</div>)}
+
+        <div className="pr-main">
+          <PitchScheme rules={shown} active={active} />
+          <div className="pr-essentials">
+            {essentials.map((g) => {
+              const keys = g.fields.map((f) => f.key as keyof PhaseRules);
+              return (
+                <section key={g.title} className="pr-group" aria-label={g.short ?? g.title}>
+                  <div className="pr-group-head">
+                    <h3 title={g.note}>{g.short ?? g.title}</h3>
+                    {resetButton(keys, g.short ?? g.title)}
+                  </div>
+                  {g.fields.map((f) => row(f, true))}
+                </section>
+              );
+            })}
+            <div className="pr-adv-head" ref={advancedHead}>
+              <button className="btn ghost sm pr-adv-toggle" aria-expanded={showAdvanced} aria-controls="pr-adv-body" onClick={() => { if (showAdvanced) { setAdvancedOpen(false); setQuery(""); } else setAdvancedOpen(true); }}>
+                <span className="pr-caret" aria-hidden>{showAdvanced ? "▾" : "▸"}</span> Avanzate
+                <span className="muted"> · {advancedKeys.length} valori{advancedChanged ? `, ${advancedChanged} cambiati` : ""}</span>
+              </button>
+              <input className="input pr-search" type="search" placeholder="Cerca una regola…" aria-label="Cerca tra le regole avanzate" value={query}
+                onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") e.preventDefault(); }} />
+              {showAdvanced && resetButton(advancedKeys, "Avanzate")}
+            </div>
+          </div>
+          <aside className="pr-preview">
+            <h3 title={`Regole: «${profile.name}»${ownCount ? ` + ${ownCount === 1 ? "un valore" : `${ownCount} valori`} di questa gara` : ""}`}>Su questa gara</h3>
+            <Preview state={preview} />
+          </aside>
         </div>
-      )}
-      {problems.map((p) => <div key={p} className="notice error">{p}</div>)}
 
-      <PitchScheme rules={shown} />
-
-      <div className="pr-body">
-        <div className="pr-fields">
-          {RULE_GROUPS.map((g) => (
-            <section key={g.title} className="pr-group">
-              <h3>{g.title}</h3>
-              {g.note && <p className="muted hint">{g.note}</p>}
-              {g.fields.map((f) => {
-                const scale = f.scale ?? 1;
-                const value = Math.round(shown[f.key] * scale * 100) / 100;
-                const source = ruleSource(f.key, profile, eff.overrides);
-                const mark = scope === "match" ? (source === "match" ? " own" : source === "profile" ? " changed" : "") : source !== "default" ? " changed" : "";
+        <section className="pr-advanced" aria-label="Regole avanzate" hidden={!showAdvanced}>
+          {showAdvanced && (
+            <div className="pr-adv-body" id="pr-adv-body">
+              {found.length === 0 && <p className="muted hint">Nessuna regola avanzata con «{query.trim()}».</p>}
+              {found.map((g) => {
+                const keys = g.fields.map((f) => f.key as keyof PhaseRules);
+                const withCheck = g.title.startsWith("Informazioni");
                 return (
-                  <label key={f.key} className="pr-row" title={f.hint}>
-                    <span className="pr-label">{f.label}</span>
-                    <input
-                      className={`input pr-num${mark}`}
-                      type="number"
-                      min={f.min * scale}
-                      max={f.max * scale}
-                      step={f.step * scale}
-                      value={value}
-                      onChange={(e) => {
-                        const n = Number(e.target.value);
-                        if (Number.isFinite(n) && e.target.value !== "") set({ [f.key]: n / scale } as Partial<PhaseRules>);
-                      }}
-                    />
-                    <span className="pr-unit muted">{f.unit}</span>
-                    <RowNote rkey={f.key} scope={scope} source={source} profileRules={eff.profileRules} overrides={eff.overrides} profileName={profile.name} />
-                  </label>
+                  <section key={g.title} className="pr-group" aria-label={g.title}>
+                    <div className="pr-group-head">
+                      <h3>{g.title}</h3>
+                      {resetButton(withCheck ? [...keys, "fillLabels"] : keys, g.title)}
+                    </div>
+                    {g.note && <p className="muted hint">{g.note}</p>}
+                    {g.fields.map((f) => row(f, false))}
+                    {withCheck && (
+                      <label className="check pr-check">
+                        <input type="checkbox" checked={shown.fillLabels} onChange={(e) => set({ fillLabels: e.target.checked })} />
+                        <span>Compila «Pressione avversaria» (libera / contrastata) nella costruzione bassa e nello sviluppo medio</span>
+                        <RowNote rkey="fillLabels" scope={scope} source={ruleSource("fillLabels", profile, eff.overrides)} profileRules={eff.profileRules} overrides={eff.overrides} profileName={profile.name} />
+                      </label>
+                    )}
+                  </section>
                 );
               })}
-              {g.title.startsWith("Informazioni") && (
-                <label className="check pr-check">
-                  <input type="checkbox" checked={shown.fillLabels} onChange={(e) => set({ fillLabels: e.target.checked })} />
-                  <span>Compila «Pressione avversaria» (libera / contrastata) nella costruzione bassa e nello sviluppo medio</span>
-                  <RowNote rkey="fillLabels" scope={scope} source={ruleSource("fillLabels", profile, eff.overrides)} profileRules={eff.profileRules} overrides={eff.overrides} profileName={profile.name} />
-                </label>
-              )}
-            </section>
-          ))}
-        </div>
-        <aside className="pr-preview">
-          <h3>Su questa gara</h3>
-          <p className="muted hint pr-uses">
-            Regole: «{profile.name}»{ownCount ? ` + ${ownCount === 1 ? "un valore" : `${ownCount} valori`} di questa gara` : ""}.
-          </p>
-          <Preview state={preview} />
-        </aside>
+            </div>
+          )}
+        </section>
       </div>
       {guard.prompt}
       {confirmDelete && (
@@ -352,6 +446,63 @@ export function PhaseRulesDialog({ settings: savedSettings, match, analysis, onS
   );
 }
 
+interface MenuItem {
+  label: string;
+  hint?: string;
+  run: () => void;
+  disabled?: boolean;
+  danger?: boolean;
+  /** A line above it. */
+  separator?: boolean;
+}
+
+/** «⋯»: the actions on the profiles, out of the way. Arrows move, Esc closes (through the dialog's onClose). */
+function MoreMenu({ open, setOpen, items, label }: { open: boolean; setOpen: (open: boolean) => void; items: MenuItem[]; label: string }) {
+  const box = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const wasOpen = useRef(open);
+  useEffect(() => {
+    if (open) box.current?.querySelector<HTMLButtonElement>("[role=menuitem]:not(:disabled)")?.focus();
+    else if (wasOpen.current && box.current?.contains(document.activeElement)) button.current?.focus();
+    wasOpen.current = open;
+    if (!open) return;
+    const away = (e: MouseEvent) => {
+      if (!box.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", away);
+    return () => document.removeEventListener("mousedown", away);
+  }, [open, setOpen]);
+  useEffect(() => {
+    // Closed by Esc (the dialog's onClose): the focus goes back to «⋯».
+    if (!open && document.activeElement === document.body) button.current?.focus();
+  }, [open]);
+  const move = (e: ReactKeyboardEvent) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") return;
+    e.preventDefault();
+    const list = Array.from(box.current?.querySelectorAll<HTMLButtonElement>("[role=menuitem]:not(:disabled)") ?? []);
+    const i = list.indexOf(document.activeElement as HTMLButtonElement);
+    const next = e.key === "Home" ? 0 : e.key === "End" ? list.length - 1 : (i + (e.key === "ArrowDown" ? 1 : -1) + list.length) % list.length;
+    list[next]?.focus();
+  };
+  return (
+    <div className="pr-more" ref={box}>
+      <button ref={button} className="btn ghost bordered sm icon" onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} aria-label={label} title={label}>
+        ⋯
+      </button>
+      {open && (
+        <div className="pr-menu" role="menu" aria-label={label} onKeyDown={move}>
+          {items.map((it) => (
+            <button key={it.label} role="menuitem" className={`pr-menu-item${it.danger ? " danger" : ""}${it.separator ? " sep" : ""}`} disabled={it.disabled}
+              title={it.hint} onClick={() => { setOpen(false); it.run(); }}>
+              {it.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** Next to a value: where it comes from, and what it would be without this match's / the profile's change. */
 function RowNote({ rkey, scope, source, profileRules, overrides, profileName }: {
   rkey: keyof PhaseRules;
@@ -373,45 +524,109 @@ function RowNote({ rkey, scope, source, profileRules, overrides, profileName }: 
   return <span className="pr-default">{changed}{changed && own && " · "}{own}</span>;
 }
 
-/** The thresholds on a pitch, as the analyst thinks of them: metres from the own goal. */
-function PitchScheme({ rules }: { rules: PhaseRules }) {
-  const L = 105;
-  const bands = (marks: { at: number; label: string; color: string }[], y: number) =>
-    marks.map((m, i) => {
-      const start = i === 0 ? 0 : marks[i - 1].at;
-      return (
-        <g key={m.label}>
-          <rect x={start} y={y} width={m.at - start} height={9} fill={m.color} />
-          <text x={(start + m.at) / 2} y={y + 6} className="pr-band-text" textAnchor="middle">{m.label}</text>
-          {i < marks.length - 1 && <text x={m.at} y={y - 1.2} className="pr-tick" textAnchor="middle">{m.at} m</text>}
-        </g>
-      );
-    });
+/** Which strip of the pitch scheme a value belongs to: hovered or focused, that strip is highlighted. */
+const STRIP_OF: Partial<Record<keyof PhaseRules, Strip>> = {
+  lineLowM: "line", lineHighM: "line", pressPlayers: "press", pressZoneM: "press", buildUpEndM: "ball", finalThirdStartM: "ball", counterM: "counter", counterS: "counter",
+};
+type Strip = "line" | "press" | "ball" | "counter";
+
+const L = 105;
+const H = 13;
+
+/** A pitch seen from the side as a strip, the reference goal on the left: halfway line and the two boxes. */
+function MiniPitch({ children, label }: { children: ReactNode; label: string }) {
   return (
-    // In a block of its own: straight in the dialog's grid, the row was sized before the SVG's height and it covered the fields.
-    <div className="pr-scheme-box">
-    <svg className="pr-scheme" viewBox="-2 -2 109 90" role="img" aria-label="Soglie sul campo">
-      <rect x={0} y={0} width={L} height={40} className="pr-pitch" />
-      <line x1={L / 2} y1={0} x2={L / 2} y2={40} className="pr-line" />
-      <circle cx={L / 2} cy={20} r={6} className="pr-line" />
-      <rect x={0} y={9} width={16.5} height={22} className="pr-line" />
-      <rect x={L - 16.5} y={9} width={16.5} height={22} className="pr-line" />
-      {[rules.lineLowM, rules.lineHighM].map((x) => <line key={x} x1={x} y1={0} x2={x} y2={40} className="pr-threshold" />)}
-      <text x={0.8} y={4.5} className="pr-note">porta di chi ha la palla ←</text>
-      <text x={L - 0.8} y={4.5} className="pr-note" textAnchor="end">→ verso la porta avversaria</text>
-      <text x={0} y={50.5} className="pr-caption">Senza palla: linea di chi difende, metri dalla sua porta</text>
-      {bands([
-        { at: rules.lineLowM, label: "basso", color: "#3b5b8c" },
-        { at: rules.lineHighM, label: "medio", color: "#4f8a6b" },
-        { at: L, label: "alto (pressing o medio)", color: "#b07a3a" },
-      ], 56)}
-      <text x={0} y={71} className="pr-caption">Con palla: zona della palla, metri dalla porta di chi attacca</text>
-      {bands([
-        { at: rules.buildUpEndM, label: "costruzione", color: "#3b5b8c" },
-        { at: rules.finalThirdStartM, label: "sviluppo medio", color: "#4f8a6b" },
-        { at: L, label: "sviluppo alto", color: "#b07a3a" },
-      ], 76)}
+    <svg className="pr-strip" viewBox={`-1 -6.5 ${L + 2} ${H + 7.5}`} role="img" aria-label={label}>
+      <rect x={0} y={0} width={L} height={H} className="pr-pitch" />
+      <line x1={L / 2} y1={0} x2={L / 2} y2={H} className="pr-line" />
+      <rect x={0} y={H * 0.2} width={16.5} height={H * 0.6} className="pr-line" />
+      <rect x={L - 16.5} y={H * 0.2} width={16.5} height={H * 0.6} className="pr-line" />
+      {children}
     </svg>
+  );
+}
+
+function Tick({ at, on, text }: { at: number; on: boolean; text?: string }) {
+  return (
+    <g className={`pr-tick${on ? " on" : ""}`}>
+      <line x1={at} y1={-1} x2={at} y2={H} />
+      <text x={Math.min(L - 4, Math.max(4, at))} y={-2.2} textAnchor="middle">{text ?? `${String(at).replace(".", ",")} m`}</text>
+    </g>
+  );
+}
+
+function Bands({ marks }: { marks: { at: number; label: string; tone: string }[] }) {
+  return (
+    <>
+      {marks.map((m, i) => {
+        const start = i === 0 ? 0 : marks[i - 1].at;
+        return (
+          <g key={m.label}>
+            <rect x={start} y={0} width={Math.max(0, m.at - start)} height={H} className={`pr-band ${m.tone}`} />
+            {m.at - start > 9 && <text x={(start + m.at) / 2} y={H / 2 + 1.3} className="pr-band-text" textAnchor="middle">{m.label}</text>}
+          </g>
+        );
+      })}
+    </>
+  );
+}
+
+/**
+ * The essential thresholds on the pitch, as the analyst thinks of them: metres from a goal, which one written over
+ * each strip. The strip of the value being edited (hovered or focused) is highlighted, with its line.
+ */
+function PitchScheme({ rules, active }: { rules: PhaseRules; active: keyof PhaseRules | null }) {
+  const on = active ? STRIP_OF[active] ?? null : null;
+  const cls = (strip: Strip) => `pr-strip-box${on === strip ? " on" : on ? " dim" : ""}`;
+  const counterFrom = Math.max(0, rules.finalThirdStartM - rules.counterM);
+  const highLine = L - rules.lineHighM;
+  return (
+    <div className="pr-scheme" aria-label="Le soglie sul campo">
+      <div className={cls("line")}>
+        <p className="pr-caption"><b>Senza palla</b> · linea di chi difende, m dalla <i>sua</i> porta</p>
+        <MiniPitch label={`Blocco basso sotto ${rules.lineLowM} m, alto da ${rules.lineHighM} m`}>
+          <Bands marks={[
+            { at: rules.lineLowM, label: "basso", tone: "low" },
+            { at: rules.lineHighM, label: "medio", tone: "mid" },
+            { at: L, label: "alto: pressing o medio", tone: "high" },
+          ]} />
+          <Tick at={rules.lineLowM} on={active === "lineLowM"} />
+          <Tick at={rules.lineHighM} on={active === "lineHighM"} />
+        </MiniPitch>
+      </div>
+      <div className={cls("press")}>
+        <p className="pr-caption"><b>Pressing alto</b> · m dalla porta di <i>chi ha palla</i></p>
+        <MiniPitch label={`Pressing alto: almeno ${rules.pressPlayers} giocatori nei primi ${rules.pressZoneM} m`}>
+          <rect x={0} y={0} width={rules.pressZoneM} height={H} className={`pr-band high${active === "pressPlayers" ? " strong" : ""}`} />
+          <text x={rules.pressZoneM / 2} y={H / 2 + 1.3} className="pr-band-text" textAnchor="middle">almeno {rules.pressPlayers} di chi difende</text>
+          <line x1={highLine} y1={0} x2={highLine} y2={H} className="pr-defline" />
+          <text x={highLine + 1.2} y={H - 2} className="pr-small">linea alta</text>
+          <Tick at={rules.pressZoneM} on={active === "pressZoneM"} />
+        </MiniPitch>
+      </div>
+      <div className={cls("ball")}>
+        <p className="pr-caption"><b>Con palla</b> · palla, m dalla porta di <i>chi attacca</i></p>
+        <MiniPitch label={`Costruzione bassa fino a ${rules.buildUpEndM} m, sviluppo alto da ${rules.finalThirdStartM} m`}>
+          <Bands marks={[
+            { at: rules.buildUpEndM, label: "costruzione", tone: "low" },
+            { at: rules.finalThirdStartM, label: "sviluppo medio", tone: "mid" },
+            { at: L, label: "sviluppo alto", tone: "high" },
+          ]} />
+          <Tick at={rules.buildUpEndM} on={active === "buildUpEndM"} />
+          <Tick at={rules.finalThirdStartM} on={active === "finalThirdStartM"} />
+        </MiniPitch>
+      </div>
+      <div className={cls("counter")}>
+        <p className="pr-caption"><b>Contropiede</b> · dal recupero fino all'ultimo terzo</p>
+        <MiniPitch label={`Contropiede: palla avanti di ${rules.counterM} m entro ${rules.counterS} s`}>
+          <line x1={rules.finalThirdStartM} y1={0} x2={rules.finalThirdStartM} y2={H} className="pr-defline" />
+          <line x1={counterFrom} y1={H / 2} x2={rules.finalThirdStartM - 1.6} y2={H / 2} className={`pr-arrow${on === "counter" ? " on" : ""}`} />
+          <path d={`M ${rules.finalThirdStartM} ${H / 2} l -2.4 -1.8 v 3.6 z`} className={`pr-arrow-head${on === "counter" ? " on" : ""}`} />
+          <circle cx={counterFrom} cy={H / 2} r={1} className={`pr-arrow-head${on === "counter" ? " on" : ""}`} />
+          {counterFrom >= 16 && <text x={counterFrom - 1.8} y={H / 2 + 1.3} className="pr-band-text" textAnchor="end">recupero</text>}
+          <Tick at={rules.finalThirdStartM} on={active === "counterM" || active === "counterS"} text={`+${rules.counterM} m in ${String(rules.counterS).replace(".", ",")} s`} />
+        </MiniPitch>
+      </div>
     </div>
   );
 }

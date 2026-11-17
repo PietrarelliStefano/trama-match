@@ -15,7 +15,7 @@ export interface TeamMatch {
   stamp: string;
 }
 
-/** Other matches read with this one: with it, «le ultime 5». */
+/** Other matches read with this one: with it, «le ultime 5» (the setting `otherMatches` of the weights, same default). */
 export const OTHER_MATCHES = 4;
 
 const day = (p: Pick<ProjectSummary, "match_date" | "created_at">) => (p.match_date || p.created_at || "").slice(0, 10);

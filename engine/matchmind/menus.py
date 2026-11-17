@@ -23,6 +23,7 @@ COMMANDS = (
     "projects:new", "projects:list",
     "go:gara", "go:analisi", "go:editor", "go:export", "go:report",
     "analisi:propose", "analisi:rules", "analisi:team", "analisi:codebook", "analisi:export",
+    "analisi:mode", "analisi:ai",
     "editor:new", "editor:export",
     "report:new", "report:pdf",
     "app:palette",
@@ -103,6 +104,9 @@ def build_menu(send: Callable[[str], None], home: Path, log_file: Path | None = 
             command("Cerca un comando o una gara…", "app:palette", "cmd+k"),
         ]),
         Menu("Analisi", [
+            command("Taggare / Rivedere", "analisi:mode", "shift+cmd+r"),
+            command("Impostazioni AI…", "analisi:ai"),
+            MenuSeparator(),
             command("Rifai le proposte AI", "analisi:propose"),
             command("Regole delle proposte…", "analisi:rules"),
             MenuSeparator(),

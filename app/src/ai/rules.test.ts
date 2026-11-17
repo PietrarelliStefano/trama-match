@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { TagEvent } from "../api/types";
 import { changedRules, DEFAULT_RULES, isDefault, mergeRules, phaseSummary, RULE_GROUPS, ruleProblems } from "./rules";
+import { groupsAt, searchGroups } from "./settingsLevels";
 
 describe("regole delle fasi", () => {
   it("senza nulla di salvato valgono i predefiniti", () => {
@@ -104,5 +105,50 @@ describe("regole delle fasi", () => {
     expect(withCode.events).toEqual({ tiro: 2, cross: 1 });
     expect(withCode.total).toBe(0);
     expect(s.pressure).toEqual({ libera: 1, contrastata: 1 });
+  });
+});
+
+describe("regole su due livelli (essenziali e Avanzate)", () => {
+  const fields = RULE_GROUPS.flatMap((g) => g.fields);
+
+  it("ogni regola ha un livello; le essenziali sono 6–10, con spiegazione e titolo breve del gruppo", () => {
+    for (const f of fields) expect(["essential", "advanced"], f.key).toContain(f.level);
+    const essentials = fields.filter((f) => f.level === "essential");
+    expect(essentials.length).toBeGreaterThanOrEqual(6);
+    expect(essentials.length).toBeLessThanOrEqual(10);
+    expect(essentials.map((f) => f.key).sort()).toEqual(
+      ["buildUpEndM", "counterM", "counterS", "finalThirdStartM", "lineHighM", "lineLowM", "minClipS", "pressPlayers", "pressZoneM"].sort(),
+    );
+    for (const f of essentials) expect(f.hint, f.key).toBeTruthy();
+    for (const g of groupsAt(RULE_GROUPS, "essential")) expect(g.short, g.title).toBeTruthy();
+    // Each rule is in exactly one of the two views.
+    const shown = [...groupsAt(RULE_GROUPS, "essential"), ...groupsAt(RULE_GROUPS, "advanced")].flatMap((g) => g.fields.map((f) => f.key));
+    expect(shown.sort()).toEqual(fields.map((f) => f.key).sort());
+  });
+
+  it("i livelli non cambiano i predefiniti (istantanea)", () => {
+    expect(DEFAULT_RULES).toEqual({
+      lineLowM: 28, lineHighM: 45, pressPlayers: 3, pressZoneM: 40, buildUpEndM: 35, finalThirdStartM: 70, minPhaseS: 10, minClipS: 8,
+      minScore: 0.5, edgeMarginM: 3, possessionReachM: 2.5, counterM: 20, counterS: 9, transitionS: 10, transitionLeadS: 3,
+      counterpressPlayers: 2, counterpressM: 6, fillLabels: true, pressurePlayers: 2, pressureM: 10, stopPlayerMs: 1.5, stopMinS: 4,
+      stopStillS: 5, stopOutS: 3, shotMs: 12, shotRangeM: 35, shotGapS: 1.5, shotOutS: 40, shotCloseM: 12, shotHolderS: 3, crossDepthM: 30,
+      crossWideM: 20, crossS: 1.6, crossGapS: 2.5, entryGapS: 2.5, directFromM: 45, directM: 30, directToM: 60, directS: 4, directTailS: 6,
+    });
+    expect(mergeRules()).toEqual(DEFAULT_RULES);
+  });
+
+  it("la ricerca nelle Avanzate filtra per etichetta, senza accenti né maiuscole", () => {
+    const advanced = groupsAt(RULE_GROUPS, "advanced");
+    const keys = (q: string) => searchGroups(advanced, q).flatMap((g) => g.fields.map((f) => f.key));
+    expect(keys("")).toHaveLength(advanced.flatMap((g) => g.fields).length);
+    expect(keys("CROSS")).toEqual(expect.arrayContaining(["crossDepthM", "crossGapS"]));
+    expect(keys("cross")).not.toContain("shotMs");
+    expect(keys("affidabilita")).toContain("minScore");
+    expect(keys("riaggressione")).toEqual(["counterpressPlayers"]);
+    // A short label («entro») is found through its group.
+    expect(keys("diretto entro")).toContain("directS");
+    expect(keys("nessuna regola così")).toEqual([]);
+    // The essentials are not under «Avanzate».
+    expect(keys("blocco basso")).not.toContain("lineLowM");
   });
 });

@@ -3,7 +3,7 @@
 Il punto della situazione per chi riprende il progetto (una nuova sessione di Claude o l'analista).
 `CLAUDE.md` dice com'è fatto il programma, `PROGETTAZIONE.md` perché; qui: a che punto siamo,
 come si lavora con l'analista, cosa è stato tarato e con quali numeri, cosa resta aperto.
-Aggiornato al **17 novembre 2026**: tienilo aggiornato alla fine di ogni blocco di lavoro.
+Aggiornato al **18 novembre 2026**: tienilo aggiornato alla fine di ogni blocco di lavoro.
 
 ## Come si lavora
 
@@ -232,6 +232,12 @@ Revisione completa senza modifiche al programma: `docs/ANALISI_UX_ALGORITMO.md` 
 
 **Interfaccia, secondo blocco**: una sola barra in alto (44 px) con pagine, prossimo passo (`workStatus.nextStep`), lavori in corso (`lib/jobs.ts`, `JobsIndicator`), paletta ⌘K (`lib/palette.ts`) e scorciatoie; Gara a schede (Video · Rose · Dati esterni); scelta file con cartella Video, ultima cartella e filtro; menu del Mac «Montaggio» e «Report»; date da `lib/dates.ts` e parole dal glossario `app/src/lib/GLOSSARIO.md`. Editor: inspector a gruppi (Segui · Aspetto · Tempi; cerchio da 12 a 21 controlli visibili a 1180×720, seguire un giocatore = 1 clic), barra rapida accanto al disegno (`GraphicBar`), frecce per spostarlo (vale l'ultimo clic), «Selezione» nella timeline. Export: Annulla senza lasciare file, passo in corso, pallino e avviso a fine lavoro, cartella controllata prima. Report: indice con stato, un pannello alla volta, anteprima in pagine A4 identiche al PDF (`pypdfium2`, nuova dipendenza: se manca si torna all'anteprima continua), clic sull'anteprima → campo, elenco per squadra.
 **Non provato**: finestra del Mac; trascinamento di un video sulla finestra (`menus.install_file_drop`, scritto senza poterlo eseguire); i test dei menu qui sono saltati (manca pywebview); `pypdfium2` su Mac; «Mostra nel Finder».
+
+## Terzo blocco dell'interfaccia (18 novembre 2026)
+
+**Analisi in due modalità** al posto delle 4 schede: «Taggare» (pulsantiera, ultimi 5 tag con riproduci/elimina, formazioni) e «Rivedere» (un solo elenco virtualizzato di tag confermati, proposte AI e importate, con chip per origine, menu per fase/codice, ricerca, ordine tempo / affidabilità / importanza; A E X ← → Invio come prima; azioni in blocco nel «⋯» con conferma sopra 20, anche per scartare). «Impostazioni AI» (pannello da entrambe le modalità): Rifai/Proponi, Regole, Pesi, Qualità AI, pre-analisi, metriche di squadra, heat map, rilevamenti. Comandi `analisi:mode` (⇧⌘R) e `analisi:ai` nel menu Analisi e nella paletta. Logica in `analysis/reviewList.ts`; `EventList.tsx` non esiste più. Ogni funzione delle vecchie schede è ancora raggiungibile (tabella nel commit). Cambiano due cose: «Accetta ≥70%» e «Scarta <70%» costano 2 clic invece di 1, e le formazioni si vedono solo in «Taggare».
+**Regole e Pesi su due livelli**: prima i valori essenziali (Regole 9 su 39: soglie del blocco, pressing alto, zone della palla, contropiede, clip minima; Pesi 10 su 34: sei esiti, tre quote dell'efficacia, quante altre gare), con lo schema del campo; il resto in «Avanzate», con ricerca. Profilo e «Solo per questa gara» in una riga, le altre azioni in «⋯». A 1180×720 gli essenziali stanno senza scorrere (prima Regole 0 su 39 visibili). «Quanto devono ripetersi le situazioni»: Poco / Normale / Molto. «Ultime gare» è diventato un peso (`otherMatches`, predefinito 4 come prima). Nessun predefinito cambiato (test sull'istantanea).
+Non visto nella finestra del Mac.
 
 ## Lavori aperti
 

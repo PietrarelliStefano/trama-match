@@ -1,5 +1,9 @@
-import { useEffect, useRef, useState } from "react";
-import type { AnalysisData, AnalysisInfo, AnalysisObject, AnalysisSample, Project, TeamSide } from "../api/types";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { AnalysisData, AnalysisInfo, AnalysisObject, AnalysisSample, Project, TagEvent, TeamSide } from "../api/types";
+import type { Codebook } from "../analysis/codebook";
+import { isTyping } from "../lib/keys";
+import { QualityDialog } from "./QualityDialog";
+import type { BenchmarkRow } from "./quality";
 import { attackDirection, clusterColor, PITCH_LENGTH, PITCH_WIDTH, reliability, sampleAt } from "./ai";
 import { cssToken, drawPitch, drawPlayers, fitPitch } from "./pitchCanvas";
 import type { VideoAnalysis } from "./useVideoAnalysis";
@@ -228,6 +232,94 @@ function MiniPitch({ project, data, info, getTime, secondHalf, onChange }: { pro
         </span>
         <span>Porta {homeLeft ? project.away_name : project.home_name}</span>
       </div>
+    </div>
+  );
+}
+
+interface SettingsProps {
+  onClose: () => void;
+  /** The analysis is ready: proposals can be made. */
+  canPropose: boolean;
+  proposing: boolean;
+  /** AI proposals of the video still waiting (the button says «Rifai» or «Proponi»). */
+  hasProposals: boolean;
+  onPropose: () => void;
+  onRules: () => void;
+  onWeights: () => void;
+  /** Every item of the project, for the quality figures. */
+  events: TagEvent[];
+  team: TeamSide;
+  book: Codebook;
+  /** The AI's events against imported ones, computed once when the quality window opens. */
+  benchmark?: () => Promise<BenchmarkRow[] | null> | BenchmarkRow[] | null;
+  /** The pre-analysis panel and the team metrics (AiViews). */
+  children: ReactNode;
+}
+
+/**
+ * «Impostazioni AI»: a panel over the right column of Analisi, from both modes. The proposals (make them again,
+ * rules, weights of the importance, quality), then the pre-analysis (start, reliability, shirts, overlay, heat map)
+ * and the team metrics. Esc or ✕ closes it; the pulsantiera keys keep tagging meanwhile.
+ */
+export function AiSettings({ onClose, canPropose, proposing, hasProposals, onPropose, onRules, onWeights, events, team, book, benchmark, children }: SettingsProps) {
+  const [showQuality, setShowQuality] = useState(false);
+  // The comparison with imported data is computed once per opening of the window, not at every render.
+  const [bench, setBench] = useState<{ rows: BenchmarkRow[] | null; loading: boolean }>({ rows: null, loading: false });
+  const opened = useRef(0);
+  const openQuality = () => {
+    const run = ++opened.current;
+    setShowQuality(true);
+    const result = benchmark?.() ?? null;
+    if (!(result instanceof Promise)) {
+      setBench({ rows: result, loading: false });
+      return;
+    }
+    setBench({ rows: null, loading: true });
+    result
+      .then((rows) => run === opened.current && setBench({ rows, loading: false }))
+      .catch(() => run === opened.current && setBench({ rows: null, loading: false }));
+  };
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || isTyping(e.target) || document.querySelector(".scrim")) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      close.current();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
+
+  return (
+    <div className="ai-settings" role="region" aria-label="Impostazioni AI">
+      {showQuality && (
+        <QualityDialog events={events} team={team} book={book} bench={bench.rows} benchLoading={bench.loading} onClose={() => { opened.current++; setShowQuality(false); }} />
+      )}
+      <div className="ai-settings-head">
+        <h3>Impostazioni AI</h3>
+        <button className="btn ghost sm icon" onClick={onClose} title="Chiudi (Esc)" aria-label="Chiudi le impostazioni AI">✕</button>
+      </div>
+      <section className="ai-settings-section">
+        <h4>Proposte</h4>
+        <div className="ai-settings-row">
+          <button className={`btn sm${hasProposals ? "" : " primary"}`} onClick={onPropose} disabled={!canPropose || proposing} title={canPropose ? "Le proposte dell'AI in attesa vengono rifatte; accettate, scartate e importate restano" : "Serve prima la pre-analisi AI (qui sotto)"}>
+            {proposing ? "Calcolo le proposte…" : hasProposals ? "Rifai le proposte" : "Proponi i tag"}
+          </button>
+          <button className="btn ghost bordered sm" onClick={onRules} title="Altezze, zone e durate con cui l'AI decide le fasi: le regole del profilo o di questa gara">
+            Regole…
+          </button>
+          <button className="btn ghost bordered sm" onClick={onWeights} title="Pesi dell'ordine per importanza dei tag importati: quanto contano esito, progressione, somiglianza tra clip…">
+            Pesi…
+          </button>
+          <button className="btn ghost bordered sm" onClick={openQuality} title="Quante proposte erano giuste, per tipo, e il confronto con gli eventi importati o ESPN">
+            Qualità AI…
+          </button>
+        </div>
+        {!canPropose && <p className="muted ai-note">Le proposte dell'AI nascono dalla pre-analisi: avviala qui sotto.</p>}
+      </section>
+      <section className="ai-settings-section">{children}</section>
     </div>
   );
 }
