@@ -261,6 +261,13 @@ Non visto nella finestra del Mac.
 14. **Rimasti dal consolidamento**: fatti il 10 novembre (stato del lavoro sulle card delle Gare, date gg/mm/aaaa con `DateField`, selettore del logo in italiano). Resta da vedere tutto nella finestra del Mac.
 13. **Ricollegare le tracce della pre-analisi**: fatto il 14 novembre (`vision/relink.py`). Sui dati Metrica peggiorati (tarato sulla partita 1, verificato su 2 e 3): unioni giuste 99,9%, continuazioni ritrovate 90–94%, durata mediana per traccia 2,6 → 14,7 s; nel caso difficile (due giocatori che spariscono insieme) 98–99% e 79–87%. Circa 2 s per partita. Portieri attorno all'intervallo: 92–98% → 100%. **Da rimisurare su Frosinone–Sassuolo**: `engine/.venv/bin/python scripts/eval/relink.py file=<gara>/cache/analysis/<video>.json.gz` (non scrive nulla; confrontare con le 1.941 coppie), poi la rotta `POST /api/projects/<id>/videos/<video>/analysis/relink` (manca ancora un pulsante), vista dall'alto e «Segui il giocatore» a occhio, «Rifai le proposte».
 
+15. **Allineamento al marchio Mind** (deciso il 19 novembre 2026; riferimento: `docs/BRAND.md` del repo `mind`). MatchMind fa parte della suite Mind e l'ambra è il colore della marca e dell'azione principale in tutte le app:
+   - `--primary` (oggi blu `#2f6fe0`) diventa ambra `#e6ad46` con testo scuro `#1d1503` (mai bianco sull'ambra); hover/active più chiari o più scuri dell'ambra; i 7 usi di `var(--primary…)` vanno ricontrollati a occhio. `--accent` resta ambra (testina, selezione) e `--focus` resta blu (solo anello del focus);
+   - `--warn` (oggi `#f2b84b`, troppo vicino all'ambra) diventa arancio `#f08a3c`, sempre con un'icona (21 usi); il cartellino giallo resta `--card-yellow` solo negli eventi di gara;
+   - testo dell'interfaccia in **Inter** (oggi `--sans` è il carattere di sistema; `@fontsource/inter` è già tra le dipendenze, usato solo dai banner), titoli e cartelli in Barlow Condensed come ora;
+   - contrasto da verificare (≥ 4,5:1 per il testo, ≥ 3:1 per bordi e icone) su pulsanti, schede e coda Proposte; niente colori nuovi fuori da `global.css`;
+   - quando sarà pubblicato `@mind/tokens` (GitHub Packages, repo `mind`), `global.css` prende i valori da lì invece di riscriverli.
+
 ## Errori da non ripetere
 
 - La finestra dell'app (WKWebView) può tenersi in cache `index.html` e riaprire una versione vecchia senza chiedere nulla al motore. Ora la pagina esce con `Cache-Control: no-cache` e la finestra apre `/?v=<data della build>`. Per capire quale versione gira: cerca `GET /assets/index-` in `Dati/log/matchmind.log`.
