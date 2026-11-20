@@ -12,9 +12,14 @@ export interface VideoAnalysis {
   loaded: boolean;
   start: () => Promise<void>;
   setTeamMap: (map: AnalysisInfo["team_map"]) => Promise<void>;
+  /** Joins the broken tracks of an analysis made before the relinking existed (a few seconds, in the engine). */
+  relink: () => Promise<void>;
+  relinking: boolean;
 }
 
 const POLL_MS = 1500;
+/** About a minute and a half of asking: a whole match takes a few seconds. */
+const RELINK_TRIES = 60;
 
 /**
  * AI models, analysis state (polled while it runs) and, when done, the analysis
@@ -93,6 +98,29 @@ export function useVideoAnalysis(projectId: string, videoId: string, secondHalf?
     }
   }, [projectId, videoId]);
 
+  // Relinking runs in the engine and changes `finished_at` when done: asked again until the summary says so.
+  const [relinking, setRelinking] = useState(false);
+  const relink = useCallback(async () => {
+    setError("");
+    setRelinking(true);
+    try {
+      await api.relinkAnalysis(projectId, videoId);
+      for (let i = 0; i < RELINK_TRIES; i++) {
+        await new Promise((r) => window.setTimeout(r, POLL_MS));
+        const next = await api.getAnalysis(projectId, videoId);
+        if (next?.stats.relinked) {
+          setInfo(next);
+          return;
+        }
+      }
+      setError("Il ricollegamento delle tracce non ha risposto: riprova più tardi.");
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : String(e));
+    } finally {
+      setRelinking(false);
+    }
+  }, [projectId, videoId]);
+
   const setTeamMap = useCallback(
     async (map: AnalysisInfo["team_map"]) => {
       setInfo((i) => (i ? { ...i, team_map: map } : i));
@@ -106,5 +134,5 @@ export function useVideoAnalysis(projectId: string, videoId: string, secondHalf?
   );
 
   const loaded = polledFor === `${projectId}/${videoId}` && (!!error || !info || info.status !== "done" || !info.has_data || !!raw);
-  return { ai, info, data, error, loaded, start, setTeamMap };
+  return { ai, info, data, error, loaded, start, setTeamMap, relink, relinking };
 }

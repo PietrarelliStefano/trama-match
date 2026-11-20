@@ -6,6 +6,8 @@
 .ai-progress { display: grid; gap: 6px; font-size: var(--fs-sm); }
 .ai-error { margin: 0; color: var(--danger); font-size: var(--fs-sm); }
 .ai-note { margin: 0; font-size: var(--fs-xs); }
+.ai-relink { display: grid; gap: 8px; font-size: var(--fs-sm); }
+.ai-relink .btn { justify-self: start; }
 
 .ai-stats { display: grid; gap: 6px; }
 .ai-stat { display: grid; grid-template-columns: 130px minmax(0, 1fr) 40px; align-items: center; gap: 8px; font-size: var(--fs-sm); }

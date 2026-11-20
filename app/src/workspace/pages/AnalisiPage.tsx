@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useAnalisiView } from "./analisiView";
 import { api } from "../../api/client";
 import { PART_LABELS, type MatchEvent, type Player, type Project, type TagEvent, type TeamSide } from "../../api/types";
 import { buildCodebook, type CodebookSettings, type EventCode, type MomentCode } from "../../analysis/codebook";
@@ -140,6 +141,8 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
     setMode(m);
     setAiOpen(false);
   }, [setMode]);
+  // The «next step» of the match can ask for a view (e.g. «Rivedere» when there are proposals waiting).
+  useAnalisiView((view) => (view === "ai" ? setAiOpen(true) : chooseMode(view)));
   // Tags made in this session, oldest first: the «Ultimi tag» of «Taggare».
   const recent = useRef<string[]>([]);
   const [proposalId, setProposalId] = useState<string | null>(null);

@@ -17,6 +17,7 @@ import { ExportPage } from "./pages/ExportPage";
 import { summaryText } from "./pages/ExternalDataPanel";
 import { GaraPage } from "./pages/GaraPage";
 import { setGaraTab } from "./pages/garaTabs";
+import { requestAnalisiView } from "./pages/analisiView";
 import { ReportPage } from "../report/ReportPage";
 import { useExportWatch } from "../editor/useExportWatch";
 import { useProject } from "./useProject";
@@ -112,6 +113,7 @@ export function Workspace({ projectId, page }: Props) {
   const step = project && !jobs.active.some((j) => j.kind === "import") ? nextStep(work) : null;
   const takeStep = (s: NextStep) => {
     if (s.tab) setGaraTab(s.tab);
+    if (s.view) requestAnalisiView(s.view);
     go(s.page);
   };
 

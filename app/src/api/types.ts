@@ -237,6 +237,8 @@ export interface AnalysisStats {
   track_median_s?: number;
   smoothed?: { positions: number; tracks: number; median_shift_m: number };
   calibration_checked?: { judged: number; replaced: number };
+  /** Broken tracks joined (engine vision/relink.py): absent on analyses made before it. */
+  relinked?: { version: number; joined: number; tracks_before?: number };
   /** Options of the pre-analysis that differed from the defaults (engine vision/options.py). */
   options?: Record<string, unknown>;
 }

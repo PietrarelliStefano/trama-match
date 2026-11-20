@@ -86,6 +86,14 @@ export function AiPanel({ project, analysis, overlay, onOverlay, teamRight, onTe
       {error && <p className="ai-error">{error}</p>}
 
       {info?.status === "done" && <Reliability info={info} />}
+      {info?.status === "done" && info.has_data && !info.stats.relinked && (
+        <div className="notice ai-relink">
+          <span>Pre-analisi fatta prima del ricollegamento delle tracce: i giocatori persi per un attimo risultano persone diverse. Ricollegarle rende più lunghe le tracce (vista dall'alto, «Segui il giocatore», proposte).</span>
+          <button className="btn sm" onClick={() => void analysis.relink()} disabled={analysis.relinking}>
+            {analysis.relinking ? "Ricollegamento…" : "Ricollega le tracce"}
+          </button>
+        </div>
+      )}
 
       {data && info && (
         <>
@@ -125,7 +133,7 @@ function Reliability({ info }: { info: AnalysisInfo }) {
         </div>
       ))}
       <p className="muted ai-note">
-        {s.analysable} campioni di gioco su {s.samples} · {s.tracks} tracce{s.spare_balls ? ` · ${s.spare_balls} rilevamenti di palloni fuori campo scartati` : ""}{s.elapsed ? ` · ${Math.round(s.elapsed / 60)} min` : ""}
+        {s.analysable} campioni di gioco su {s.samples} · {s.tracks} tracce{s.spare_balls ? ` · ${s.spare_balls} rilevamenti di palloni fuori campo scartati` : ""}{s.relinked ? ` · ${s.relinked.joined} tracce ricollegate` : ""}{s.elapsed ? ` · ${Math.round(s.elapsed / 60)} min` : ""}
       </p>
     </div>
   );

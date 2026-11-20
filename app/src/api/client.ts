@@ -186,6 +186,8 @@ export const api = {
       team_map: { "0": team_map["0"], "1": team_map["1"] },
       home_attacks: team_map.home_attacks ?? null,
     }),
+  relinkAnalysis: (projectId: string, videoId: string) =>
+    request<AnalysisInfo>("POST", `/api/projects/${enc(projectId)}/videos/${enc(videoId)}/analysis/relink`),
   analysisData: (projectId: string, videoId: string) =>
     request<AnalysisData>("GET", `/api/projects/${enc(projectId)}/videos/${enc(videoId)}/analysis/data`),
 
