@@ -46,9 +46,9 @@ ogni analisi nel cloud ha un costo. MatchMind usa Roboflow solo per etichettare 
 
 ## 3. Il set d'oro (per MISURARE)
 
-Circa 200 fotogrammi della **partita di riferimento** (Frosinone–Sassuolo), già scelti dallo script: casuali, attorno a
+Circa 200 fotogrammi di **una gara scelta per misurare** (una qualunque con la pre-analisi; il video è scritto in `set_oro.json`), già scelti dallo script: casuali, attorno a
 tiri e corner, difficili. Servono solo a confrontare il modello vecchio e quello nuovo: **non entrano mai
-nell'addestramento**, e la loro partita resta fuori dai dati di addestramento.
+nell'addestramento**, e la loro partita resta fuori dai dati di addestramento (`--escludi <set_oro>/set_oro.json`). Se anche Frosinone–Sassuolo finisce nell'addestramento, la prova «tratto» su quella gara (sezione 12) non vale più: tienila fuori anche lei o fai la prova su un'altra gara mai usata.
 
 ```bash
 engine/.venv/bin/python scripts/eval/golden_frames.py Dati/progetti/<gara di riferimento>
