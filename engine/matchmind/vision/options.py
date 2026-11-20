@@ -44,7 +44,13 @@ DEFAULTS: dict[str, Any] = {
     "ball_fps": 0.0,                  # e.g. 10: the ball is also looked for between two samples, when fast or lost
     "detect_tiles": False,            # players and ball from two tiles of the frame (twice the detail, twice the time)
     "detect_height": 720,             # 1080: the tiles are cut from the 1080p picture (with detect_tiles)
+    # Which detector: "yolo" (scripts/install-ai.sh) or "rfdetr" (trained with Roboflow / rfdetr, installed with
+    # scripts/roboflow/install_model.py as `detector_rfdetr` in models.json; docs/ROBOFLOW.md). Compare first with
+    # scripts/eval/compare_detectors.py.
+    "detector": "yolo",
 }
+
+DETECTORS = ("yolo", "rfdetr")
 
 
 def _valid(name: str, value: Any) -> bool:
@@ -55,6 +61,8 @@ def _valid(name: str, value: Any) -> bool:
         return value is None or (isinstance(value, (int, float)) and not isinstance(value, bool) and 0.01 <= value <= 0.3)
     if name == "detect_height":
         return value in (720, 1080)
+    if name == "detector":
+        return value in DETECTORS
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return False
     return value >= 0

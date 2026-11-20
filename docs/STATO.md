@@ -284,6 +284,8 @@ l'uso personale); chiave AI dal server di Trama; `.app` autonoma firmata e notar
    - contrasto da verificare (≥ 4,5:1 per il testo, ≥ 3:1 per bordi e icone) su pulsanti, schede e coda Proposte; niente colori nuovi fuori da `global.css`;
    - quando sarà pubblicato `@mind/tokens` (GitHub Packages, repo `mind`), `global.css` prende i valori da lì invece di riscriverli.
 
+16. **Rilevatore RF-DETR da Roboflow** (preparato il 20 novembre 2026, guida in `docs/ROBOFLOW.md`): codice, script e test pronti, opzione `detector` **spenta** (`yolo`). L'analista ha caricato su Roboflow i 200 fotogrammi del set d'oro di Frosinone–Sassuolo (`set_oro_9a9bec27277a`): vanno corretti a mano e tenuti **tutti in Test**, mai usati per addestrare. Per il training: progetto separato con `prepare_dataset.py gare --escludi <gara del set d'oro>` più eventualmente un dataset pubblico con licenza chiara; *Custom Training* con RF-DETR (non NAS/Plus), poi controllare se il piano gratuito permette di scaricare i pesi, altrimenti strada B (Colab, `train_rfdetr.py`). Accendere solo se `compare_detectors.py oro` lo dà migliore di YOLO; per la vendita servono comunque pesi con licenza commerciale (RF-DETR è Apache-2.0, i dati vanno controllati).
+
 ## Errori da non ripetere
 
 - La finestra dell'app (WKWebView) può tenersi in cache `index.html` e riaprire una versione vecchia senza chiedere nulla al motore. Ora la pagina esce con `Cache-Control: no-cache` e la finestra apre `/?v=<data della build>`. Per capire quale versione gira: cerca `GET /assets/index-` in `Dati/log/matchmind.log`.

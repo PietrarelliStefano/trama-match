@@ -5,7 +5,7 @@
 Senza argomenti cerca i modelli dove li cerca MatchMind (`Dati/models` accanto al programma, oppure
 `~/MatchMind/models`, o `$MATCHMIND_HOME/models`). Non modifica nulla e funziona anche senza modelli (lo dice ed esce).
 
-Per rilevatore (`detector`) e punti del campo (`pitch`) stampa i millisecondi per immagine (mediana e minimo su
+Per rilevatore (`detector`), rilevatore RF-DETR se installato (`detector_rfdetr`, docs/ROBOFLOW.md) e punti del campo (`pitch`) stampa i millisecondi per immagine (mediana e minimo su
 `giri` esecuzioni, dopo 3 di riscaldamento) con:
 - CPUExecutionProvider;
 - CoreMLExecutionProvider (com'è usato oggi dal programma, se disponibile);
@@ -65,11 +65,12 @@ def main() -> int:
     else:
         print("CoreML non è disponibile qui (non è un Mac, o onnxruntime senza CoreML): solo CPU.")
     best: dict[str, float] = {}
-    for name in ("detector", "pitch"):
+    for name in ("detector", "detector_rfdetr", "pitch"):
         entry = info.get(name)
         path = folder / entry["file"] if entry else None
         if path is None or not path.is_file():
-            print(f"{name}: file mancante, saltato.")
+            if name != "detector_rfdetr":
+                print(f"{name}: file mancante, saltato.")
             continue
         size = int(entry.get("imgsz", 640))
         blob = np.random.default_rng(0).random((1, 3, size, size), dtype=np.float32)
@@ -92,13 +93,16 @@ def main() -> int:
                 used = session.get_providers()[0]
                 median = statistics.median(times)
                 print(f"  {label:34s} mediana {median:7.1f} ms · minimo {min(times):7.1f} ms · pronto in {ready:5.1f} s · eseguito con {used}")
-                if name == "detector":
-                    best[label] = median
+                if name.startswith("detector"):
+                    best[f"{label} · {name}"] = median
             except Exception as exc:  # noqa: BLE001 - a provider that fails must not hide the others
                 print(f"  {label:34s} non riuscito: {type(exc).__name__}: {str(exc)[:160]}")
-    if best:
-        label, ms = min(best.items(), key=lambda kv: kv[1])
-        print(f"\nPartita intera ({SAMPLES} campioni), solo rilevatore, col modo più veloce ({label}, {ms:.1f} ms):")
+    for which in ("detector", "detector_rfdetr"):
+        mine = {k: v for k, v in best.items() if k.endswith(f"· {which}")}
+        if not mine:
+            continue
+        label, ms = min(mine.items(), key=lambda kv: kv[1])
+        print(f"\nPartita intera ({SAMPLES} campioni), solo {which}, col modo più veloce ({label}, {ms:.1f} ms):")
         for n, what in ((1, "com'è oggi (più i ritagli del pallone quando serve)"), (2, "due ritagli sempre"), (3, "due ritagli + immagine intera")):
             print(f"  {n} esecuzion{'e' if n == 1 else 'i'} per campione: {SAMPLES * n * ms / 60000:5.1f} minuti · {what}")
     return 0

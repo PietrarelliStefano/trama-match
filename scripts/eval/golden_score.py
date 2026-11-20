@@ -5,6 +5,8 @@
 
 Il modello è ciò che sta in `set_oro.json` (scritto da golden_frames.py). La verità può arrivare in due modi:
 - `riquadri=`: i riquadri corretti in COCO (esportati da CVAT «COCO 1.0», stesse categorie e stessi nomi dei file);
+  oppure l'export «COCO» di Roboflow con le 4 classi ball / goalkeeper / player / referee (docs/ROBOFLOW.md: nomi dei
+  file e immagini ridimensionate vanno bene, senza squadra);
   `campo=`: i punti del campo corretti in «COCO Keypoints 1.0» (categoria `campo`, punti `p00`…`p28`);
 - `corretto=`: un file con la stessa forma di `set_oro.json` (per ogni fotogramma `objs` con `box` e `category`,
   `ball`, `pitch_points`), per chi corregge con un altro strumento.
@@ -42,10 +44,25 @@ def iou(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return inter / (area(a)[:, None] + area(b)[None] - inter + 1e-9)
 
 
+# The four classes of a Roboflow project (docs/ROBOFLOW.md) are accepted for the truth too, without the team.
+ENGLISH = {"player": "giocatore", "goalkeeper": "portiere", "referee": "arbitro", "ball": "pallone"}
+SIZE = (1280, 720)
+
+
 def split(category: str) -> tuple[str, int]:
     """("giocatore" | "portiere" | "arbitro" | "pallone", team 0 / 1 / -1)."""
+    if category.lower() in ENGLISH:
+        return ENGLISH[category.lower()], -1
     kind, _, team = category.partition("_")
     return kind, int(team) if team in ("0", "1") else -1
+
+
+def frame_key(name: str) -> str:
+    """The same frame whatever the tool did to its name: golden_frames.py names start with a 4-digit number
+    (`0001_00012.3.png`), which Roboflow keeps while renaming the rest (`0001_00012-3_png.rf.<hash>.jpg`)."""
+    base = Path(name).name
+    head = base.split("_", 1)[0]
+    return head if len(head) == 4 and head.isdigit() else base
 
 
 def from_coco(boxes: dict[str, Any] | None, pitch: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
@@ -54,13 +71,20 @@ def from_coco(boxes: dict[str, Any] | None, pitch: dict[str, Any] | None) -> dic
     if boxes is not None:
         names = {c["id"]: c["name"] for c in boxes["categories"]}
         files = {im["id"]: im["file_name"] for im in boxes["images"]}
+        # Pictures resized by the labelling tool: boxes back to 1280×720.
+        scale = {im["id"]: (SIZE[0] / im["width"], SIZE[1] / im["height"]) if im.get("width") and im.get("height") else (1.0, 1.0)
+                 for im in boxes["images"]}
         for name in files.values():
-            out.setdefault(Path(name).name, {})["objs"] = []
-            out[Path(name).name]["ball"] = None
+            out.setdefault(frame_key(name), {})["objs"] = []
+            out[frame_key(name)]["ball"] = None
         for a in boxes["annotations"]:
-            frame = out[Path(files[a["image_id"]]).name]
+            if a["category_id"] not in names or split(names[a["category_id"]])[0] not in ("giocatore", "portiere", "arbitro", "pallone"):
+                continue   # e.g. the parent category of a Roboflow export
+            frame = out[frame_key(files[a["image_id"]])]
+            sx, sy = scale[a["image_id"]]
             x, y, w, h = a["bbox"]
-            if names[a["category_id"]] == "pallone":
+            x, y, w, h = x * sx, y * sy, w * sx, h * sy
+            if split(names[a["category_id"]])[0] == "pallone":
                 frame["ball"] = [x + w / 2, y + h / 2]
             else:
                 frame["objs"].append({"box": [x, y, x + w, y + h], "category": names[a["category_id"]]})
@@ -73,7 +97,7 @@ def from_coco(boxes: dict[str, Any] | None, pitch: dict[str, Any] | None) -> dic
             kp = a["keypoints"]
             idx = order.get(a["category_id"]) or list(range(len(kp) // 3))
             points = [[idx[k], kp[3 * k], kp[3 * k + 1]] for k in range(len(kp) // 3) if kp[3 * k + 2] > 0]
-            out.setdefault(Path(files[a["image_id"]]).name, {})["pitch_points"] = points
+            out.setdefault(frame_key(files[a["image_id"]]), {})["pitch_points"] = points
     return out
 
 
@@ -84,7 +108,7 @@ def score(model: dict[str, Any], truth: dict[str, dict[str, Any]], min_iou: floa
     frame_err: list[tuple[float, str]] = []
     used = {"riquadri": 0, "campo": 0}
     for f in model["frames"]:
-        t = truth.get(Path(f["file"]).name)
+        t = truth.get(frame_key(f["file"]))
         if t is None:
             continue
         if "objs" in t:
@@ -153,7 +177,7 @@ def main() -> int:
     model = json.loads(path.read_text(encoding="utf-8"))
     load = lambda key: json.loads(Path(args[key]).read_text(encoding="utf-8")) if args.get(key) else None  # noqa: E731
     if args.get("corretto"):
-        truth = {Path(f["file"]).name: f for f in load("corretto")["frames"]}
+        truth = {frame_key(f["file"]): f for f in load("corretto")["frames"]}
     elif args.get("riquadri") or args.get("campo"):
         truth = from_coco(load("riquadri"), load("campo"))
     else:

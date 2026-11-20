@@ -28,6 +28,7 @@ class JobRunner:
         self.store = store
         self.home = home
         self._models = None
+        self._models_detector = "yolo"   # which detector `_models` holds (option `detector`)
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="matchmind-job")
         self._queued: set[tuple[str, str]] = set()
         self._analyses: set[tuple[str, str]] = set()
@@ -355,10 +356,18 @@ class JobRunner:
                 source = Path(video["proxy_path"])
             else:
                 raise media.MediaError(f"Video non trovato: {video['path']}")
-            if self._models is None:
+            # Read at every analysis: `Dati/visione.json` can be changed without restarting (vision/options.py).
+            from .vision import options as vision_options
+
+            opts = vision_options.load(self.home)
+            if self._models is None or self._models_detector != opts["detector"]:
                 if self.home is None or not vision_models.describe(self.home)["installed"]:
                     raise media.MediaError("Modelli AI non installati: esegui scripts/install-ai.sh")
-                self._models = vision_models.load(self.home)
+                try:
+                    self._models = vision_models.load(self.home, opts["detector"])
+                except FileNotFoundError as exc:
+                    raise media.MediaError(str(exc)) from exc
+                self._models_detector = opts["detector"]
             self.store.set_analysis_state(project_id, video_id, status="running", progress=0)
             last = 0.0
 
@@ -370,11 +379,8 @@ class JobRunner:
                     last = now
                     self.store.set_analysis_state(project_id, video_id, status="running", progress=value)
 
-            # Read at every analysis: `Dati/visione.json` can be changed without restarting (vision/options.py).
-            from .vision import options as vision_options
-
             result = pipeline.analyze(source, self._models, fps=5.0, duration=video["duration"] or None, progress=progress,
-                                      options=vision_options.load(self.home))
+                                      options=opts)
             pipeline.save(result, self.store.analysis_path(project_id, video_id))
             project = self.store.get_project(project_id, with_videos=False)
             team_map = guess_team_map((result.get("teams") or {}).get("colors_bgr"), project["home_color"], project["away_color"])

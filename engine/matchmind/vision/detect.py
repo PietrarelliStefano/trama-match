@@ -1,4 +1,10 @@
-"""Players, goalkeepers, referees and ball with a football-trained YOLO model (ONNX)."""
+"""Players, goalkeepers, referees and ball with a football-trained detector (ONNX).
+
+Two backends with the same contract (`__call__(frame) -> Detections`, boxes in frame pixels):
+- `Detector`: YOLO (v8/11 or end-to-end YOLO26), the one installed by scripts/install-ai.sh;
+- `RfDetrDetector`: RF-DETR (Apache-2.0) exported to ONNX by `rfdetr`, chosen with the option `detector: "rfdetr"`
+  (vision/options.py) once installed with scripts/roboflow/install_model.py. Off by default.
+"""
 
 from __future__ import annotations
 
@@ -7,7 +13,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .onnx import letterbox, nms, session
+from .onnx import Letterbox, letterbox, nms, session
 
 KINDS = ("player", "goalkeeper", "referee", "ball")
 MAX_BALLS = 5
@@ -127,3 +133,111 @@ def detect_tiles(detector: "Detector", frame: np.ndarray, out_size: tuple[int, i
     if out_size is not None and (out_size[0] != w or out_size[1] != h):
         boxes = boxes * np.array([out_size[0] / w, out_size[1] / h, out_size[0] / w, out_size[1] / h], np.float32)
     return Detections(boxes, scores, kinds)
+
+
+# Names a RF-DETR model may use for our kinds. "person" and "sports ball" are the COCO classes of the pretrained
+# checkpoints: only for trying the backend, a COCO model knows nothing of goalkeepers and referees.
+RFDETR_ALIASES = {"person": "player", "sports ball": "ball", "football": "ball", "players": "player",
+                  "goalkeepers": "goalkeeper", "referees": "referee", "goalie": "goalkeeper", "keeper": "goalkeeper"}
+IMAGENET_MEAN = np.array([0.485, 0.456, 0.406], np.float32)
+IMAGENET_STD = np.array([0.229, 0.224, 0.225], np.float32)
+
+
+def _sigmoid(x: np.ndarray) -> np.ndarray:
+    return 1.0 / (1.0 + np.exp(-np.clip(x, -50, 50)))
+
+
+class RfDetrDetector:
+    """RF-DETR exported to ONNX by `rfdetr` (`model.export()`).
+
+    Input: one RGB picture squeezed to `input_size` × `input_size` (RF-DETR trains on a square resize, not a
+    letterbox), ImageNet mean and standard deviation. Outputs: `dets` (1, queries, 4) boxes as centre x, centre y,
+    width, height normalised to the input, and `labels` (1, queries, classes) logits, one sigmoid per class (no
+    softmax, no background column). As in rfdetr's own post-processing the best (query, class) pairs are taken
+    over all classes; a DETR needs no NMS, but people get a class-agnostic one all the same (a query can score
+    both "player" and "goalkeeper") and at most MAX_BALLS balls are kept, as with the YOLO detector.
+
+    `session`: anything with `get_inputs()` and `run(None, feed)` (tests pass a stand-in); otherwise `path` is opened
+    with ONNX Runtime. `resize`: "stretch" (as trained) or "letterbox" (for a model fine-tuned on padded pictures).
+    """
+
+    def __init__(self, path: Path | None, class_names: dict[int, str], input_size: int = 560,
+                 conf: float = 0.3, ball_conf: float = 0.15, iou: float = 0.5, resize: str = "stretch",
+                 top_k: int = 300, session_=None):
+        self.session = session_ if session_ is not None else session(path)
+        self.input = self.session.get_inputs()[0].name
+        self.size = int(input_size)
+        self.conf, self.ball_conf, self.iou = conf, ball_conf, iou
+        self.low_conf: float | None = None
+        self.resize = resize
+        self.top_k = top_k
+        self.class_map: dict[int, int] = {}
+        for k, v in class_names.items():
+            name = str(v).lower().strip()
+            name = RFDETR_ALIASES.get(name, name)
+            if name in KINDS:
+                self.class_map[int(k)] = KINDS.index(name)
+        self._outputs: tuple[int, int] | None = None   # (index of the boxes, index of the logits)
+
+    def _blob(self, frame: np.ndarray) -> tuple[np.ndarray, Letterbox | None]:
+        import cv2
+
+        h, w = frame.shape[:2]
+        if self.resize == "letterbox":
+            blob, lb = letterbox(frame, self.size)
+            picture = blob[0].transpose(1, 2, 0)          # RGB 0..1, HWC
+        else:
+            lb = None
+            picture = cv2.resize(frame, (self.size, self.size), interpolation=cv2.INTER_LINEAR)[:, :, ::-1].astype(np.float32) / 255.0
+        picture = (picture - IMAGENET_MEAN) / IMAGENET_STD
+        return np.ascontiguousarray(picture.transpose(2, 0, 1)[None], dtype=np.float32), lb
+
+    def _split(self, outs: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
+        """(boxes (queries, 4), logits (queries, classes)) whatever the order of the outputs."""
+        if self._outputs is None:
+            names = [o.name for o in self.session.get_outputs()] if hasattr(self.session, "get_outputs") else []
+            if "dets" in names and "labels" in names:
+                self._outputs = (names.index("dets"), names.index("labels"))
+            else:
+                box = next(i for i, o in enumerate(outs) if o.shape[-1] == 4)
+                self._outputs = (box, 1 - box)
+        b, c = self._outputs
+        return np.asarray(outs[b])[0], np.asarray(outs[c])[0]
+
+    def __call__(self, frame: np.ndarray) -> Detections:
+        h, w = frame.shape[:2]
+        blob, lb = self._blob(frame)
+        boxes_n, logits = self._split(self.session.run(None, {self.input: blob}))
+        prob = _sigmoid(logits.astype(np.float32))
+        mapped = np.full(prob.shape[1], -1, int)
+        for c, kind in self.class_map.items():
+            if 0 <= c < len(mapped):
+                mapped[c] = kind
+        prob = np.where(mapped[None] >= 0, prob, 0.0)
+        floor = min(self.ball_conf, self.conf if self.low_conf is None else min(self.conf, self.low_conf))
+        flat = prob.ravel()
+        cand = np.flatnonzero(flat >= floor)
+        if len(cand) > self.top_k:
+            cand = cand[np.argsort(flat[cand])[::-1][:self.top_k]]
+        queries, classes = cand // prob.shape[1], cand % prob.shape[1]
+        scores, kinds = flat[cand], mapped[classes]
+        ball = kinds == KINDS.index("ball")
+        people_min = self.conf if self.low_conf is None else min(self.conf, self.low_conf)
+        keep = scores >= np.where(ball, self.ball_conf, people_min)
+        queries, scores, kinds = queries[keep], scores[keep], kinds[keep]
+        cx, cy, bw, bh = boxes_n[queries].T.astype(np.float32)
+        xyxy = np.stack([cx - bw / 2, cy - bh / 2, cx + bw / 2, cy + bh / 2], axis=1) if len(queries) else np.zeros((0, 4), np.float32)
+        if lb is None:
+            xyxy = xyxy * np.array([w, h, w, h], np.float32)
+        elif len(xyxy):
+            xyxy = lb.to_frame((xyxy * self.size).reshape(-1, 2, 2)).reshape(-1, 4)
+        if len(xyxy):
+            xyxy = np.clip(xyxy, 0, [w, h, w, h]).astype(np.float32)
+            people = kinds != KINDS.index("ball")
+            idx_people = np.where(people)[0]
+            idx_people = idx_people[nms(xyxy[idx_people], scores[idx_people], self.iou)]
+            idx_ball = np.where(~people)[0]
+            idx_ball = idx_ball[nms(xyxy[idx_ball], scores[idx_ball], self.iou)][:MAX_BALLS]
+            sel = np.concatenate([idx_people, idx_ball]).astype(int)
+            xyxy, scores, kinds = xyxy[sel], scores[sel], kinds[sel]
+        return Detections(xyxy.reshape(-1, 4).astype(np.float32), scores.astype(np.float32), kinds.astype(int))
