@@ -145,7 +145,7 @@ export function RankingDialog({ choice, onSave, onLearn, onClose }: Props) {
         <button className="btn sm" onClick={() => void learn()} disabled={!!learning}>
           {learning ? `Leggo le gare${learning.total ? ` (${Math.min(learning.total, learning.done + 1)} di ${learning.total})` : ""}…` : model ? "Impara di nuovo dalle mie scelte" : "Impara dalle mie scelte"}
         </button>
-        {learnNote && <span className="rk-learn-note">{learnNote}</span>}
+        {learnNote && <span className="rk-learn-note warn-icon">{learnNote}</span>}
       </div>
       {model && (
         <>

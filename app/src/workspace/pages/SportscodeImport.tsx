@@ -491,7 +491,7 @@ function MappingDialog({ project, file, onClose, onDone }: DialogProps) {
       )}
       {same > 0 && (
         <div className="notice sc-same" role="status">
-          <span>
+          <span className="warn-icon">
             <b>{same} clip coincidono con tag già confermati</b> su questo video (stesso codice, stessa squadra, stessi tempi): importandole
             avresti dei doppioni tra le proposte.
           </span>

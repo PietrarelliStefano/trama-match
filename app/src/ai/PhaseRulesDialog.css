@@ -65,7 +65,7 @@
 .pr-pitch { fill: var(--pitch); }
 .pr-line { fill: none; stroke: var(--pitch-line); stroke-opacity: 0.5; stroke-width: 0.35; }
 .pr-band { fill-opacity: 0.42; }
-.pr-band.low { fill: var(--primary); }
+.pr-band.low { fill: var(--focus); }
 .pr-band.mid { fill: var(--ok); fill-opacity: 0.3; }
 .pr-band.high { fill: var(--accent); fill-opacity: 0.32; }
 .pr-band.strong { fill-opacity: 0.55; }

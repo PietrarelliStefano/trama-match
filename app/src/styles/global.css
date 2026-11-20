@@ -13,15 +13,16 @@
   --faint: #737d89; /* solo testo secondario grande o decorazioni: per il testo usare --muted */
   --accent: #e6ad46; /* testina, selezione */
   --accent-ink: #1d1503;
-  --primary: #2f6fe0; /* azioni: bianco sopra 4,7:1 */
-  --primary-hover: #2a63cc;
-  --primary-active: #2659bb;
-  --primary-ink: #ffffff;
+  --primary: #e6ad46; /* azione principale, colore della marca Mind: testo scuro sopra 9:1, mai bianco */
+  --primary-hover: #efbd62;
+  --primary-active: #d49a33;
+  --primary-ink: #1d1503;
   --focus: #5b97ff; /* anello del focus: >= 5:1 su sfondi e pannelli */
   --ok: #3ccf8e;
-  --warn: #f2b84b;
+  --warn: #f08a3c; /* arancio, distinto dall'ambra: >= 5,8:1 sui pannelli; sempre con un'icona (.warn-icon) */
   --danger: #f2615c;
   --danger-strong: #c93c37; /* fondo dei pulsanti pieni: bianco sopra 5:1 */
+  --danger-ink: #ffffff;
   --pitch: #14281a; /* prato */
   --pitch-line: rgba(255, 255, 255, 0.55);
   --card-yellow: #f5c518;
@@ -32,7 +33,7 @@
   --shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.5);
   --ring-soft: rgba(255, 255, 255, 0.18); /* contorno di pallini e stemmi */
 
-  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
 
   --fs-xs: 11px;
@@ -87,7 +88,7 @@ h1, h2, h3 { margin: 0; text-wrap: balance; font-weight: 600; }
 .btn.primary:hover:not(:disabled) { background: var(--primary-hover); border-color: var(--primary-hover); }
 .btn.primary:active:not(:disabled) { background: var(--primary-active); border-color: var(--primary-active); }
 .btn.danger { color: var(--danger); }
-.btn.danger.solid { background: var(--danger-strong); border-color: var(--danger-strong); color: var(--primary-ink); }
+.btn.danger.solid { background: var(--danger-strong); border-color: var(--danger-strong); color: var(--danger-ink); }
 .btn.danger.solid:hover:not(:disabled) { background: color-mix(in srgb, var(--danger-strong) 88%, black); }
 .btn.ghost { background: transparent; border-color: transparent; }
 .btn.ghost:hover:not(:disabled) { background: var(--raise); }
@@ -96,7 +97,8 @@ h1, h2, h3 { margin: 0; text-wrap: balance; font-weight: 600; }
 /* Disabled ghost and icon buttons keep an outline, so they stay recognisable as buttons. */
 .btn.ghost:disabled, .btn.icon:disabled { border-color: var(--line); color: var(--muted); }
 /* Toggle buttons: pressed state (use with aria-pressed). */
-.btn.on, .btn.on:hover:not(:disabled) { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+/* Acceso: ambra tenue col bordo, per non confondersi con l'azione principale (ambra piena). */
+.btn.on, .btn.on:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 22%, var(--raise)); color: var(--fg); border-color: var(--accent); }
 .btn.sm { height: 26px; padding: 0 8px; font-size: var(--fs-sm); }
 .btn.icon { width: 30px; padding: 0; }
 .btn.sm.icon { width: 26px; }
@@ -143,6 +145,9 @@ h1, h2, h3 { margin: 0; text-wrap: balance; font-weight: 600; }
 }
 .badge.ok { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
 .badge.warn { color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
+/* Il colore di avviso non basta da solo (vicino all'ambra della marca): ogni avviso porta il triangolo. */
+.badge.warn::before, .warn-icon::before { content: "\26A0\FE0E"; font-weight: 400; }
+.warn-icon::before { margin-right: 4px; }
 .badge.danger { color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, transparent); }
 
 .team-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; box-shadow: 0 0 0 1px var(--ring-soft); }

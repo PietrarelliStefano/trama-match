@@ -540,7 +540,7 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
               <section className="report-sec report-panel" aria-label={meta.title}>
                 <header className="report-panel-head">
                   <h3>{meta.number ? `${meta.number} · ` : ""}{meta.title}</h3>
-                  <span className={`report-state ${statuses[section].state}`}>{statuses[section].text}</span>
+                  <span className={`report-state ${statuses[section].state}${statuses[section].state === "todo" ? " warn-icon" : ""}`}>{statuses[section].text}</span>
                   {inPdf && (
                     <label className="report-include">
                       <input type="checkbox" checked={doc.sections?.[inPdf] !== false} onChange={(e) => patch((d) => ({ sections: { ...d.sections!, [inPdf]: e.target.checked } }))} /> nel PDF

@@ -53,7 +53,6 @@
 .editor-menu-list button { display: grid; gap: 2px; padding: 7px 9px; border: 0; border-radius: var(--r-sm); background: none; color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
 .editor-menu-list button:hover, .editor-menu-list button:focus-visible { background: var(--raise); }
 .editor-menu-list button span { font-size: var(--fs-xs); }
-.editor-edit .btn.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 
 .editor-seqbar { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .seq-select { width: auto; min-width: 160px; height: 28px; font-weight: 600; }
@@ -121,7 +120,6 @@
 .ei-section { display: grid; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
 .ei-section h4 { margin: 0; font-size: var(--fs-sm); color: var(--muted); font-weight: 600; }
 .ei-chips { display: flex; gap: 4px; flex-wrap: wrap; }
-.ei-chips .btn.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 .ei-listrow { display: flex; align-items: center; gap: 4px; font-size: var(--fs-sm); }
 .ei-listrow > span { flex: 1; min-width: 0; }
 .ei-note { font-size: var(--fs-xs); margin: 0; }

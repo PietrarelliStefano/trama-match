@@ -26,7 +26,7 @@ export function NoticeHost() {
             }
           }}
         >
-          <span className="notice-text">{n.text}</span>
+          <span className={`notice-text${n.tone === "warn" ? " warn-icon" : ""}`}>{n.text}</span>
           {n.action && (
             <button className="btn sm notice-action" onClick={() => notices.act(n.id)}>
               {n.action.label}

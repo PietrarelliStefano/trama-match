@@ -102,7 +102,7 @@ export function GaraPage({ project, onChange, reload, dataVersion = 0 }: Props) 
         {GARA_TABS.map((t) => (
           <button key={t.id} id={`gara-tab-${t.id}`} role="tab" aria-selected={tab === t.id} aria-controls="gara-panel" className={`part-tab${tab === t.id ? " active" : ""}`} onClick={() => setGaraTab(t.id)}>
             {t.label}
-            {counts[t.id] && <span className={`gara-tab-note tabular${t.id === "video" && withKickoff < project.videos.length ? " warn" : ""}`}> {counts[t.id]}</span>}
+            {counts[t.id] && <span className={`gara-tab-note tabular${t.id === "video" && withKickoff < project.videos.length ? " warn warn-icon" : ""}`}> {counts[t.id]}</span>}
           </button>
         ))}
       </div>
@@ -348,9 +348,9 @@ function VideoStatus({ video, onRetry }: { video: Video; onRetry: () => void }) 
         </button>
       </span>
     );
-  if (video.proxy_status === "pending") return <span className="badge warn">In coda</span>;
+  if (video.proxy_status === "pending") return <span className="badge">In coda</span>;
   if (video.proxy_status === "running")
-    return <span className="badge warn tabular">In preparazione {Math.round(video.proxy_progress * 100)}%</span>;
+    return <span className="badge tabular">In preparazione {Math.round(video.proxy_progress * 100)}%</span>;
   return <span className="badge ok">Pronto</span>;
 }
 

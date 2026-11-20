@@ -133,7 +133,7 @@ export function MetricsPanel({ source, load, rules, video, team, names, colors, 
         </div>
       </div>
       {coverage < 0.5 && (
-        <p className="mx-warn">
+        <p className="mx-warn warn-icon">
           Solo nel {Math.round(coverage * 100)}% del gioco si vedono almeno {MIN_PLAYERS} giocatori di movimento di {names[team]} sul campo: valori indicativi.
         </p>
       )}
@@ -344,7 +344,7 @@ function Chart(p: ChartsProps & { metric: Metric; width: number; x: (t: number) 
           <b>{p.minute(p.metrics.times[at])}</b>
           <span>{p.names[team]} {num(mine[at].value)}</span>
           <span className="muted">{p.names[opponent]} {num(theirs[at].value)}</span>
-          {mine[at].scarce && <span className="mx-tip-warn">dati scarsi ({Math.round(mine[at].seconds)} s)</span>}
+          {mine[at].scarce && <span className="mx-tip-warn warn-icon">dati scarsi ({Math.round(mine[at].seconds)} s)</span>}
         </div>
       )}
     </div>

@@ -436,7 +436,7 @@ function ItemPanel(props: Props & { item: Item }) {
           </label>
           {stale && sourceEvent && (
             <div className="notice ei-stale">
-              Il tag d'origine è stato modificato in Analisi.
+              <span className="warn-icon">Il tag d'origine è stato modificato in Analisi.</span>
               <button
                 className="btn sm"
                 onClick={() => onItem({ src_in: sourceEvent.start, src_out: sourceEvent.end, event_start: sourceEvent.start, event_end: sourceEvent.end } as Partial<ClipItem>)}

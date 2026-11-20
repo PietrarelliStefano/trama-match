@@ -162,7 +162,7 @@ export function Workspace({ projectId, page }: Props) {
               aria-label={`Prossimo passo: ${step.label}`}
             >
               <span className="ws-next-eyebrow" aria-hidden>Prossimo passo</span>
-              <span className="ws-next-label">{step.label}</span>
+              <span className={`ws-next-label${step.tone === "warn" ? " warn-icon" : ""}`}>{step.label}</span>
               <span aria-hidden>→</span>
             </button>
           )}

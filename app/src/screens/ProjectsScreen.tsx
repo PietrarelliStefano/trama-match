@@ -267,7 +267,7 @@ export function ProjectsScreen() {
               {step && (
                 <button className={`match-next${step.tone ? ` ${step.tone}` : ""}`} onClick={() => take(p.id, step)} title={step.title} aria-label={`Prossimo passo per ${p.name}: ${step.label}`}>
                   <span className="match-next-eyebrow">Prossimo passo</span>
-                  <span className="match-next-label">{step.label}</span>
+                  <span className={`match-next-label${step.tone === "warn" ? " warn-icon" : ""}`}>{step.label}</span>
                   <span aria-hidden>→</span>
                 </button>
               )}

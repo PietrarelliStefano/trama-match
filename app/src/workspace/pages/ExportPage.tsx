@@ -272,7 +272,7 @@ export function ExportPage({ project }: { project: Project }) {
               <li className="job" id="job-prep">
                 <div className="job-top">
                   <b className="job-name">{prep.name}</b>
-                  <span className="badge warn tabular">{Math.round(prepProgress(prep.done, prep.total, prep.share) * 100)}%</span>
+                  <span className="badge tabular">{Math.round(prepProgress(prep.done, prep.total, prep.share) * 100)}%</span>
                 </div>
                 <div className="progress"><i style={{ width: `${prepProgress(prep.done, prep.total, prep.share) * 100}%` }} /></div>
                 <div className="job-actions">
@@ -351,6 +351,6 @@ function JobStatus({ job, percent }: { job: ExportJob; percent: number }) {
   if (job.status === "done") return <span className="badge ok">{STATUS_LABELS.done}</span>;
   if (job.status === "error") return <span className="badge danger">{STATUS_LABELS.error}</span>;
   if (job.status === "cancelled") return <span className="badge">{STATUS_LABELS.cancelled}</span>;
-  if (job.status === "pending") return <span className="badge warn">{STATUS_LABELS.pending}</span>;
-  return <span className="badge warn tabular">{percent}%</span>;
+  if (job.status === "pending") return <span className="badge">{STATUS_LABELS.pending}</span>;
+  return <span className="badge tabular">{percent}%</span>;
 }
