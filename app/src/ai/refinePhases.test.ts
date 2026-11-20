@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { AnalysisData, AnalysisInfo, AnalysisObject, AnalysisSample, TagEvent } from "../api/types";
-import { buildCodebook, GENERIC_TRANSITIONS, inCodeWindow, keyConflicts } from "../analysis/codebook";
+import { buildCodebook, GENERIC_PHASES, GENERIC_TRANSITIONS, inCodeWindow, keyConflicts } from "../analysis/codebook";
 import { readEvent } from "../analysis/perspective";
 import { keyForCode } from "../analysis/tagging";
-import { applySuggestion, applySuggestions, genericOf, refineTransitions, suggestionText, type Suggestion } from "./refineTransitions";
+import { alignHalves } from "./ai";
+import { applySuggestion, applySuggestions, genericOf, genericWords, refinePhases, suggestionText, type Suggestion } from "./refinePhases";
+import { refineTransitions } from "./refineTransitions";
 
 const map: AnalysisInfo["team_map"] = { "0": "home", "1": "away", home_attacks: "right" };
 type Pt = [number, number];
@@ -136,13 +138,16 @@ describe("generic transition codes", () => {
     expect(keyConflicts(book).size).toBe(0);
     expect(keyForCode(book, "", false)).toBeNull();
     expect(book.moments.filter(inCodeWindow).some((c) => c.generic)).toBe(false);
-    expect(book.moments.filter(inCodeWindow)).toHaveLength(book.moments.length - 2);
+    expect(book.moments.filter(inCodeWindow)).toHaveLength(book.moments.length - 3);
     const keyed = buildCodebook({ codes: { transizione_pos: { key: "N" } } });
     expect(keyed.moments.filter(inCodeWindow).map((c) => c.id)).toContain("transizione_pos");
     expect(keyForCode(keyed, "N", false)?.code.id).toBe("transizione_pos");
     expect(keyConflicts(keyed).size).toBe(0);
-    for (const [generic, subs] of Object.entries(GENERIC_TRANSITIONS)) {
-      for (const id of subs) expect(book.byId.get(id)).toMatchObject({ moment: "transizione", side: book.byId.get(generic)!.kind === "moment" ? (book.byId.get(generic) as { side: string }).side : "" });
+    expect(GENERIC_TRANSITIONS).toBe(GENERIC_PHASES);
+    for (const [generic, subs] of Object.entries(GENERIC_PHASES)) {
+      const g = book.byId.get(generic) as { moment: string; side: string; generic?: boolean };
+      expect(g.generic).toBe(true);
+      for (const id of subs) expect(book.byId.get(id)).toMatchObject({ moment: g.moment, side: g.side });
     }
   });
 
@@ -153,5 +158,138 @@ describe("generic transition codes", () => {
     expect(readEvent(tp, "away", book)).toMatchObject({ momento: "TN", name: "Loro transizione positiva", own: false });
     expect(readEvent(tn, "home", book)).toMatchObject({ momento: "TN", name: "Transizione negativa", own: true });
     expect(readEvent(tn, "away", book)).toMatchObject({ momento: "TP", name: "Loro transizione negativa", own: false });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Generic development («Sviluppo» from Sportscode): medio or alto from where the team has the ball.
+
+const dev = (id: string, owner: "home" | "away" = "home", start = 10, end = 25): TagEvent => ({
+  id, video_id: "v", kind: "moment", moment: "possesso", owner, attack_phase: "sviluppo", defense_phase: "", code: "", at: null, start, end,
+  labels: {}, players: [], note: "", origin: "import", status: "proposed", ai_score: null, ai_reason: "Da Sportscode (x.xml): Possesso › Sviluppo",
+  ai_original: null,
+});
+
+/** Home on the ball the whole time at depth `x(t)` (home attacks right), everybody moving so that play never stops. */
+const homeOnBall = (x: (t: number) => number, raw = (p: Pt): Pt => p) => data((t) => {
+  const bx = x(t);
+  const by = 34 + 10 * Math.sin(t);
+  const sway = (list: Pt[]): Pt[] => list.map(([px, py]) => raw([px, py + 3 * Math.sin(t)]));
+  return {
+    ball: raw([bx, by]),
+    home: [raw([bx, by]), ...sway(shape(Math.max(5, bx - 30)).slice(1))],
+    away: sway(shape(Math.min(85, bx + 5))),
+  };
+});
+const oneDev = (d: AnalysisData, ev = dev("d"), rules = {}): Suggestion => refinePhases({ data: d, map, rules }, [ev])[0];
+
+describe("refinePhases: generic development", () => {
+  it("medio when the ball stays before the high zone", () => {
+    const s = oneDev(homeOnBall(() => 50));
+    expect(s).toMatchObject({ id: "d", generic: "sviluppo", phase: "sviluppo_medio", recovery: 10 });
+    expect(s.reason).toBe("palla sempre prima dei 70 m (mediana 50 m)");
+    expect(s.confidence).toBeGreaterThan(0.8);
+    expect(suggestionText(s)).toBe("Sviluppo medio — palla sempre prima dei 70 m (mediana 50 m)");
+    // The match's rules decide: with the high zone from 45 m the same clip is alto.
+    expect(oneDev(homeOnBall(() => 50), dev("d"), { finalThirdStartM: 45, buildUpEndM: 30 })).toMatchObject({ phase: "sviluppo_alto" });
+  });
+
+  it("alto when the team has the ball in the high zone", () => {
+    const s = oneDev(homeOnBall(() => 80));
+    expect(s).toMatchObject({ phase: "sviluppo_alto" });
+    expect(s.reason).toBe("palla nella zona alta (oltre 70 m) per il 100% della clip");
+  });
+
+  it("a clip over both zones: the share of time in the high one decides, and is said", () => {
+    const up = oneDev(homeOnBall((t) => 58 + (t - 10) * 2));
+    expect(up.phase).toBe("sviluppo_alto");
+    expect(up.reason).toMatch(/^palla nella zona alta \(oltre 70 m\) per il (5[5-9]|6[0-5])% della clip$/);
+    const lower = oneDev(homeOnBall((t) => 45 + (t - 10) * 2));
+    expect(lower.phase).toBe("sviluppo_medio");
+    expect(lower.reason).toMatch(/^palla nella zona alta \(oltre 70 m\) solo per il [12]\d% della clip$/);
+    // Close to the threshold, less sure than a clip all in one zone.
+    expect(up.confidence).toBeLessThan(oneDev(homeOnBall(() => 80)).confidence);
+  });
+
+  it("says when the ball mostly stayed in the build-up zone (it still suggests only medio or alto)", () => {
+    const s = oneDev(homeOnBall(() => 25));
+    expect(s.phase).toBe("sviluppo_medio");
+    expect(s.reason).toBe("palla sempre prima dei 70 m (mediana 25 m); per il 100% sotto i 35 m, zona di costruzione");
+  });
+
+  it("the other team: depth along its own attack", () => {
+    // Away attacks left: x = 25 is 80 m from its own goal line. Away has the ball (its player on it).
+    const d = data((t) => {
+      const by = 34 + 10 * Math.sin(t);
+      return { ball: [25, by], away: [[25, by], ...shape(60).slice(1).map(([x, y]) => [x, y + 3 * Math.sin(t)] as Pt)], home: shape(10).map(([x, y]) => [x, y + 3 * Math.sin(t)] as Pt) };
+    });
+    expect(oneDev(d, dev("a", "away"))).toMatchObject({ phase: "sviluppo_alto" });
+  });
+
+  it("stays generic without enough data", () => {
+    const noBall = homeOnBall(() => 80);
+    for (const s of noBall.samples) if (s.t > 11) s.ball = null;
+    expect(oneDev(noBall)).toMatchObject({ phase: null, confidence: 0 });
+    expect(oneDev(noBall).reason).toMatch(/^dati insufficienti: palla vista per il \d+% del possesso nella clip \(serve almeno il 30%\)$/);
+    const few = homeOnBall(() => 80);
+    for (const s of few.samples) s.objs = s.objs.filter((o) => o[2] === 1 || o[0] <= 4);
+    expect(oneDev(few).reason).toBe("dati insufficienti: 4 giocatori della squadra visti nella clip (ne servono 6)");
+    const replay = homeOnBall(() => 80);
+    for (const s of replay.samples) if (s.t >= 12) Object.assign(s, { shot: "replay", objs: [], ball: null });
+    expect(oneDev(replay).reason).toBe("dati insufficienti: la clip è per lo più un replay");
+    // The other team on the ball for the whole clip.
+    expect(oneDev(homeOnBall(() => 80), dev("d", "away")).reason).toBe("dati insufficienti: la squadra non ha la palla nella clip secondo il tracking");
+  });
+
+  it("second half of a whole-match video: read after alignHalves", () => {
+    // From 15 s the camera sees the teams after the change of ends: home attacks left, the raw x is turned round.
+    const turn = (p: Pt): Pt => [105 - p[0], 68 - p[1]];
+    const raw = homeOnBall(() => 80);
+    const flipped = data((t) => {
+      const bx = 80;
+      const by = 34 + 10 * Math.sin(t);
+      const f = (p: Pt): Pt => (t >= 15 ? turn(p) : p);
+      const sway = (list: Pt[]): Pt[] => list.map(([px, py]) => f([px, py + 3 * Math.sin(t)]));
+      return { ball: f([bx, by]), home: [f([bx, by]), ...sway(shape(50).slice(1))], away: sway(shape(85)) };
+    });
+    expect(raw.samples.length).toBe(flipped.samples.length);
+    const ev = dev("h", "home", 17, 28);
+    expect(oneDev(alignHalves(flipped, 15), ev)).toMatchObject({ phase: "sviluppo_alto" });
+    expect(oneDev(alignHalves(flipped, 15), ev).reason).toBe("palla nella zona alta (oltre 70 m) per il 100% della clip");
+  });
+
+  it("the suggestion goes on the tag; refineTransitions leaves developments out", () => {
+    const d = homeOnBall(() => 80);
+    const g = dev("d");
+    const done = { ...dev("e"), attack_phase: "sviluppo_alto" };
+    expect(genericOf(g)).toBe("sviluppo");
+    expect(genericOf(done)).toBeNull();
+    expect(refinePhases({ data: d, map }, [g, done]).map((s) => s.id)).toEqual(["d"]);
+    expect(refineTransitions({ data: d, map }, [g])).toEqual([]);
+    const s = oneDev(d, g);
+    const refined = applySuggestion(g, s);
+    expect(refined).toMatchObject({ attack_phase: "sviluppo_alto", defense_phase: "", moment: "possesso", status: "proposed" });
+    expect(refined.ai_reason).toBe("Da Sportscode (x.xml): Possesso › Sviluppo · Sottofase dal tracking: Sviluppo alto — palla nella zona alta (oltre 70 m) per il 100% della clip");
+    // A sub-phase of another generic code is not applied.
+    expect(applySuggestion(g, { ...s, phase: "contropiede" })).toBe(g);
+    expect(applySuggestions([g, done], new Map([["d", s]]))).toEqual([refined]);
+  });
+
+  it("the generic development code: no key, out of the code window, read from both sides", () => {
+    const book = buildCodebook();
+    expect(book.byId.get("sviluppo")).toMatchObject({ kind: "moment", moment: "possesso", side: "attack", key: "", generic: true, name: "Sviluppo", nameOpp: "Loro sviluppo" });
+    expect(book.moments.filter(inCodeWindow).map((c) => c.id)).not.toContain("sviluppo");
+    expect(buildCodebook({ codes: { sviluppo: { key: "N" } } }).moments.filter(inCodeWindow).map((c) => c.id)).toContain("sviluppo");
+    expect(readEvent(dev("d"), "home", book)).toMatchObject({ momento: "FP", name: "Sviluppo", own: true });
+    expect(readEvent(dev("d"), "away", book)).toMatchObject({ momento: "FNP", name: "Loro sviluppo", own: false });
+  });
+});
+
+describe("genericWords", () => {
+  it("counts transitions and developments in Italian", () => {
+    expect(genericWords(["transizione_pos", "transizione_neg", "sviluppo", null])).toBe("2 transizioni e 1 sviluppo");
+    expect(genericWords(["transizione_neg"])).toBe("1 transizione");
+    expect(genericWords(["sviluppo", "sviluppo"])).toBe("2 sviluppi");
+    expect(genericWords([])).toBe("");
   });
 });

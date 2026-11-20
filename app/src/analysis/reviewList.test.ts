@@ -72,6 +72,20 @@ describe("Rivedere: un solo elenco di tag e proposte", () => {
     expect(names.slice(0, -1).every(([m]) => m === "FP")).toBe(true);
   });
 
+  it("sviluppo e transizioni generici: codici a sé nel filtro, letti dalle due parti", () => {
+    const list = [
+      ev("m", 0, 10),
+      imp("g", 20, { attack_phase: "sviluppo" }),
+      imp("o", 40, { owner: "away", attack_phase: "sviluppo" }),
+      imp("tp", 60, { moment: "transizione", attack_phase: "transizione_pos" }),
+    ];
+    const items = reviewItems(list, "home", book);
+    const names = codeOptions(items).map((o) => [o.momento, o.name]);
+    expect(names).toEqual(expect.arrayContaining([["FP", "Sviluppo medio"], ["FP", "Sviluppo"], ["FNP", "Loro sviluppo"], ["TP", "Transizione positiva"]]));
+    const only = codeOptions(items).find((o) => o.name === "Sviluppo")!.value;
+    expect(filterItems(items, all(), only).map((x) => x.ev.id)).toEqual(["g"]);
+  });
+
   it("per tempo e per affidabilità (solo quella dell'AI; il resto dopo, per tempo)", () => {
     const items = reviewItems(events, "home", book);
     expect(arrange(items, "time", null, "strengths")[0].items.map((x) => x.ev.id)).toEqual(["t1", "a1", "a2", "a3", "i1", "i2", "t2"]);

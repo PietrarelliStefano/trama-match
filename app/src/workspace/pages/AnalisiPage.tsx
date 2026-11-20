@@ -28,7 +28,7 @@ import { useAnalysisWorker, type ProposerInput } from "../../ai/useProposer";
 import { codeOf, type CodeRanking } from "../../ai/patterns";
 import { benchmark, benchmarkEspn } from "../../ai/quality";
 import { ReviewQueue, type RankScope } from "../../ai/ReviewQueue";
-import { applySuggestion, applySuggestions, genericOf, refineTransitions, type Suggestion } from "../../ai/refineTransitions";
+import { applySuggestion, applySuggestions, genericOf, genericWords, refinePhases, type Suggestion } from "../../ai/refinePhases";
 import { RankingDialog } from "../../ai/RankingDialog";
 import { choiceFromFile, choiceToFile, DEFAULT_CHOICE, type RankingChoice } from "../../ai/rankingSettings";
 import { othersMessage } from "../../ai/teamMatches";
@@ -515,12 +515,12 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
     const espnRow = benchmarkEspn(mine, espnHere, video.id);
     return espnRow ? [...rows, espnRow] : rows;
   };
-  // Generic transitions (imported «Transizione+/-»): the sub-phase the tracking suggests, with this match's rules.
+  // Generic phases (imported «Transizione+/-», «Sviluppo»): the sub-phase the tracking suggests, with this match's rules.
   const suggestions = useMemo(() => {
     const out = new Map<string, Suggestion>();
     if (!proposalInput) return out;
     const tags = state.events.filter((e) => e.video_id === video.id && e.status !== "rejected" && genericOf(e));
-    for (const s of refineTransitions({ data: proposalInput.data, map: proposalInput.map, rules }, tags)) out.set(s.id, s);
+    for (const s of refinePhases({ data: proposalInput.data, map: proposalInput.map, rules }, tags)) out.set(s.id, s);
     return out;
   }, [proposalInput, state.events, video.id, rules]);
   const suggested = useMemo(() => [...suggestions.values()].filter((s) => s.phase).length, [suggestions]);
@@ -529,11 +529,11 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
     const upsert = applySuggestions(tags, suggestions);
     if (!upsert.length) return;
     store.apply({ upsert, delete: [] });
-    notify(`Sottofase applicata a ${upsert.length} ${upsert.length === 1 ? "transizione" : "transizioni"}`, { action: { label: "Annulla", run: () => store.undo() }, tone: "ok" });
+    notify(`Sottofase applicata a ${genericWords(upsert.map((e) => suggestions.get(e.id)?.generic))}`, { action: { label: "Annulla", run: () => store.undo() }, tone: "ok" });
   };
   const acceptProposals = (found: TagEvent[], editAfter = false, plain = false) => {
     if (!found.length) return;
-    // Accepting a generic transition gives it the suggested sub-phase («Tieni generica» does not).
+    // Accepting a generic phase gives it the suggested sub-phase («Tieni generica» does not).
     const items = plain ? found : found.map((p) => applySuggestion(p, suggestions.get(p.id)));
     store.apply(acceptOps(store.events.filter((e) => e.video_id === video.id), items));
     reviewed(items.length, "accettata", "accettate");

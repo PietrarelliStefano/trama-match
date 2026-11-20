@@ -285,6 +285,17 @@ describe("derived values", () => {
     ]);
   });
 
+  it("a generic development goes back only when it surely did", () => {
+    const events = session([[0, "sviluppo"], [8, "costruzione_bassa"], [12, "sviluppo_alto"], [20, "sviluppo"], [28, "sviluppo_medio"], [35, "gioco_fermo"]]);
+    const out = moments(events).map((e) => [e.attack_phase || e.moment, autoOutcome(events, e)]);
+    expect(out.slice(0, 4)).toEqual([
+      ["sviluppo", "ricomincia"], // medio or alto, back to the build-up either way
+      ["costruzione_bassa", null],
+      ["sviluppo_alto", null], // the generic one after it may be alto as well
+      ["sviluppo", null], // medio after it may be the same zone
+    ]);
+  });
+
   it("formats minutes of play", () => {
     expect(matchMinute({ part: "1T", kickoff_offset: 30 }, 30)).toBe("1'");
     expect(matchMinute({ part: "1T", kickoff_offset: 30 }, 30 + 12 * 60 + 5)).toBe("13'");

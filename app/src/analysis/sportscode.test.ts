@@ -307,8 +307,10 @@ describe("label-level Sportscode files", () => {
     expect(row(list, "Prima Pressione")).toMatchObject({ target: { code: "pressione_rinvio" }, source: "auto" });
     expect(row(list, "Pressione")).toMatchObject({ target: { code: "pressing_alto" }, source: "auto" });
     expect(row(list, "DifesaReparto")).toMatchObject({ target: { code: "blocco_medio" }, source: "auto" });
-    expect(row(list, "Sviluppo")).toMatchObject({ target: { code: "sviluppo_medio" }, source: "guess" });
-    // Transitions come in without the sub-phase: the tracking suggests it later (ai/refineTransitions).
+    // «Sviluppo» and the transitions come in without the sub-phase: the tracking suggests it later (ai/refinePhases).
+    expect(row(list, "Sviluppo")).toMatchObject({ target: { code: "sviluppo" }, source: "auto" });
+    expect(row(list, "Rifinitura")).toMatchObject({ target: { code: "sviluppo_alto" }, source: "guess" });
+    expect(row(list, "AttaccoPorta")).toMatchObject({ target: { code: "sviluppo_alto" }, source: "guess" });
     expect(row(list, "Transizione+")).toMatchObject({ target: { code: "transizione_pos" }, source: "auto" });
     expect(row(list, "Transizione-")).toMatchObject({ target: { code: "transizione_neg" }, source: "auto" });
     expect(row(list, "GolSubito").target).toEqual({ kind: "outcome", outcome: "gol", team: "them" });
@@ -317,7 +319,7 @@ describe("label-level Sportscode files", () => {
     expect(row(list, "RecuperoImmediato").target).toEqual({ kind: "outcome", outcome: "persa", team: "them" });
     expect(row(list, "Belli").with.length).toBeGreaterThan(0);
     expect(row(list, "Transizione+").byCode).toEqual({ Possesso: 17, NonPossesso: 1 });
-    expect(mergedPhases(list).map((m) => m.code).sort()).toEqual(["blocco_medio", "sviluppo_alto", "sviluppo_medio"]);
+    expect(mergedPhases(list).map((m) => m.code).sort()).toEqual(["blocco_medio", "sviluppo_alto"]);
   });
 
   it("tells surnames from football words", () => {
@@ -361,7 +363,7 @@ describe("label-level Sportscode files", () => {
     expect(res.tags.every((t) => file.instances.some((i) => i.start === t.start && i.end === t.end))).toBe(true);
     expect(res.byCode.reduce((n, c) => n + c.count, 0)).toBe(75);
     expect(res.byCode.map((c) => `${c.name} ${c.count}`)).toEqual([
-      "Costruzione bassa 4", "Sviluppo medio 22", "Pressione sul rinvio 6", "Pressing alto 3", "Blocco medio 7", "Blocco basso 2",
+      "Costruzione bassa 4", "Sviluppo medio 11", "Sviluppo 11", "Pressione sul rinvio 6", "Pressing alto 3", "Blocco medio 7", "Blocco basso 2",
       "Transizione positiva 16", "Transizione negativa 10", "Rimessa laterale a favore 5",
     ]);
     // Possesso: the analysed team (away) on the ball. NonPossesso: the opponent on the ball, read from our defense.
@@ -462,7 +464,7 @@ describe("label-level Sportscode files", () => {
     expect(savedMapping(saved, []).labels).toEqual(saved.labels);
     // A saved code that is gone from the code window is proposed again.
     const stale = labelRows(file, std, { labels: { sviluppo: { kind: "phase", code: "non_esiste" } } }, teams, [], "away");
-    expect(row(stale, "Sviluppo")).toMatchObject({ target: { code: "sviluppo_medio" }, source: "guess" });
+    expect(row(stale, "Sviluppo")).toMatchObject({ target: { code: "sviluppo" }, source: "auto" });
   });
 
   it("generic transitions: read both ways, exported and read back, the same clip once refined", () => {
@@ -498,6 +500,30 @@ describe("label-level Sportscode files", () => {
     const refined = [{ ...tp, status: "confirmed" as const, attack_phase: "contropiede" }, { ...tn, status: "confirmed" as const, defense_phase: "ripiegamento" }];
     expect(importOps(refined, "v1", res.tags, "aurora.xml").kept).toBe(2);
     expect(importOps([{ ...tp, status: "confirmed" as const, attack_phase: "costruzione_bassa" }], "v1", res.tags, "aurora.xml").kept).toBe(0);
+  });
+
+  it("generic development: «Sviluppo» proposed as generic, an earlier saved choice kept, exported and read back", () => {
+    const res = labelTags(file, sideRows(file, std, {}), rows(), labelOptions({}), lctx);
+    const dev = res.tags.filter((t) => t.attack_phase === "sviluppo");
+    expect(dev).toHaveLength(11);
+    expect(dev.every((t) => t.moment === "possesso" && t.defense_phase === "" && t.ai_reason!.endsWith("› Sviluppo"))).toBe(true);
+    expect(readEvent(dev[0], dev[0].owner as "home" | "away", std)).toMatchObject({ momento: "FP", name: "Sviluppo" });
+    // Saved before with the first default (Sviluppo → sviluppo medio): it stays saved, the analyst can switch it.
+    const before = labelRows(file, std, { labels: { sviluppo: { kind: "phase", code: "sviluppo_medio" } } }, teams, [], "away");
+    expect(row(before, "Sviluppo")).toMatchObject({ target: { code: "sviluppo_medio" }, source: "saved" });
+    const switched = before.map((r) => (r.text === "Sviluppo" ? { ...r, target: { kind: "phase" as const, code: "sviluppo" }, source: "chosen" as const } : r));
+    expect(savedLabelMapping({}, sideRows(file, std, {}), switched, labelOptions({})).labels!.sviluppo).toEqual({ kind: "phase", code: "sviluppo" });
+    // Our XML export, read back code-level: the same generic tag; the code name «Sviluppo» is the generic one.
+    const proj = { id: "p", home_name: teams.home, away_name: teams.away, videos: [{ id: "v1", part: "ALTRO", kickoff_offset: 0, fps: 25 }] } as unknown as Project;
+    const xml = toSportscodeXml(proj, proj.videos[0], [{ ...dev[0], status: "confirmed" as const }], "away", std, []);
+    expect(xml).toContain("FP · Sviluppo<");
+    const back = readXml(xml);
+    const again = instanceTags(back, codeRows(back, std, {}, teams), { ...lctx, file: "x.xml" });
+    const cut = (t: TagEvent) => [t.owner, t.moment, t.attack_phase, t.defense_phase, t.start.toFixed(2), t.end.toFixed(2)];
+    expect(again.tags.map(cut)).toEqual([cut(dev[0])]);
+    expect(proposeTarget("Sviluppo", std, teams)).toEqual({ code: "sviluppo", team: "us" });
+    // Given its sub-phase by the tracking and accepted: the same file does not propose it again.
+    expect(importOps([{ ...dev[0], status: "confirmed" as const, attack_phase: "sviluppo_alto" }], "v1", res.tags, "aurora.xml").kept).toBe(1);
   });
 
   it("a second import of the same file changes nothing that was decided", () => {

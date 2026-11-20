@@ -11,6 +11,10 @@ const PHASE_RANK: Record<string, number> = {
   gioco_diretto: 2,
   sviluppo_alto: 3,
 };
+/** A generic development (imported «Sviluppo», ai/refinePhases) is medio or alto: ranks from 2 to 3. */
+const PHASE_RANK_MAX: Record<string, number> = { sviluppo: 3 };
+const rankLow = (phase: string): number | undefined => (phase === "sviluppo" ? 2 : PHASE_RANK[phase]);
+const rankHigh = (phase: string): number | undefined => PHASE_RANK_MAX[phase] ?? rankLow(phase);
 
 const closedMoments = (events: TagEvent[]) =>
   events.filter((e) => isMoment(e) && e.end > e.start).sort((a, b) => a.start - b.start);
@@ -108,8 +112,9 @@ export function autoOutcome(events: TagEvent[], ev: TagEvent): string | null {
   if (lost) return "palla_persa";
   if (next.moment === "palla_inattiva") return "pi_conquistata";
   if (next.moment === "possesso" && ev.attack_phase && next.attack_phase) {
-    const a = PHASE_RANK[ev.attack_phase];
-    const b = PHASE_RANK[next.attack_phase];
+    // Only when it surely went back (the generic development could be either of its two ranks).
+    const a = rankLow(ev.attack_phase);
+    const b = rankHigh(next.attack_phase);
     if (a !== undefined && b !== undefined && b < a) return "ricomincia";
   }
   return null;

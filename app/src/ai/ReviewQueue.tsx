@@ -23,7 +23,7 @@ import { offsetsOf, scrollToShow, windowOf } from "../lib/virtualList";
 import { NEEDS_TRACKING, needsTracking, parseImportanceReason, recurrenceText, type CodeRanking, type RankList } from "./patterns";
 import { phaseEdges } from "./proposals";
 import { clipOutcome, rankFigures } from "./reasonParts";
-import { genericOf, SUBPHASE_NAME, type Suggestion } from "./refineTransitions";
+import { genericOf, genericWords, SUBPHASE_NAME, type Suggestion } from "./refinePhases";
 import { bulkTargets } from "./review";
 
 interface Props {
@@ -57,11 +57,11 @@ interface Props {
   scopeLoading?: boolean;
   /** The video on screen, for the minute of play on the rows (without it, the video time). */
   video?: Pick<Video, "part" | "kickoff_offset" | "second_half">;
-  /** Generic transitions (imported «Transizione+/-») and the sub-phase the tracking suggests, by tag id. */
+  /** Generic phases (imported «Transizione+/-», «Sviluppo») and the sub-phase the tracking suggests, by tag id. */
   suggestions?: Map<string, Suggestion>;
   /** How many tags of the video (proposed or accepted) have a suggested sub-phase to apply. */
   suggested?: number;
-  /** Gives every generic transition of the video its suggested sub-phase, without accepting anything. */
+  /** Gives every generic phase of the video its suggested sub-phase, without accepting anything. */
   onSuggestions?: () => void;
   /** Accepts as they are, without the suggested sub-phase (onAccept applies it). */
   onAcceptPlain?: (items: TagEvent[]) => void;
@@ -100,7 +100,9 @@ const FACET_HINT: Record<Facet, string> = {
 export function ReviewQueue({ events, team, book, canPropose, proposing = false, selectedId, onSelect, onPropose, onSettings, onAccept, onReject, onPlay, rankings = null, ranking = false, scope = "match", onScope, scopeNote = "", scopeLoading = false, video, suggestions, suggested = 0, onSuggestions, onAcceptPlain }: Props) {
   const items = useMemo(() => reviewItems(events, team, book), [events, team, book]);
   const hasImports = items.some((x) => x.facet === "import");
-  const generic = useMemo(() => items.filter((x) => isProposal(x.ev) && genericOf(x.ev)).length, [items]);
+  const genericKinds = useMemo(() => items.filter((x) => isProposal(x.ev)).map((x) => genericOf(x.ev)).filter(Boolean), [items]);
+  const generic = genericKinds.length;
+  const genericText = genericWords(genericKinds);
 
   // Chips and order as last left on this computer; the order chooses itself until the analyst picks one.
   const [prefs] = useState(() => readReviewPrefs(localStore()));
@@ -405,15 +407,15 @@ export function ReviewQueue({ events, team, book, canPropose, proposing = false,
             <p className="rq-subphases muted" role="status">
               {suggested > 0 && onSuggestions ? (
                 <>
-                  <button className="btn sm" onClick={onSuggestions} title="Contropiede o consolidamento, riaggressione, ripiegamento o temporeggiamento: dal tracking, con le regole di questa gara. Le clip restano da accettare; si annulla con ⌘Z">
+                  <button className="btn sm" onClick={onSuggestions} title="Contropiede o consolidamento, riaggressione, ripiegamento o temporeggiamento, sviluppo medio o alto: dal tracking, con le regole di questa gara. Le clip restano da accettare; si annulla con ⌘Z">
                     Applica le sottofasi suggerite ({suggested})
                   </button>{" "}
-                  {generic} transizioni senza sottofase in coda.
+                  {genericText} senza sottofase in coda.
                 </>
               ) : canPropose ? (
-                `${generic} transizioni senza sottofase: il tracking non basta per suggerirla (palla o giocatori non visti).`
+                `${genericText} senza sottofase: il tracking non basta per suggerirla (palla o giocatori non visti).`
               ) : (
-                `${generic} transizioni senza sottofase (contropiede, riaggressione…): con la pre-analisi AI la suggerisce il tracking; senza restano generiche.`
+                `${genericText} senza sottofase (contropiede, riaggressione, sviluppo medio o alto…): con la pre-analisi AI la suggerisce il tracking; senza restano generiche.`
               )}
             </p>
           )}
@@ -626,7 +628,7 @@ interface DetailProps {
   onEdit: () => void;
   onReject: () => void;
   onPlay: () => void;
-  /** A generic transition: what the tracking suggests for it (undefined without analysis). */
+  /** A generic phase (transition or development): what the tracking suggests for it (undefined without analysis). */
   generic?: boolean;
   suggestion?: Suggestion;
   analysed?: boolean;
@@ -669,7 +671,7 @@ function Detail({ p, name, ranked, list, onAccept, onEdit, onReject, onPlay, gen
           ) : suggestion ? (
             <span className="muted">Resta generica: {suggestion.reason}.</span>
           ) : (
-            <span className="muted">{analysed ? "Resta generica: nessuna sottofase suggerita." : "Transizione generica: la sottofase si può suggerire solo con la pre-analisi AI."}</span>
+            <span className="muted">{analysed ? "Resta generica: nessuna sottofase suggerita." : "Fase generica: per transizioni e sviluppi la sottofase si può suggerire solo con la pre-analisi AI."}</span>
           )}
         </p>
       )}

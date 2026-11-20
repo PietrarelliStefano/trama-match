@@ -48,7 +48,7 @@ export interface MomentCode {
   lead?: number;
   lag?: number;
   /**
-   * A moment without its sub-phase (a transition imported as just "Transizione+"): no key and no button in the
+   * A moment without its sub-phase (a transition imported as just "Transizione+", a development as just "Sviluppo"): no key and no button in the
    * code window unless the analyst gives it a key; everywhere else it is a moment like the others.
    */
   generic?: boolean;
@@ -176,6 +176,8 @@ export const MOMENT_CODES: MomentCode[] = [
   m("costruzione_bassa", "possesso", "attack", "W", "Costruzione bassa", "Loro costruzione bassa", ["esito", "pressione_avv"]),
   m("sviluppo_medio", "possesso", "attack", "E", "Sviluppo medio", "Loro sviluppo medio", ["esito", "pressione_avv"]),
   m("sviluppo_alto", "possesso", "attack", "R", "Sviluppo alto", "Loro sviluppo alto", ["esito", "struttura"]),
+  // Development without the sub-phase (an imported «Sviluppo»; the tracking says medio or alto: ai/refinePhases.ts). No key.
+  { ...m("sviluppo", "possesso", "attack", "", "Sviluppo", "Loro sviluppo", ["esito", "pressione_avv"]), generic: true },
   m("gioco_diretto", "possesso", "attack", "T", "Gioco diretto", "Loro gioco diretto", ["esito", "duello", "seconda_palla"]),
   // FNP: the opponent on the ball, how we defend (defense slot)
   m("pressione_rinvio", "possesso", "defense", "A", "Pressione sul rinvio", "Contro pressione sul rinvio", ["esito", "atteggiamento"]),
@@ -190,7 +192,7 @@ export const MOMENT_CODES: MomentCode[] = [
   m("riaggressione", "transizione", "defense", "C", "Riaggressione", "Riaggressione subita", ["esito_tr", "recupero"], false, TRANSITION),
   m("temporeggiamento", "transizione", "defense", "V", "Temporeggiamento", "Loro temporeggiamento", ["esito_tr", "recupero"], false, TRANSITION),
   m("ripiegamento", "transizione", "defense", "B", "Ripiegamento", "Loro ripiegamento", ["esito_tr", "recupero"], false, TRANSITION),
-  // Transitions without the sub-phase (imported tags; the tracking suggests it: ai/refineTransitions.ts). No key.
+  // Transitions without the sub-phase (imported tags; the tracking suggests it: ai/refinePhases.ts). No key.
   { ...m("transizione_pos", "transizione", "attack", "", "Transizione positiva", "Loro transizione positiva", ["esito_tr", "recupero"], false, TRANSITION), generic: true },
   { ...m("transizione_neg", "transizione", "defense", "", "Transizione negativa", "Loro transizione negativa", ["esito_tr", "recupero"], false, TRANSITION), generic: true },
   // Set pieces: key = for us, ⇧ + key = against
@@ -220,11 +222,14 @@ export const EVENT_CODES: EventCode[] = [
   { kind: "marker", id: "segnaposto", key: "M", name: "Segnaposto", nameOpp: "Segnaposto", lead: 3, lag: 3, color: "#d0d4da", groups: [] },
 ];
 
-/** The generic transitions and the sub-phases each can become. */
-export const GENERIC_TRANSITIONS: Record<string, string[]> = {
+/** The generic phases (codes with `generic`) and the sub-phases each can become (ai/refinePhases.ts). */
+export const GENERIC_PHASES: Record<string, string[]> = {
   transizione_pos: ["contropiede", "consolidamento"],
   transizione_neg: ["riaggressione", "temporeggiamento", "ripiegamento"],
+  sviluppo: ["sviluppo_medio", "sviluppo_alto"],
 };
+/** Old name of GENERIC_PHASES (it now holds the generic development too). */
+export const GENERIC_TRANSITIONS = GENERIC_PHASES;
 
 /** Moments with a button in the code window: a generic one only once it has a key. */
 export const inCodeWindow = (c: MomentCode): boolean => !c.disabled && (!c.generic || !!c.key);

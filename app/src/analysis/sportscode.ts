@@ -13,7 +13,7 @@ import type {
   EventOps, LabelMap, MatchEvent, Player, SportscodeFile, SportscodeInstance, SportscodeLabel, SportscodeLabelKind, SportscodeLabelTarget,
   SportscodeSettings, SportscodeTarget, SportscodeTeam, TagEvent,
 } from "../api/types";
-import { FLAGS, GENERIC_TRANSITIONS, MOMENTO_INFO, type Code, type Codebook, type LabelGroup, type Team } from "./codebook";
+import { FLAGS, GENERIC_PHASES, MOMENTO_INFO, type Code, type Codebook, type LabelGroup, type Team } from "./codebook";
 import { cellToZone, groupName, LANES, other, THIRDS, valueName } from "./perspective";
 import { MIN_MOMENT, newId } from "./tagging";
 
@@ -476,8 +476,8 @@ export function instanceTags(file: SportscodeFile, rows: CodeRow[], ctx: ImportC
 }
 
 const fromSportscode = (e: TagEvent) => e.origin === "import" && (e.ai_reason ?? "").startsWith(SC_REASON);
-/** A generic transition and the sub-phase it became (refineTransitions) are the same clip of the file. */
-const samePhase = (a: string, b: string) => a === b || !!GENERIC_TRANSITIONS[a]?.includes(b) || !!GENERIC_TRANSITIONS[b]?.includes(a);
+/** A generic phase and the sub-phase it became (ai/refinePhases) are the same clip of the file. */
+const samePhase = (a: string, b: string) => a === b || !!GENERIC_PHASES[a]?.includes(b) || !!GENERIC_PHASES[b]?.includes(a);
 const sameTag = (a: TagEvent, b: TagEvent) =>
   a.kind === b.kind && a.moment === b.moment && a.owner === b.owner && samePhase(a.attack_phase, b.attack_phase) &&
   samePhase(a.defense_phase, b.defense_phase) && a.code === b.code && Math.abs(a.start - b.start) < 0.05 && Math.abs(a.end - b.end) < 0.05;
@@ -655,12 +655,14 @@ const PHASE_WORDS: Record<string, { code: string; sure?: boolean }> = {
   // The analyst's "alta" is a build-up further up the pitch.
   "costruzione alta": { code: "sviluppo_medio", sure: true },
   "costruzione dal basso": { code: "costruzione_bassa", sure: true },
-  sviluppo: { code: "sviluppo_medio" },
+  // A development without the sub-phase: generic, the tracking says medio or alto (ai/refinePhases.ts). An earlier
+  // saved choice (sviluppo_medio, the first default) stays saved: saved mappings always win over these words.
+  sviluppo: { code: "sviluppo", sure: true },
   rifinitura: { code: "sviluppo_alto" },
   "attacco porta": { code: "sviluppo_alto" },
   "attacco alla porta": { code: "sviluppo_alto" },
   finalizzazione: { code: "sviluppo_alto" },
-  // Transitions without the sub-phase: generic, the tracking suggests contropiede / riaggressione… (ai/refineTransitions.ts).
+  // Transitions without the sub-phase: generic, the tracking suggests contropiede / riaggressione… (ai/refinePhases.ts).
   "transizione piu": { code: "transizione_pos", sure: true },
   "transizione positiva": { code: "transizione_pos", sure: true },
   "transizione offensiva": { code: "transizione_pos", sure: true },
