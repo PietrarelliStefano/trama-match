@@ -243,14 +243,16 @@ Non visto nella finestra del Mac.
 
 MatchMind è **Trama Match**, l'app di analisi della suite Trama (nome nei testi pubblici: `mind/docs/BRAND.md`). L'architettura di
 riferimento è in `mind/docs/ARCHITETTURA.md` (repo `mind`): questo repo resta separato e si lega al resto **solo con contratti versionati**
-(`@mind/contracts`, `@mind/tokens` da GitHub Packages) e **solo via RPC** di Supabase. Cosa toccherà questo repo, in ordine:
-- token del marchio da `@mind/tokens` al posto della copia in `app/src/styles/global.css` (blocco 8 della coda di `mind`);
+(`@mind/contracts`, `@mind/tokens`, copiati in `vendor/trama/` dal comando `pnpm sync:matchmind` del repo `mind`, mai modificati a mano) e **solo via RPC** di Supabase. **Nessun passo indietro:** analisi AI, visione, proposte tarate, ordine per importanza, editor, export e report restano come sono e
+continuano a crescere qui; l'integrazione è solo un'aggiunta. Cosa toccherà questo repo, in ordine:
+- token del marchio letti da `vendor/trama/` al posto dei valori scritti in `app/src/styles/global.css` (blocco 8 della coda di `mind`);
 - `engine/matchmind/trama_link/`: accesso all'account Trama con PKCE e ritorno su `http://127.0.0.1:<porta>/auth`, token nel Portachiavi
   (`keyring`), modello di gioco in cache, coda degli invii `match-analysis/1`, clip brevi per le sedute (`mind/docs/MATCH_TRAIN_COLLEGAMENTO.md`);
 - principi ed esito sulle clip, mappatura dei tag; licenza firmata verificata all'avvio (senza licenza resta l'uso personale offline).
 
-**Prima di vendere** (non prima di collegare): modelli con licenza commerciale (oggi `segment` è AGPL-3.0, rilevatore e punti del campo
-sono addestrati con lo stesso strumento, punti del campo senza licenza chiara); fonti dati con licenza (ESPN, Understat, FotMob restano per
+**Prima di vendere** (non prima di collegare; oggi l'utilizzatore è uno solo e si resta così): modelli con licenza commerciale (oggi `segment` è AGPL-3.0, rilevatore e punti del campo
+sono addestrati con lo stesso strumento, punti del campo senza licenza chiara: si riaddestrano modelli equivalenti o si compra la licenza, e le
+prestazioni misurate con `scripts/eval/` sono il riferimento da non peggiorare); fonti dati con licenza (ESPN, Understat, FotMob restano per
 l'uso personale); chiave AI dal server di Trama; `.app` autonoma firmata e notarizzata costruita su GitHub Actions macOS.
 
 ## Lavori aperti
