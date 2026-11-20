@@ -239,6 +239,20 @@ Revisione completa senza modifiche al programma: `docs/ANALISI_UX_ALGORITMO.md` 
 **Regole e Pesi su due livelli**: prima i valori essenziali (Regole 9 su 39: soglie del blocco, pressing alto, zone della palla, contropiede, clip minima; Pesi 10 su 34: sei esiti, tre quote dell'efficacia, quante altre gare), con lo schema del campo; il resto in «Avanzate», con ricerca. Profilo e «Solo per questa gara» in una riga, le altre azioni in «⋯». A 1180×720 gli essenziali stanno senza scorrere (prima Regole 0 su 39 visibili). «Quanto devono ripetersi le situazioni»: Poco / Normale / Molto. «Ultime gare» è diventato un peso (`otherMatches`, predefinito 4 come prima). Nessun predefinito cambiato (test sull'istantanea).
 Non visto nella finestra del Mac.
 
+## Trama Match nella suite Trama (20 novembre 2026)
+
+MatchMind è **Trama Match**, l'app di analisi della suite Trama (nome nei testi pubblici: `mind/docs/BRAND.md`). L'architettura di
+riferimento è in `mind/docs/ARCHITETTURA.md` (repo `mind`): questo repo resta separato e si lega al resto **solo con contratti versionati**
+(`@mind/contracts`, `@mind/tokens` da GitHub Packages) e **solo via RPC** di Supabase. Cosa toccherà questo repo, in ordine:
+- token del marchio da `@mind/tokens` al posto della copia in `app/src/styles/global.css` (blocco 8 della coda di `mind`);
+- `engine/matchmind/trama_link/`: accesso all'account Trama con PKCE e ritorno su `http://127.0.0.1:<porta>/auth`, token nel Portachiavi
+  (`keyring`), modello di gioco in cache, coda degli invii `match-analysis/1`, clip brevi per le sedute (`mind/docs/MATCH_TRAIN_COLLEGAMENTO.md`);
+- principi ed esito sulle clip, mappatura dei tag; licenza firmata verificata all'avvio (senza licenza resta l'uso personale offline).
+
+**Prima di vendere** (non prima di collegare): modelli con licenza commerciale (oggi `segment` è AGPL-3.0, rilevatore e punti del campo
+sono addestrati con lo stesso strumento, punti del campo senza licenza chiara); fonti dati con licenza (ESPN, Understat, FotMob restano per
+l'uso personale); chiave AI dal server di Trama; `.app` autonoma firmata e notarizzata costruita su GitHub Actions macOS.
+
 ## Lavori aperti
 
 1. **Fasi di gioco** (transizioni, pressing alto / blocco medio / blocco basso, costruzione): non verificabili con ESPN.
