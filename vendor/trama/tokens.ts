@@ -1,0 +1,222 @@
+/**
+ * Mind design tokens (docs/BRAND.md, approved 19/11/2026): the only place where colours, fonts and
+ * shapes are written. Packages and apps read them from here (CSS variables in `tokens.css`, generated
+ * from these constants, or the constants themselves for canvas and export).
+ */
+
+/** Interface colours by role (BRAND §3). Dark is the default theme of editor and analysis. */
+export const ui = {
+  dark: {
+    /** Brand and main action (filled): never white text on it. */
+    accent: "#E6AD46",
+    accentInk: "#1D1503",
+    /** Amber as text or link. */
+    accentText: "#E6AD46",
+    accentHover: "#F0BE60",
+    /** Amber veil (box selection). */
+    accentVeil: "rgba(230, 173, 70, 0.12)",
+    /** Selection on the pitch, confirmations («salvata»). */
+    select: "#4DB582",
+    /** Keyboard focus ring only, never for actions. */
+    focus: "#5B97FF",
+    danger: "#F2615C",
+    dangerFill: "#C93C37",
+    dangerInk: "#FFFFFF",
+    /** Warnings: always with an icon (orange, not amber). */
+    warning: "#F08A3C",
+    bg: "#0F1215",
+    panel: "#161A1F",
+    /** Floating panels at 92 % (blurred where supported). */
+    panelGlass: "rgba(22, 26, 31, 0.92)",
+    panelRaised: "#232931",
+    line: "#2A3139",
+    /** Borders of input fields: ≥ 3:1 against the panel. */
+    fieldBorder: "#646E7A",
+    /** Background of hovered buttons and of inputs on glass panels. */
+    hover: "rgba(255, 255, 255, 0.06)",
+    /** Behind modal dialogs. */
+    scrim: "rgba(0, 0, 0, 0.55)",
+    text: "#E5E8EC",
+    textMuted: "#8B95A1",
+    /** Colour of each product in the suite's navigation (BRAND §1), readable on this theme's panels. */
+    productTrain: "#4DB582",
+    productBoard: "#E5E8EC",
+    productSquad: "#C98BD9",
+  },
+  light: {
+    accent: "#E6AD46",
+    accentInk: "#1D1503",
+    accentText: "#8A5E0E",
+    accentHover: "#D49A30",
+    accentVeil: "rgba(230, 173, 70, 0.16)",
+    select: "#1D6A46",
+    focus: "#2A62C9",
+    danger: "#C93C37",
+    dangerFill: "#C93C37",
+    dangerInk: "#FFFFFF",
+    warning: "#A14E0E",
+    bg: "#ECEFE9",
+    panel: "#FFFFFF",
+    panelGlass: "rgba(255, 255, 255, 0.94)",
+    panelRaised: "#F4F5F2",
+    line: "#D9DDD6",
+    fieldBorder: "#8A938C",
+    hover: "rgba(0, 0, 0, 0.04)",
+    scrim: "rgba(0, 0, 0, 0.45)",
+    text: "#1B1F1C",
+    textMuted: "#5D665F",
+    productTrain: "#1D6A46",
+    productBoard: "#3A4350",
+    productSquad: "#7B3F8C",
+  },
+} as const;
+
+export type Theme = keyof typeof ui;
+export type UiRole = keyof (typeof ui)["dark"];
+/** One theme of the interface: a colour per role. */
+export type UiPalette = Record<UiRole, string>;
+
+/** Colours of the pitch drawing (BRAND §3, «non sono colori dell'interfaccia»). */
+export const field = {
+  grass: "#3D8A4B",
+  grassStripe: "#44934F",
+  grassChecker: "#46964F",
+  /** Dark grass behind MatchMind's video. */
+  grassDark: "#14281A",
+  /** Flat dark surface (`plain`). */
+  plain: "#26332B",
+  /** Paper for print (`print`) and its lines. */
+  paper: "#FFFFFF",
+  paperLine: "#1E1E1E",
+  /** Pitch lines: chalk white. */
+  line: "rgba(255, 255, 255, 0.88)",
+  linePlain: "rgba(255, 255, 255, 0.8)",
+  /** Default teams: A blue, B red, jollies yellow (never amber for a team). */
+  teamA: "#2F6FDB",
+  teamABorder: "#1B3F86",
+  teamB: "#E4572E",
+  teamBBorder: "#8A2C12",
+  teamN: "#F2C230",
+  teamNBorder: "#A16207",
+  /** Pill of the label above a player, with dark text. */
+  tagPill: "#F2C230",
+  yellowCard: "#F5C518",
+  redCard: "#E5484D",
+} as const;
+
+/** Objects and effects drawn on the pitch (renderer palette, kept here with the rest). */
+export const pitchObjects = {
+  white: "#FFFFFF",
+  black: "#000000",
+  ink: "#1E1E1E",
+  /** Numbers and labels on light shirts (contrast ≥ 4.5:1). */
+  textDark: "#111111",
+  goalkeeper: "#1E1E1E",
+  cone: "#FF8A1F",
+  coneBorder: "#7A3A00",
+  marker: "#F2C230",
+  pole: "#E4572E",
+  mannequin: "#2B2B2B",
+  equipment: "#FFFFFF",
+  goalFill: "rgba(255, 255, 255, 0.35)",
+  ballBorder: "#111111",
+  shadow: "rgba(0, 0, 0, 0.35)",
+  arrowShadow: "rgba(0, 0, 0, 0.28)",
+  press: "#FF5A5A",
+  spotlight: "rgba(0, 0, 0, 0.45)",
+  textOutline: "rgba(0, 0, 0, 0.6)",
+  /** New zones, polygons and drawing previews. */
+  zone: "#FFE15A",
+  /** Stands of the stadium frame (export only): grey Lavagna tones. */
+  standOuter: "#161A1F",
+  stand: "#2A3038",
+  standRow: "#3A424C",
+  standTrack: "#1E2329",
+} as const;
+
+/**
+ * Video cards and banner of the export (title card, line-up card, numbered banner per phase),
+ * taken from MatchMind's montage: a near-black background tinted by the club colour, texts in
+ * cool greys. The club colour itself comes from `BoardSettings.brand` (or the brand amber).
+ */
+export const card = {
+  /** Near-black mixed with a hint of the club colour to make the background. */
+  base: "#0B0F14",
+  /** Large titles and the team name. */
+  title: "#F2F6FA",
+  /** Small spaced headings above the title. */
+  eyebrow: "#9FB0C2",
+  /** Body text and descriptions. */
+  body: "#B4BFCC",
+  /** Labels of credits, «ALLENATORE»… */
+  faint: "#7A8A9C",
+  /** Light block of the phase box (BRAND §10 «Regia»): the phase number, and its ink. */
+  phaseBlock: "#F2F4F6",
+  phaseInk: "#0F1215",
+  /** Lightening a club colour that would vanish on the dark background. */
+  lift: "#FFFFFF",
+  rule: "rgba(255, 255, 255, 0.16)",
+  ruleSoft: "rgba(255, 255, 255, 0.07)",
+  /** Shadow detaching a crest, a disc or a name from what is behind. */
+  shadow: "rgba(0, 0, 0, 0.55)",
+  /** Rim of a disc: light on dark colours, dark on very light ones. */
+  rimLight: "rgba(255, 255, 255, 0.92)",
+  rimDark: "rgba(8, 12, 16, 0.85)",
+  /** Pitch of the line-up card: quiet markings and mown stripes on dark grass. */
+  pitchLine: "rgba(255, 255, 255, 0.2)",
+  pitchStripe: "rgba(255, 255, 255, 0.022)",
+} as const;
+
+/**
+ * Colours offered for players, arrows and zones in the editor: the teams, the selection green, the
+ * brand amber, white, ink and a violet for a third group.
+ */
+export const swatches = [
+  field.teamB,
+  field.teamA,
+  field.teamN,
+  "#4DB582",
+  "#E6AD46",
+  pitchObjects.white,
+  pitchObjects.ink,
+  "#9B5DE5",
+] as const;
+
+/** Colour of each app of the suite (BRAND §1): icon, logo and small marks only. */
+export const app = {
+  matchmind: "#E6AD46",
+  trainmind: "#4DB582",
+  boardmind: "#E5E8EC",
+  clubmind: "#C98BD9",
+  scoutmind: "#5B97FF",
+} as const;
+
+/** Fonts (BRAND §4): bundled from @fontsource (`fonts.css`), never from a CDN. */
+export const font = {
+  /** Titles, app names, video cards, panel headers (700, 800; upper case for names and headers). */
+  display: "'Barlow Condensed', 'Arial Narrow', Arial, sans-serif",
+  /** Everything else. */
+  text: "Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif",
+  mono: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
+} as const;
+
+/** Radii in px (BRAND §5). */
+export const radius = { sm: 6, md: 10, lg: 14, pill: 999 } as const;
+
+/**
+ * Diagonal cut of the broadcast bars, in px (BRAND §10, visual language «Regia»): the right edge of
+ * bars, main buttons and the wordmark block is slanted by this much. Small controls keep `radius`.
+ */
+export const cut = { sm: 8, md: 12, lg: 22 } as const;
+
+/** Spacing in px, on a 4 px base (BRAND §5). */
+export const space = { 1: 4, 2: 8, 3: 12, 4: 16, 6: 24, 8: 32 } as const;
+
+/** Shadows (BRAND §5). */
+export const shadow = {
+  panel: "0 10px 30px rgba(0, 0, 0, 0.35)",
+  modal: "0 24px 60px rgba(0, 0, 0, 0.5)",
+} as const;
+
+/** Smallest touch target on iPad, in px (BRAND §5). */
+export const touchTarget = 44;

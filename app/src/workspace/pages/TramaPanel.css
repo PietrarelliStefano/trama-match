@@ -1,0 +1,11 @@
+.trama-panel { display: grid; gap: 14px; align-content: start; min-width: 0; }
+.trama-grid { display: grid; gap: 10px; }
+.trama-row { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: flex-end; justify-content: space-between; }
+.trama-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.trama-teams { display: flex; flex-wrap: wrap; gap: 8px; }
+.trama-ok { color: var(--ok); font-weight: 600; }
+.trama-table { width: 100%; border-collapse: collapse; }
+.trama-table th, .trama-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.trama-table .num { text-align: right; }
+.trama-table .select { width: 100%; min-width: 0; }
+.trama-num { width: 72px; }

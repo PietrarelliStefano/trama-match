@@ -108,6 +108,11 @@ Video → riconoscimento partita (nome file + ESPN: `espn.guess_from_name`, `New
   - Più agenti nello stesso checkout: mai `git stash`, toglie dal disco i file degli altri.
 - Tag da Sportscode (`external/sportscode.py` → `POST /sportscode/parse`; `analysis/sportscode.ts`; `SportscodeImport.tsx` in Gara › Dati esterni): XML letto senza DOCTYPE, codici abbinati alla pulsantiera con conferma salvata in `Dati/sportscode.json` (`/api/settings/sportscode`), tag come proposte `origin: "import"` con i tagli esatti (mai `clearOverlaps`, nemmeno accettandoli); «Rifai le proposte» e le azioni a soglia non toccano le importate. L'export `toSportscodeXml` e l'importazione fanno andata e ritorno identici (test).
 
+## Collegamento alla suite Trama (21 novembre 2026)
+- Facoltativo e solo aggiuntivo: senza collegamento il motore non fa chiamate di rete. Codice in `engine/matchmind/trama_link/` e in Gara › Trama (`TramaPanel.tsx`, `analysis/tramaSummary.ts`); dettagli in `docs/STATO.md`.
+- `vendor/trama/` è generato dal repo `mind` (`pnpm sync:matchmind`): mai modificarlo a mano. `trama_link/contract.py` va tenuto uguale a `vendor/trama/match-analysis-1.schema.json` (un test lo controlla).
+- Il token di accesso vive solo nel Portachiavi (`keyring`), mai in un file. Verso la suite vanno solo conteggi per principio ed esito: mai nomi, fotogrammi o tracce.
+
 ## Comandi
 - Test motore: `engine/.venv/bin/pytest -q engine`
 - Test e build interfaccia: `cd app && npm test && npm run build` (`tsc -b` per i tipi)

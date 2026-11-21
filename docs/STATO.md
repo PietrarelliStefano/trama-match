@@ -255,6 +255,24 @@ sono addestrati con lo stesso strumento, punti del campo senza licenza chiara: s
 prestazioni misurate con `scripts/eval/` sono il riferimento da non peggiorare); fonti dati con licenza (ESPN, Understat, FotMob restano per
 l'uso personale); chiave AI dal server di Trama; `.app` autonoma firmata e notarizzata costruita su GitHub Actions macOS.
 
+### Collegamento alla suite: fatto il primo pezzo (21 novembre 2026)
+
+- `vendor/trama/` generato da `pnpm sync:matchmind` (repo `mind`): contratti in JSON Schema e token del marchio, con `MANIFEST.json`
+  (hash). **Mai modificarli a mano**: un test confronta gli hash, un altro tiene `trama_link/contract.py` allineato allo schema.
+- `engine/matchmind/trama_link/`: `client.py` (PKCE, rinnovo del token, RPC; solo libreria standard), `store.py` (token **solo** nel
+  Portachiavi con `keyring`, extra `desktop`; senza Portachiavi il collegamento è rifiutato, mai un file), `contract.py`
+  (`match-analysis/1`: solo conteggi, ogni altro campo rifiutato), `routes.py` (`/api/trama/…`: stato, impostazioni, accesso con
+  ritorno su `/api/trama/callback`, squadre, modello in cache `Dati/trama/modello.json`, mappatura `Dati/trama/mappa.json`, invio con
+  coda `Dati/trama/coda/`, id dell'analisi per gara in `Dati/trama/analisi.json`). Senza collegamento nessuna chiamata di rete (test).
+- Interfaccia: Gara › **Trama** (`TramaPanel.tsx`): collegamento, squadra, tag di questa partita → principio ed esito (vale per tutte
+  le gare, sincronizzata con la suite), riepilogo per principi («è esattamente ciò che viene inviato»), «Invia a Trama» con stato
+  (mai inviato / in attesa di rete / inviato il…). Logica pura in `analysis/tramaSummary.ts` (tag confermati letti con `readEvent`).
+- **Per usarlo** servono: `http://127.0.0.1:8765/**` tra gli URL di ritorno del progetto Supabase di Trama, indirizzo e chiave
+  pubblica di Trama incollati nel pannello, Trama Match attivo per l'organizzazione. **Non provato sul Mac**: l'accesso vero (Google
+  nel browser di sistema, Portachiavi) va verificato lì; qui è provato con un servizio finto.
+- Restano: principi ed esito sulla singola clip (tasto `P`, `+` `−` `0`; oggi l'esito è quello della mappatura del tag), token del
+  marchio letti da `vendor/trama/tokens.css` al posto di `global.css`, clip brevi per le sedute, «Apri in Trama Board», licenza.
+
 ## Lavori aperti
 
 1. **Fasi di gioco** (transizioni, pressing alto / blocco medio / blocco basso, costruzione): non verificabili con ESPN.

@@ -1,0 +1,11 @@
+{
+  "generatedBy": "pnpm sync:matchmind (repo mind)",
+  "contracts": "1",
+  "files": {
+    "match-analysis-1.schema.json": "7f91a474cfaf3b915727dace6a4811f1b4b0922dc82fed1742fbe3e65ce53062",
+    "match-model-1.schema.json": "7c618872b1ece1a83429e8c3d8d79f09546ea1cd5800ad27b3c408f107342c8f",
+    "submit-result-1.schema.json": "6ca937d5385d9a38c7a617f2c67a31aa5f2cc3817962253535991348dd883d65",
+    "tokens.css": "071f538521712d7fbb1206be1c231009040c45baf65c60fedaa0b27f856767c5",
+    "tokens.ts": "d5b9ce85e3f04b300cd220ba2d63676896d6763ec38a28a3052de2c8b9b0200b"
+  }
+}

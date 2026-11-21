@@ -1,4 +1,4 @@
-/** The sections of the Gara page («Video · Rose · Dati esterni»): the last one opened is remembered between launches. */
+/** The sections of the Gara page («Video · Rose · Dati esterni · Trama»): the last one opened is remembered between launches. */
 import { useSyncExternalStore } from "react";
 import type { GaraTab } from "../../screens/workStatus";
 
@@ -6,6 +6,7 @@ export const GARA_TABS: { id: GaraTab; label: string }[] = [
   { id: "video", label: "Video" },
   { id: "rose", label: "Rose" },
   { id: "dati", label: "Dati esterni" },
+  { id: "trama", label: "Trama" },
 ];
 const KEY = "matchmind.gara.tab";
 

@@ -11,6 +11,7 @@ import { notify } from "../../lib/notify";
 import "./GaraPage.css";
 import { ExternalDataPanel } from "./ExternalDataPanel";
 import { GARA_TABS, setGaraTab, useGaraTab } from "./garaTabs";
+import { TramaPanel } from "./TramaPanel";
 import { RosterPanel } from "./RosterPanel";
 
 interface Props {
@@ -207,6 +208,12 @@ export function GaraPage({ project, onChange, reload, dataVersion = 0 }: Props) 
               if (summary?.players) setRosterKey((k) => k + 1);
             }}
           />
+        </div>
+      )}
+
+      {tab === "trama" && (
+        <div id="gara-panel" role="tabpanel" aria-labelledby="gara-tab-trama">
+          <TramaPanel project={project} />
         </div>
       )}
 
