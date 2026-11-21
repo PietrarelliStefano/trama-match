@@ -28,7 +28,7 @@ from .. import __version__, fs, media
 from ..config import Settings, load_settings
 from ..jobs import JobRunner
 from ..store import PARTS, NotFound, ProjectStore
-from .. import claude, opendata, phase_profiles, report_pdf
+from .. import claude, opendata, phase_profiles, report_pdf, trama_link
 from ..opendata import form as opendata_form
 from ..opendata import espn, fotmob
 from ..opendata.names import similarity
@@ -786,6 +786,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # The rules of the AI's phase proposals: named profiles in one file per installation (Dati/fasi.json),
     # so each club has its own; a match can pick a profile and its own overrides (project.rules_*).
     phase_profiles.register(app, settings.home)
+
+    # Optional link to the Trama suite (sign-in, game model, summary of the match): no network call unless linked.
+    trama_link.register(app, settings.home)
 
     # The weights of the order of importance of imported tags (and the model learned from the analyst's choices):
     # one file per installation, only what differs from the defaults.

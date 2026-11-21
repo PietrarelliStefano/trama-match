@@ -60,6 +60,40 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
 
 const enc = encodeURIComponent;
 
+import type { SummaryBody, TagMapping } from "../analysis/tramaSummary";
+
+export interface TramaStatus {
+  configured: boolean;
+  /** The Keychain is there: without it the link cannot be made (the token never goes in a file). */
+  keychain: boolean;
+  linked: boolean;
+  url: string;
+  email: string;
+  org_id: string;
+  team_id: string;
+  team_name: string;
+  model_version: string;
+  model_updated: string;
+  principles: number;
+  queued: number;
+}
+export interface TramaTeam {
+  team_id: string;
+  org_id: string;
+  team_name: string;
+  org_name?: string;
+}
+export interface TramaModel {
+  principles?: { id: string; parent_id: string | null; phase: string; name: string; sort: number }[];
+  version?: string;
+  downloaded_at?: string;
+}
+export interface TramaSent {
+  state: "never" | "queued" | "sent";
+  sent_at?: string;
+  result?: { findings: number; rejected: { principle_id: string; reason: string }[] };
+}
+
 export const api = {
   health: () => request<Health>("GET", "/api/health"),
 
@@ -125,6 +159,25 @@ export const api = {
   listEvents: (projectId: string) => request<TagEvent[]>("GET", `/api/projects/${enc(projectId)}/events`),
   applyEvents: (projectId: string, ops: EventOps) =>
     request<{ upserted: number; deleted: number }>("POST", `/api/projects/${enc(projectId)}/events/batch`, ops),
+
+  // Link to the Trama suite (engine/matchmind/trama_link).
+  tramaStatus: () => request<TramaStatus>("GET", "/api/trama/status"),
+  tramaSettings: (body: { url: string; key: string }) => request<TramaStatus>("PUT", "/api/trama/settings", body),
+  tramaLogin: () => request<{ url: string }>("POST", "/api/trama/login?apri=true"),
+  tramaLogout: () => request<TramaStatus>("POST", "/api/trama/logout"),
+  tramaTeams: () => request<TramaTeam[]>("GET", "/api/trama/teams"),
+  tramaTeam: (team: TramaTeam) => request<TramaStatus>("PUT", "/api/trama/team", team),
+  tramaModel: (refresh = false) => request<TramaModel>("GET", `/api/trama/model${refresh ? "?refresh=true" : ""}`),
+  tramaMapping: () => request<TagMapping>("GET", "/api/trama/mapping"),
+  saveTramaMapping: (mapping: TagMapping) =>
+    request<{ mapping: TagMapping; synced: boolean }>("PUT", "/api/trama/mapping", mapping),
+  tramaSuggestEvent: (playedOn: string, opponent: string) =>
+    request<{ event_id: string; starts_at: string; opponent: string | null }[]>(
+      "GET", `/api/trama/suggest-event?played_on=${enc(playedOn)}&opponent=${enc(opponent)}`),
+  tramaSent: (projectId: string) => request<TramaSent>("GET", `/api/trama/sent/${enc(projectId)}`),
+  tramaSend: (projectId: string, summary: SummaryBody) =>
+    request<TramaSent & { queued: number }>("POST", "/api/trama/send", { project_id: projectId, summary }),
+  tramaFlush: () => request<{ sent: string[]; queued: number; offline: boolean }>("POST", "/api/trama/flush"),
 
   getCodebook: () => request<Record<string, unknown>>("GET", "/api/settings/codebook"),
   /** Profiles of the rules of the proposals (Dati/fasi.json; read with ai/ruleProfiles.readRulesSettings). */
