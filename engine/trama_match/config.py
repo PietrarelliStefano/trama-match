@@ -20,21 +20,14 @@ class Settings:
 
 
 def env(name: str, default: str | None = None) -> str | None:
-    """`TRAMA_MATCH_<name>`, or the old `MATCHMIND_<name>` still set on a Mac not yet moved (docs/RINOMINA.md)."""
-    for key in (f"TRAMA_MATCH_{name}", f"MATCHMIND_{name}"):
-        if key in os.environ:
-            return os.environ[key]
-    return default
+    """`TRAMA_MATCH_<name>` from the environment."""
+    return os.environ.get(f"TRAMA_MATCH_{name}", default)
 
 
 def _default_home() -> Path:
-    # A "Dati" folder next to the program wins over the classic location; ~/MatchMind is read while it exists.
+    # A "Dati" folder next to the program wins over the classic location.
     sibling = Path(__file__).resolve().parents[3] / "Dati"
-    if sibling.is_dir():
-        return sibling
-    old = Path.home() / "MatchMind"
-    new = Path.home() / "TramaMatch"
-    return old if old.is_dir() and not new.is_dir() else new
+    return sibling if sibling.is_dir() else Path.home() / "TramaMatch"
 
 
 def load_settings() -> Settings:

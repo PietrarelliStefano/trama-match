@@ -50,18 +50,6 @@ Crea `Trama Match.app` in Applicazioni (o in `~/Applications`). Serve il compila
 
 I dati delle gare stanno in `Dati/progetti`, separati dal codice: aggiornare non li tocca.
 
-### Dalla cartella MatchMind a TramaMatch (una volta sola)
-
-Chi ha ancora `~/Desktop/MatchMind` (il nome di prima) la sposta così, con il programma chiuso (dettagli in `docs/RINOMINA.md`):
-
-```bash
-cd ~/Desktop/MatchMind/Programma && git pull && ./start.sh --prepare
-python3 scripts/sposta-cartella.py --prova
-python3 scripts/sposta-cartella.py
-cd ~/Desktop/TramaMatch/Programma && ./start.sh --prepare && ./scripts/make-mac-app.sh
-```
-
-`--prova` dice quante gare e quanti percorsi cambiano e quali video mancano già oggi, senza scrivere nulla. Lo spostamento fa prima una copia di sicurezza dei dati piccoli (`Dati-copia-AAAA-MM-GG.zip` sulla Scrivania), aggiorna i percorsi dei video nelle gare e controlla che si aprano tutti, altrimenti rimette tutto com'era. `make-mac-app.sh` toglie `MatchMind.app` e crea `Trama Match.app`: alla prima apertura consenti la Scrivania. Per tornare indietro: `python3 scripts/sposta-cartella.py --annulla`.
 
 L'app ha la sua barra dei menu: **File**, **Vai** (le cinque pagine, ⌘1…⌘5), **Analisi** e **Aiuto**, con l'elenco delle scorciatoie. Nel browser (`./start.sh`) la barra non c'è: restano le scorciatoie da tastiera.
 
@@ -115,4 +103,4 @@ cd app && npm install && npm test && npm run build
 ./dev.sh
 ```
 
-Variabili d'ambiente utili: `TRAMA_MATCH_HOME` (cartella dati, default `Dati` accanto al programma se esiste, altrimenti `~/TramaMatch`), `TRAMA_MATCH_PORT` (default `8765`). I nomi di prima (`MATCHMIND_*`) si leggono ancora.
+Variabili d'ambiente utili: `TRAMA_MATCH_HOME` (cartella dati, default `Dati` accanto al programma se esiste, altrimenti `~/TramaMatch`), `TRAMA_MATCH_PORT` (default `8765`).

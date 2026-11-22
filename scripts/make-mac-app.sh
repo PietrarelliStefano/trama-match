@@ -16,12 +16,6 @@ fi
 mkdir -p "$DEST"
 APP="$DEST/Trama Match.app"
 ID="it.trama.match"
-# L'app col nome di prima (MatchMind.app, fatta da questo script) lascia il posto alla nuova: docs/RINOMINA.md §3.
-OLD_APP="$DEST/MatchMind.app"
-if [ -d "$OLD_APP" ] && grep -q "it.matchmind.app" "$OLD_APP/Contents/Info.plist" 2>/dev/null; then
-  echo "Tolgo $OLD_APP (sostituita da Trama Match.app; se è nel Dock, toglila anche da lì)."
-  rm -rf "$OLD_APP"
-fi
 
 # Non sovrascrivere un'altra app con lo stesso nome.
 if [ -e "$APP" ] && ! grep -q "$ID" "$APP/Contents/Info.plist" 2>/dev/null; then
@@ -80,10 +74,8 @@ REPO=$REPO_Q
 export PATH="/opt/homebrew/bin:/usr/local/bin:\$PATH"
 # Node installato con nvm (serve solo quando l'interfaccia va ricostruita dopo un aggiornamento).
 [ -s "\$HOME/.nvm/nvm.sh" ] && . "\$HOME/.nvm/nvm.sh" >/dev/null 2>&1
-[ -d "\$REPO/../Dati" ] && export TRAMA_MATCH_HOME="\${TRAMA_MATCH_HOME:-\${MATCHMIND_HOME:-\$(cd "\$REPO/../Dati" && pwd)}}"
-DEFAULT_HOME="\$HOME/TramaMatch"
-[ -d "\$HOME/MatchMind" ] && [ ! -d "\$HOME/TramaMatch" ] && DEFAULT_HOME="\$HOME/MatchMind"
-LOGS="\${TRAMA_MATCH_HOME:-\${MATCHMIND_HOME:-\$DEFAULT_HOME}}/log"
+[ -d "\$REPO/../Dati" ] && export TRAMA_MATCH_HOME="\${TRAMA_MATCH_HOME:-\$(cd "\$REPO/../Dati" && pwd)}"
+LOGS="\${TRAMA_MATCH_HOME:-\$HOME/TramaMatch}/log"
 mkdir -p "\$LOGS"
 fail() {
   osascript -e "display dialog \"\$1\" buttons {\"OK\"} default button 1 with icon stop with title \"Trama Match\"" >/dev/null

@@ -6,11 +6,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 SIBLING="$(cd .. && pwd)/Dati"
-DEFAULT_HOME="$HOME/TramaMatch"
-[ -d "$HOME/MatchMind" ] && [ ! -d "$HOME/TramaMatch" ] && DEFAULT_HOME="$HOME/MatchMind"
-HOME_DIR="${TRAMA_MATCH_HOME:-${MATCHMIND_HOME:-}}"
+HOME_DIR="${TRAMA_MATCH_HOME:-}"
 [ -z "$HOME_DIR" ] && [ -d "$SIBLING" ] && HOME_DIR="$SIBLING"
-HOME_DIR="${HOME_DIR:-$DEFAULT_HOME}"
+HOME_DIR="${HOME_DIR:-$HOME/TramaMatch}"
 DEST="$HOME_DIR/models"
 mkdir -p "$DEST"
 PY="$(command -v python3.12 || command -v python3.11 || command -v python3.13 || command -v python3)"

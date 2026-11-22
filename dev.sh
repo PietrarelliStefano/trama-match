@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 TRAMA_MATCH_STATIC_DIR="" engine/.venv/bin/python -m uvicorn trama_match.api.app:create_app --factory \
-  --host 127.0.0.1 --port "${TRAMA_MATCH_PORT:-${MATCHMIND_PORT:-8765}}" --reload --app-dir engine &
+  --host 127.0.0.1 --port "${TRAMA_MATCH_PORT:-8765}" --reload --app-dir engine &
 ENGINE=$!
 trap 'kill $ENGINE 2>/dev/null' EXIT
 cd app && npm run dev
