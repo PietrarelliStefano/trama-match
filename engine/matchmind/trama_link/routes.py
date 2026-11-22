@@ -23,8 +23,16 @@ from .store import TokenStore, default_token_store, read_json, write_json
 OUTCOMES = contract.OUTCOMES
 LOGIN_TTL_S = 600
 # The web app of the suite, where a board made in Match opens; changeable in the settings.
-DEFAULT_APP_URL = "https://mind-gilt.vercel.app"
+DEFAULT_APP_URL = "https://trama-football.vercel.app"
+# Addresses the app had before (22/11/2026): a saved one is read as the current address.
+OLD_APP_URLS = ("https://mind-gilt.vercel.app",)
 BOARD_MAX_BYTES = 512 * 1024
+
+
+def app_url_of(settings: dict[str, Any]) -> str:
+    """The web app of the suite: the saved address, or the default when none is saved or it is an old one."""
+    saved = str(settings.get("app_url", "") or "").rstrip("/")
+    return DEFAULT_APP_URL if not saved or saved in OLD_APP_URLS else saved
 
 
 def _now() -> str:
@@ -139,7 +147,7 @@ def register(
             "keychain": link.tokens is not None,
             "linked": link.linked,
             "url": s.get("url", ""),
-            "app_url": s.get("app_url", "") or DEFAULT_APP_URL,
+            "app_url": app_url_of(s),
             "email": s.get("email", ""),
             "org_id": s.get("org_id", ""),
             "team_id": s.get("team_id", ""),
@@ -156,7 +164,7 @@ def register(
         key = str(body.get("key", "")).strip()
         if not url.startswith("https://") or len(url) > 200 or not key or len(key) > 400:
             raise HTTPException(422, "Servono l'indirizzo https di Trama e la sua chiave pubblica")
-        app_url = str(body.get("app_url", "") or link.settings.get("app_url", "") or DEFAULT_APP_URL).strip().rstrip("/")
+        app_url = str(body.get("app_url", "") or app_url_of(link.settings)).strip().rstrip("/")
         if not app_url.startswith("https://") or len(app_url) > 200:
             raise HTTPException(422, "L'indirizzo dell'app di Trama deve iniziare con https://")
         link.save_settings(url=url, key=key, app_url=app_url)
@@ -179,8 +187,7 @@ def register(
         board_id = str((rows[0] if isinstance(rows, list) and rows else rows or {}).get("id", ""))
         if not board_id:
             raise HTTPException(502, "Trama non ha restituito la lavagna.")
-        app_url = link.settings.get("app_url") or DEFAULT_APP_URL
-        url = f"{app_url}/#/b/{board_id}"
+        url = f"{app_url_of(link.settings)}/#/b/{board_id}"
         if apri:
             webbrowser.open(url)
         return {"id": board_id, "url": url}

@@ -178,6 +178,16 @@ def test_board_from_a_match_is_saved_among_the_users_boards(env):
     assert api.post("/api/trama/board", json={"title": "Azione", "doc": {"schema": "board/1"}}).status_code == 422
     r = api.post("/api/trama/board", json={"title": "Uscita al 12'", "doc": board})
     assert r.status_code == 200
-    assert r.json()["url"].endswith("/#/b/6f1c1b1e-0000-4000-8000-0000000000b0")
+    assert r.json()["url"] == "https://trama-football.vercel.app/#/b/6f1c1b1e-0000-4000-8000-0000000000b0"
     sent = suite.boards[-1]
     assert sent["schema"] == "board/2" and sent["title"] == "Uscita al 12'" and sent["doc"]["title"] == "Uscita al 12'"
+
+
+def test_an_old_app_address_saved_is_read_as_the_new_one(env):
+    """The suite moved from mind-gilt.vercel.app to trama-football.vercel.app (22/11): a saved old address follows."""
+    api, _suite, _tokens, home = env
+    link_up(api)
+    settings = json.loads((home / "trama.json").read_text(encoding="utf-8"))
+    settings["app_url"] = "https://mind-gilt.vercel.app"
+    (home / "trama.json").write_text(json.dumps(settings), encoding="utf-8")
+    assert api.get("/api/trama/status").json()["app_url"] == "https://trama-football.vercel.app"
