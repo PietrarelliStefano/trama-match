@@ -28,27 +28,40 @@ Una volta sola, nel Terminale:
 brew install ffmpeg node python@3.12 gh
 # 3. Accesso a GitHub (il repository è privato): scegli GitHub.com, HTTPS, accesso dal browser
 gh auth login
-# 4. Scarica il programma nella cartella MatchMind sulla Scrivania (Programma; i tuoi dati andranno in Dati, separati)
-mkdir -p ~/Desktop/MatchMind/Dati ~/Desktop/MatchMind/Video && cd ~/Desktop/MatchMind && gh repo clone PietrarelliStefano/trama-match Programma
+# 4. Scarica il programma nella cartella TramaMatch sulla Scrivania (Programma; i tuoi dati andranno in Dati, separati)
+mkdir -p ~/Desktop/TramaMatch/Dati ~/Desktop/TramaMatch/Video && cd ~/Desktop/TramaMatch && gh repo clone PietrarelliStefano/trama-match Programma
 # 5. Primo avvio (qualche minuto: prepara motore e interfaccia)
-cd ~/Desktop/MatchMind/Programma && ./start.sh
+cd ~/Desktop/TramaMatch/Programma && ./start.sh
 ```
 
 Trama Match si apre nel browser su http://127.0.0.1:8765 (Chrome o Safari). Per chiuderlo: Ctrl+C nel Terminale.
 
-Le volte successive basta il doppio clic su **MatchMind.command** nella cartella `Programma` (oppure `./start.sh`). Per aggiornare all'ultima versione: `cd ~/Desktop/MatchMind/Programma && git pull`, poi riavvia.
+Le volte successive basta il doppio clic su **TramaMatch.command** nella cartella `Programma` (oppure `./start.sh`). Per aggiornare all'ultima versione: `cd ~/Desktop/TramaMatch/Programma && git pull`, poi riavvia.
 
 ### App per Mac (consigliata)
 
-Per avere MatchMind come un'app vera (doppio clic da Applicazioni o Launchpad, icona nel Dock, finestra sua invece del browser, ⌘Q per chiudere), una volta sola:
+Per avere Trama Match come un'app vera (doppio clic da Applicazioni o Launchpad, icona nel Dock, finestra sua invece del browser, ⌘Q per chiudere), una volta sola:
 
 ```bash
-cd ~/Desktop/MatchMind/Programma && ./scripts/make-mac-app.sh
+cd ~/Desktop/TramaMatch/Programma && ./scripts/make-mac-app.sh
 ```
 
-Crea `MatchMind.app` in Applicazioni (o in `~/Applications`). Serve il compilatore (`xcode-select --install`). Alla prima apertura il Mac può chiedere l'accesso alla Scrivania: clicca Consenti. L'app usa la cartella `Programma`: dopo un `git pull` basta riaprirla, si aggiorna da sola. Se sposti la cartella, rifai l'app. Senza Terminale i messaggi finiscono in `Dati/log` (`avvio.log`, `matchmind.log`). Il browser resta disponibile con `./start.sh`.
+Crea `Trama Match.app` in Applicazioni (o in `~/Applications`). Serve il compilatore (`xcode-select --install`). Alla prima apertura il Mac può chiedere l'accesso alla Scrivania: clicca Consenti. L'app usa la cartella `Programma`: dopo un `git pull` basta riaprirla, si aggiorna da sola. Se sposti la cartella, rifai l'app. Senza Terminale i messaggi finiscono in `Dati/log` (`avvio.log`, `trama-match.log`). Il browser resta disponibile con `./start.sh`.
 
 I dati delle gare stanno in `Dati/progetti`, separati dal codice: aggiornare non li tocca.
+
+### Dalla cartella MatchMind a TramaMatch (una volta sola)
+
+Chi ha ancora `~/Desktop/MatchMind` (il nome di prima) la sposta così, con il programma chiuso (dettagli in `docs/RINOMINA.md`):
+
+```bash
+cd ~/Desktop/MatchMind/Programma && git pull && ./start.sh --prepare
+python3 scripts/sposta-cartella.py --prova
+python3 scripts/sposta-cartella.py
+cd ~/Desktop/TramaMatch/Programma && ./start.sh --prepare && ./scripts/make-mac-app.sh
+```
+
+`--prova` dice quante gare e quanti percorsi cambiano e quali video mancano già oggi, senza scrivere nulla. Lo spostamento fa prima una copia di sicurezza dei dati piccoli (`Dati-copia-AAAA-MM-GG.zip` sulla Scrivania), aggiorna i percorsi dei video nelle gare e controlla che si aprano tutti, altrimenti rimette tutto com'era. `make-mac-app.sh` toglie `MatchMind.app` e crea `Trama Match.app`: alla prima apertura consenti la Scrivania. Per tornare indietro: `python3 scripts/sposta-cartella.py --annulla`.
 
 L'app ha la sua barra dei menu: **File**, **Vai** (le cinque pagine, ⌘1…⌘5), **Analisi** e **Aiuto**, con l'elenco delle scorciatoie. Nel browser (`./start.sh`) la barra non c'è: restano le scorciatoie da tastiera.
 
@@ -74,7 +87,7 @@ Rose, cambi, gol e cartellini arrivano da ESPN quando colleghi la partita nella 
 
 ### Report (richiede Internet)
 
-La pagina Report crea un PDF di massimo 3 pagine su una squadra (di base quella analizzata nella gara) dalle sue ultime 5 partite: dati aperti (ESPN, xG e PPDA da Understat), le tue analisi in MatchMind e una sintesi scritta da Claude. Per la sintesi serve una chiave API di Anthropic (platform.claude.com → Settings → API keys): si incolla nella pagina e resta salvata solo sul Mac.
+La pagina Report crea un PDF di massimo 3 pagine su una squadra (di base quella analizzata nella gara) dalle sue ultime 5 partite: dati aperti (ESPN, xG e PPDA da Understat), le tue analisi in Trama Match e una sintesi scritta da Claude. Per la sintesi serve una chiave API di Anthropic (platform.claude.com → Settings → API keys): si incolla nella pagina e resta salvata solo sul Mac.
 
 I dati delle gare sono salvati in `Dati/progetti` (una cartella per gara). I video restano dove sono, di solito in `Video`: Trama Match ne salva solo il percorso, quindi se ne sposti uno va aggiornato.
 
@@ -84,7 +97,7 @@ I dati delle gare sono salvati in `Dati/progetti` (una cartella per gara). I vid
 app/       interfaccia (React + TypeScript, Vite)
 engine/    motore locale (Python, FastAPI, ffmpeg, SQLite)
 docs/      progettazione
-start.sh   avvio (browser) · scripts/make-mac-app.sh: app per Mac (MatchMind.app)
+start.sh   avvio (browser) · scripts/make-mac-app.sh: app per Mac (Trama Match.app)
 dev.sh     sviluppo con ricarica automatica (interfaccia su :5173)
 ```
 
@@ -102,4 +115,4 @@ cd app && npm install && npm test && npm run build
 ./dev.sh
 ```
 
-Variabili d'ambiente utili: `MATCHMIND_HOME` (cartella dati, default `Dati` accanto al programma se esiste, altrimenti `~/MatchMind`), `MATCHMIND_PORT` (default `8765`).
+Variabili d'ambiente utili: `TRAMA_MATCH_HOME` (cartella dati, default `Dati` accanto al programma se esiste, altrimenti `~/TramaMatch`), `TRAMA_MATCH_PORT` (default `8765`). I nomi di prima (`MATCHMIND_*`) si leggono ancora.

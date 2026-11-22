@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Avvia Trama Match: prepara il motore e l'interfaccia (solo la prima volta) e apre il browser.
-# Con --prepare prepara soltanto ed esce (lo usa l'app per Mac, MatchMind.app).
+# Con --prepare prepara soltanto ed esce (lo usa l'app per Mac, Trama Match.app).
 set -euo pipefail
 cd "$(dirname "$0")"
 # I dati stanno in una cartella Dati accanto al programma, se c'è (altrimenti ~/TramaMatch, o ~/MatchMind finché esiste).
@@ -31,7 +31,10 @@ if [ ! -f engine/.venv/.installed ] || [ engine/pyproject.toml -nt engine/.venv/
   # Sul Mac anche la finestra nativa dell'app (pywebview).
   EXTRA=""
   [ "$(uname)" = "Darwin" ] && EXTRA="[desktop]"
-  engine/.venv/bin/pip install -q -e "engine${EXTRA}" && touch engine/.venv/.installed
+  # Il motore si chiamava matchmind-engine (docs/RINOMINA.md): via, se c'è ancora, prima di installare quello nuovo.
+  # «python -m pip» e non «bin/pip»: dopo lo spostamento della cartella gli script del venv puntano al percorso vecchio.
+  engine/.venv/bin/python -m pip uninstall -q -y matchmind-engine >/dev/null 2>&1 || true
+  engine/.venv/bin/python -m pip install -q -e "engine${EXTRA}" && touch engine/.venv/.installed
 fi
 if [ ! -f "${TRAMA_MATCH_HOME:-$DEFAULT_HOME}/models/models.json" ]; then
   echo "Nota: i modelli AI non sono installati. Per la pre-analisi esegui una volta ./scripts/install-ai.sh"

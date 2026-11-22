@@ -1,6 +1,7 @@
 # Rinomina di MatchMind in Trama Match
 
-> Stato: **piano da approvare** (22 novembre 2026). Nessuna modifica fatta. La suite e i repo sono già rinominati
+> Stato (22 novembre 2026): decisi cartella **`TramaMatch`** e id **`it.trama.match`**; passi 1–3 fatti (PR 8, 9 e
+> quella dell'app per Mac), il 4 nel repo `trama`; restano i passi 5–6 sul Mac. Piano originale: La suite e i repo sono già rinominati
 > (`trama`, `trama-match`, `https://trama-football.vercel.app`); qui resta tutto ciò che dentro questo programma si chiama
 > ancora MatchMind: circa 165 file, l'app per Mac e la cartella dei dati sul Mac di Stefano.
 

@@ -121,7 +121,7 @@ Video → riconoscimento partita (nome file + ESPN: `espn.guess_from_name`, `New
 ## Comandi
 - Test motore: `engine/.venv/bin/pytest -q engine`
 - Test e build interfaccia: `cd app && npm test && npm run build` (`tsc -b` per i tipi)
-- Avvio: `./start.sh` (browser; `--prepare` prepara ed esce) · app per Mac: `scripts/make-mac-app.sh` crea `MatchMind.app` (avviatore compilato e firmato → `launcher.sh`, che usa questa cartella, `start.sh --prepare`, poi `python -m trama_match.desktop` con la copia `MatchMind-python` del Python di base, così il Mac la vede come MatchMind e non come Python: motore in un thread + finestra pywebview/WKWebView, extra `desktop`; log in `$TRAMA_MATCH_HOME/log`; la cartella dati è `Dati` accanto al programma, se esiste, altrimenti `~/MatchMind`) · sviluppo: `./dev.sh`
+- Avvio: `./start.sh` (browser; `--prepare` prepara ed esce) · app per Mac: `scripts/make-mac-app.sh` crea `Trama Match.app` (id `it.trama.match`; toglie la vecchia `MatchMind.app`) (avviatore compilato e firmato → `launcher.sh`, che usa questa cartella, `start.sh --prepare`, poi `python -m trama_match.desktop` con la copia `TramaMatch-python` del Python di base, così il Mac la vede come Trama Match e non come Python: motore in un thread + finestra pywebview/WKWebView, extra `desktop`; log in `$TRAMA_MATCH_HOME/log`; la cartella dati è `Dati` accanto al programma, se esiste, altrimenti `~/TramaMatch`, o `~/MatchMind` finché esiste) · spostamento della cartella sulla Scrivania: `scripts/sposta-cartella.py` (`--prova`, `--annulla`, test in `engine/tests/test_sposta_cartella.py`) · sviluppo: `./dev.sh`
 
 ## Note
 - Il Chromium di Playwright non decodifica H.264: per provare la riproduzione nei test usa un WebM (VP9).
