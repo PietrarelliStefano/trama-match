@@ -1,5 +1,5 @@
 {
-  "generatedBy": "pnpm sync:matchmind (repo trama)",
+  "generatedBy": "pnpm sync:match (repo trama)",
   "contracts": "1",
   "files": {
     "match-analysis-1.schema.json": "7f91a474cfaf3b915727dace6a4811f1b4b0922dc82fed1742fbe3e65ce53062",
