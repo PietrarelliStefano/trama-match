@@ -29,6 +29,7 @@ class FakeSuite:
         self.offline = False
         self.expire_next = False
         self.analyses: dict[str, Any] = {}
+        self.boards: list[Any] = []
 
     def __call__(self, method: str, url: str, headers: dict[str, str], body: bytes | None):
         if self.offline:
@@ -51,6 +52,10 @@ class FakeSuite:
                          "principles": [{"id": P1, "parent_id": None, "phase": "transition_neg", "name": "Riaggressione", "sort": 0}]}
         if url.endswith("/rpc/upsert_tag_mapping"):
             return 200, len(data["p_rows"])
+        if "/rest/v1/boards" in url:
+            assert headers.get("prefer") == "return=representation"
+            self.boards.append(data)
+            return 201, [{"id": "6f1c1b1e-0000-4000-8000-0000000000b0"}]
         if url.endswith("/rpc/submit_match_analysis"):
             payload = data["p_payload"]
             self.analyses[payload["client_id"]] = payload
@@ -162,3 +167,17 @@ def test_vendored_files_were_not_edited_by_hand():
     manifest = json.loads((VENDOR / "MANIFEST.json").read_text(encoding="utf-8"))
     for name, digest in manifest["files"].items():
         assert hashlib.sha256((VENDOR / name).read_bytes()).hexdigest() == digest, name
+
+
+def test_board_from_a_match_is_saved_among_the_users_boards(env):
+    """R6: a board/2 document reaches the user's boards (their own table, no names) and the link opens it in Trama."""
+    api, suite, _tokens, _home = env
+    board = {"schema": "board/2", "title": "x", "entities": [], "phases": []}
+    assert api.post("/api/trama/board", json={"title": "Azione", "doc": board}).status_code == 409
+    link_up(api)
+    assert api.post("/api/trama/board", json={"title": "Azione", "doc": {"schema": "board/1"}}).status_code == 422
+    r = api.post("/api/trama/board", json={"title": "Uscita al 12'", "doc": board})
+    assert r.status_code == 200
+    assert r.json()["url"].endswith("/#/b/6f1c1b1e-0000-4000-8000-0000000000b0")
+    sent = suite.boards[-1]
+    assert sent["schema"] == "board/2" and sent["title"] == "Uscita al 12'" and sent["doc"]["title"] == "Uscita al 12'"

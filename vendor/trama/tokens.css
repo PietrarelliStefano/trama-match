@@ -92,3 +92,33 @@
   --mind-product-squad: #7B3F8C;
   color-scheme: light;
 }
+@media print {
+:root,
+[data-theme="dark"] {
+  --mind-accent: #E6AD46;
+  --mind-accent-ink: #1D1503;
+  --mind-accent-text: #8A5E0E;
+  --mind-accent-hover: #D49A30;
+  --mind-accent-veil: rgba(230, 173, 70, 0.16);
+  --mind-select: #1D6A46;
+  --mind-focus: #2A62C9;
+  --mind-danger: #C93C37;
+  --mind-danger-fill: #C93C37;
+  --mind-danger-ink: #FFFFFF;
+  --mind-warning: #A14E0E;
+  --mind-bg: #ECEFE9;
+  --mind-panel: #FFFFFF;
+  --mind-panel-glass: rgba(255, 255, 255, 0.94);
+  --mind-panel-raised: #F4F5F2;
+  --mind-line: #D9DDD6;
+  --mind-field-border: #8A938C;
+  --mind-hover: rgba(0, 0, 0, 0.04);
+  --mind-scrim: rgba(0, 0, 0, 0.45);
+  --mind-text: #1B1F1C;
+  --mind-text-muted: #5D665F;
+  --mind-product-train: #1D6A46;
+  --mind-product-board: #3A4350;
+  --mind-product-squad: #7B3F8C;
+  color-scheme: light;
+}
+}

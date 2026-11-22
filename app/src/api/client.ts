@@ -177,6 +177,8 @@ export const api = {
   tramaSent: (projectId: string) => request<TramaSent>("GET", `/api/trama/sent/${enc(projectId)}`),
   tramaSend: (projectId: string, summary: SummaryBody) =>
     request<TramaSent & { queued: number }>("POST", "/api/trama/send", { project_id: projectId, summary }),
+  tramaBoard: (title: string, doc: Record<string, unknown>) =>
+    request<{ id: string; url: string }>("POST", "/api/trama/board?apri=true", { title, doc }),
   tramaFlush: () => request<{ sent: string[]; queued: number; offline: boolean }>("POST", "/api/trama/flush"),
 
   getCodebook: () => request<Record<string, unknown>>("GET", "/api/settings/codebook"),

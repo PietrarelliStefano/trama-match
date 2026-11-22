@@ -275,6 +275,10 @@ l'uso personale); chiave AI dal server di Trama; `.app` autonoma firmata e notar
   vincono sulla mappatura del tag; un tag resta «da mappare» solo per le clip senza principi propri. Il riquadro compare solo se il
   modello di gioco è in cache. Niente tasti globali (`P` e `0` sono della pulsantiera): decisione presa qui, scritta anche in
   `mind/docs/MATCH_TRAIN_COLLEGAMENTO.md` R2.
+- **Da partita a lavagna (22/11, R6):** nel riquadro della clip «Apri in Trama Board» (solo collegati e con la pre-analisi): la
+  lavagna nasce dalle tracce (`ai/toBoard.ts`), va tra le lavagne dell'utente in Trama e si apre nel browser. Validata con lo
+  schema esportato dal repo `mind` (e, a mano il 22/11, con `validateBoard` di `board-core`: nessun errore). Indirizzo dell'app
+  web in `trama.json` (`app_url`, di base `https://mind-gilt.vercel.app`).
 - Restano: principi ed esito sulla singola clip (tasto `P`, `+` `−` `0`; oggi l'esito è quello della mappatura del tag), token del
   marchio letti da `vendor/trama/tokens.css` al posto di `global.css`, clip brevi per le sedute, «Apri in Trama Board», licenza.
 

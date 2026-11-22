@@ -24,7 +24,9 @@ import { AiViews, MetricsPanel } from "../../ai/MetricsPanel";
 import { DetectionOverlay } from "../../ai/DetectionOverlay";
 import { HeatmapDialog } from "../../ai/HeatmapDialog";
 import { useVideoAnalysis } from "../../ai/useVideoAnalysis";
-import { attackDirection } from "../../ai/ai";
+import { attackDirection, clusterColor } from "../../ai/ai";
+import { cssToken } from "../../ai/pitchCanvas";
+import { boardFromAction, teamColors as boardTeamColors } from "../../ai/toBoard";
 import { TopDownView, topDownSnapshot } from "../../ai/TopDownView";
 import { useAnalysisWorker, type ProposerInput } from "../../ai/useProposer";
 import { codeOf, type CodeRanking } from "../../ai/patterns";
@@ -168,9 +170,11 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
 
   // Game model of the Trama suite, cached by the engine (Gara › Trama): principles on the clip. Offline it is the cache.
   const [model, setModel] = useState<ModelPrinciple[] | null>(null);
+  const [tramaLinked, setTramaLinked] = useState(false);
   useEffect(() => {
     let live = true;
     api.tramaModel().then((m) => live && setModel(m.principles ?? null), () => live && setModel(null));
+    api.tramaStatus().then((s) => live && setTramaLinked(!!s.linked), () => live && setTramaLinked(false));
     return () => {
       live = false;
     };
@@ -316,6 +320,41 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
     },
     [store, selectedId],
   );
+
+  // «Da partita a lavagna»: the action's tracks become a board among the user's boards in Trama Board.
+  const openBoard = async (ev: TagEvent) => {
+    const data = analysis.data;
+    const map = analysis.info?.team_map;
+    if (!data || !map) return;
+    const reading = readEvent(ev, team, book);
+    const minute = matchMinute(video, ev.start);
+    const title = `${reading.name}${minute ? ` · ${minute}` : ""}`.slice(0, 200);
+    const inks = { light: cssToken("--fg", "#e5e8ec"), dark: cssToken("--accent-ink", "#1d1503") };
+    const cluster = (side: TeamSide): 0 | 1 => (map["0"] === side ? 0 : map["1"] === side ? 1 : side === "home" ? 0 : 1);
+    const board = boardFromAction({
+      data,
+      map,
+      team,
+      start: ev.start,
+      end: Math.max(ev.end, ev.start + 3),
+      title,
+      names: { A: teamNames[team] || "Squadra", B: teamNames[opponent] || "Avversaria" },
+      colors: { A: boardTeamColors(clusterColor(data, cluster(team)), inks), B: boardTeamColors(clusterColor(data, cluster(opponent)), inks) },
+      tags: (ev.principles ?? []).map((id) => model?.find((p) => p.id === id)?.name).filter((x): x is string => !!x),
+      id: crypto.randomUUID(),
+      now: new Date().toISOString(),
+    });
+    if (!board) {
+      notify("La pre-analisi vede troppo poco di questa azione per farne una lavagna.", { tone: "warn" });
+      return;
+    }
+    try {
+      await api.tramaBoard(title, board);
+      notify("Lavagna creata in Trama Board: si apre nel browser.");
+    } catch (e) {
+      notify((e as Error).message, { tone: "warn" });
+    }
+  };
 
   const removeTag = useCallback((id: string) => {
     store.apply({ upsert: [], delete: [id] });
@@ -877,6 +916,7 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
               onDelete={remove}
               model={model}
               onClipChange={update}
+              onBoard={tramaLinked && analysis.data && analysis.info?.team_map ? () => void openBoard(selected) : null}
               onClose={() => select(null)}
             />
           </div>
