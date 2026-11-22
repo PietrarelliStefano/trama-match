@@ -69,7 +69,7 @@ export const RANKING_GROUPS: RankingGroup[] = [
   {
     title: "Ultime gare della squadra",
     short: "Ultime gare",
-    note: "Con «Ultime gare» in coda, le costanti si cercano anche nelle altre gare della squadra in MatchMind.",
+    note: "Con «Ultime gare» in coda, le costanti si cercano anche nelle altre gare della squadra in Trama Match.",
     fields: [f("otherMatches", 1, 9, 1, essential("Altre gare lette", "Le più recenti: 4 = le ultime 5 con questa.", "gare"))],
   },
   {

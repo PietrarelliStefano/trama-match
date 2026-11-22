@@ -1,6 +1,6 @@
-"""MatchMind as a Mac app: the engine plus a native window (WKWebView, Safari's engine) instead of the browser.
+"""Trama Match as a Mac app: the engine plus a native window (WKWebView, Safari's engine) instead of the browser.
 
-Started by MatchMind.app (scripts/make-mac-app.sh) with `python -m matchmind.desktop`.
+Started by Trama Match.app (scripts/make-mac-app.sh) with `python -m matchmind.desktop`.
 Closing the window, or ⌘Q, stops the engine too. If an engine is already running
 (e.g. ./start.sh in a Terminal), the window just opens on it.
 """
@@ -26,7 +26,7 @@ log = logging.getLogger("matchmind.desktop")
 ENGINE_STOP_S = 10.0
 
 ERROR_PAGE = """<!doctype html><meta charset="utf-8"><body style="background:#16191d;color:#e5e8ec;
-font:15px -apple-system,sans-serif;padding:40px"><h2>MatchMind non è partito</h2>
+font:15px -apple-system,sans-serif;padding:40px"><h2>Trama Match non è partito</h2>
 <p>Il motore non risponde. I dettagli sono in <code>{log}</code>.</p>
 <p>Prova a chiudere questa finestra e a riaprire l'app; se succede ancora, avvia <code>./start.sh</code>
 dal Terminale per vedere il messaggio d'errore.</p></body>"""
@@ -49,7 +49,7 @@ def _page_url(url: str, static_dir: Path | None) -> str:
 
 
 def _brand(icon: Path | None) -> None:
-    """Name in the menu bar and icon in the Dock: the process is Python's, the app is MatchMind."""
+    """Name in the menu bar and icon in the Dock: the process is Python's, the app is Trama Match."""
     if sys.platform != "darwin":
         return
     try:
@@ -93,7 +93,7 @@ def run() -> None:
     _brand(Path(icon) if icon else None)
     menu: list = []
     if _up(url):
-        window = webview.create_window("MatchMind", _page_url(url, settings.static_dir), width=1440, height=900, min_size=(1100, 680),
+        window = webview.create_window("Trama Match", _page_url(url, settings.static_dir), width=1440, height=900, min_size=(1100, 680),
                                        background_color="#16191d", text_select=True)
         from . import menus
 
@@ -102,7 +102,7 @@ def run() -> None:
         menu = menus.build_menu(lambda command: window.run_js(menus.command_js(command)), settings.home, logs / "matchmind.log")
     else:
         log.error("Il motore non risponde su %s", url)
-        webview.create_window("MatchMind", html=ERROR_PAGE.format(log=logs / "matchmind.log"), width=640, height=360)
+        webview.create_window("Trama Match", html=ERROR_PAGE.format(log=logs / "matchmind.log"), width=640, height=360)
     # Not private: the interface keeps small preferences (last folder opened) between launches.
     from .menus import LOCALIZATION
 
@@ -118,12 +118,12 @@ def run() -> None:
 
 def main() -> None:
     """Runs the app, then ends the process for good: a job thread still busy (ffmpeg, the AI) must not keep an
-    invisible MatchMind alive, which the next launch would find and run a second engine beside."""
+    invisible Trama Match alive, which the next launch would find and run a second engine beside."""
     code = 0
     try:
         run()
     except BaseException:  # noqa: BLE001 - logged, then the process ends anyway
-        log.exception("MatchMind si è chiuso con un errore")
+        log.exception("Trama Match si è chiuso con un errore")
         code = 1
     finally:
         logging.shutdown()

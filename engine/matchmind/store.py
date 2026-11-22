@@ -1,7 +1,7 @@
 """Project storage: one folder per match, holding `project.db` and a cache.
 
 The original video files are referenced by path and never copied or
-modified; deleting a project only removes MatchMind's own folder.
+modified; deleting a project only removes Trama Match's own folder.
 """
 
 from __future__ import annotations
@@ -284,7 +284,7 @@ class ProjectStore:
             self.touch(conn)
         if video["proxy_path"]:
             Path(video["proxy_path"]).unlink(missing_ok=True)
-        # MatchMind's own files about the video (never the video itself).
+        # Trama Match's own files about the video (never the video itself).
         self.analysis_path(project_id, video_id).unlink(missing_ok=True)
 
     def pending_proxies(self) -> list[tuple[str, str]]:

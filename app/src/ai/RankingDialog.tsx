@@ -138,7 +138,7 @@ export function RankingDialog({ choice, onSave, onLearn, onClose }: Props) {
   const learnBlock = (
     <div className="rk-learn">
       <p className="muted hint">
-        Dalle clip importate che hai accettato, MatchMind guarda quali hai segnalato («Momento chiave», «Per lo staff») o messo in un montaggio,
+        Dalle clip importate che hai accettato, Trama Match guarda quali hai segnalato («Momento chiave», «Per lo staff») o messo in un montaggio,
         e impara quali numeri contano per te. Servono almeno {MIN_POSITIVES} scelte; finché è una prova resta spento.
       </p>
       <div className="rk-learn-row">

@@ -255,7 +255,7 @@ def migrate(conn: sqlite3.Connection) -> None:
     version = current_version(conn)
     if version > target:
         raise RuntimeError(
-            f"Il progetto usa lo schema v{version}, più recente di questa versione di MatchMind (v{target})."
+            f"Il progetto usa lo schema v{version}, più recente di questa versione di Trama Match (v{target})."
         )
     for index in range(version, target):
         # One transaction for the migration and its version number: `executescript` commits by itself

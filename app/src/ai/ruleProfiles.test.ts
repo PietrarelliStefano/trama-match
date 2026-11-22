@@ -126,7 +126,7 @@ describe("profilo come file", () => {
   it("i file che non sono profili si rifiutano con un messaggio chiaro", () => {
     expect(readProfileFile("non json")).toMatchObject({ ok: false });
     expect(readProfileFile("[]")).toMatchObject({ ok: false });
-    expect(readProfileFile(JSON.stringify({ lineLowM: 30 }))).toMatchObject({ ok: false, error: expect.stringContaining("MatchMind") });
+    expect(readProfileFile(JSON.stringify({ lineLowM: 30 }))).toMatchObject({ ok: false, error: expect.stringContaining("Trama Match") });
     expect(readProfileFile(JSON.stringify({ format: "matchmind-regole-fasi", version: 9, values: {} }))).toMatchObject({ ok: false, error: expect.stringContaining("più recente") });
     expect(readProfileFile(JSON.stringify({ format: "matchmind-regole-fasi", version: 1 }))).toMatchObject({ ok: false });
   });

@@ -1,4 +1,4 @@
-# MatchMind
+# Trama Match
 
 Applicazione per la video analisi calcistica: tagging manuale e assistito dall'AI su video in camera tattica, montaggio delle clip con grafiche, export e report sulle squadre per lo staff tecnico.
 
@@ -34,7 +34,7 @@ mkdir -p ~/Desktop/MatchMind/Dati ~/Desktop/MatchMind/Video && cd ~/Desktop/Matc
 cd ~/Desktop/MatchMind/Programma && ./start.sh
 ```
 
-MatchMind si apre nel browser su http://127.0.0.1:8765 (Chrome o Safari). Per chiuderlo: Ctrl+C nel Terminale.
+Trama Match si apre nel browser su http://127.0.0.1:8765 (Chrome o Safari). Per chiuderlo: Ctrl+C nel Terminale.
 
 Le volte successive basta il doppio clic su **MatchMind.command** nella cartella `Programma` (oppure `./start.sh`). Per aggiornare all'ultima versione: `cd ~/Desktop/MatchMind/Programma && git pull`, poi riavvia.
 
@@ -66,7 +66,7 @@ Nella pagina Analisi, scheda **AI**: avvia la pre-analisi, controlla l'affidabil
 
 Poi, nella scheda **Proposte**, l'AI propone possesso, transizioni e fasi (costruzione, sviluppo, pressing, blocco). **Regole** apre le soglie in metri e in secondi con cui decide: sono impostazioni tue, con un'anteprima sulla gara, e si applicano senza rifare la pre-analisi.
 
-Il modello delle sagome (`yolo11s-seg`, licenza AGPL-3.0: va bene per uso personale, da rivedere se MatchMind venisse distribuito) serve all'editor, per tenere i giocatori davanti ai disegni. Senza, l'app funziona con regole sul colore, meno precise; con, l'export è più lento se il disegno copre molti giocatori.
+Il modello delle sagome (`yolo11s-seg`, licenza AGPL-3.0: va bene per uso personale, da rivedere se Trama Match venisse distribuito) serve all'editor, per tenere i giocatori davanti ai disegni. Senza, l'app funziona con regole sul colore, meno precise; con, l'export è più lento se il disegno copre molti giocatori.
 
 ### Dati delle partite (richiede Internet)
 
@@ -76,7 +76,7 @@ Rose, cambi, gol e cartellini arrivano da ESPN quando colleghi la partita nella 
 
 La pagina Report crea un PDF di massimo 3 pagine su una squadra (di base quella analizzata nella gara) dalle sue ultime 5 partite: dati aperti (ESPN, xG e PPDA da Understat), le tue analisi in MatchMind e una sintesi scritta da Claude. Per la sintesi serve una chiave API di Anthropic (platform.claude.com → Settings → API keys): si incolla nella pagina e resta salvata solo sul Mac.
 
-I dati delle gare sono salvati in `Dati/progetti` (una cartella per gara). I video restano dove sono, di solito in `Video`: MatchMind ne salva solo il percorso, quindi se ne sposti uno va aggiornato.
+I dati delle gare sono salvati in `Dati/progetti` (una cartella per gara). I video restano dove sono, di solito in `Video`: Trama Match ne salva solo il percorso, quindi se ne sposti uno va aggiornato.
 
 ## Struttura
 

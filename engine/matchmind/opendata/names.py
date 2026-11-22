@@ -1,6 +1,6 @@
 """Matching team names across sources and the analyst's own spelling.
 
-football-data.co.uk, Understat and the names typed in MatchMind differ
+football-data.co.uk, Understat and the names typed in Trama Match differ
 ("Bayern Monaco", "Bayern Munich", "FC Bayern München"): names are compared
 after normalising accents, club prefixes and a few Italian exonyms.
 """

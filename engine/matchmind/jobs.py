@@ -19,7 +19,7 @@ from .store import NotFound, ProjectStore
 
 log = logging.getLogger(__name__)
 
-# How long closing MatchMind waits for the job in progress to stop.
+# How long closing Trama Match waits for the job in progress to stop.
 SHUTDOWN_WAIT_S = 5.0
 
 
@@ -60,7 +60,7 @@ class JobRunner:
             self._futures.discard(future)
 
     def _check(self) -> None:
-        """Called from the progress callbacks: stops the job when MatchMind is closing."""
+        """Called from the progress callbacks: stops the job when Trama Match is closing."""
         self._token.check()
 
     @property
@@ -89,7 +89,7 @@ class JobRunner:
         # Exports are not resumed: their graphics were prepared by the interface.
         for project_id, export_id in self.store.interrupted_exports():
             self.store.set_export_state(project_id, export_id, status="error",
-                                        error="Interrotto alla chiusura di MatchMind: avvialo di nuovo.")
+                                        error="Interrotto alla chiusura di Trama Match: avvialo di nuovo.")
 
     def enqueue_analysis(self, project_id: str, video_id: str) -> bool:
         """Queues the analysis unless it is already queued or running (two quick clicks start it once)."""

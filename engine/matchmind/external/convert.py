@@ -1,4 +1,4 @@
-"""An ExtMatch into MatchMind's forms: analysis documents per video, roster and tags."""
+"""An ExtMatch into Trama Match's forms: analysis documents per video, roster and tags."""
 
 from __future__ import annotations
 
@@ -174,7 +174,7 @@ def _tag(e: ExtEvent, video: str, at: float, status: str, player_ids: dict[int, 
 def tags(match: ExtMatch, starts: dict[int, tuple[str, float]], status: str, player_ids: dict[int, str],
          seed: str | None = None) -> list[dict[str, Any]]:
     """Imported events as tags; set-piece moments are cut where the next one starts, as moments never overlap.
-    With `seed` (the import job) the ids are always the same, so an import resumed after closing MatchMind
+    With `seed` (the import job) the ids are always the same, so an import resumed after closing Trama Match
     rewrites its tags instead of adding them twice."""
     out = []
     for e in sorted(match.events, key=lambda e: (e.period, e.t)):

@@ -388,14 +388,14 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
           <button className="btn primary sm" onClick={() => void loadEspn()} disabled={!!espnReason || busy === "espn"}>
             {busy === "espn" ? "Scarico da ESPN… (la prima volta fino a un minuto)" : "Carica da ESPN: ultime 5, rosa e prossima partita"}
           </button>
-          <button className="btn sm" onClick={() => patch({ matches: matchesFromProjects(doc.team, projects) })} disabled={!teamProjects.length} title="Le gare in MatchMind in cui compare la squadra">
-            Usa le gare in MatchMind ({teamProjects.length})
+          <button className="btn sm" onClick={() => patch({ matches: matchesFromProjects(doc.team, projects) })} disabled={!teamProjects.length} title="Le gare in Trama Match in cui compare la squadra">
+            Usa le gare in Trama Match ({teamProjects.length})
           </button>
           {espnReason && <span className="hint report-reason">{espnReason}</span>}
         </div>
         {!doc.matches.length ? <p className="muted">Nessuna partita.</p> : (
           <table className="report-table">
-            <thead><tr><th>Data</th><th>Avversario</th><th>Ris.</th><th>Gara in MatchMind (tag e AI)</th><th /></tr></thead>
+            <thead><tr><th>Data</th><th>Avversario</th><th>Ris.</th><th>Gara in Trama Match (tag e AI)</th><th /></tr></thead>
             <tbody>
               {doc.matches.map((m, i) => (
                 <tr key={`${m.date}-${i}`}>

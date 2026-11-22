@@ -43,7 +43,7 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
-    throw new ApiError("Il motore di MatchMind non risponde. Verifica che sia avviato.", 0);
+    throw new ApiError("Il motore di Trama Match non risponde. Verifica che sia avviato.", 0);
   }
   if (res.status === 204) return undefined as T;
   const data = await res.json().catch(() => null);
@@ -51,7 +51,7 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
     const detail = data?.detail;
     // FastAPI's own answer for a route it does not know: the interface is newer than the running engine.
     if (detail === "Not Found" || detail === "Method Not Allowed") {
-      throw new ApiError("Il motore in esecuzione è di una versione precedente: chiudi MatchMind e riaprilo per usare questa funzione.", res.status);
+      throw new ApiError("Il motore in esecuzione è di una versione precedente: chiudi Trama Match e riaprilo per usare questa funzione.", res.status);
     }
     throw new ApiError(errorMessage(detail, "Operazione non riuscita"), res.status);
   }
@@ -270,7 +270,7 @@ export const api = {
     try {
       res = await fetch(`/api/reports/${enc(id)}/pdf`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     } catch {
-      throw new ApiError("Il motore di MatchMind non risponde. Verifica che sia avviato.", 0);
+      throw new ApiError("Il motore di Trama Match non risponde. Verifica che sia avviato.", 0);
     }
     if (!res.ok) {
       const data = await res.json().catch(() => null);

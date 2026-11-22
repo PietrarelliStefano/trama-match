@@ -43,7 +43,7 @@ def test_window_opens_on_the_engine_and_closing_it_stops_the_engine(tmp_path, mo
     from matchmind import desktop
 
     desktop.run()
-    assert seen["window"][0] == "MatchMind"
+    assert seen["window"][0] == "Trama Match"
     assert seen["window"][1].split("/?")[0] == f"http://127.0.0.1:{port}"
     assert seen["health"] is True
     assert fake.settings["ALLOW_DOWNLOADS"] is True

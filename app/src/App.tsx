@@ -65,7 +65,7 @@ export function App() {
     return (
       <div className="placeholder">
         <div className="spinner" />
-        <h2>In attesa del motore di MatchMind</h2>
+        <h2>In attesa del motore di Trama Match</h2>
         <p className="muted">Il motore locale non risponde. Avvialo con ./start.sh dalla cartella del progetto.</p>
       </div>
     );

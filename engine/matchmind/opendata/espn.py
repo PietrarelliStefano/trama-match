@@ -27,7 +27,7 @@ FULL_TIME_MIN = 90
 EXTRA_TIME_MIN = 120   # a match that went to extra time (periods 3 and 4; 5 = penalties)
 PENDING_RETRY_S = 6 * 3600   # a past day with matches not marked finished (postponed?) is asked again this often
 
-# MatchMind league id → (ESPN league slug, name). ESPN also covers what Understat does not (Serie B, cups).
+# Trama Match league id → (ESPN league slug, name). ESPN also covers what Understat does not (Serie B, cups).
 LEAGUES: dict[str, tuple[str, str]] = {
     "serie_a": ("ita.1", "Serie A"),
     "serie_b": ("ita.2", "Serie B"),
@@ -41,7 +41,7 @@ LEAGUES: dict[str, tuple[str, str]] = {
     "conference": ("uefa.europa.conf", "Conference League"),
 }
 
-# ESPN position → MatchMind role letter (P, D, C, A).
+# ESPN position → Trama Match role letter (P, D, C, A).
 _ROLES = {"G": "P", "GK": "P"}
 _DEFENCE = ("CD", "CB", "LB", "RB", "LWB", "RWB", "SW", "D")
 _MIDFIELD = ("DM", "CM", "AM", "LM", "RM", "M")
@@ -309,7 +309,7 @@ def logo(team_id: str, url: str, logos_dir: Path) -> str:
     return name
 
 
-# ESPN play types → MatchMind kinds of match event.
+# ESPN play types → Trama Match kinds of match event.
 _KEY_KINDS = {"goal": "gol", "own-goal": "gol", "penalty---scored": "gol", "yellow-card": "giallo", "red-card": "rosso",
               "substitution": "cambio"}
 _SHOT_KINDS = {"shot-on-target": "tiro_porta", "shot-off-target": "tiro_fuori", "shot-blocked": "tiro_respinto",
@@ -427,7 +427,7 @@ def guess_from_name(name: str, cache_dir: Path) -> dict[str, Any]:
     return {"date": day.isoformat(), "matches": []}
 
 
-# Box-score figures kept for the report: ESPN name → MatchMind key.
+# Box-score figures kept for the report: ESPN name → Trama Match key.
 BOX = {"possessionPct": "possesso", "totalShots": "tiri", "shotsOnTarget": "tiri_in_porta", "wonCorners": "corner",
        "foulsCommitted": "falli", "offsides": "fuorigioco", "saves": "parate", "totalPasses": "passaggi",
        "accuratePasses": "passaggi_riusciti", "totalCrosses": "cross", "accurateCrosses": "cross_riusciti",

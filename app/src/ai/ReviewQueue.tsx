@@ -434,7 +434,7 @@ export function ReviewQueue({ events, team, book, canPropose, proposing = false,
                   <button className={`btn sm${scope === "match" ? " on" : ""}`} aria-pressed={scope === "match"} onClick={() => onScope("match")} title="Situazioni ricorrenti cercate in questa gara">
                     Questa gara
                   </button>
-                  <button className={`btn sm${scope === "team" ? " on" : ""}`} aria-pressed={scope === "team"} onClick={() => onScope("team")} title="Situazioni ricorrenti cercate anche nelle altre gare della squadra in MatchMind: in elenco restano solo le proposte di questa">
+                  <button className={`btn sm${scope === "team" ? " on" : ""}`} aria-pressed={scope === "team"} onClick={() => onScope("team")} title="Situazioni ricorrenti cercate anche nelle altre gare della squadra in Trama Match: in elenco restano solo le proposte di questa">
                     Ultime gare
                   </button>
                 </div>

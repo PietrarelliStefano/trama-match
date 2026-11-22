@@ -213,9 +213,9 @@ export function readProfileFile(text: string): ReadProfile {
   }
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ok: false, error: "Il file non è un profilo di regole." };
   const r = raw as Record<string, unknown>;
-  if (r.format !== PROFILE_FILE_FORMAT) return { ok: false, error: "Il file non è un profilo di regole di MatchMind." };
+  if (r.format !== PROFILE_FILE_FORMAT) return { ok: false, error: "Il file non è un profilo di regole di Trama Match." };
   if (typeof r.version === "number" && r.version > PROFILE_FILE_VERSION) {
-    return { ok: false, error: "Il profilo è stato salvato da una versione più recente di MatchMind: aggiorna il programma." };
+    return { ok: false, error: "Il profilo è stato salvato da una versione più recente di Trama Match: aggiorna il programma." };
   }
   const values = r.values;
   if (!values || typeof values !== "object" || Array.isArray(values)) return { ok: false, error: "Il file non contiene regole." };

@@ -513,7 +513,7 @@ function MappingDialog({ project, file, onClose, onDone }: DialogProps) {
           <div className="sc-row sc-row-head" role="row">
             <span role="columnheader">Codice Sportscode</span>
             <span role="columnheader">Clip</span>
-            <span role="columnheader">Codice MatchMind</span>
+            <span role="columnheader">Codice Trama Match</span>
             <span role="columnheader">Chi lo fa</span>
             <span role="columnheader">Si legge</span>
           </div>

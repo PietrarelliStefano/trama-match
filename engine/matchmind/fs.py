@@ -1,6 +1,6 @@
 """Local file browsing, so the UI can pick a video by path.
 
-A browser file picker hides the real path; MatchMind needs it to reference
+A browser file picker hides the real path; Trama Match needs it to reference
 the original file instead of copying gigabytes of video.
 """
 
@@ -16,7 +16,7 @@ from .media import VIDEO_EXTENSIONS
 
 def video_folders(data_home: Path | None) -> list[Path]:
     """Where the analyst keeps the match videos: a `Video` folder next to the data folder (`Dati`) or next to the
-    program (on the Mac: ~/Desktop/MatchMind/{Programma, Dati, Video})."""
+    program (on the Mac: ~/Desktop/Trama Match/{Programma, Dati, Video})."""
     program = Path(__file__).resolve().parents[2]
     places = [program.parent / "Video", program / "Video"]
     if data_home is not None:

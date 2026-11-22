@@ -16,7 +16,7 @@ Progress = Callable[[float], None]   # share of the reading done (0..1); may rai
 from .model import ExtEvent, ExtFrame, ExtMatch, ExtPlayer
 
 LENGTH, WIDTH = 105.0, 68.0
-STEP_S = 0.2   # MatchMind analyses 5 samples a second
+STEP_S = 0.2   # Trama Match analyses 5 samples a second
 
 # Provider → the files it needs (role → label shown in the interface) and whether a role is optional.
 PROVIDERS: dict[str, dict[str, Any]] = {

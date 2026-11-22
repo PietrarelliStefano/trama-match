@@ -46,7 +46,7 @@ export function ReportList({ list, team, error, onCreate, onOpen, onRename, onDu
         <div className="report-empty muted">
           {list.length
             ? `Nessun report di ${team}. Creane uno con «Nuovo report», o guarda quelli delle altre squadre con «Tutti i report».`
-            : "Il Team Report segue il modello dell'analista: copertina, rosa e statistiche, team overview, analisi dati, formazioni schierate e palle inattive, dalle ultime 5 partite e dalle tue gare in MatchMind. Crea il primo con «Nuovo report»."}
+            : "Il Team Report segue il modello dell'analista: copertina, rosa e statistiche, team overview, analisi dati, formazioni schierate e palle inattive, dalle ultime 5 partite e dalle tue gare in Trama Match. Crea il primo con «Nuovo report»."}
         </div>
       ) : (
         <ul className="report-cards">
