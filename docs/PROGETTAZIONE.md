@@ -597,7 +597,7 @@ Le fasi 1-2 danno subito uno strumento utilizzabile. La fase 3 è la più incert
 | 9 | Video di prova | si parte **senza**: le fasi 0-2 si sviluppano con video generati; per la fase 3 servono video reali |
 | 10 | Pulsantiera predefinita | **approvata la v1** ([PULSANTIERA.md](PULSANTIERA.md)), da rivedere con l'uso |
 | 11 | LLM cloud | **sì, per il Report** (Claude, con chiave API); in locale resta Ollama per le funzioni offline |
-| 12 | Repository | **github.com/PietrarelliStefano/MatchMind** (privato) |
+| 12 | Repository | **github.com/PietrarelliStefano/trama-match** (privato; si chiamava MatchMind fino al 22/11/2026, GitHub reindirizza il vecchio indirizzo) |
 
 ### Aperte
 
