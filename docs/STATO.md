@@ -275,6 +275,7 @@ l'uso personale); chiave AI dal server di Trama; `.app` autonoma firmata e notar
   vincono sulla mappatura del tag; un tag resta «da mappare» solo per le clip senza principi propri. Il riquadro compare solo se il
   modello di gioco è in cache. Niente tasti globali (`P` e `0` sono della pulsantiera): decisione presa qui, scritta anche in
   `mind/docs/MATCH_TRAIN_COLLEGAMENTO.md` R2.
+- **Rinomina interna (22/11):** piano da approvare in `docs/RINOMINA.md` (testi, pacchetto `trama_match`, app per Mac, cartella dati con riscrittura dei percorsi dei video). Nulla di fatto finché Stefano non sceglie il nome della cartella e l'id dell'app.
 - **Da partita a lavagna (22/11, R6):** nel riquadro della clip «Apri in Trama Board» (solo collegati e con la pre-analisi): la
   lavagna nasce dalle tracce (`ai/toBoard.ts`), va tra le lavagne dell'utente in Trama e si apre nel browser. Validata con lo
   schema esportato dal repo `mind` (e, a mano il 22/11, con `validateBoard` di `board-core`: nessun errore). Indirizzo dell'app
