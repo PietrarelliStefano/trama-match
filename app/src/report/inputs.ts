@@ -1,4 +1,4 @@
-/** Linking the report's matches to MatchMind projects, and loading their tags and AI analyses. */
+/** Linking the report's matches to Trama Match projects, and loading their tags and AI analyses. */
 import type { Project, ProjectSummary, ReportDoc, ReportMatch, TeamSide } from "../api/types";
 import { guessLeague } from "../workspace/pages/RosterPanel";
 import { sameTeam } from "./names";

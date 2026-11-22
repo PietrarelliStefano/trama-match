@@ -1,4 +1,4 @@
-"""A match from an outside source, in MatchMind's terms."""
+"""A match from an outside source, in Trama Match's terms."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ Side = Literal["home", "away"]
 
 @dataclass
 class ExtPlayer:
-    track: int                 # MatchMind track id (stable over the match)
+    track: int                 # Trama Match track id (stable over the match)
     team: Side
     name: str
     number: int | None
@@ -32,7 +32,7 @@ class ExtFrame:
 class ExtEvent:
     period: int
     t: float
-    code: str                  # MatchMind code: an event (tiro, cross…) or a set-piece moment (corner…)
+    code: str                  # Trama Match code: an event (tiro, cross…) or a set-piece moment (corner…)
     team: Side | None
     labels: dict[str, str] = field(default_factory=dict)
     player: int | None = None  # track of the player

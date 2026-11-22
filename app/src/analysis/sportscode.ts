@@ -1,5 +1,5 @@
 /**
- * Sportscode / Hudl XML timelines → MatchMind tags (pure logic, tested).
+ * Sportscode / Hudl XML timelines → Trama Match tags (pure logic, tested).
  *
  * The analyst's own tags from Sportscode arrive as proposals (origin "import"),
  * to be accepted in the Proposte queue. Sportscode clips overlap and keep their
@@ -498,7 +498,7 @@ export function importOps(events: TagEvent[], videoId: string, tags: TagEvent[],
 /**
  * Clips of an import that coincide (same code, same team, same cuts) with a tag already confirmed on the video and
  * that `importOps` would still propose: the tag did not come from Sportscode (tagged here, or other imported data),
- * so accepting the clip would leave two tags for one action. Importing a file exported from MatchMind does this.
+ * so accepting the clip would leave two tags for one action. Importing a file exported from Trama Match does this.
  */
 export function coincidentTags(events: TagEvent[], videoId: string, tags: TagEvent[]): TagEvent[] {
   const confirmed = events.filter((e) => e.video_id === videoId && e.status === "confirmed" && !fromSportscode(e));

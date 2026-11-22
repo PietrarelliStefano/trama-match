@@ -10,7 +10,7 @@ import type { EditorSection } from "./sections";
 export const REFRESH_MS = 1000;
 
 /** Title and footer of the PDF: the same for the preview and the export, so the pages are the same. */
-export const pdfTexts = (team: string) => ({ title: `Team Report ${team}`, footer: `MatchMind · Team Report ${team}` });
+export const pdfTexts = (team: string) => ({ title: `Team Report ${team}`, footer: `Trama Match · Team Report ${team}` });
 
 interface Props {
   reportId: string;
@@ -55,7 +55,7 @@ export const PagedPreview = memo(function PagedPreview({ reportId, input, sectio
         if (control.signal.aborted) return;
         // An engine without the page pictures (or an older one): the continuous preview.
         if (e instanceof ApiError && [501, 404, 405].includes(e.status)) setFallback(true);
-        else setError(e instanceof ApiError ? e.message : "Il motore di MatchMind non risponde: anteprima non aggiornata.");
+        else setError(e instanceof ApiError ? e.message : "Il motore di Trama Match non risponde: anteprima non aggiornata.");
         setPending(false);
       }
     }, hasInfo.current ? REFRESH_MS : 0);

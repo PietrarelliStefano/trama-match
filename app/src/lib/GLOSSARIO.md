@@ -1,13 +1,13 @@
 # Glossario dell'interfaccia
 
-Le parole scelte per l'interfaccia di MatchMind (decise col secondo blocco UX, novembre 2026).
+Le parole scelte per l'interfaccia di Trama Match (decise col secondo blocco UX, novembre 2026).
 Chi scrive un'etichetta, un avviso o un titolo usa queste; il codice resta in inglese.
 
 ## Oggetti
 
 | Si dice | Non si dice | Note |
 |---|---|---|
-| **gara** | partita, progetto, match | L'oggetto di MatchMind (elenco «Gare», «Nuova gara», «Elimina gara»). «Partita» resta per l'evento sportivo: «video della partita», «partita ESPN», «Partita di esempio», «Partita intera». |
+| **gara** | partita, progetto, match | L'oggetto di Trama Match (elenco «Gare», «Nuova gara», «Elimina gara»). «Partita» resta per l'evento sportivo: «video della partita», «partita ESPN», «Partita di esempio», «Partita intera». |
 | **montaggio** | sequenza, timeline, progetto video | «Nuovo montaggio», «Esporta il montaggio…», «Elimina montaggio». Nel codice `sequence`. |
 | **clip** | spezzone, taglio | Un pezzo di video nel montaggio o tra i tag. «Clip esterna» per un file aggiunto solo al montaggio. |
 | **cartello** | slide, titolo (come oggetto) | Elemento senza video: «cartello titolo», «cartello formazione». |
@@ -29,7 +29,7 @@ Chi scrive un'etichetta, un avviso o un titolo usa queste; il codice resta in in
 
 | Azione | Parola | Quando |
 |---|---|---|
-| Far sparire per sempre una cosa di MatchMind | **Elimina** | Gara, tag, montaggio, grafica, report, profilo. Sempre con conferma o con «Annulla» nell'avviso. Pulsante `danger`. |
+| Far sparire per sempre una cosa di Trama Match | **Elimina** | Gara, tag, montaggio, grafica, report, profilo. Sempre con conferma o con «Annulla» nell'avviso. Pulsante `danger`. |
 | Levare da un elenco una cosa che continua a esistere | **Togli** | Video dalla gara (il file resta), giocatore dalla rosa, gara dal report, clip esterna dall'elenco, export dall'elenco, chiave salvata. Mai «Rimuovi», mai «Cancella». |
 | ✕ senza testo | `title` e `aria-label` con «Togli …» o «Elimina …» | Mai una ✕ muta. |
 | Rinunciare a una finestra | **Annulla** | Pulsante a sinistra del principale. |

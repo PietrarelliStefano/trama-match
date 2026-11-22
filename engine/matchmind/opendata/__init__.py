@@ -40,7 +40,7 @@ LEAGUES = {
     )
 }
 
-USER_AGENT = "MatchMind/0.1 (uso personale; report avversario)"
+USER_AGENT = "TramaMatch/0.1 (uso personale; report avversario)"
 MAX_AGE_S = 6 * 3600
 
 

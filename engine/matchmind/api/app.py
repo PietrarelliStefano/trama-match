@@ -1,4 +1,4 @@
-"""HTTP API used by the MatchMind interface (localhost only)."""
+"""HTTP API used by the Trama Match interface (localhost only)."""
 
 from __future__ import annotations
 
@@ -273,7 +273,7 @@ def default_export_folder(settings: Settings, project_name: str) -> Path:
 
 def export_folder_problem(folder: Path, default: Path) -> str:
     """Why an export cannot be written to this folder, in Italian for the analyst; empty when it can.
-    A folder that is not there yet is created by the export only if it is the one MatchMind proposes or a
+    A folder that is not there yet is created by the export only if it is the one Trama Match proposes or a
     new folder inside one that exists: a longer path that does not exist is nearly always a typing mistake."""
     if not folder.is_absolute():
         return "La cartella di destinazione deve essere un percorso completo"
@@ -336,7 +336,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         yield
         jobs.shutdown()
 
-    app = FastAPI(title="MatchMind engine", version=__version__, lifespan=lifespan)
+    app = FastAPI(title="Trama Match engine", version=__version__, lifespan=lifespan)
     app.state.store = store
     app.state.jobs = jobs
     hosts = allowed_hosts(settings)
@@ -344,7 +344,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.middleware("http")
     async def only_local_names(request: Request, call_next):
         if _host_name(request.headers.get("host", "")) not in hosts:
-            return JSONResponse({"detail": "Indirizzo non consentito: apri MatchMind da http://127.0.0.1"}, status_code=400)
+            return JSONResponse({"detail": "Indirizzo non consentito: apri Trama Match da http://127.0.0.1"}, status_code=400)
         return await call_next(request)
 
     @app.exception_handler(NotFound)
@@ -724,7 +724,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         from ..vision import models as vision_models
 
         if not vision_models.describe(settings.home)["installed"]:
-            raise HTTPException(409, "Modelli AI non installati: esegui scripts/install-ai.sh dalla cartella di MatchMind")
+            raise HTTPException(409, "Modelli AI non installati: esegui scripts/install-ai.sh dalla cartella di Trama Match")
         current = store.get_analysis(project_id, video_id)
         if current and current["status"] in ("pending", "running"):
             return current

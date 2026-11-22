@@ -1,5 +1,5 @@
 /**
- * «Ultime gare della squadra» for the order of importance: which other MatchMind projects have the analysed team
+ * «Ultime gare della squadra» for the order of importance: which other Trama Match projects have the analysed team
  * (linked by name like the report does: report/inputs.ts), and what the queue says about them.
  * Page side only: report/inputs.ts brings the interface with it, the worker must not import this file.
  */
@@ -46,7 +46,7 @@ export function othersMessage(state: OthersState, teamName: string): string {
   if (state.status === "off") return "";
   if (state.status === "loading") return state.total ? `Leggo le altre gare (${Math.min(state.total, state.done + 1)} di ${state.total})…` : "Cerco le altre gare…";
   if (state.status === "error") return "Non sono riuscito a leggere le altre gare: l'ordine usa solo questa.";
-  if (!state.found) return `Nessun'altra gara di ${teamName} in MatchMind: l'ordine usa solo questa.`;
+  if (!state.found) return `Nessun'altra gara di ${teamName} in Trama Match: l'ordine usa solo questa.`;
   if (!state.used) {
     return `${state.found === 1 ? "L'altra gara" : `Le altre ${state.found} gare`} di ${teamName} non ${state.found === 1 ? "ha" : "hanno"} tag importati con la pre-analisi: l'ordine usa solo questa.`;
   }

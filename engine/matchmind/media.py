@@ -30,9 +30,9 @@ class MediaError(Exception):
 
 
 class Cancelled(MediaError):
-    """The work was stopped because MatchMind is closing."""
+    """The work was stopped because Trama Match is closing."""
 
-    def __init__(self, message: str = "Interrotto alla chiusura di MatchMind.") -> None:
+    def __init__(self, message: str = "Interrotto alla chiusura di Trama Match.") -> None:
         super().__init__(message)
 
 

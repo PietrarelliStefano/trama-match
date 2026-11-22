@@ -599,7 +599,7 @@ describe("ultime gare della squadra", () => {
   it("messaggi della coda: lettura in corso, nessun'altra gara, gare senza tag, gare usate", () => {
     expect(othersMessage({ status: "off" }, "Frosinone")).toBe("");
     expect(othersMessage({ status: "loading", done: 1, total: 4 }, "Frosinone")).toBe("Leggo le altre gare (2 di 4)…");
-    expect(othersMessage({ status: "ready", used: 0, found: 0, labels: [] }, "Frosinone")).toBe("Nessun'altra gara di Frosinone in MatchMind: l'ordine usa solo questa.");
+    expect(othersMessage({ status: "ready", used: 0, found: 0, labels: [] }, "Frosinone")).toBe("Nessun'altra gara di Frosinone in Trama Match: l'ordine usa solo questa.");
     expect(othersMessage({ status: "ready", used: 0, found: 2, labels: [] }, "Frosinone")).toContain("non hanno tag importati con la pre-analisi");
     expect(othersMessage({ status: "ready", used: 2, found: 3, labels: ["Inter (04/10)", "Lecce (20/09)"] }, "Frosinone"))
       .toBe("Costanti su 3 gare: questa e Inter (04/10), Lecce (20/09). Un'altra è senza tag importati o pre-analisi.");

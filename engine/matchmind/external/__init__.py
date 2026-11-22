@@ -2,7 +2,7 @@
 
 Files are read with kloppy, which knows the common formats (Metrica, SkillCorner,
 StatsBomb, Sportec/DFL, TRACAB, Second Spectrum, Wyscout, Opta…), and turned into
-MatchMind's own forms:
+Trama Match's own forms:
 
 - the tracking becomes an analysis document like the one the AI pre-analysis
   writes (same samples at 5 per second, positions in metres on 105×68), so the

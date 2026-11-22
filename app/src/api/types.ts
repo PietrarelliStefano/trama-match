@@ -161,7 +161,7 @@ export interface TagEvent {
   labels: LabelMap;
   players: string[];
   note: string;
-  /** manual: tagged by the analyst; ai: proposed by MatchMind; import: from an outside data provider. */
+  /** manual: tagged by the analyst; ai: proposed by Trama Match; import: from an outside data provider. */
   origin: "manual" | "ai" | "import";
   status: "confirmed" | "proposed" | "rejected";
   /** AI proposals: reliability 0..1 and the reason, in words. */
@@ -311,7 +311,7 @@ export interface OpenStats {
   rossi: number | null;
 }
 
-/** A recent match of the opponent, from the open sources and/or a MatchMind project. */
+/** A recent match of the opponent, from the open sources and/or a Trama Match project. */
 export interface ReportMatch {
   date: string;
   opponent: string;
@@ -337,7 +337,7 @@ export interface ReportMatch {
   away?: string;
   venue_name?: string;
   event_id?: string;
-  /** MatchMind project of this match (its tags and AI analysis feed the report). */
+  /** Trama Match project of this match (its tags and AI analysis feed the report). */
   project_id?: string | null;
   /** Which side of that project is the opponent. */
   side?: TeamSide | null;

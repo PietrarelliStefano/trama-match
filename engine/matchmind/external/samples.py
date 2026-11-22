@@ -1,6 +1,6 @@
 """Open sample matches, to try the import before having a provider.
 
-A sample has no video: MatchMind makes a plain placeholder one (a still pitch
+A sample has no video: Trama Match makes a plain placeholder one (a still pitch
 colour, one frame a second) only so that the match can be opened in Analisi
 and follows its clock; the 2D view shows the real positions (when the sample
 has tracking).

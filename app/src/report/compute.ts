@@ -13,7 +13,7 @@ import type { SetPieceInput, SetPlay } from "./setPieces";
 import { mergeZones, zones, type ZoneData, type ZoneInputAnalysis } from "./zones";
 
 export interface LoadedMatch {
-  /** The MatchMind project. */
+  /** The Trama Match project. */
   id: string;
   side: TeamSide;
   events: TagEvent[];

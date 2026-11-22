@@ -146,7 +146,7 @@ export function ProjectsScreen() {
       <header className="projects-head">
         <div className="brand">
           <PitchMark />
-          <h1>MatchMind</h1>
+          <h1>Trama Match</h1>
         </div>
         <div className="projects-actions">
           <button className="btn ghost sm projects-key" onClick={() => commands.run("app:palette")} title="Cerca un comando o una gara (⌘K)" aria-label="Cerca un comando o una gara">
@@ -303,7 +303,7 @@ export function ProjectsScreen() {
           title="Elimina gara"
           message={
             <>
-              Vuoi eliminare <b>{deleting.name}</b>? Si perdono i dati di MatchMind (tag, montaggi, report). I file video
+              Vuoi eliminare <b>{deleting.name}</b>? Si perdono i dati di Trama Match (tag, montaggi, report). I file video
               originali restano dove sono.
             </>
           }

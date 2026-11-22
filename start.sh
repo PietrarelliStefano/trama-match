@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Avvia MatchMind: prepara il motore e l'interfaccia (solo la prima volta) e apre il browser.
+# Avvia Trama Match: prepara il motore e l'interfaccia (solo la prima volta) e apre il browser.
 # Con --prepare prepara soltanto ed esce (lo usa l'app per Mac, MatchMind.app).
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -52,7 +52,7 @@ URL="http://127.0.0.1:${PORT}"
     fi
     sleep 0.5
   done
-  echo "MatchMind non risponde dopo 60 secondi: controlla i messaggi qui sopra."
+  echo "Trama Match non risponde dopo 60 secondi: controlla i messaggi qui sopra."
 ) &
-echo "MatchMind è su $URL (Ctrl+C per chiudere)"
+echo "Trama Match è su $URL (Ctrl+C per chiudere)"
 exec engine/.venv/bin/python -m matchmind.main

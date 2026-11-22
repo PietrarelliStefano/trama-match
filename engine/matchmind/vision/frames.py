@@ -37,5 +37,5 @@ def read_frames(path: Path, fps: float, width: int, height: int,
                 index += 1
         finally:
             proc.stdout.close()
-    # A decoder stopped because MatchMind is closing is not the end of the video.
+    # A decoder stopped because Trama Match is closing is not the end of the video.
     check_cancelled()

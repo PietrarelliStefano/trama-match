@@ -810,7 +810,7 @@ def build_pdf(blocks: list[dict[str, Any]], path: Path, title: str, footer: str,
     top = TOP if head else 18 * mm
     try:
         doc = BaseDocTemplate(str(tmp), pagesize=A4, leftMargin=MARGIN, rightMargin=MARGIN, topMargin=top,
-                              bottomMargin=BOTTOM, title=_clean(title), author="MatchMind", initialFontName=regular)
+                              bottomMargin=BOTTOM, title=_clean(title), author="Trama Match", initialFontName=regular)
         frame = Frame(MARGIN, BOTTOM, FRAME_W, PAGE_H - top - BOTTOM, id="body", leftPadding=0, rightPadding=0,
                       topPadding=0, bottomPadding=0)
         cover = Frame(0, 0, PAGE_W, PAGE_H, id="cover", leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0)

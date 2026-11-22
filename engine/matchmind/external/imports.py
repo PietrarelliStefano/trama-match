@@ -6,7 +6,7 @@ progress, error in Italian and the summary of what was imported.
 
 Nothing is written until the reading and conversion are over (the analysis
 documents go to temporary files first), so a job stopped by the analyst leaves
-the project as it was. A job interrupted by closing MatchMind starts again at
+the project as it was. A job interrupted by closing Trama Match starts again at
 the next launch: its inputs are on disk (or downloaded again) and running it a
 second time rewrites what it wrote (same tag ids, files replaced).
 """
@@ -79,7 +79,7 @@ def set_state(store: ProjectStore, project_id: str, job_id: str, *, status: str,
 
 
 def interrupted(store: ProjectStore) -> list[tuple[str, str]]:
-    """Jobs left pending or running when MatchMind closed, oldest first."""
+    """Jobs left pending or running when Trama Match closed, oldest first."""
     found = []
     for project in store.list_projects():
         try:
@@ -128,7 +128,7 @@ def run(store: ProjectStore, home: Path | None, project_id: str, job_id: str, ch
     report = _reporter(store, project_id, job, check)
     if job["kind"] == "sample":
         if home is None:
-            raise RuntimeError("Cartella dei dati di MatchMind non impostata")
+            raise RuntimeError("Cartella dei dati di Trama Match non impostata")
         return fill_sample_project(store, home, project_id, req["sample"], report=report, seed=job_id)
     files = {k: Path(v).expanduser() for k, v in (req.get("files") or {}).items() if v}
     return import_match(store, project_id, req["provider"], files, tracking=req.get("tracking", True),

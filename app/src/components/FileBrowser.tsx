@@ -231,7 +231,7 @@ export function FileBrowser({ title, mode = "file", kind = "video", initialPath,
           </ul>
           {mode === "file" && (
             <p className="muted fb-hint">
-              Il video resta dov'è: MatchMind salva solo il percorso, quindi non serve spazio aggiuntivo e l'apertura è
+              Il video resta dov'è: Trama Match salva solo il percorso, quindi non serve spazio aggiuntivo e l'apertura è
               immediata.
             </p>
           )}

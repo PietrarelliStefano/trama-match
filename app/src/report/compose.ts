@@ -284,7 +284,7 @@ export function blocks({ doc, computed, images, setPieces, today }: ComposeInput
   const z = computed?.zones;
   if (on("dati")) {
     out.push({ type: "pagebreak" }, sectionTitle("dati"), { type: "band", text: "Fase offensiva" });
-    const none = { type: "note" as const, text: "Nessun dato: collega le partite a gare di MatchMind con tag o pre-analisi." };
+    const none = { type: "note" as const, text: "Nessun dato: collega le partite a gare di Trama Match con tag o pre-analisi." };
     if (!z || !z.matches) out.push(none);
     const noteOf = (text: string): ReportBlock[] => (text ? [{ type: "note", text }] : []);
     if (z) {
@@ -407,7 +407,7 @@ export function blocks({ doc, computed, images, setPieces, today }: ComposeInput
         lu ? { type: "image", src: lu, max_height: LINEUP_H } : { type: "note", text: "Formazione non disponibile" },
         ...(own.length ? [{ type: "fields" as const, items: [{ label: "Cambi", text: own.map((s) => `${s.minute.replace(/'/g, "")}° ${subLine(s)}`).join(" · ") }] }] : []),
         ...scorers(m),
-        { type: "note", text: m.project_id ? "Gara senza pre-analisi AI: formazione iniziale ESPN, senza posizioni medie." : "Partita non collegata a una gara di MatchMind: formazione iniziale ESPN." },
+        { type: "note", text: m.project_id ? "Gara senza pre-analisi AI: formazione iniziale ESPN, senza posizioni medie." : "Partita non collegata a una gara di Trama Match: formazione iniziale ESPN." },
       ];
     };
     for (let k = 0; k < plain.length; k += 2) {
