@@ -270,6 +270,11 @@ l'uso personale); chiave AI dal server di Trama; `.app` autonoma firmata e notar
 - **Per usarlo** servono: `http://127.0.0.1:8765/**` tra gli URL di ritorno del progetto Supabase di Trama, indirizzo e chiave
   pubblica di Trama incollati nel pannello, Trama Match attivo per l'organizzazione. **Non provato sul Mac**: l'accesso vero (Google
   nel browser di sistema, Portachiavi) va verificato lì; qui è provato con un servizio finto.
+- **Principi sulla clip (22/11):** nel riquadro della clip in Analisi, «Principi (Trama)» con ricerca (nome, principio padre, fase;
+  Invio aggiunge il primo) e esito Negativo / Positivo / Neutro (premuto di nuovo si toglie). Salvati sulla clip (migrazione v14),
+  vincono sulla mappatura del tag; un tag resta «da mappare» solo per le clip senza principi propri. Il riquadro compare solo se il
+  modello di gioco è in cache. Niente tasti globali (`P` e `0` sono della pulsantiera): decisione presa qui, scritta anche in
+  `mind/docs/MATCH_TRAIN_COLLEGAMENTO.md` R2.
 - Restano: principi ed esito sulla singola clip (tasto `P`, `+` `−` `0`; oggi l'esito è quello della mappatura del tag), token del
   marchio letti da `vendor/trama/tokens.css` al posto di `global.css`, clip brevi per le sedute, «Apri in Trama Board», licenza.
 

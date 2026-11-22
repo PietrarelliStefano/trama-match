@@ -16,7 +16,7 @@ import sys
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -144,6 +144,9 @@ class EventIn(BaseModel):
     ai_score: float | None = Field(default=None, ge=0, le=1)
     ai_reason: str = Field(default="", max_length=500)
     ai_original: dict[str, Any] | None = None
+    # Principles of the suite's game model (ids) and the outcome of this clip: they win over the tag mapping.
+    principles: list[Annotated[str, Field(max_length=64)]] = Field(default_factory=list, max_length=6)
+    outcome: Literal["", "positive", "negative", "neutral"] = ""
 
 
 class EventBatch(BaseModel):

@@ -1,7 +1,8 @@
 /**
  * Summary of a match for the Trama suite (`match-analysis/1`, mind/docs/MATCH_TRAIN_COLLEGAMENTO.md): the
- * analyst's confirmed tags, read from the analysed team's side, become counts by principle and outcome through
- * the tag → principle mapping. Pure. Nothing but counts leaves: no names, frames or tracks.
+ * analyst's confirmed tags, read from the analysed team's side, become counts by principle and outcome. The
+ * principles and the outcome set on a clip win; otherwise the tag → principle mapping. Pure. Nothing but counts
+ * leaves: no names, frames or tracks.
  */
 import type { Project, TagEvent, TeamSide, Video } from "../api/types";
 import type { Codebook } from "./codebook";
@@ -15,6 +16,9 @@ export const OUTCOMES: { id: Outcome; label: string }[] = [
   { id: "positive", label: "Positivo" },
   { id: "neutral", label: "Neutro" },
 ];
+
+/** Principles set on the clip itself (no duplicates, at most 6). */
+export const clipPrinciples = (ev: Pick<TagEvent, "principles">): string[] => [...new Set(ev.principles ?? [])].slice(0, 6);
 
 /** Tag (the row key of the analysed team's reading) → principle of the suite and the usual outcome. */
 export type TagMapping = Record<string, { principle_id: string; outcome: Outcome }>;
@@ -95,18 +99,22 @@ export function buildSummary(input: {
   for (const ev of tagged(events)) {
     const reading = readEvent(ev, team, book);
     const target = mapping[reading.rowKey];
-    if (!target) continue;
-    if (!input.knownPrinciples.has(target.principle_id)) {
-      stale.add(reading.name);
-      continue;
+    const own = clipPrinciples(ev);
+    const principles = own.length ? own : target ? [target.principle_id] : [];
+    const outcome: Outcome = ev.outcome || target?.outcome || "neutral";
+    for (const principle of principles) {
+      if (!input.knownPrinciples.has(principle)) {
+        stale.add(reading.name);
+        continue;
+      }
+      const key = `${principle}|${outcome}`;
+      const f = findings.get(key) ?? { principle_id: principle, outcome, clip_count: 0, total_seconds: 0, minutes: [] };
+      f.clip_count += 1;
+      f.total_seconds += Math.round(Math.max(0, ev.end - ev.start));
+      const minute = minuteOf(ev, project.videos);
+      if (minute !== null && f.minutes.length < 200) f.minutes.push(minute);
+      findings.set(key, f);
     }
-    const key = `${target.principle_id}|${target.outcome}`;
-    const f = findings.get(key) ?? { principle_id: target.principle_id, outcome: target.outcome, clip_count: 0, total_seconds: 0, minutes: [] };
-    f.clip_count += 1;
-    f.total_seconds += Math.round(Math.max(0, ev.end - ev.start));
-    const minute = minuteOf(ev, project.videos);
-    if (minute !== null && f.minutes.length < 200) f.minutes.push(minute);
-    findings.set(key, f);
   }
   for (const f of findings.values()) f.minutes.sort((a, b) => a - b);
   return {
@@ -120,7 +128,8 @@ export function buildSummary(input: {
       analyzed_minutes: analyzedMinutes(project.videos),
       findings: [...findings.values()].sort((a, b) => b.clip_count - a.clip_count),
     },
-    unmapped: tagRows(events, team, book).filter((r) => !mapping[r.key]),
+    // A tag is still to map only for its clips without principles of their own.
+    unmapped: tagRows(events.filter((e) => !clipPrinciples(e).length), team, book).filter((r) => !mapping[r.key]),
     stale: [...stale],
   };
 }

@@ -191,6 +191,12 @@ MIGRATIONS: list[str] = [
         finished_at  TEXT
     );
     """,
+    # v14: principles of the Trama suite's game model and the outcome on a single clip (mind/docs/MATCH_TRAIN_COLLEGAMENTO.md
+    # R2): they win over the tag → principle mapping when the summary is made. Ids only, never names.
+    """
+    ALTER TABLE event ADD COLUMN principles TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE event ADD COLUMN outcome TEXT NOT NULL DEFAULT '' CHECK (outcome IN ('', 'positive', 'negative', 'neutral'));
+    """,
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)
