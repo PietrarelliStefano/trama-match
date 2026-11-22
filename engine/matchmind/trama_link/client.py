@@ -121,18 +121,26 @@ class TramaClient:
     # ── RPCs ─────────────────────────────────────────────────────────────
 
     def rpc(self, name: str, params: dict[str, Any]) -> Any:
+        return self._post(f"/rest/v1/rpc/{name}", params)
+
+    def insert(self, table: str, row: dict[str, Any]) -> Any:
+        """A row in one of the user's own tables (row-level security decides), returned with its id."""
+        return self._post(f"/rest/v1/{table}?select=id", row, {"prefer": "return=representation"})
+
+    def _post(self, path: str, payload: dict[str, Any], extra: dict[str, str] | None = None) -> Any:
         if not self._access:
             self._refresh()
         for attempt in (0, 1):
             status, data = self.transport(
                 "POST",
-                f"{self.endpoint.url}/rest/v1/rpc/{name}",
+                f"{self.endpoint.url}{path}",
                 {
                     "apikey": self.endpoint.key,
                     "authorization": f"Bearer {self._access}",
                     "content-type": "application/json",
+                    **(extra or {}),
                 },
-                json.dumps(params).encode("utf-8"),
+                json.dumps(payload).encode("utf-8"),
             )
             if status == 401 and attempt == 0:
                 self._refresh()

@@ -33,6 +33,8 @@ interface Props {
   /** Game model of the Trama suite (null when Match is not linked or the model was never downloaded). */
   model?: ModelPrinciple[] | null;
   onClipChange?: (fn: (ev: TagEvent) => TagEvent) => void;
+  /** «Apri in Trama Board»: only when Match is linked and the pre-analysis sees this clip. */
+  onBoard?: (() => void) | null;
 }
 
 /**
@@ -212,6 +214,11 @@ export function Inspector(props: Props) {
       <div className="insp-actions">
         <button className="btn sm" onClick={props.onPlay} title="Riproduci (Invio)">▶ Riproduci</button>
         <span className="muted insp-hint">[ ] inizio/fine qui</span>
+        {props.onBoard && (
+          <button className="btn sm" onClick={props.onBoard} title="Crea una lavagna di Trama Board con le posizioni di questa azione">
+            Apri in Trama Board
+          </button>
+        )}
         <button className="btn sm danger" onClick={props.onDelete} title="Elimina (Canc)">Elimina</button>
       </div>
     </div>

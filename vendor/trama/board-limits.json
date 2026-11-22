@@ -1,0 +1,14 @@
+{
+  "maxEntities": 60,
+  "maxPhases": 40,
+  "maxAnnotationsPerPhase": 80,
+  "maxTotalDuration": 300,
+  "maxDocumentBytes": 524288,
+  "outOfPitchMargin": 5,
+  "playersPerTeamWarning": 11,
+  "maxLabelLength": 18,
+  "entitySize": [
+    0.6,
+    1.6
+  ]
+}

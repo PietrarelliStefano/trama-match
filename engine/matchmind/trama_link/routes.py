@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import json
 import secrets
 import time
 import uuid
@@ -21,6 +22,9 @@ from .store import TokenStore, default_token_store, read_json, write_json
 
 OUTCOMES = contract.OUTCOMES
 LOGIN_TTL_S = 600
+# The web app of the suite, where a board made in Match opens; changeable in the settings.
+DEFAULT_APP_URL = "https://mind-gilt.vercel.app"
+BOARD_MAX_BYTES = 512 * 1024
 
 
 def _now() -> str:
@@ -135,6 +139,7 @@ def register(
             "keychain": link.tokens is not None,
             "linked": link.linked,
             "url": s.get("url", ""),
+            "app_url": s.get("app_url", "") or DEFAULT_APP_URL,
             "email": s.get("email", ""),
             "org_id": s.get("org_id", ""),
             "team_id": s.get("team_id", ""),
@@ -151,8 +156,34 @@ def register(
         key = str(body.get("key", "")).strip()
         if not url.startswith("https://") or len(url) > 200 or not key or len(key) > 400:
             raise HTTPException(422, "Servono l'indirizzo https di Trama e la sua chiave pubblica")
-        link.save_settings(url=url, key=key)
+        app_url = str(body.get("app_url", "") or link.settings.get("app_url", "") or DEFAULT_APP_URL).strip().rstrip("/")
+        if not app_url.startswith("https://") or len(app_url) > 200:
+            raise HTTPException(422, "L'indirizzo dell'app di Trama deve iniziare con https://")
+        link.save_settings(url=url, key=key, app_url=app_url)
         return status()
+
+    @app.post("/api/trama/board")
+    def send_board(body: dict[str, Any], apri: bool = False) -> dict[str, str]:
+        """«Da partita a lavagna» (R6): a board made from the tracks of an action, saved among the user's boards in
+        Trama Board. Only positions in metres: no frames, no names (the interface never puts them in)."""
+        if not link.linked:
+            raise HTTPException(409, "Collega prima Trama Match all'account Trama (Gara › Trama).")
+        title = str(body.get("title", "")).strip()[:200] or "Dalla partita"
+        doc = body.get("doc")
+        if not isinstance(doc, dict) or doc.get("schema") != "board/2":
+            raise HTTPException(422, "Lavagna non valida: serve il formato board/2.")
+        if len(json.dumps(doc).encode("utf-8")) > BOARD_MAX_BYTES:
+            raise HTTPException(422, "Lavagna troppo grande (al massimo 512 KB).")
+        doc = {**doc, "title": title}
+        rows = guard(lambda: link.client().insert("boards", {"title": title, "doc": doc, "schema": "board/2"}))
+        board_id = str((rows[0] if isinstance(rows, list) and rows else rows or {}).get("id", ""))
+        if not board_id:
+            raise HTTPException(502, "Trama non ha restituito la lavagna.")
+        app_url = link.settings.get("app_url") or DEFAULT_APP_URL
+        url = f"{app_url}/#/b/{board_id}"
+        if apri:
+            webbrowser.open(url)
+        return {"id": board_id, "url": url}
 
     @app.post("/api/trama/login")
     def login(request: Request, apri: bool = False) -> dict[str, str]:
