@@ -169,7 +169,13 @@ export interface TagEvent {
   ai_reason?: string;
   /** What the AI proposed in the first place (kept when the analyst edits it), for the quality figures. */
   ai_original?: AiOriginal | null;
+  /** Principles of the Trama suite's game model (ids, at most 6) on this clip: they win over the tag mapping. */
+  principles?: string[];
+  /** Outcome of this clip for its principles ("" = the one of the tag mapping, else neutral). */
+  outcome?: "" | ClipOutcome;
 }
+
+export type ClipOutcome = "positive" | "negative" | "neutral";
 
 export type AiOriginal = Pick<TagEvent, "kind" | "moment" | "owner" | "attack_phase" | "defense_phase" | "code" | "start" | "end">;
 

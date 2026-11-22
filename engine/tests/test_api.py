@@ -178,6 +178,22 @@ def test_events_batch_upsert_and_delete(client, media_dir: Path):
     assert events[0]["ai_original"] is None
 
 
+def test_event_principles_and_outcome(client, media_dir: Path):
+    """Principles of the suite and the outcome on one clip (v14): stored, returned, checked."""
+    project = _create(client)
+    base = f"/api/projects/{project['id']}"
+    video = client.post(f"{base}/videos", json={"path": str(media_dir / "partita.mp4")}).json()
+    client.post(f"{base}/events/batch", json={"upsert": [_event(video["id"])]})
+    assert client.get(f"{base}/events").json()[0]["principles"] == []
+    assert client.get(f"{base}/events").json()[0]["outcome"] == ""
+    tagged = _event(video["id"], principles=["p-riaggressione"], outcome="negative")
+    client.post(f"{base}/events/batch", json={"upsert": [tagged]})
+    got = client.get(f"{base}/events").json()[0]
+    assert (got["principles"], got["outcome"]) == (["p-riaggressione"], "negative")
+    bad = client.post(f"{base}/events/batch", json={"upsert": [_event(video["id"], outcome="ottimo")]})
+    assert bad.status_code == 422
+
+
 def test_events_validation_and_cascade(client, media_dir: Path):
     project = _create(client)
     base = f"/api/projects/{project['id']}"

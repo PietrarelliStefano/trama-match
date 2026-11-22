@@ -5,6 +5,8 @@ import { FLAGS, MOMENTO_INFO, type Codebook, type LabelGroup, type Team } from "
 import { autoOutcome, matchMinute, numbersState, outcomeGroup, scoreState, type Situation } from "./derive";
 import { cellToZone, groupName, LANES, THIRDS, valueName, zoneName, zoneToCell, type Reading } from "./perspective";
 import { hasLabel } from "./tagging";
+import type { ModelPrinciple } from "./clipPrinciples";
+import { ClipPrinciplesBox } from "./ClipPrinciplesBox";
 import "./Inspector.css";
 
 interface Props {
@@ -28,6 +30,9 @@ interface Props {
   onPlay: () => void;
   onDelete: () => void;
   onClose: () => void;
+  /** Game model of the Trama suite (null when Match is not linked or the model was never downloaded). */
+  model?: ModelPrinciple[] | null;
+  onClipChange?: (fn: (ev: TagEvent) => TagEvent) => void;
 }
 
 /**
@@ -186,6 +191,10 @@ export function Inspector(props: Props) {
           </div>
         </div>
       </div>
+
+      {props.model && props.model.length > 0 && props.onClipChange && (
+        <ClipPrinciplesBox ev={ev} model={props.model} onChange={props.onClipChange} />
+      )}
 
       <textarea
         id="insp-note"

@@ -112,6 +112,7 @@ Video → riconoscimento partita (nome file + ESPN: `espn.guess_from_name`, `New
 - Facoltativo e solo aggiuntivo: senza collegamento il motore non fa chiamate di rete. Codice in `engine/matchmind/trama_link/` e in Gara › Trama (`TramaPanel.tsx`, `analysis/tramaSummary.ts`); dettagli in `docs/STATO.md`.
 - `vendor/trama/` è generato dal repo `mind` (`pnpm sync:matchmind`): mai modificarlo a mano. `trama_link/contract.py` va tenuto uguale a `vendor/trama/match-analysis-1.schema.json` (un test lo controlla).
 - Il token di accesso vive solo nel Portachiavi (`keyring`), mai in un file. Verso la suite vanno solo conteggi per principio ed esito: mai nomi, fotogrammi o tracce.
+- Principi ed esito sulla singola clip (22 novembre 2026, migrazione v14 `event.principles` / `event.outcome`): campo a parte, non un tipo di tag; si scelgono nel riquadro della clip («Principi (Trama)», `analysis/ClipPrinciplesBox.tsx`, logica in `clipPrinciples.ts`), solo se il modello di gioco è stato scaricato. Nel riepilogo vincono sulla mappatura del tag (`tramaSummary.buildSummary`); un esito vuoto prende quello della mappatura, altrimenti neutro. Niente tasti globali: `P` e `0` sono già della pulsantiera.
 
 ## Comandi
 - Test motore: `engine/.venv/bin/pytest -q engine`

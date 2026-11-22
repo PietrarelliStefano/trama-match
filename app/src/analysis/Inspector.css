@@ -36,3 +36,9 @@
 .insp-side.with-zone { grid-template-columns: 182px minmax(0, 1fr); gap: 4px 14px; align-items: start; }
 .insp-side-rest { display: grid; gap: 6px; min-width: 0; }
 .insp-zone .insp-group-name { flex-wrap: wrap; }
+
+/* Principles of the Trama suite on the clip */
+.insp-principle-search { height: 26px; width: 180px; padding: 0 9px; border-radius: 999px; font-size: var(--fs-sm); }
+.insp-value.stale { background: var(--raise); color: var(--muted); border-style: dashed; }
+.insp-value.outcome-negative.on { background: var(--card-red); border-color: var(--card-red); color: var(--fg); }
+.insp-value.outcome-positive.on { background: var(--ok); border-color: var(--ok); color: var(--accent-ink); }

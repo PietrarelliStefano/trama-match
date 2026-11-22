@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAnalisiView } from "./analisiView";
 import { api } from "../../api/client";
+import type { ModelPrinciple } from "../../analysis/clipPrinciples";
 import { PART_LABELS, type MatchEvent, type Player, type Project, type TagEvent, type TeamSide } from "../../api/types";
 import { buildCodebook, type CodebookSettings, type EventCode, type MomentCode } from "../../analysis/codebook";
 import { CodebookEditor } from "../../analysis/CodebookEditor";
@@ -164,6 +165,16 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
   const book = useMemo(() => buildCodebook(settings), [settings]);
   const opponent = other(team);
   const teamNames = { home: project.home_name, away: project.away_name };
+
+  // Game model of the Trama suite, cached by the engine (Gara › Trama): principles on the clip. Offline it is the cache.
+  const [model, setModel] = useState<ModelPrinciple[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    api.tramaModel().then((m) => live && setModel(m.principles ?? null), () => live && setModel(null));
+    return () => {
+      live = false;
+    };
+  }, []);
 
   // Goals, cards and substitutions (and shots, for the quality figures) of the ESPN match linked in Gara.
   const [matchEvents, setMatchEvents] = useState<PlacedMatchEvent[]>([]);
@@ -864,6 +875,8 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
               }}
               onPlay={() => play([selected])}
               onDelete={remove}
+              model={model}
+              onClipChange={update}
               onClose={() => select(null)}
             />
           </div>

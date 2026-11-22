@@ -56,6 +56,25 @@ describe("riepilogo per Trama (match-analysis/1)", () => {
     expect(gone.stale).toHaveLength(1);
   });
 
+  it("principi ed esito della clip vincono sulla mappatura del tag; più principi contano in ognuno", () => {
+    const P2 = "6f1c1b1e-0000-4000-8000-0000000000a3";
+    const mapping: TagMapping = { [key]: { principle_id: P1, outcome: "negative" } };
+    const own = [
+      moment("a", 70, { principles: [P2], outcome: "positive" }),
+      moment("b", 500, { outcome: "positive" }),
+      moment("e", 600, { principles: [P1, P2, P2] }),
+    ];
+    const { body, unmapped } = buildSummary({ project, events: own, team: "home", book, mapping, knownPrinciples: new Set([P1, P2]) });
+    const byKey = Object.fromEntries(body.findings.map((f) => [`${f.principle_id}|${f.outcome}`, f.clip_count]));
+    // a: only P2 positive; b: the tag's principle with the clip's outcome; e: P1 and P2 once each with the tag's outcome.
+    expect(byKey).toEqual({ [`${P2}|positive`]: 1, [`${P1}|positive`]: 1, [`${P1}|negative`]: 1, [`${P2}|negative`]: 1 });
+    expect(unmapped).toEqual([]);
+    // Without mapping, a clip with its own principles counts; the others stay to map.
+    const none = buildSummary({ project, events: own, team: "home", book, mapping: {}, knownPrinciples: new Set([P1, P2]) });
+    expect(none.body.findings.reduce((n, f) => n + f.clip_count, 0)).toBe(3);
+    expect(none.unmapped[0]).toMatchObject({ clips: 1 });
+  });
+
   it("minuti analizzati tra 1 e 150 e confronto con l'ultimo invio", () => {
     expect(analyzedMinutes([])).toBe(1);
     expect(analyzedMinutes([{ duration: 99999 } as Video])).toBe(150);
