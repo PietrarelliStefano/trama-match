@@ -1,5 +1,5 @@
 """`match-analysis/1` on the engine's side: the same rules as `vendor/trama/match-analysis-1.schema.json`
-(generated from `@mind/contracts`). Only counts by principle and outcome: any other field is refused, so a
+(generated from `@trama/contracts`). Only counts by principle and outcome: any other field is refused, so a
 summary can never carry names, frames or tracks. A test keeps this file aligned with the vendored schema."""
 
 from __future__ import annotations
