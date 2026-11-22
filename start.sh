@@ -3,12 +3,8 @@
 # Con --prepare prepara soltanto ed esce (lo usa l'app per Mac, Trama Match.app).
 set -euo pipefail
 cd "$(dirname "$0")"
-# I dati stanno in una cartella Dati accanto al programma, se c'è (altrimenti ~/TramaMatch, o ~/MatchMind finché esiste).
-# MATCHMIND_* sono i nomi di prima: ancora letti (docs/RINOMINA.md).
-[ -n "${MATCHMIND_HOME:-}" ] && export TRAMA_MATCH_HOME="${TRAMA_MATCH_HOME:-$MATCHMIND_HOME}"
+# I dati stanno in una cartella Dati accanto al programma, se c'è (altrimenti ~/TramaMatch).
 [ -d ../Dati ] && export TRAMA_MATCH_HOME="${TRAMA_MATCH_HOME:-$(cd ../Dati && pwd)}"
-DEFAULT_HOME="$HOME/TramaMatch"
-[ -d "$HOME/MatchMind" ] && [ ! -d "$HOME/TramaMatch" ] && DEFAULT_HOME="$HOME/MatchMind"
 PREPARE_ONLY=0
 [ "${1:-}" = "--prepare" ] && PREPARE_ONLY=1
 
@@ -31,12 +27,10 @@ if [ ! -f engine/.venv/.installed ] || [ engine/pyproject.toml -nt engine/.venv/
   # Sul Mac anche la finestra nativa dell'app (pywebview).
   EXTRA=""
   [ "$(uname)" = "Darwin" ] && EXTRA="[desktop]"
-  # Il motore si chiamava matchmind-engine (docs/RINOMINA.md): via, se c'è ancora, prima di installare quello nuovo.
-  # «python -m pip» e non «bin/pip»: dopo lo spostamento della cartella gli script del venv puntano al percorso vecchio.
-  engine/.venv/bin/python -m pip uninstall -q -y matchmind-engine >/dev/null 2>&1 || true
+  # «python -m pip» e non «bin/pip»: se la cartella si sposta, gli script del venv puntano ancora al percorso vecchio.
   engine/.venv/bin/python -m pip install -q -e "engine${EXTRA}" && touch engine/.venv/.installed
 fi
-if [ ! -f "${TRAMA_MATCH_HOME:-$DEFAULT_HOME}/models/models.json" ]; then
+if [ ! -f "${TRAMA_MATCH_HOME:-$HOME/TramaMatch}/models/models.json" ]; then
   echo "Nota: i modelli AI non sono installati. Per la pre-analisi esegui una volta ./scripts/install-ai.sh"
 fi
 
@@ -48,7 +42,7 @@ fi
 
 [ "$PREPARE_ONLY" = 1 ] && exit 0
 
-PORT="${TRAMA_MATCH_PORT:-${MATCHMIND_PORT:-8765}}"
+PORT="${TRAMA_MATCH_PORT:-8765}"
 URL="http://127.0.0.1:${PORT}"
 # Apre il browser solo quando il motore risponde (il primo avvio sul Mac può richiedere qualche secondo).
 (

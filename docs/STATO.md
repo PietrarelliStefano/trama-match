@@ -12,9 +12,8 @@ Aggiornato al **22 novembre 2026**: tienilo aggiornato alla fine di ogni blocco 
   partire sempre dal minuto e dal caso concreto.
 - **Rinomina (22 novembre 2026, `docs/RINOMINA.md`)**: il programma si chiama Trama Match anche dentro (pacchetto
   `trama_match`, `TRAMA_MATCH_*`, `Trama Match.app` con id `it.trama.match`). Sul Mac fatto il 22/11: cartella spostata
-  in `~/Desktop/TramaMatch` con `scripts/sposta-cartella.py` e app rifatta. Resta la prova finale dell'analista (due
-  gare con i video, un export, «Invia a Trama», «Apri in Trama Board»). `engine/matchmind/` (rimando per l'app vecchia)
-  e la lettura di `MATCHMIND_*` / `~/MatchMind` si possono togliere dopo la prova.
+  in `~/Desktop/TramaMatch` con `scripts/sposta-cartella.py` e app rifatta. Prova finale riuscita (gare con i video, export,
+  «Invia a Trama», «Apri in Trama Board»); poi tolti rimandi e letture dei nomi vecchi.
 - **Sul Mac**: tutto in `~/Desktop/TramaMatch`: `Programma` (clone di GitHub), `Dati` (gare, report, modelli, log,
   `segreti.json`), `Video`. Aggiorna con `cd ~/Desktop/TramaMatch/Programma && git pull --ff-only`, poi riapre l'app (`Trama Match.app`, creata da
   `scripts/make-mac-app.sh`) o `./start.sh` (browser). Dopo un cambio delle regole AI: Proposte → "Rifai le proposte".

@@ -12,13 +12,6 @@ import "@fontsource/inter/700.css";
 import "./workspace/Workspace.css";
 import { App } from "./App";
 import { exposeToMenu } from "./lib/commands";
-import { moveOldPrefs } from "./lib/oldPrefs";
-
-try {
-  moveOldPrefs(localStorage);
-} catch {
-  // No storage (private window): nothing to move.
-}
 
 // The menu bar of the Mac app talks to the page through this.
 exposeToMenu();

@@ -1,4 +1,4 @@
-# MatchMind: note per lo sviluppo
+# Trama Match: note per lo sviluppo
 
 App di video analisi calcistica per un match analyst (uso personale, Mac M1 Pro 16 GB). La progettazione approvata è in `docs/PROGETTAZIONE.md` e la pulsantiera in `docs/PULSANTIERA.md`: rispettale, e aggiornale quando una decisione cambia.
 
@@ -110,18 +110,18 @@ Video → riconoscimento partita (nome file + ESPN: `espn.guess_from_name`, `New
 
 ## Collegamento alla suite Trama (21 novembre 2026)
 - Facoltativo e solo aggiuntivo: senza collegamento il motore non fa chiamate di rete. Codice in `engine/trama_match/trama_link/` e in Gara › Trama (`TramaPanel.tsx`, `analysis/tramaSummary.ts`); dettagli in `docs/STATO.md`.
-- `vendor/trama/` è generato dal repo della suite `trama` (ex `mind`, `pnpm sync:matchmind`); questo repo è `trama-match` (ex `MatchMind`) dal 22/11/2026: mai modificarlo a mano. `trama_link/contract.py` va tenuto uguale a `vendor/trama/match-analysis-1.schema.json` (un test lo controlla).
+- `vendor/trama/` è generato dal repo della suite `trama` (ex `mind`, `pnpm sync:match`); questo repo è `trama-match` (ex `MatchMind`) dal 22/11/2026: mai modificarlo a mano. `trama_link/contract.py` va tenuto uguale a `vendor/trama/match-analysis-1.schema.json` (un test lo controlla).
 - Il token di accesso vive solo nel Portachiavi (`keyring`), mai in un file. Verso la suite vanno solo conteggi per principio ed esito: mai nomi, fotogrammi o tracce.
 - Principi ed esito sulla singola clip (22 novembre 2026, migrazione v14 `event.principles` / `event.outcome`): campo a parte, non un tipo di tag; si scelgono nel riquadro della clip («Principi (Trama)», `analysis/ClipPrinciplesBox.tsx`, logica in `clipPrinciples.ts`), solo se il modello di gioco è stato scaricato. Nel riepilogo vincono sulla mappatura del tag (`tramaSummary.buildSummary`); un esito vuoto prende quello della mappatura, altrimenti neutro. Niente tasti globali: `P` e `0` sono già della pulsantiera.
 - «Apri in Trama Board» (22 novembre 2026, R6): `ai/toBoard.ts` (logica pura) fa di un'azione della pre-analisi un documento `board/2` (3–8 istanti: inizio, svolte del pallone, fine; tracce come entità `t<id>`, la squadra analizzata in A verso destra, chi non è visto resta dov'era, mai arbitri né nomi); `POST /api/trama/board` lo salva tra le lavagne dell'utente (tabella `boards`, sua RLS) e apre `app_url/#/b/<id>` (di base `https://trama-football.vercel.app`). Il formato e i limiti arrivano da `vendor/trama/board-2.schema.json` e `board-limits.json`: un test valida il documento contro lo schema.
 
 ## Nome (22 novembre 2026, `docs/RINOMINA.md`)
-- Il programma è **Trama Match**: pacchetto `trama_match`, variabili `TRAMA_MATCH_*` (le vecchie `MATCHMIND_*` si leggono ancora, `config.env`), preferenze `trama-match.*` (le `matchmind.*` si copiano una volta, `lib/oldPrefs.ts`), log `trama-match.log`. `engine/matchmind/` resta solo come rimando per l'app per Mac fatta prima (`python -m matchmind.desktop`). Un test in app e uno nel motore vietano «MatchMind» nei testi. Il formato `matchmind-regole-fasi` dei file dei profili resta (file già salvati).
+- Il programma è **Trama Match**: pacchetto `trama_match`, variabili `TRAMA_MATCH_*` (`config.env`), preferenze `trama-match.*`, log `trama-match.log`. Il passaggio dai nomi vecchi è finito (cartella spostata sul Mac il 22/11): non si leggono più `MATCHMIND_*`, `~/MatchMind` né il pacchetto `matchmind`. Un test in app e uno nel motore vietano «MatchMind» nei testi. Il formato `matchmind-regole-fasi` dei file dei profili resta (file già salvati).
 
 ## Comandi
 - Test motore: `engine/.venv/bin/pytest -q engine`
 - Test e build interfaccia: `cd app && npm test && npm run build` (`tsc -b` per i tipi)
-- Avvio: `./start.sh` (browser; `--prepare` prepara ed esce) · app per Mac: `scripts/make-mac-app.sh` crea `Trama Match.app` (id `it.trama.match`; toglie la vecchia `MatchMind.app`) (avviatore compilato e firmato → `launcher.sh`, che usa questa cartella, `start.sh --prepare`, poi `python -m trama_match.desktop` con la copia `TramaMatch-python` del Python di base, così il Mac la vede come Trama Match e non come Python: motore in un thread + finestra pywebview/WKWebView, extra `desktop`; log in `$TRAMA_MATCH_HOME/log`; la cartella dati è `Dati` accanto al programma, se esiste, altrimenti `~/TramaMatch`, o `~/MatchMind` finché esiste) · spostamento della cartella sulla Scrivania: `scripts/sposta-cartella.py` (`--prova`, `--annulla`, test in `engine/tests/test_sposta_cartella.py`) · sviluppo: `./dev.sh`
+- Avvio: `./start.sh` (browser; `--prepare` prepara ed esce) · app per Mac: `scripts/make-mac-app.sh` crea `Trama Match.app` (id `it.trama.match`) (avviatore compilato e firmato → `launcher.sh`, che usa questa cartella, `start.sh --prepare`, poi `python -m trama_match.desktop` con la copia `TramaMatch-python` del Python di base, così il Mac la vede come Trama Match e non come Python: motore in un thread + finestra pywebview/WKWebView, extra `desktop`; log in `$TRAMA_MATCH_HOME/log`; la cartella dati è `Dati` accanto al programma, se esiste, altrimenti `~/TramaMatch`) · sviluppo: `./dev.sh`
 
 ## Note
 - Il Chromium di Playwright non decodifica H.264: per provare la riproduzione nei test usa un WebM (VP9).
