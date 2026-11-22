@@ -18,8 +18,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "engine"))
-from matchmind.external import convert, samples  # noqa: E402
-from matchmind.external.load import _read, _seconds, _xy, load  # noqa: E402
+from trama_match.external import convert, samples  # noqa: E402
+from trama_match.external.load import _read, _seconds, _xy, load  # noqa: E402
 
 
 def main(out_dir: str) -> None:

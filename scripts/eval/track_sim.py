@@ -32,8 +32,8 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "engine"))
-from matchmind.vision import pipeline, synthetic as sy, teams, track  # noqa: E402
-from matchmind.vision.onnx import nms  # noqa: E402
+from trama_match.vision import pipeline, synthetic as sy, teams, track  # noqa: E402
+from trama_match.vision.onnx import nms  # noqa: E402
 
 GRID = np.array([[x, y] for x in range(0, 106, 7) for y in range(0, 69, 7)], float)
 KIT_LAB = np.array([[110.0, 150.0, 140.0], [200.0, 128.0, 128.0]], np.float32)

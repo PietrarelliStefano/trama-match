@@ -89,7 +89,7 @@ export function groupOrder(kind: Item["kind"]): GroupId[] {
 export type OpenGroups = Record<GroupId, boolean>;
 /** «Tempi» starts closed: its header already says when the graphic is on screen. */
 export const DEFAULT_OPEN: OpenGroups = { follow: true, look: true, time: false };
-export const OPEN_KEY = "matchmind.editor.inspector";
+export const OPEN_KEY = "trama-match.editor.inspector";
 
 type Storage = Pick<globalThis.Storage, "getItem" | "setItem">;
 

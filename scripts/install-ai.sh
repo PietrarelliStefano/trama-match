@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 # Scarica i modelli AI da Hugging Face e li converte in ONNX (una volta sola).
 # Serve PyTorch solo per la conversione: viene installato in un ambiente
-# temporaneo e poi rimosso. I modelli finiscono nella cartella dati (Dati accanto al programma, o ~/MatchMind), in models.
+# temporaneo e poi rimosso. I modelli finiscono nella cartella dati (Dati accanto al programma, o ~/TramaMatch), in models.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 SIBLING="$(cd .. && pwd)/Dati"
-[ -d "$SIBLING" ] && MATCHMIND_HOME="${MATCHMIND_HOME:-$SIBLING}"
-HOME_DIR="${MATCHMIND_HOME:-$HOME/MatchMind}"
+DEFAULT_HOME="$HOME/TramaMatch"
+[ -d "$HOME/MatchMind" ] && [ ! -d "$HOME/TramaMatch" ] && DEFAULT_HOME="$HOME/MatchMind"
+HOME_DIR="${TRAMA_MATCH_HOME:-${MATCHMIND_HOME:-}}"
+[ -z "$HOME_DIR" ] && [ -d "$SIBLING" ] && HOME_DIR="$SIBLING"
+HOME_DIR="${HOME_DIR:-$DEFAULT_HOME}"
 DEST="$HOME_DIR/models"
 mkdir -p "$DEST"
 PY="$(command -v python3.12 || command -v python3.11 || command -v python3.13 || command -v python3)"

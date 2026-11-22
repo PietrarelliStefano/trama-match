@@ -1,6 +1,6 @@
 import sqlite3
 
-from matchmind import db
+from trama_match import db
 
 
 def test_upgrades_a_v1_project(tmp_path):

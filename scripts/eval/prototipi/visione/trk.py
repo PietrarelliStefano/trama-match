@@ -2,8 +2,8 @@
 import sys, gzip, json, numpy as np, cv2, collections
 sys.path.insert(0, "/tmp/claude-0/vis/scripts"); sys.path.insert(0, "/home/user/matchmind/engine")
 import synth
-from matchmind.vision import track
-from matchmind.vision.onnx import nms
+from trama_match.vision import track
+from trama_match.vision.onnx import nms
 doc = json.load(gzip.open("/tmp/claude-0/vis/metrica/metrica1/analysis.json.gz"))
 S = doc["samples"][:9000]   # 30 minutes
 GRID = np.array([[x, y] for x in range(0, 106, 7) for y in range(0, 69, 7)], float)

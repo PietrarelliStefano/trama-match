@@ -6,8 +6,8 @@ import time
 
 import pytest
 
-from matchmind import opendata
-from matchmind.opendata import football_data, form, names, understat
+from trama_match import opendata
+from trama_match.opendata import football_data, form, names, understat
 
 CSV = """Div,Date,Time,HomeTeam,AwayTeam,FTHG,FTAG,FTR,HTHG,HTAG,HTR,HS,AS,HST,AST,HF,AF,HC,AC,HY,AY,HR,AR,B365H
 I1,23/08/2026,18:30,Napoli,Frosinone,3,0,H,1,0,H,18,6,8,1,10,14,7,2,1,3,0,0,1.3
@@ -130,7 +130,7 @@ def _match_doc():
 
 
 def test_lineups_find_match_and_import(tmp_path, monkeypatch):
-    from matchmind.opendata import lineups
+    from trama_match.opendata import lineups
 
     def fake_fetch(url, cache, max_age=0, timeout=0, headers=None):
         assert headers and headers.get("X-Requested-With") == "XMLHttpRequest"
@@ -169,7 +169,7 @@ def _espn_player(name, jersey, position, starter, plays=(), **flags):
 
 
 def test_espn_lineup_roles_substitutions_and_minutes():
-    from matchmind.opendata import espn
+    from trama_match.opendata import espn
 
     home = [
         _espn_player("Portiere", "22", "G", True, place="1"),
@@ -201,7 +201,7 @@ def test_espn_lineup_roles_substitutions_and_minutes():
 
 
 def test_espn_match_events_with_seconds_and_stoppage_time():
-    from matchmind.opendata import espn
+    from trama_match.opendata import espn
 
     doc = {
         "header": {"competitions": [{"competitors": [{"homeAway": "home", "id": "4057", "team": {"displayName": "Frosinone"}},
@@ -231,7 +231,7 @@ def test_espn_match_events_with_seconds_and_stoppage_time():
 def test_video_file_names_give_the_date_and_the_teams():
     from datetime import date
 
-    from matchmind.opendata import espn
+    from trama_match.opendata import espn
 
     assert espn._file_date("FROSINONE-SASSUOLO-SA-G07-20261016-TACT") == date(2026, 10, 16)
     assert espn._file_date("Lazio Parma 24-10-2026") == date(2026, 10, 24)
@@ -243,7 +243,7 @@ def test_video_file_names_give_the_date_and_the_teams():
 
 
 def test_espn_box_score_reads_team_figures():
-    from matchmind.opendata import espn
+    from trama_match.opendata import espn
 
     doc = {"boxscore": {"teams": [
         {"team": {"id": "1"}, "statistics": [{"name": "possessionPct", "displayValue": "58.2"},
@@ -260,7 +260,7 @@ def test_espn_box_score_reads_team_figures():
 
 
 def test_espn_formations_fill_rosters_imported_earlier(client, monkeypatch):
-    from matchmind.opendata import espn
+    from trama_match.opendata import espn
 
     roster = lambda *names: [_espn_player(n, str(i + 1), pos, True, place=str(i + 1)) for i, (n, pos) in enumerate(names)]
     doc = {
@@ -324,7 +324,7 @@ def _fotmob_fetch(calls, match=None, day_home="Frosinone", day_away="Sassuolo"):
 
 
 def test_fotmob_find_lineup_places_and_substitutions(tmp_path, monkeypatch):
-    from matchmind.opendata import fotmob
+    from trama_match.opendata import fotmob
 
     calls = []
     monkeypatch.setattr(fotmob, "fetch", _fotmob_fetch(calls))
@@ -344,7 +344,7 @@ def test_fotmob_find_lineup_places_and_substitutions(tmp_path, monkeypatch):
 
 
 def test_fotmob_lineup_is_asked_once_and_follows_the_sides(client, monkeypatch):
-    from matchmind.opendata import fotmob
+    from trama_match.opendata import fotmob
 
     calls = []
     monkeypatch.setattr(fotmob, "fetch", _fotmob_fetch(calls))
@@ -370,7 +370,7 @@ def test_fotmob_lineup_is_asked_once_and_follows_the_sides(client, monkeypatch):
 
 
 def test_fotmob_not_found_is_not_asked_again_and_failure_is(client, monkeypatch):
-    from matchmind.opendata import SourceError, fotmob
+    from trama_match.opendata import SourceError, fotmob
 
     project = client.post("/api/projects", json={"home_name": "Lecco", "away_name": "Pro Vercelli", "match_date": "2026-10-16"}).json()
     url = f"/api/projects/{project['id']}/fotmob/lineup"

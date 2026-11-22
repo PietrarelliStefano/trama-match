@@ -39,7 +39,7 @@ export function whenSaved(projectId: string): Promise<void> {
   return queues.get(projectId)?.flush() ?? Promise.resolve();
 }
 
-const openKey = (projectId: string) => `matchmind.sequence.${projectId}`;
+const openKey = (projectId: string) => `trama-match.sequence.${projectId}`;
 
 /** The sequence last open in the Editor, for Export to start from. */
 export function openSequenceId(projectId: string): string | null {

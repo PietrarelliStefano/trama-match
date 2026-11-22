@@ -4,7 +4,7 @@
 - Understat: xG, xG against and PPDA per match (no official API: read from the site);
 - ESPN and FotMob (espn.py, fotmob.py; no official API): rosters, formations, substitutions.
 
-Everything downloaded is cached under $MATCHMIND_HOME/cache/opendata, so a
+Everything downloaded is cached under $TRAMA_MATCH_HOME/cache/opendata, so a
 report can be rebuilt offline from what was last fetched.
 """
 

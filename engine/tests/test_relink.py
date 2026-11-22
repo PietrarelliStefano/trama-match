@@ -7,7 +7,7 @@ import time
 import numpy as np
 import pytest
 
-from matchmind.vision import pipeline, relink
+from trama_match.vision import pipeline, relink
 
 P = 0  # player kind
 

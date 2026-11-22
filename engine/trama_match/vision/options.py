@@ -1,8 +1,8 @@
 """Settings of the pre-analysis that can be changed without touching the code.
 
 Two places, the second wins:
-- `"options": {...}` in `$MATCHMIND_HOME/models/models.json` (beside the models they belong to);
-- `$MATCHMIND_HOME/visione.json` (on the Mac: `Dati/visione.json`), a plain JSON object.
+- `"options": {...}` in `$TRAMA_MATCH_HOME/models/models.json` (beside the models they belong to);
+- `$TRAMA_MATCH_HOME/visione.json` (on the Mac: `Dati/visione.json`), a plain JSON object.
 
 Only the names below are read; a wrong name or value is ignored and reported in
 `unknown` (the analysis never fails for a typo). What was different from the

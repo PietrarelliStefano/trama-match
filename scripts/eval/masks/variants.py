@@ -5,8 +5,8 @@ import sys,pickle
 from common import ANALYSIS as A, HOME as H, VIDEO as V
 from bisect import bisect_left
 import numpy as np,cv2
-from matchmind.vision.frames import read_frames
-from matchmind.vision import ground,playermask as pm,pointtrack
+from trama_match.vision.frames import read_frames
+from trama_match.vision import ground,playermask as pm,pointtrack
 s=pointtrack.load_samples(A);ti=[x["t"] for x in s];W,Hh=1280,720
 def boxes(t):
     i=bisect_left(ti,t);a,b=s[max(0,i-1)],s[min(i,len(s)-1)];A_,B_=pm.sample_boxes(a),pm.sample_boxes(b)

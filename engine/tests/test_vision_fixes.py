@@ -7,11 +7,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from matchmind.vision import pipeline
+from trama_match.vision import pipeline
 
 
 def test_replay_patches_do_not_keep_whole_frames_alive():
-    from matchmind.vision import overlay
+    from trama_match.vision import overlay
 
     finder = overlay.ReplayFinder()
     rng = np.random.default_rng(0)
@@ -29,7 +29,7 @@ def test_replay_patches_do_not_keep_whole_frames_alive():
 
 
 def test_ball_in_play_passing_the_same_spot_again_is_not_a_spare_ball():
-    from matchmind.vision.ball import BallPicker
+    from trama_match.vision.ball import BallPicker
 
     picker = BallPicker()
     spot = np.array([[30.0, 1.0]])   # near the touchline
@@ -86,8 +86,8 @@ def test_goalkeeper_team_follows_the_change_of_ends():
 
 
 def test_calibrator_drops_the_old_calibration_after_a_step_without_one(monkeypatch):
-    from matchmind.vision import lines
-    from matchmind.vision.pitch import Calibration
+    from trama_match.vision import lines
+    from trama_match.vision.pitch import Calibration
 
     good = Calibration(H=np.eye(3), inliers=10, error_m=0.0, align=None)
     sane = {"ok": True}
@@ -124,7 +124,7 @@ def test_calibrator_drops_the_old_calibration_after_a_step_without_one(monkeypat
 def test_external_orientation_failure_is_an_external_error(tmp_path: Path, monkeypatch):
     import kloppy.statsbomb
 
-    from matchmind.external import load
+    from trama_match.external import load
 
     for name in ("events.json", "lineup.json"):
         (tmp_path / name).write_text("{}")

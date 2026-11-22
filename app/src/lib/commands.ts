@@ -1,8 +1,8 @@
 /**
- * The commands of the menu bar of the Mac app (engine/matchmind/menus.py) and of whatever else wants to run one.
+ * The commands of the menu bar of the Mac app (engine/trama_match/menus.py) and of whatever else wants to run one.
  *
  * The menu is native and lives outside the page: choosing an item makes the engine run
- * `window.matchmind.command("<id>")` here. The page that owns a command registers a handler while it is on screen
+ * `window.tramaMatch.command("<id>")` here. The page that owns a command registers a handler while it is on screen
  * (`useCommands`); a command whose page is not open yet navigates there and runs as soon as the page registers.
  * Keep the ids in step with `COMMANDS` in menus.py: a test compares them.
  */
@@ -187,7 +187,7 @@ export const commands = new CommandBus({
 declare global {
   interface Window {
     /** Called by the Mac app: the menu bar, and a file dropped on the window (its real path: the page cannot read it). */
-    matchmind?: { command: (id: string) => void; dropFile?: (path: string) => void };
+    tramaMatch?: { command: (id: string) => void; dropFile?: (path: string) => void };
   }
 }
 
@@ -201,7 +201,7 @@ export function onFileDrop(listener: DropListener): () => void {
 }
 
 export function exposeToMenu(): void {
-  window.matchmind = {
+  window.tramaMatch = {
     command: (id) => commands.run(id),
     dropFile: (path) => {
       if (dropListeners.size === 0) showNotice("Per aggiungere un video trascinalo sull'elenco delle gare, o usa «Aggiungi video» in Gara.");

@@ -1,4 +1,4 @@
-"""Smoothed positions (engine/matchmind/vision/smooth.py) against the truth, on the open Metrica matches made to
+"""Smoothed positions (engine/trama_match/vision/smooth.py) against the truth, on the open Metrica matches made to
 look like a video pre-analysis (degrade_tracks.py), after joining the tracks as the pipeline does (relink.py).
 
     engine/.venv/bin/python scripts/eval/metrica_matches.py /tmp/metrica
@@ -30,7 +30,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "engine"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from degrade_tracks import degrade  # noqa: E402
-from matchmind.vision import relink, smooth  # noqa: E402
+from trama_match.vision import relink, smooth  # noqa: E402
 
 
 def line_speed(ts: np.ndarray, xy: np.ndarray, k: int, half: float = 1.0) -> float | None:

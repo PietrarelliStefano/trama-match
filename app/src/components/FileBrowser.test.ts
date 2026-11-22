@@ -11,14 +11,14 @@ describe("scelta del file", () => {
     expect(filterEntries(entries, "juve")).toEqual([]);
   });
   it("ricorda l'ultima cartella per tipo di file", () => {
-    const store = new Map([["matchmind.lastDir.video", "/Video"], ["matchmind.lastDir.data", "/Dati/tracking"]]);
+    const store = new Map([["trama-match.lastDir.video", "/Video"], ["trama-match.lastDir.data", "/Dati/tracking"]]);
     const storage = { getItem: (k: string) => store.get(k) ?? null };
     expect(readLastDir("video", storage)).toBe("/Video");
     expect(readLastDir("data", storage)).toBe("/Dati/tracking");
     expect(readLastDir("folder", storage)).toBeUndefined();
   });
   it("riprende la cartella ricordata dalla versione precedente, solo per i video", () => {
-    const storage = { getItem: (k: string) => (k === "matchmind.lastVideoDir" ? "/Vecchia" : null) };
+    const storage = { getItem: (k: string) => (k === "trama-match.lastVideoDir" ? "/Vecchia" : null) };
     expect(readLastDir("video", storage)).toBe("/Vecchia");
     expect(readLastDir("data", storage)).toBeUndefined();
   });

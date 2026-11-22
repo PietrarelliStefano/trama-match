@@ -1,5 +1,5 @@
 DejaVu Sans (DejaVuSans.ttf, DejaVuSans-Bold.ttf), https://dejavu-fonts.github.io/
-Used by matchmind/report_pdf.py for the PDF report (full Latin Extended: ć č ğ ł ș …).
+Used by trama_match/report_pdf.py for the PDF report (full Latin Extended: ć č ğ ł ș …).
 
 Fonts are (c) Bitstream (see below). DejaVu changes are in public domain.
 

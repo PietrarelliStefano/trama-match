@@ -22,7 +22,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "engine"))
-from matchmind.vision import pipeline  # noqa: E402
+from trama_match.vision import pipeline  # noqa: E402
 
 
 def main() -> None:

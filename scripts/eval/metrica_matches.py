@@ -25,8 +25,8 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "engine"))
-from matchmind.external import convert  # noqa: E402
-from matchmind.external.load import _read, _seconds, load  # noqa: E402
+from trama_match.external import convert  # noqa: E402
+from trama_match.external.load import _read, _seconds, load  # noqa: E402
 
 BASE = "https://raw.githubusercontent.com/metrica-sports/sample-data/master/data/"
 HALF_TIME_GAP_S = 10.0   # as external/samples.py

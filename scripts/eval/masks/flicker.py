@@ -2,8 +2,8 @@
 without `playermask.steadied`. Lower is steadier. Run: engine/.venv/bin/python scripts/eval/masks/flicker.py"""
 from common import ANALYSIS as A, HOME as H, VIDEO as V
 import numpy as np,cv2,time
-from matchmind.vision.frames import read_frames
-from matchmind.vision import frontmask,ground,playermask as pm,playershape,pointtrack
+from trama_match.vision.frames import read_frames
+from trama_match.vision import frontmask,ground,playermask as pm,playershape,pointtrack
 s=pointtrack.load_samples(A);ti=[x["t"] for x in s];W,Hh=1280,720;fit=(0,0,W,Hh);model=playershape.load(H)
 tot={}
 for start in (4308.0,712.0,300.0,2000.0):

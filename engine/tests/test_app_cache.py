@@ -4,9 +4,9 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from matchmind.api.app import create_app
-from matchmind.config import load_settings
-from matchmind.desktop import _page_url
+from trama_match.api.app import create_app
+from trama_match.config import load_settings
+from trama_match.desktop import _page_url
 
 
 def test_page_is_always_checked_while_hashed_assets_can_be_kept(tmp_path: Path, monkeypatch):
@@ -14,8 +14,8 @@ def test_page_is_always_checked_while_hashed_assets_can_be_kept(tmp_path: Path, 
     (site / "assets").mkdir(parents=True)
     (site / "index.html").write_text("<!doctype html>")
     (site / "assets" / "index-abc.js").write_text("1")
-    monkeypatch.setenv("MATCHMIND_HOME", str(tmp_path / "home"))
-    monkeypatch.setenv("MATCHMIND_STATIC_DIR", str(site))
+    monkeypatch.setenv("TRAMA_MATCH_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("TRAMA_MATCH_STATIC_DIR", str(site))
     client = TestClient(create_app(load_settings()))
     assert client.get("/").headers["cache-control"] == "no-cache"
     assert "cache-control" not in client.get("/assets/index-abc.js").headers

@@ -152,7 +152,7 @@ export function MatchLineups({ players, project, team, video, events, onFormatio
   );
 }
 
-const COLLAPSED_KEY = "matchmind.formazioni.chiuse";
+const COLLAPSED_KEY = "trama-match.formazioni.chiuse";
 
 function readStored(): string | null {
   try {

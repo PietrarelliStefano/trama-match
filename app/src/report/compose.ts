@@ -61,7 +61,7 @@ export function formationsText(list: string[]): string {
   return [...counts].sort((a, b) => b[1] - a[1]).map(([f, n]) => (list.length > 1 ? `${f} (${n})` : f)).join(", ");
 }
 
-/** Comment boxes of the report (ids shared with engine/matchmind/claude.py SECTIONS), with the block they follow. */
+/** Comment boxes of the report (ids shared with engine/trama_match/claude.py SECTIONS), with the block they follow. */
 export const COMMENT_BLOCKS: { id: string; label: string; section: (typeof SECTIONS)[number]["id"] }[] = [
   { id: "rosa", label: "Rosa", section: "rosa" },
   { id: "overview", label: "Team overview", section: "overview" },

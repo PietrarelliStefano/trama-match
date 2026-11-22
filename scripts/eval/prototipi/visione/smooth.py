@@ -1,7 +1,7 @@
 import sys, gzip, json, math, copy, numpy as np
 sys.path.insert(0, "/home/user/matchmind/engine"); sys.path.insert(0, "/home/user/matchmind/scripts/eval")
 from degrade_tracks import degrade
-from matchmind.vision import relink
+from trama_match.vision import relink
 
 def rts(ts, zs, sa=3.0, sm=0.8, gate=3.5):
     """Constant-velocity Kalman + RTS per axis-pair. ts (n,), zs (n,2). Returns pos (n,2), vel (n,2)."""

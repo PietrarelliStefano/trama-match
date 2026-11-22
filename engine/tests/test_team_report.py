@@ -11,8 +11,8 @@ from pathlib import Path
 
 from PIL import Image as PILImage
 
-from matchmind import report_pdf, reports
-from matchmind.opendata import espn, fotmob, squad
+from trama_match import report_pdf, reports
+from trama_match.opendata import espn, fotmob, squad
 
 FIX = Path(__file__).parent / "fixtures"
 

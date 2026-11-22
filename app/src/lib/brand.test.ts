@@ -18,8 +18,7 @@ describe("marchio", () => {
       .flatMap((f) =>
         readFileSync(f, "utf8")
           .split("\n")
-          // The header name of the PDF warning changes with the engine (docs/RINOMINA.md, passo 2).
-          .filter((l) => /MatchMind/.test(l) && !/X-MatchMind-Warning/.test(l))
+          .filter((l) => /MatchMind/.test(l))
           .map((l) => `${f}: ${l.trim()}`),
       );
     expect(found).toEqual([]);

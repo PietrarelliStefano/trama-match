@@ -1,6 +1,6 @@
 import sys, gzip, json, time, copy, tracemalloc, os, resource
 sys.path.insert(0, "/home/user/matchmind/engine"); sys.path.insert(0, "/home/user/matchmind/scripts/eval")
-from matchmind.vision import pipeline, relink, teams
+from trama_match.vision import pipeline, relink, teams
 from degrade_tracks import degrade
 import numpy as np
 rss = lambda: resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024

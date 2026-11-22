@@ -4,7 +4,7 @@ Fixtures in fixtures/external/ are excerpts of open data: Metrica Sports sample 
 (github.com/metrica-sports/sample-data: metadata and 400 lines of tracking, across the
 change of player set and the start of the 2nd half) and StatsBomb open data, Euro 2024
 final (github.com/statsbomb/open-data: lineups and 286 events).
-Network tests run only with MATCHMIND_NETWORK_TESTS=1.
+Network tests run only with TRAMA_MATCH_NETWORK_TESTS=1.
 """
 
 from __future__ import annotations
@@ -18,17 +18,17 @@ from pathlib import Path
 import pytest
 
 from conftest import wait_for
-from matchmind import media
-from matchmind.external import convert, imports, samples
-from matchmind.external import load as L
-from matchmind.external.importer import import_match
-from matchmind.jobs import JobRunner
-from matchmind.store import ProjectStore
+from trama_match import media
+from trama_match.external import convert, imports, samples
+from trama_match.external import load as L
+from trama_match.external.importer import import_match
+from trama_match.jobs import JobRunner
+from trama_match.store import ProjectStore
 
 FIX = Path(__file__).parent / "fixtures" / "external"
 METRICA = {"metadata": FIX / "metrica_metadata.xml", "tracking": FIX / "metrica_tracking.txt"}
 STATSBOMB = {"events": FIX / "statsbomb_events.json", "lineup": FIX / "statsbomb_lineup.json"}
-network = pytest.mark.skipif(os.environ.get("MATCHMIND_NETWORK_TESTS") != "1", reason="serve Internet (MATCHMIND_NETWORK_TESTS=1)")
+network = pytest.mark.skipif(os.environ.get("TRAMA_MATCH_NETWORK_TESTS") != "1", reason="serve Internet (TRAMA_MATCH_NETWORK_TESTS=1)")
 
 
 def _project(tmp_path: Path, media_dir: Path, second_half: float = 5.0):
@@ -90,7 +90,7 @@ def test_statsbomb_events_with_names_and_numbers():
 # -- writing ---------------------------------------------------------------------------------------
 
 def test_streamed_documents_match_the_whole_ones(tmp_path: Path):
-    from matchmind.vision import pipeline
+    from trama_match.vision import pipeline
 
     m = L.load("metrica_epts", METRICA)
     starts = {1: ("v", 2.0), 2: ("v", 2800.0)}

@@ -3,10 +3,10 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from matchmind.jobs import guess_team_map
-from matchmind.vision import pipeline, teams
-from matchmind.vision.pitch import LENGTH, VERTICES, WIDTH, Calibration, PitchKeypoints, calibrate
-from matchmind.vision.track import CameraMotion, Tracker, warp_boxes
+from trama_match.jobs import guess_team_map
+from trama_match.vision import pipeline, teams
+from trama_match.vision.pitch import LENGTH, VERTICES, WIDTH, Calibration, PitchKeypoints, calibrate
+from trama_match.vision.track import CameraMotion, Tracker, warp_boxes
 
 # A plausible broadcast view: pitch metres → image pixels.
 CAMERA = np.array([[14.0, -4.0, 120.0], [0.5, 7.5, 160.0], [0.0004, -0.002, 1.0]])
@@ -138,7 +138,7 @@ def test_analysis_api_without_models(client, media_dir):
 
 
 def test_team_map_and_attack_direction(client, media_dir, tmp_path):
-    from matchmind.store import ProjectStore
+    from trama_match.store import ProjectStore
 
     project = client.post("/api/projects", json={"home_name": "A", "away_name": "B"}).json()
     video = client.post(f"/api/projects/{project['id']}/videos", json={"path": str(media_dir / "partita.mp4")}).json()
@@ -154,7 +154,7 @@ def test_team_map_and_attack_direction(client, media_dir, tmp_path):
 
 
 def test_spare_balls_by_the_touchline_are_ignored():
-    from matchmind.vision.ball import BallPicker
+    from trama_match.vision.ball import BallPicker
 
     picker = BallPicker()
     spare = [60.0, 69.5]          # beyond the touchline
@@ -172,7 +172,7 @@ def test_spare_balls_by_the_touchline_are_ignored():
 
 
 def test_still_ball_at_a_corner_or_free_kick_is_kept():
-    from matchmind.vision.ball import BallPicker
+    from trama_match.vision.ball import BallPicker
 
     picker = BallPicker()
     for i in range(15):
@@ -199,7 +199,7 @@ def test_backfill_drops_balls_off_the_pitch():
 def test_refine_on_lines_fixes_a_rough_calibration():
     import cv2
 
-    from matchmind.vision import lines
+    from trama_match.vision import lines
 
     # Synthetic broadcast frame: green grass with the painted lines seen through CAMERA.
     frame = np.full((720, 1280, 3), (40, 140, 50), np.uint8)
@@ -226,7 +226,7 @@ def test_refine_on_lines_fixes_a_rough_calibration():
 def test_impossible_calibrations_are_rejected_and_never_produced():
     import cv2
 
-    from matchmind.vision import lines
+    from trama_match.vision import lines
 
     # Only the halfway line and the circle in view: the fit could squeeze the pitch onto one line.
     frame = np.full((720, 1280, 3), (40, 140, 50), np.uint8)
@@ -290,7 +290,7 @@ def test_goalkeepers_join_their_team_and_assistants_are_officials():
 
 
 def test_replays_are_found_where_the_scoreboard_disappears():
-    from matchmind.vision import overlay
+    from trama_match.vision import overlay
 
     rng = np.random.default_rng(3)
     times, finder = [], overlay.ReplayFinder()
@@ -315,7 +315,7 @@ def test_replays_are_found_where_the_scoreboard_disappears():
 def test_dark_green_and_yellow_shirts_are_not_taken_for_grass():
     import cv2
 
-    from matchmind.vision import lines, teams
+    from trama_match.vision import lines, teams
 
     frame = np.zeros((720, 1280, 3), np.uint8)
     frame[:] = (40, 120, 60)                       # floodlit grass (BGR)

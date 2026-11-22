@@ -7,8 +7,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from matchmind.api.app import create_app
-from matchmind.config import Settings
+from trama_match.api.app import create_app
+from trama_match.config import Settings
 
 
 def _make_video(path: Path, *extra: str, seconds: int = 2) -> Path:

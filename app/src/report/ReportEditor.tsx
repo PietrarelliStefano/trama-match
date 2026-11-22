@@ -31,8 +31,8 @@ const read = (key: string) => {
 const write = (key: string, value: string) => {
   try { localStorage.setItem(key, value); } catch { /* private window: not remembered */ }
 };
-const SPLIT_KEY = "matchmind.report.split";
-const HIDDEN_KEY = "matchmind.report.previewHidden";
+const SPLIT_KEY = "trama-match.report.split";
+const HIDDEN_KEY = "trama-match.report.previewHidden";
 
 interface EditorProps {
   initial: ReportDoc;

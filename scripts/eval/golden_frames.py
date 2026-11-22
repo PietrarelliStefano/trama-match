@@ -41,8 +41,8 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "engine"))
-from matchmind.vision.frames import read_frames  # noqa: E402
-from matchmind.vision.pitch import VERTICES  # noqa: E402
+from trama_match.vision.frames import read_frames  # noqa: E402
+from trama_match.vision.pitch import VERTICES  # noqa: E402
 
 W, H = 1280, 720
 ANALYSABLE = ("campo_largo", "campo_medio")
@@ -214,7 +214,7 @@ def espn_times(project: Path, row: sqlite3.Row, videos: list[sqlite3.Row], video
     if row is None or not row["espn_event"]:
         return [], "gara non collegata a ESPN"
     try:
-        from matchmind.opendata import espn
+        from trama_match.opendata import espn
 
         doc = espn.summary(row["espn_league"], row["espn_event"], project.parents[1] / "cache" / "opendata")
         events = espn.match_events(doc, espn.home_team(doc))

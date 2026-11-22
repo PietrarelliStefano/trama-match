@@ -89,9 +89,9 @@ class PdfLayoutError(PdfError):
 # -- fonts -------------------------------------------------------------------
 # ReportLab's own fonts (Helvetica, Vera) stop at Latin-1: "Vlahović", "Çalhanoğlu"
 # or "Łukasz" would come out with black boxes. DejaVu Sans covers Latin Extended
-# and is bundled with the engine (matchmind/fonts, licence next to the files).
+# and is bundled with the engine (trama_match/fonts, licence next to the files).
 FONTS_DIR = Path(__file__).with_name("fonts")
-FONT, FONT_BOLD = "MatchMindSans", "MatchMindSans-Bold"
+FONT, FONT_BOLD = "TramaSans", "TramaSans-Bold"
 _font_lock = threading.Lock()
 _fonts: tuple[str, str] | None = None
 

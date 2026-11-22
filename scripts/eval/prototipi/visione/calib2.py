@@ -2,9 +2,9 @@
 import sys, time, numpy as np, cv2
 sys.path.insert(0, "/tmp/claude-0/vis/scripts"); sys.path.insert(0, "/home/user/matchmind/engine")
 import synth
-from matchmind.vision import lines, track, pitch
-from matchmind.vision.pipeline import Calibrator
-from matchmind.vision.pitch import LENGTH, WIDTH, VERTICES, PitchKeypoints
+from trama_match.vision import lines, track, pitch
+from trama_match.vision.pipeline import Calibrator
+from trama_match.vision.pitch import LENGTH, WIDTH, VERTICES, PitchKeypoints
 W, H = 1280, 720
 PPM, M = 12, 6   # px per metre, margin m
 def topdown():

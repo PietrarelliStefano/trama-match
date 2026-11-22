@@ -1,6 +1,6 @@
 /**
  * The team report document (version 2, on the analyst's model): defaults, migration of older documents,
- * the sections and their colours. Same rules as engine/matchmind/reports.py `normalize`.
+ * the sections and their colours. Same rules as engine/trama_match/reports.py `normalize`.
  */
 import type { ReportDoc, ReportSection, SquadRow } from "../api/types";
 

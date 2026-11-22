@@ -1,6 +1,6 @@
 /**
  * Chroma key of the pitch: what is grass, where the field ends and what stands on it, without any analysis.
- * Same algorithm as `engine/matchmind/vision/pitchkey.py`, which does it for the export: keep them in step.
+ * Same algorithm as `engine/trama_match/vision/pitchkey.py`, which does it for the export: keep them in step.
  * No fixed green: the frame's own grass colour comes first, then the colour around each pixel.
  * The field is the pitch's outline when the calibration knows it, as the grass's colour wobbles and climbs
  * green boards; what stands on it is only what is shaped like a person, and inside the analysis's boxes

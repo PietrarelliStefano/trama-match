@@ -1,4 +1,4 @@
-/** Team names across open sources and the analyst's spelling (same rules as engine/matchmind/opendata/names.py). */
+/** Team names across open sources and the analyst's spelling (same rules as engine/trama_match/opendata/names.py). */
 
 export const NOISE = new Set(["fc", "ac", "as", "ss", "us", "sc", "cf", "afc", "ssc", "acf", "calcio", "club", "de", "di", "fk", "sv", "vfb", "vfl", "rc", "cd", "ud", "sd", "ogc", "stade", "1"]);
 

@@ -1,7 +1,7 @@
 import sys
 exec(open("/tmp/claude-0/vis/scripts/calib.py").read().split("cv2.imwrite(\"/tmp/claude-0/vis/calib0.jpg\"")[0])
 from pathlib import Path
-from matchmind.vision import models
+from trama_match.vision import models
 M = models.load(Path("/tmp/claude-0/vis/home"))
 def tmin(f, n=6):
     f(); ts = []

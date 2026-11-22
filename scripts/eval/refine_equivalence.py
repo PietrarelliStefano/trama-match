@@ -18,8 +18,8 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "engine"))
-from matchmind.vision import lines, synthetic as sy  # noqa: E402
-from matchmind.vision.pitch import VERTICES, PitchKeypoints, calibrate  # noqa: E402
+from trama_match.vision import lines, synthetic as sy  # noqa: E402
+from trama_match.vision.pitch import VERTICES, PitchKeypoints, calibrate  # noqa: E402
 
 GRID = np.array([[x, y] for x in range(2, 104, 6) for y in range(2, 67, 6)], float)
 

@@ -1,4 +1,4 @@
-"""Team reports: one JSON document per report in $MATCHMIND_HOME/report/<id>/.
+"""Team reports: one JSON document per report in $TRAMA_MATCH_HOME/report/<id>/.
 
 A report spans several matches (several projects), so it lives outside the
 project folders. The interface owns the document's shape; the engine stores

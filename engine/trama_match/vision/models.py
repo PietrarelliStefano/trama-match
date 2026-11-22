@@ -1,4 +1,4 @@
-"""AI models installed in $MATCHMIND_HOME/models by scripts/install-ai.sh (and scripts/roboflow/install_model.py)."""
+"""AI models installed in $TRAMA_MATCH_HOME/models by scripts/install-ai.sh (and scripts/roboflow/install_model.py)."""
 
 from __future__ import annotations
 

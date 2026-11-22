@@ -5,8 +5,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from matchmind.vision import frontmask, playermask, playershape
-from matchmind.vision.playershape import Found, ShapeModel
+from trama_match.vision import frontmask, playermask, playershape
+from trama_match.vision.playershape import Found, ShapeModel
 
 
 def _session(boxes: list[tuple[float, float, float, float, float]], classes: int = 2, size: int = 320):
@@ -152,7 +152,7 @@ def test_a_neighbour_in_the_crop_does_not_count_as_finding_the_person():
 
 
 def test_colour_rule_holds_what_was_player_and_drops_specks():
-    from matchmind.vision import playermask
+    from trama_match.vision import playermask
 
     frame = np.full((200, 200, 3), (60, 120, 50), np.uint8)
     frame[80:120, 90:110] = (60, 120, 90)                    # 40 from the grass: under the threshold

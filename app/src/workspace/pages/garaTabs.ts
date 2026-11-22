@@ -8,7 +8,7 @@ export const GARA_TABS: { id: GaraTab; label: string }[] = [
   { id: "dati", label: "Dati esterni" },
   { id: "trama", label: "Trama" },
 ];
-const KEY = "matchmind.gara.tab";
+const KEY = "trama-match.gara.tab";
 
 export const isGaraTab = (value: unknown): value is GaraTab => GARA_TABS.some((t) => t.id === value);
 

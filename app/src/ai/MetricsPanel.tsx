@@ -15,8 +15,8 @@ import "./MetricsPanel.css";
 
 type Video = Project["videos"][number];
 
-const VIEW_KEY = "matchmind.aiView";
-const PHASE_KEY = "matchmind.metricsPhase";
+const VIEW_KEY = "trama-match.aiView";
+const PHASE_KEY = "trama-match.metricsPhase";
 
 function stored<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
   try {

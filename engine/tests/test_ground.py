@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from matchmind.vision import ground
+from trama_match.vision import ground
 
 
 def test_frame_mapping_centres_a_video_that_is_not_wide():

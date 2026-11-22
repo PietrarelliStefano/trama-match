@@ -1,7 +1,7 @@
 [project]
-name = "matchmind-engine"
+name = "trama-match-engine"
 version = "0.1.0"
-description = "Motore locale di MatchMind: progetti, video, analisi ed export"
+description = "Motore locale di Trama Match: progetti, video, analisi ed export"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115",
@@ -27,18 +27,18 @@ dev = ["pytest>=8", "httpx2>=2"]
 desktop = ["pywebview>=5.4", "keyring>=25"]
 
 [project.scripts]
-matchmind-engine = "matchmind.main:run"
+trama-match-engine = "trama_match.main:run"
 
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
-include = ["matchmind*"]
+include = ["trama_match*", "matchmind"]
 
 [tool.setuptools.package-data]
 # Unicode font for the PDF report (ReportLab's own fonts lack ć, ğ, ł, ș…).
-matchmind = ["fonts/*.ttf", "fonts/LICENSE"]
+trama_match = ["fonts/*.ttf", "fonts/LICENSE"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

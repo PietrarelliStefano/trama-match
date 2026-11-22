@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "engine"))
-from matchmind.opendata import espn  # noqa: E402
+from trama_match.opendata import espn  # noqa: E402
 
 STOPS = (("Foul by", "fallo"), ("wins a free kick", "punizione"), ("Offside", "fuorigioco"), ("Substitution", "cambio"),
          ("Delay in match", "ritardo"), ("Goal!", "gol"), ("Corner", "corner"), ("card", "cartellino"), ("VAR", "var"))

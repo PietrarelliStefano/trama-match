@@ -1,8 +1,8 @@
 """Synthetic tactical-camera frames: pitch lines through a pan/tilt/zoom camera, players as coloured boxes."""
 import numpy as np, cv2, sys
 sys.path.insert(0, "/home/user/matchmind/engine")
-from matchmind.vision import lines
-from matchmind.vision.pitch import LENGTH, WIDTH
+from trama_match.vision import lines
+from trama_match.vision.pitch import LENGTH, WIDTH
 
 W, H = 1280, 720
 

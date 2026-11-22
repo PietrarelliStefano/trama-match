@@ -1,6 +1,6 @@
 /**
  * Where the players are, pixel by pixel, so that graphics can lie on the pitch under them.
- * Same algorithm as `engine/matchmind/vision/playermask.py`, which does it for the export:
+ * Same algorithm as `engine/trama_match/vision/playermask.py`, which does it for the export:
  * inside each person's box a pixel belongs to the player if it differs from the local pitch
  * colour (the median of the box's border); white pixels where the calibration says a pitch line
  * runs are dropped, unless the player is on both sides of them. Keep them in step.

@@ -215,8 +215,8 @@ export function lastTags(events: TagEvent[], recent: readonly string[], n = 5): 
 // -- remembered per installation -------------------------------------------------------------------------------
 
 export type AnalisiMode = "tag" | "review";
-export const MODE_KEY = "matchmind.analisiMode";
-export const REVIEW_KEY = "matchmind.reviewList";
+export const MODE_KEY = "trama-match.analisiMode";
+export const REVIEW_KEY = "trama-match.reviewList";
 
 type Reader = Pick<Storage, "getItem"> | null | undefined;
 type Writer = Pick<Storage, "setItem"> | null | undefined;
