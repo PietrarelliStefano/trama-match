@@ -49,6 +49,11 @@ def desk(tmp_path: Path):
     a = _project(root, "a", [(str(inside), str(root / "Video" / "a.proxy.mp4")), (missing, "")], export=str(root / "Export"))
     b = _project(root, "b", [(str(outside), "")])
     (root / "Dati" / "sportscode.json").write_text(json.dumps({"ultimo": str(root / "Video")}))
+    # A report keeps its PDF and pictures beside the JSON: binary, never read as text (22/11, sul Mac).
+    report = root / "Dati" / "report" / "r1"
+    report.mkdir(parents=True)
+    (report / "report.json").write_text(json.dumps({"video": str(inside)}))
+    (report / "report.pdf").write_bytes(b"%PDF-1.4\n%\x93\x8c\x8b\x9e ReportLab")
     return {"root": root, "target": root.with_name("TramaMatch"), "a": a, "b": b, "outside": str(outside), "missing": missing}
 
 
@@ -86,6 +91,9 @@ def test_move_rewrites_only_paths_inside(desk):
     assert folder == str(target / "Export") and json.loads(outputs) == [str(target / "Export" / "clip 1.mp4")]
     assert json.loads((target / "Dati" / "sportscode.json").read_text()) == {"ultimo": str(target / "Video")}
     assert not (target / "Programma" / "engine" / ".venv" / ".installed").exists()
+    report = target / "Dati" / "report" / "r1"
+    assert json.loads((report / "report.json").read_text()) == {"video": str(target / "Video" / "a.mp4")}
+    assert (report / "report.pdf").read_bytes().startswith(b"%PDF-1.4\n%\x93")
 
 
 def test_undo_puts_everything_back(desk):
@@ -122,3 +130,17 @@ def test_stops_when_the_target_exists_or_the_app_is_open(desk, monkeypatch):
 def test_locate_finds_the_folder_from_the_script(tmp_path):
     here = tmp_path / "MatchMind" / "Programma" / "scripts" / "sposta-cartella.py"
     assert sc.locate(here) == (tmp_path / "MatchMind", tmp_path / "TramaMatch")
+
+
+def test_an_unexpected_error_rolls_back_too(desk, monkeypatch):
+    root, target = desk["root"], desk["target"]
+    before = _videos(desk["a"])
+
+    def boom(*_):
+        raise UnicodeDecodeError("utf-8", b"\x93", 0, 1, "invalid start byte")
+
+    monkeypatch.setattr(sc, "rewrite_json", boom)
+    with pytest.raises(sc.Stop, match="imprevisto.*com'era"):
+        sc.move(root, target, TODAY, say=lambda _: None)
+    assert root.is_dir() and not target.exists()
+    assert _videos(desk["a"]) == before

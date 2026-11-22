@@ -150,7 +150,13 @@ def rewrite(db: Path, olds: List[str], new: str) -> int:
 
 
 def rewrite_json(path: Path, olds: List[str], new: str) -> bool:
-    text = path.read_text(encoding="utf-8")
+    """Paths inside a JSON settings file. Anything else (the PDFs and pictures of the reports) is left alone."""
+    if path.suffix.lower() != ".json":
+        return False
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (UnicodeDecodeError, OSError):
+        return False
     out = text
     for old in olds:
         out = out.replace(json.dumps(old)[1:-1] + "/", json.dumps(new)[1:-1] + "/")
@@ -241,6 +247,8 @@ def move(root: Path, target: Path, today: dt.date, port: Optional[int] = None, s
         restore(zpath, root)
         if isinstance(e, Stop):
             raise Stop(f"{e}. Ho rimesso tutto com'era.") from e
+        if isinstance(e, Exception):
+            raise Stop(f"Errore imprevisto ({type(e).__name__}: {e}). Ho rimesso tutto com'era.") from e
         raise
     say(f"Fatto: {target} ({n} percorsi aggiornati).")
     return zpath
