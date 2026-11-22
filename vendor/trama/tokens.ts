@@ -1,5 +1,5 @@
 /**
- * Mind design tokens (docs/BRAND.md, approved 19/11/2026): the only place where colours, fonts and
+ * Trama design tokens (docs/BRAND.md, approved 19/11/2026): the only place where colours, fonts and
  * shapes are written. Packages and apps read them from here (CSS variables in `tokens.css`, generated
  * from these constants, or the constants themselves for canvas and export).
  */
@@ -184,11 +184,11 @@ export const swatches = [
 
 /** Colour of each app of the suite (BRAND §1): icon, logo and small marks only. */
 export const app = {
-  matchmind: "#E6AD46",
-  trainmind: "#4DB582",
-  boardmind: "#E5E8EC",
-  clubmind: "#C98BD9",
-  scoutmind: "#5B97FF",
+  match: "#E6AD46",
+  train: "#4DB582",
+  board: "#E5E8EC",
+  squad: "#C98BD9",
+  scout: "#5B97FF",
 } as const;
 
 /** Fonts (BRAND §4): bundled from @fontsource (`fonts.css`), never from a CDN. */
