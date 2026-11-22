@@ -257,7 +257,7 @@ l'uso personale); chiave AI dal server di Trama; `.app` autonoma firmata e notar
 
 ### Collegamento alla suite: fatto il primo pezzo (21 novembre 2026)
 
-- `vendor/trama/` generato da `pnpm sync:matchmind` (repo `mind`): contratti in JSON Schema e token del marchio, con `MANIFEST.json`
+- `vendor/trama/` generato da `pnpm sync:matchmind` (repo `trama`, ex `mind`; questo repo è `trama-match` dal 22/11): contratti in JSON Schema e token del marchio, con `MANIFEST.json`
   (hash). **Mai modificarli a mano**: un test confronta gli hash, un altro tiene `trama_link/contract.py` allineato allo schema.
 - `engine/matchmind/trama_link/`: `client.py` (PKCE, rinnovo del token, RPC; solo libreria standard), `store.py` (token **solo** nel
   Portachiavi con `keyring`, extra `desktop`; senza Portachiavi il collegamento è rifiutato, mai un file), `contract.py`

@@ -29,7 +29,7 @@ brew install ffmpeg node python@3.12 gh
 # 3. Accesso a GitHub (il repository è privato): scegli GitHub.com, HTTPS, accesso dal browser
 gh auth login
 # 4. Scarica il programma nella cartella MatchMind sulla Scrivania (Programma; i tuoi dati andranno in Dati, separati)
-mkdir -p ~/Desktop/MatchMind/Dati ~/Desktop/MatchMind/Video && cd ~/Desktop/MatchMind && gh repo clone PietrarelliStefano/MatchMind Programma
+mkdir -p ~/Desktop/MatchMind/Dati ~/Desktop/MatchMind/Video && cd ~/Desktop/MatchMind && gh repo clone PietrarelliStefano/trama-match Programma
 # 5. Primo avvio (qualche minuto: prepara motore e interfaccia)
 cd ~/Desktop/MatchMind/Programma && ./start.sh
 ```
