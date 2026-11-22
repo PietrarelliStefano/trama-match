@@ -1,4 +1,4 @@
-"""Importing outside tracking and event data (matchmind/external)."""
+"""Importing outside tracking and event data (trama_match/external)."""
 
 import gzip
 import json
@@ -6,10 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from matchmind.external import convert
-from matchmind.external.importer import import_match
-from matchmind.external.model import ExtEvent, ExtFrame, ExtMatch, ExtPlayer
-from matchmind.store import ProjectStore
+from trama_match.external import convert
+from trama_match.external.importer import import_match
+from trama_match.external.model import ExtEvent, ExtFrame, ExtMatch, ExtPlayer
+from trama_match.store import ProjectStore
 
 
 def _match() -> ExtMatch:
@@ -54,7 +54,7 @@ def test_tracking_becomes_an_analysis_document_and_events_become_tags():
 
 
 def test_import_into_a_project(tmp_path: Path, media_dir: Path):
-    from matchmind import media
+    from trama_match import media
 
     store = ProjectStore(tmp_path / "progetti")
     project = store.create_project({"home_name": "A", "away_name": "B"})

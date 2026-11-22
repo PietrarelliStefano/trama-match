@@ -1,10 +1,10 @@
-"""Reading Sportscode / Hudl XML timelines (matchmind/external/sportscode)."""
+"""Reading Sportscode / Hudl XML timelines (trama_match/external/sportscode)."""
 
 from pathlib import Path
 
 import pytest
 
-from matchmind.external import sportscode
+from trama_match.external import sportscode
 
 FIXTURES = Path(__file__).parent / "fixtures"
 

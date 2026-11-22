@@ -2,9 +2,9 @@ import sys, time, numpy as np, cv2, json
 sys.path.insert(0, "/home/user/matchmind/engine")
 from pathlib import Path
 import onnxruntime as ort
-from matchmind.vision import models, pipeline
-from matchmind.vision.detect import ball_tiles
-from matchmind.vision.frames import read_frames
+from trama_match.vision import models, pipeline
+from trama_match.vision.detect import ball_tiles
+from trama_match.vision.frames import read_frames
 home = Path("/tmp/claude-0/vis/home")
 M = models.load(home)
 print("providers", M.detector.session.get_providers(), "threads default; cores", __import__("os").cpu_count())

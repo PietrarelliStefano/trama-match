@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from matchmind import render
+from trama_match import render
 from test_export import SMALL, clip, duration, pixel, source  # noqa: F401
 
 

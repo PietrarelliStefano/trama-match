@@ -16,9 +16,9 @@ from pathlib import Path
 import pytest
 
 from conftest import wait_for
-from matchmind import claude, db, jobs, media, render
-from matchmind.store import ProjectStore
-from matchmind.vision import frames
+from trama_match import claude, db, jobs, media, render
+from trama_match.store import ProjectStore
+from trama_match.vision import frames
 
 SMALL = render.Output(width=320, height=180, fps=25, quality="media")
 
@@ -341,7 +341,7 @@ def test_schema_is_checked_once_per_database(tmp_path: Path, monkeypatch):
 def test_steadying_applies_to_the_colour_rule_alone():
     import numpy as np
 
-    from matchmind.vision import frontmask
+    from trama_match.vision import frontmask
 
     frame = np.full((90, 160, 3), (40, 140, 40), np.uint8)
     frame[30:60, 70:80] = (20, 20, 200)   # someone in a red shirt
@@ -368,6 +368,6 @@ def test_pdf_over_the_page_limit_says_so_and_bad_blocks_are_422(client):
     long = [{"type": "title", "text": "Report"}, *({"type": "paragraph", "text": para} for _ in range(40))]
     res = client.post(f"/api/reports/{rid}/pdf", json={"blocks": long, "max_pages": 1})
     assert res.status_code == 200 and res.content.startswith(b"%PDF")
-    assert "pagine" in unquote(res.headers["x-matchmind-warning"])
+    assert "pagine" in unquote(res.headers["x-trama-warning"])
     bad = client.post(f"/api/reports/{rid}/pdf", json={"blocks": [{"type": "image", "src": "data:image/png;base64,AAAA"}]})
     assert bad.status_code == 422 and bad.json()["detail"]

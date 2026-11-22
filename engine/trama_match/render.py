@@ -72,7 +72,7 @@ class Item:
     # Graphics that lie on the pitch: players stay in front of them, using the analysis if there is one.
     under: list[Overlay] = field(default_factory=list)
     analysis: Path | None = None
-    # Where the optional player-shape model may be installed ($MATCHMIND_HOME).
+    # Where the optional player-shape model may be installed ($TRAMA_MATCH_HOME).
     models_home: Path | None = None
     # Magnifiers: {"square": bool, "frames": [[frame, spot x, spot y, lens x, lens y, radius, zoom]]}.
     lenses: list[dict] = field(default_factory=list)

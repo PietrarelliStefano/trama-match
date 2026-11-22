@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
-from matchmind.vision import playermask, pointtrack
+from trama_match.vision import playermask, pointtrack
 
 
 def box(track, x, y, team=0):

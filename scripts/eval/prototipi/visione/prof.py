@@ -1,9 +1,9 @@
 import sys, time, numpy as np, cv2
 sys.path.insert(0, "/tmp/claude-0/vis/scripts"); sys.path.insert(0, "/home/user/matchmind/engine")
 import synth
-from matchmind.vision import lines, shots, teams, track, overlay, pitch
-from matchmind.vision.pipeline import Calibrator, propagate
-from matchmind.vision.pitch import Calibration
+from trama_match.vision import lines, shots, teams, track, overlay, pitch
+from trama_match.vision.pipeline import Calibrator, propagate
+from trama_match.vision.pitch import Calibration
 
 def timeit(f, n=20):
     t = time.perf_counter(); out = None

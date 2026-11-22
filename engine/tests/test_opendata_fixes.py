@@ -10,8 +10,8 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from matchmind import opendata
-from matchmind.opendata import espn, fotmob
+from trama_match import opendata
+from trama_match.opendata import espn, fotmob
 
 
 # -- shared fetch -------------------------------------------------------------

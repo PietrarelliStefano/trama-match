@@ -12,7 +12,7 @@ try:
 except ImportError:
     pytest.skip("pywebview non installato", allow_module_level=True)
 
-from matchmind import menus  # noqa: E402
+from trama_match import menus  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -33,7 +33,7 @@ def test_the_commands_are_the_ones_of_the_page():
 
 def test_every_item_runs_a_known_command_or_the_engine_s_own_action(tmp_path):
     sent: list[str] = []
-    bar = menus.build_menu(sent.append, tmp_path, tmp_path / "matchmind.log")
+    bar = menus.build_menu(sent.append, tmp_path, tmp_path / "trama_match.log")
     assert [m.title for m in bar] == ["File", "Vai", "Analisi", "Montaggio", "Report", "Aiuto"]
     own = {"Mostra la cartella dei dati", "Mostra il registro"}
     for path, item in flatten(bar):
@@ -56,7 +56,7 @@ def test_no_two_items_share_a_shortcut(tmp_path):
 
 
 def test_the_command_goes_to_the_page_as_a_call():
-    assert menus.command_js("go:gara") == 'window.matchmind && window.matchmind.command("go:gara")'
+    assert menus.command_js("go:gara") == 'window.tramaMatch && window.tramaMatch.command("go:gara")'
 
 
 def test_shortcut_parts():
@@ -72,7 +72,7 @@ def test_an_unknown_command_is_refused_when_the_menu_is_built(tmp_path, monkeypa
 
 def test_a_dropped_file_reaches_the_page_with_its_path():
     assert menus.drop_js('/Users/a/Video/"x".mp4') == (
-        'window.matchmind && window.matchmind.dropFile && window.matchmind.dropFile("/Users/a/Video/\\"x\\".mp4")')
+        'window.tramaMatch && window.tramaMatch.dropFile && window.tramaMatch.dropFile("/Users/a/Video/\\"x\\".mp4")')
     assert menus.install_file_drop(None, lambda js: None) is False   # no window, or a pywebview without DOM events
 
 

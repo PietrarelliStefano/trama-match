@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from PIL import Image as PILImage
 
-from matchmind import report_pdf
+from trama_match import report_pdf
 
 NAMES = ["Vlahović", "Çalhanoğlu", "Łukasz", "Ștefan", "Dvořák"]
 

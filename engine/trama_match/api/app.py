@@ -25,7 +25,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StrictBool, StrictFloat, StrictInt
 
 from .. import __version__, fs, media
-from ..config import Settings, load_settings
+from ..config import Settings, env, load_settings
 from ..jobs import JobRunner
 from ..store import PARTS, NotFound, ProjectStore
 from .. import claude, opendata, phase_profiles, report_pdf, trama_link
@@ -306,7 +306,7 @@ def allowed_hosts(settings: Settings) -> set[str]:
     hosts = set(LOCAL_HOSTS)
     if settings.host and settings.host not in ("0.0.0.0", "::"):
         hosts.add(settings.host.lower())
-    extra = os.environ.get("MATCHMIND_ALLOWED_HOSTS", "")
+    extra = env("ALLOWED_HOSTS", "") or ""
     hosts.update(h.strip().lower() for h in extra.split(",") if h.strip())
     return hosts
 
@@ -319,7 +319,7 @@ def _host_name(header: str) -> str:
     return header.rsplit(":", 1)[0] if header.count(":") == 1 else header
 
 
-log = logging.getLogger("matchmind.api")
+log = logging.getLogger("trama_match.api")
 
 # After FotMob did not answer for a match, how long before it is asked again.
 FOTMOB_RETRY_S = 600
@@ -1304,8 +1304,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         headers = {}
         if result.warning:
             # Headers are ASCII: the Italian text goes URL-encoded (decodeURIComponent in the interface).
-            headers["X-MatchMind-Warning"] = quote(result.warning, safe="")
-            headers["Access-Control-Expose-Headers"] = "X-MatchMind-Warning"
+            headers["X-Trama-Warning"] = quote(result.warning, safe="")
+            headers["Access-Control-Expose-Headers"] = "X-Trama-Warning"
         return FileResponse(result.path, media_type="application/pdf", filename=name, headers=headers)
 
     @app.post("/api/reports/{report_id}/preview")

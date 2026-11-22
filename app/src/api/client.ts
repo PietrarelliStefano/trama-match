@@ -160,7 +160,7 @@ export const api = {
   applyEvents: (projectId: string, ops: EventOps) =>
     request<{ upserted: number; deleted: number }>("POST", `/api/projects/${enc(projectId)}/events/batch`, ops),
 
-  // Link to the Trama suite (engine/matchmind/trama_link).
+  // Link to the Trama suite (engine/trama_match/trama_link).
   tramaStatus: () => request<TramaStatus>("GET", "/api/trama/status"),
   tramaSettings: (body: { url: string; key: string }) => request<TramaStatus>("PUT", "/api/trama/settings", body),
   tramaLogin: () => request<{ url: string }>("POST", "/api/trama/login?apri=true"),
@@ -277,7 +277,7 @@ export const api = {
       throw new ApiError(errorMessage(data?.detail, "PDF non creato"), res.status);
     }
     // The engine says here when the PDF still runs past the page limit.
-    const header = res.headers.get("X-MatchMind-Warning");
+    const header = res.headers.get("X-Trama-Warning");
     const blob: Blob & { warning?: string } = await res.blob();
     if (header) {
       try { blob.warning = decodeURIComponent(header); } catch { blob.warning = header; }

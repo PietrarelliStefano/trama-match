@@ -10,8 +10,8 @@ type FileKind = "video" | "data";
 type Memory = FileKind | "folder";
 
 /** The last folder opened, one per kind of file (a video and a data file rarely live together), kept between launches. */
-const lastDirKey = (kind: Memory) => `matchmind.lastDir.${kind}`;
-const OLD_LAST_DIR_KEY = "matchmind.lastVideoDir";
+const lastDirKey = (kind: Memory) => `trama-match.lastDir.${kind}`;
+const OLD_LAST_DIR_KEY = "trama-match.lastVideoDir";
 
 export function readLastDir(kind: Memory, storage: Pick<Storage, "getItem"> | undefined = safeStorage()): string | undefined {
   try {

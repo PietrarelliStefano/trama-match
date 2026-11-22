@@ -476,7 +476,7 @@ matchmind/
 │   ├── report/      generazione report e PDF
 │   └── llm/
 ├── models/          (scaricati, non nel repository) pesi dei modelli
-├── scripts/make-mac-app.sh   MatchMind.app (engine/matchmind/desktop.py: motore + finestra)
+├── scripts/make-mac-app.sh   MatchMind.app (engine/trama_match/desktop.py: motore + finestra)
 └── samples/         (non nel repository) video di prova
 ```
 

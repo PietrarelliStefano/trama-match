@@ -15,7 +15,7 @@ interface Props {
   onRemove: (r: ReportListItem) => void;
 }
 
-const ALL_KEY = "matchmind.report.all";
+const ALL_KEY = "trama-match.report.all";
 const stored = (key: string) => {
   try { return localStorage.getItem(key); } catch { return null; }
 };

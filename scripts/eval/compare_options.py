@@ -7,7 +7,7 @@ variante, con i numeri da confrontare. Non tocca le gare né le impostazioni: an
 
 `inizio`, `durata`: il tratto, in secondi (predefinito: 10 minuti dal 10°). Scegli un tratto di gioco normale.
 `prova`: le varianti da provare, separate da «;», ognuna una lista di opzioni separate da «,» (vedi
-engine/matchmind/vision/options.py). Senza `prova` si provano, una alla volta:
+engine/trama_match/vision/options.py). Senza `prova` si provano, una alla volta:
     smooth_positions=false,…         com'era prima di novembre 2026: senza levigatura delle posizioni, pallone stimato,
                                      squadra nel tracciamento e divisione sul colore (ciò che è acceso da allora)
     ball_tiles_after_reject          ritagli del pallone anche quando i candidati dell'immagine intera sono scartati
@@ -41,8 +41,8 @@ from typing import Any
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "engine"))
-from matchmind.vision import options as vision_options  # noqa: E402
-from matchmind.vision import pipeline  # noqa: E402
+from trama_match.vision import options as vision_options  # noqa: E402
+from trama_match.vision import pipeline  # noqa: E402
 
 # What November 2026 switched on (validated on simulated data only): all off = the pre-analysis as it was before.
 BEFORE = "smooth_positions=false,ball_estimate=false,track_team_weight=0,team_split_on_color=false"
@@ -106,7 +106,7 @@ def main() -> int:
             print(f"Opzione non riconosciuta in «{t}»: {', '.join(unknown)}. Nomi validi: {', '.join(vision_options.DEFAULTS)}")
             return 1
     if synthetic:
-        from matchmind.vision import synthetic as sy
+        from trama_match.vision import synthetic as sy
 
         detector, pitch = sy.FakeDetector(miss=0.08, weak=0.5, ball_seen=0.5, ball_seen_tile=0.8), sy.FakePitch(sigma=3.0)
         models = pipeline.Models(detector, pitch)
@@ -116,7 +116,7 @@ def main() -> int:
     else:
         import os
 
-        from matchmind.vision import models as vision_models
+        from trama_match.vision import models as vision_models
 
         video = Path(paths[0])
         if not video.is_file():

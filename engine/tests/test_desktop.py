@@ -15,8 +15,8 @@ def _free_port() -> int:
 
 def test_window_opens_on_the_engine_and_closing_it_stops_the_engine(tmp_path, monkeypatch):
     port = _free_port()
-    monkeypatch.setenv("MATCHMIND_HOME", str(tmp_path))
-    monkeypatch.setenv("MATCHMIND_PORT", str(port))
+    monkeypatch.setenv("TRAMA_MATCH_HOME", str(tmp_path))
+    monkeypatch.setenv("TRAMA_MATCH_PORT", str(port))
     seen = {}
 
     fake = types.ModuleType("webview")
@@ -40,7 +40,7 @@ def test_window_opens_on_the_engine_and_closing_it_stops_the_engine(tmp_path, mo
     fake.start = start
     monkeypatch.setitem(sys.modules, "webview", fake)
 
-    from matchmind import desktop
+    from trama_match import desktop
 
     desktop.run()
     assert seen["window"][0] == "Trama Match"

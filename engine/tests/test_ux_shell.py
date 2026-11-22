@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from matchmind import fs
+from trama_match import fs
 
 
 def test_the_video_folder_next_to_the_data_comes_first(tmp_path: Path):

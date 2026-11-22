@@ -246,7 +246,7 @@ riferimento è in `mind/docs/ARCHITETTURA.md` (repo `mind`): questo repo resta s
 (`@mind/contracts`, `@mind/tokens`, copiati in `vendor/trama/` dal comando `pnpm sync:matchmind` del repo `mind`, mai modificati a mano) e **solo via RPC** di Supabase. **Nessun passo indietro:** analisi AI, visione, proposte tarate, ordine per importanza, editor, export e report restano come sono e
 continuano a crescere qui; l'integrazione è solo un'aggiunta. Cosa toccherà questo repo, in ordine:
 - token del marchio letti da `vendor/trama/` al posto dei valori scritti in `app/src/styles/global.css` (blocco 8 della coda di `mind`);
-- `engine/matchmind/trama_link/`: accesso all'account Trama con PKCE e ritorno su `http://127.0.0.1:<porta>/auth`, token nel Portachiavi
+- `engine/trama_match/trama_link/`: accesso all'account Trama con PKCE e ritorno su `http://127.0.0.1:<porta>/auth`, token nel Portachiavi
   (`keyring`), modello di gioco in cache, coda degli invii `match-analysis/1`, clip brevi per le sedute (`mind/docs/MATCH_TRAIN_COLLEGAMENTO.md`);
 - principi ed esito sulle clip, mappatura dei tag; licenza firmata verificata all'avvio (senza licenza resta l'uso personale offline).
 
@@ -259,7 +259,7 @@ l'uso personale); chiave AI dal server di Trama; `.app` autonoma firmata e notar
 
 - `vendor/trama/` generato da `pnpm sync:matchmind` (repo `trama`, ex `mind`; questo repo è `trama-match` dal 22/11): contratti in JSON Schema e token del marchio, con `MANIFEST.json`
   (hash). **Mai modificarli a mano**: un test confronta gli hash, un altro tiene `trama_link/contract.py` allineato allo schema.
-- `engine/matchmind/trama_link/`: `client.py` (PKCE, rinnovo del token, RPC; solo libreria standard), `store.py` (token **solo** nel
+- `engine/trama_match/trama_link/`: `client.py` (PKCE, rinnovo del token, RPC; solo libreria standard), `store.py` (token **solo** nel
   Portachiavi con `keyring`, extra `desktop`; senza Portachiavi il collegamento è rifiutato, mai un file), `contract.py`
   (`match-analysis/1`: solo conteggi, ogni altro campo rifiutato), `routes.py` (`/api/trama/…`: stato, impostazioni, accesso con
   ritorno su `/api/trama/callback`, squadre, modello in cache `Dati/trama/modello.json`, mappatura `Dati/trama/mappa.json`, invio con

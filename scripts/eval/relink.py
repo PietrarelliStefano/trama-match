@@ -1,4 +1,4 @@
-"""Joining broken tracks (engine/matchmind/vision/relink.py) against the truth, on the three open Metrica matches
+"""Joining broken tracks (engine/trama_match/vision/relink.py) against the truth, on the three open Metrica matches
 with the players made to look like a video pre-analysis (degrade_tracks.py: every new id belongs to a known player).
 
     engine/.venv/bin/python scripts/eval/metrica_matches.py /tmp/metrica
@@ -32,7 +32,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "engine"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from degrade_tracks import degrade  # noqa: E402
-from matchmind.vision import relink  # noqa: E402
+from trama_match.vision import relink  # noqa: E402
 
 
 def spans(samples) -> dict[int, tuple[float, float]]:

@@ -48,7 +48,7 @@ def shortcuts(data_home: Path | None = None) -> list[dict[str, str]]:
     return [{"label": label, "path": str(path)} for label, path in candidates if path.is_dir()]
 
 
-# Files of outside tracking and event data (see matchmind/external).
+# Files of outside tracking and event data (see trama_match/external).
 DATA_EXTENSIONS = {".json", ".jsonl", ".xml", ".txt", ".csv", ".dat"}
 
 

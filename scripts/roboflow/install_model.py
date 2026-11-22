@@ -62,7 +62,7 @@ def check(path: Path, names: dict[int, str], conf: float, ball_conf: float) -> t
         import onnxruntime as ort
     except ImportError:
         raise SystemExit("Manca onnxruntime: lancia lo script con il Python del motore (engine/.venv/bin/python).") from None
-    from matchmind.vision.detect import KINDS, RfDetrDetector
+    from trama_match.vision.detect import KINDS, RfDetrDetector
 
     s = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
     inputs, outputs = s.get_inputs(), s.get_outputs()

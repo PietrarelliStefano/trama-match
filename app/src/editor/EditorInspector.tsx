@@ -97,7 +97,7 @@ export function EditorInspector(props: Props) {
   );
 }
 
-const CREDITS_KEY = "matchmind.title.credits";
+const CREDITS_KEY = "trama-match.title.credits";
 
 /** The analysts' names, carried over to the next title card. A convenience: losing them costs a retype. */
 export function rememberedCredits(): string {

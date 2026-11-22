@@ -9,10 +9,10 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from matchmind import db
-from matchmind.api.app import create_app
-from matchmind.config import Settings
-from matchmind.phase_profiles import RulesError, normalize, validate
+from trama_match import db
+from trama_match.api.app import create_app
+from trama_match.config import Settings
+from trama_match.phase_profiles import RulesError, normalize, validate
 
 
 @pytest.fixture()

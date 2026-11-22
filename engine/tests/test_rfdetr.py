@@ -15,11 +15,11 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from matchmind.vision import models as vision_models
-from matchmind.vision import options as vision_options
-from matchmind.vision import pipeline
-from matchmind.vision import synthetic as sy
-from matchmind.vision.detect import KINDS, MAX_BALLS, RfDetrDetector, detect_tiles
+from trama_match.vision import models as vision_models
+from trama_match.vision import options as vision_options
+from trama_match.vision import pipeline
+from trama_match.vision import synthetic as sy
+from trama_match.vision.detect import KINDS, MAX_BALLS, RfDetrDetector, detect_tiles
 
 ROOT = Path(__file__).resolve().parents[2]
 LOGIT = lambda p: float(np.log(p / (1 - p)))  # noqa: E731
@@ -151,7 +151,7 @@ def test_models_load_picks_the_backend_and_never_falls_back(tmp_path, monkeypatc
             "pitch": {"file": "pitch.onnx", "imgsz": 640, "names": {}}}
     (folder / "models.json").write_text(json.dumps(info))
     opened: list[str] = []
-    monkeypatch.setattr("matchmind.vision.detect.session", lambda p: opened.append(Path(p).name) or FakeSession([]))
+    monkeypatch.setattr("trama_match.vision.detect.session", lambda p: opened.append(Path(p).name) or FakeSession([]))
     monkeypatch.setattr(vision_models, "PitchModel", lambda path, size: ("pitch", size))
     assert type(vision_models.load(tmp_path).detector).__name__ == "Detector"
     with pytest.raises(FileNotFoundError, match="RF-DETR non installato"):
@@ -168,7 +168,7 @@ def test_models_load_picks_the_backend_and_never_falls_back(tmp_path, monkeypatc
 def test_the_job_runner_reloads_when_the_detector_option_changes():
     import inspect
 
-    from matchmind import jobs
+    from trama_match import jobs
 
     source = inspect.getsource(jobs.JobRunner._run_analysis)
     assert 'opts["detector"]' in source and "options=opts" in source

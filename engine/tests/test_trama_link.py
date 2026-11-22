@@ -10,10 +10,10 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from matchmind import trama_link
-from matchmind.trama_link import contract
-from matchmind.trama_link.client import LinkError
-from matchmind.trama_link.store import MemoryStore
+from trama_match import trama_link
+from trama_match.trama_link import contract
+from trama_match.trama_link.client import LinkError
+from trama_match.trama_link.store import MemoryStore
 
 ORG = "6f1c1b1e-0000-4000-8000-0000000000a0"
 TEAM = "6f1c1b1e-0000-4000-8000-0000000000a1"

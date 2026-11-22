@@ -22,7 +22,7 @@ const SORTS: Record<SortKey, string> = {
   name: "Nome",
   work: "Stato del lavoro",
 };
-const SORT_KEY = "matchmind.projects.sort";
+const SORT_KEY = "trama-match.projects.sort";
 
 function readSort(): SortKey {
   try {
@@ -69,7 +69,7 @@ export function ProjectsScreen() {
   useCommands({ "projects:new": () => setCreating(true), "help:sample": () => setSampling(true) });
 
   // A video dragged onto the window starts «Nuova gara» with it. Only the Mac app knows the path of a dropped
-  // file (it calls `window.matchmind.dropFile`); a browser never gives it to the page, and says so.
+  // file (it calls `window.tramaMatch.dropFile`); a browser never gives it to the page, and says so.
   const [dropping, setDropping] = useState(false);
   useEffect(() => onFileDrop((path) => setCreatingWith(path)), []);
   useEffect(() => {

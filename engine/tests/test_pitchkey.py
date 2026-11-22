@@ -5,7 +5,7 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
-from matchmind.vision import pitchkey
+from trama_match.vision import pitchkey
 
 
 def _frame(shirt=(0, 236, 245)) -> np.ndarray:

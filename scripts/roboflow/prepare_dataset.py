@@ -168,7 +168,7 @@ def objects_from_sample(sample: dict[str, Any], width: int, height: int) -> list
 
 
 def objects_from_detector(detector, frame) -> list[tuple[str, list[float]]]:
-    from matchmind.vision.detect import KINDS
+    from trama_match.vision.detect import KINDS
 
     det = detector(frame)
     return [(KINDS[k] if KINDS[k] in CLASSES else "player", [float(v) for v in b]) for b, k in zip(det.boxes, det.kinds)]
@@ -204,7 +204,7 @@ def project_video(project: Path) -> tuple[sqlite3.Row | None, list[sqlite3.Row],
 
 def training(projects: list[Path], out: Path, per_match: int, valid: list[str], test: list[str], exclude: Path | None,
              use_detector: bool, height: int, seed: int) -> dict[str, int]:
-    from matchmind.vision.frames import read_frames
+    from trama_match.vision.frames import read_frames
 
     import cv2
 
@@ -214,7 +214,7 @@ def training(projects: list[Path], out: Path, per_match: int, valid: list[str], 
         excluded_video = json.loads(exclude.read_text(encoding="utf-8")).get("video")
     detector = None
     if use_detector:
-        from matchmind.vision import models as vision_models
+        from trama_match.vision import models as vision_models
 
         home = Path(os.environ["MATCHMIND_HOME"]) if os.environ.get("MATCHMIND_HOME") else (
             ROOT.parent / "Dati" if (ROOT.parent / "Dati").is_dir() else Path.home() / "MatchMind")

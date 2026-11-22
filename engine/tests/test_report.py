@@ -9,7 +9,7 @@ import types
 import cv2
 import numpy as np
 
-from matchmind import claude
+from trama_match import claude
 
 
 def _png(green: int = 130) -> str:

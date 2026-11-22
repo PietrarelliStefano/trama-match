@@ -1,7 +1,7 @@
 """The menu bar of the Mac app window (File, Vai, Analisi, Montaggio, Report, Aiuto), in Italian.
 
 The menu is native: macOS draws it, outside the page. Choosing an item makes the page run a command
-(`window.matchmind.command("<id>")`, app/src/lib/commands.ts); a few items are the engine's own (open the data
+(`window.tramaMatch.command("<id>")`, app/src/lib/commands.ts); a few items are the engine's own (open the data
 folder). pywebview draws the app, View and Edit menus itself and has no keyboard shortcuts for custom items:
 `install_shortcuts` adds them, and without it (another pywebview, another system) the menu still works, just
 without the hints.
@@ -17,7 +17,7 @@ import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
-log = logging.getLogger("matchmind.menus")
+log = logging.getLogger("trama_match.menus")
 
 COMMANDS = (
     "projects:new", "projects:list",
@@ -50,7 +50,7 @@ LOCALIZATION = {
 
 def command_js(command: str) -> str:
     """The script that makes the page run a command; nothing happens if the page has not loaded yet."""
-    return f"window.matchmind && window.matchmind.command({json.dumps(command)})"
+    return f"window.tramaMatch && window.tramaMatch.command({json.dumps(command)})"
 
 
 def _open(args: list[str]) -> None:
@@ -127,11 +127,11 @@ def build_menu(send: Callable[[str], None], home: Path, log_file: Path | None = 
 
 def drop_js(path: str) -> str:
     """The script that tells the page a video file was dropped on the window, with its real path."""
-    return f"window.matchmind && window.matchmind.dropFile && window.matchmind.dropFile({json.dumps(path)})"
+    return f"window.tramaMatch && window.tramaMatch.dropFile && window.tramaMatch.dropFile({json.dumps(path)})"
 
 
 def install_file_drop(window, run_js: Callable[[str], None]) -> bool:
-    """A file dragged from the Finder onto the window: the page gets its path (`window.matchmind.dropFile`).
+    """A file dragged from the Finder onto the window: the page gets its path (`window.tramaMatch.dropFile`).
 
     A page never sees the path of a dropped file; pywebview gives it (`pywebviewFullPath`) only to a drop handler
     registered from Python, once the page has loaded. Returns False where that is not there (another pywebview,
@@ -181,7 +181,7 @@ def install_shortcuts() -> bool:
     except ImportError:
         return False
     original = getattr(cocoa.BrowserView, "_process_menu_items", None)
-    if original is None or getattr(original, "_matchmind", False):
+    if original is None or getattr(original, "_trama_match", False):
         return original is not None
     masks = {"cmd": AppKit.NSEventModifierFlagCommand, "shift": AppKit.NSEventModifierFlagShift,
              "alt": AppKit.NSEventModifierFlagOption, "ctrl": AppKit.NSEventModifierFlagControl}
@@ -200,11 +200,11 @@ def install_shortcuts() -> bool:
         except Exception:  # noqa: BLE001 - the hints are cosmetic: never lose the menu for them
             log.exception("Scorciatoie del menu non impostate")
 
-    process._matchmind = True  # type: ignore[attr-defined]
+    process._trama_match = True  # type: ignore[attr-defined]
     cocoa.BrowserView._process_menu_items = process
 
     recreate = getattr(cocoa.BrowserView, "_recreate_menus", None)
-    if recreate is not None and not getattr(recreate, "_matchmind", False):
+    if recreate is not None and not getattr(recreate, "_trama_match", False):
         def in_order(self, user_menu):
             bar = recreate(self, user_menu)
             try:
@@ -216,6 +216,6 @@ def install_shortcuts() -> bool:
                 log.exception("Menu File non spostato")
             return bar
 
-        in_order._matchmind = True  # type: ignore[attr-defined]
+        in_order._trama_match = True  # type: ignore[attr-defined]
         cocoa.BrowserView._recreate_menus = in_order
     return True

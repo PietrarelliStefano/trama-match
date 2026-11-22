@@ -8,10 +8,10 @@ from pathlib import Path
 import pytest
 
 from conftest import wait_for
-from matchmind import media, render
-from matchmind.api.app import export_folder_problem
-from matchmind.jobs import JobRunner
-from matchmind.store import ProjectStore
+from trama_match import media, render
+from trama_match.api.app import export_folder_problem
+from trama_match.jobs import JobRunner
+from trama_match.store import ProjectStore
 
 SMALL = render.Output(width=320, height=180, quality="media")
 

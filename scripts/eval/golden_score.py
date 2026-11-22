@@ -33,7 +33,7 @@ import numpy as np
 from scipy.optimize import linear_sum_assignment
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "engine"))
-from matchmind.vision.pitch import VERTICES  # noqa: E402
+from trama_match.vision.pitch import VERTICES  # noqa: E402
 
 
 def iou(a: np.ndarray, b: np.ndarray) -> np.ndarray:

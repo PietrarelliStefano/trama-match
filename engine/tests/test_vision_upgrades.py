@@ -18,11 +18,11 @@ import cv2
 import numpy as np
 import pytest
 
-from matchmind.vision import calibtime, lines, pipeline, shots, smooth, teams, track
-from matchmind.vision import options as vision_options
-from matchmind.vision import synthetic as sy
-from matchmind.vision.detect import KINDS, Detections, detect_tiles
-from matchmind.vision.pitch import VERTICES, PitchKeypoints, calibrate
+from trama_match.vision import calibtime, lines, pipeline, shots, smooth, teams, track
+from trama_match.vision import options as vision_options
+from trama_match.vision import synthetic as sy
+from trama_match.vision.detect import KINDS, Detections, detect_tiles
+from trama_match.vision.pitch import VERTICES, PitchKeypoints, calibrate
 
 EVAL = Path(__file__).resolve().parents[2] / "scripts" / "eval"
 P = KINDS.index("player")
@@ -228,7 +228,7 @@ def test_options_come_from_two_files_and_a_typo_never_stops_the_analysis(tmp_pat
 def test_the_job_runner_hands_the_installation_options_to_the_analysis():
     import inspect
 
-    from matchmind import jobs
+    from trama_match import jobs
 
     source = inspect.getsource(jobs.JobRunner._run_analysis)
     assert "vision_options.load(self.home)" in source and "diagnose=True" in source
@@ -655,7 +655,7 @@ def test_golden_set_is_extracted_and_scored_on_a_synthetic_clip(tmp_path, monkey
         sys.path.remove(str(EVAL))
     import sqlite3
 
-    from matchmind import db
+    from trama_match import db
 
     seconds = 12.0
     scene = sy.Scene()

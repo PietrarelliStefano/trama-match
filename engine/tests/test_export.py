@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from conftest import wait_for
-from matchmind import render
+from trama_match import render
 
 SMALL = render.Output(width=320, height=180, fps=25, quality="media")
 

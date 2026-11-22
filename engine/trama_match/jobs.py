@@ -29,7 +29,7 @@ class JobRunner:
         self.home = home
         self._models = None
         self._models_detector = "yolo"   # which detector `_models` holds (option `detector`)
-        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="matchmind-job")
+        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="trama-match-job")
         self._queued: set[tuple[str, str]] = set()
         self._analyses: set[tuple[str, str]] = set()
         # Imports of outside data queued or running → their own token, cancelled when the analyst stops one.

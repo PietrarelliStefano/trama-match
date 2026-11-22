@@ -7,9 +7,9 @@ import sqlite3
 import time
 from pathlib import Path
 
-from matchmind import media
-from matchmind.reports import ReportStore
-from matchmind.store import EMPTY_WORK, ProjectStore, _work_summary
+from trama_match import media
+from trama_match.reports import ReportStore
+from trama_match.store import EMPTY_WORK, ProjectStore, _work_summary
 
 
 def _event(video_id: str, n: int, status: str) -> dict:

@@ -41,8 +41,8 @@ def default_home() -> Path:
 
 
 def detectors(home: Path, onnx: Path | None, classes: str | None) -> list[tuple[str, Any]]:
-    from matchmind.vision import models as vision_models
-    from matchmind.vision.detect import RfDetrDetector
+    from trama_match.vision import models as vision_models
+    from trama_match.vision.detect import RfDetrDetector
 
     folder = vision_models.models_dir(home)
     try:
@@ -71,7 +71,7 @@ def detectors(home: Path, onnx: Path | None, classes: str | None) -> list[tuple[
 
 
 def detect_frame(detector, frame, tiles: bool):
-    from matchmind.vision.detect import detect_tiles
+    from trama_match.vision.detect import detect_tiles
 
     return detect_tiles(detector, frame) if tiles else detector(frame)
 
@@ -80,7 +80,7 @@ def golden_run(name: str, detector, golden: dict[str, Any], folder: Path, tiles:
     """The golden set's frames as this detector alone sees them, in the shape golden_score.score reads."""
     import cv2
 
-    from matchmind.vision.detect import KINDS
+    from trama_match.vision.detect import KINDS
 
     frames, times = [], []
     for f in golden["frames"]:
@@ -146,8 +146,8 @@ def cmd_golden(a) -> int:
 def cmd_clip(a) -> int:
     import compare_options
 
-    from matchmind.vision import models as vision_models
-    from matchmind.vision import pipeline
+    from trama_match.vision import models as vision_models
+    from trama_match.vision import pipeline
 
     video = Path(a.video)
     if not video.is_file():

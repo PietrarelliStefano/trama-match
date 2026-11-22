@@ -1,7 +1,7 @@
 """Comments of the team report, by Claude (the only online AI feature).
 
 Only aggregated figures and tag counts are sent, never video or images. The
-API key is the analyst's own and is stored in $MATCHMIND_HOME/segreti.json
+API key is the analyst's own and is stored in $TRAMA_MATCH_HOME/segreti.json
 with permissions limited to the user.
 """
 
