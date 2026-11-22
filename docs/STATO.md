@@ -3,13 +3,19 @@
 Il punto della situazione per chi riprende il progetto (una nuova sessione di Claude o l'analista).
 `CLAUDE.md` dice com'è fatto il programma, `PROGETTAZIONE.md` perché; qui: a che punto siamo,
 come si lavora con l'analista, cosa è stato tarato e con quali numeri, cosa resta aperto.
-Aggiornato al **18 novembre 2026**: tienilo aggiornato alla fine di ogni blocco di lavoro.
+Aggiornato al **22 novembre 2026**: tienilo aggiornato alla fine di ogni blocco di lavoro.
 
 ## Come si lavora
 
 - **L'analista** usa MatchMind per lavoro, da solo, su un Mac M1 Pro 16 GB. Scrive in italiano e va risposto in
   italiano, senza gergo tecnico superfluo; segnala i problemi guardando le clip ("37:20 propone consolidamento ma…"):
   partire sempre dal minuto e dal caso concreto.
+- **Rinomina (22 novembre 2026, `docs/RINOMINA.md`)**: il programma si chiama Trama Match anche dentro (pacchetto
+  `trama_match`, `TRAMA_MATCH_*`, `Trama Match.app` con id `it.trama.match`, cartella `~/Desktop/TramaMatch`). Fatto in
+  repo; **da fare sul Mac**: i comandi del README «Dalla cartella MatchMind a TramaMatch» (`scripts/sposta-cartella.py`
+  `--prova`, poi senza, poi `make-mac-app.sh`), quindi la prova finale (due gare con i video, un export, «Invia a
+  Trama», «Apri in Trama Board»). Finché non si fa, il Mac continua a funzionare com'è (vecchie variabili, cartelle e
+  `python -m matchmind.desktop` ancora letti).
 - **Sul Mac**: tutto in `~/Desktop/MatchMind`: `Programma` (clone di GitHub), `Dati` (gare, report, modelli, log,
   `segreti.json`), `Video`. Aggiorna con `cd ~/Desktop/MatchMind/Programma && git pull --ff-only`, poi riapre l'app (`MatchMind.app`, creata da
   `scripts/make-mac-app.sh`) o `./start.sh` (browser). Dopo un cambio delle regole AI: Proposte → "Rifai le proposte".

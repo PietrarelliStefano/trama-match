@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Crea MatchMind.app: si apre con un doppio clic (Applicazioni, Launchpad, Dock), ha la sua finestra
+# Crea Trama Match.app: si apre con un doppio clic (Applicazioni, Launchpad, Dock), ha la sua finestra
 # e la sua icona, e si chiude come ogni app (⌘Q). Usa questa cartella: dopo un `git pull` basta
-# riaprire l'app, che si aggiorna da sola. I dati restano in Dati accanto al programma, o in ~/MatchMind.
+# riaprire l'app, che si aggiorna da sola. I dati restano in Dati accanto al programma, o in ~/TramaMatch.
 #
 # Uso (sul Mac):  ./scripts/make-mac-app.sh            → /Applications (o ~/Applications)
 #                 ./scripts/make-mac-app.sh ~/Desktop  → in un'altra cartella
@@ -14,8 +14,14 @@ if [ -z "$DEST" ]; then
   if [ -w /Applications ]; then DEST="/Applications"; else DEST="$HOME/Applications"; fi
 fi
 mkdir -p "$DEST"
-APP="$DEST/MatchMind.app"
-ID="it.matchmind.app"
+APP="$DEST/Trama Match.app"
+ID="it.trama.match"
+# L'app col nome di prima (MatchMind.app, fatta da questo script) lascia il posto alla nuova: docs/RINOMINA.md §3.
+OLD_APP="$DEST/MatchMind.app"
+if [ -d "$OLD_APP" ] && grep -q "it.matchmind.app" "$OLD_APP/Contents/Info.plist" 2>/dev/null; then
+  echo "Tolgo $OLD_APP (sostituita da Trama Match.app; se è nel Dock, toglila anche da lì)."
+  rm -rf "$OLD_APP"
+fi
 
 # Non sovrascrivere un'altra app con lo stesso nome.
 if [ -e "$APP" ] && ! grep -q "$ID" "$APP/Contents/Info.plist" 2>/dev/null; then
@@ -36,9 +42,9 @@ trap 'rm -rf "$WORK"' EXIT
 ICONSET="$WORK/AppIcon.iconset"
 mkdir -p "$ICONSET"
 for s in 16 32 128 256 512; do
-  sips -z "$s" "$s" "$REPO/scripts/assets/MatchMind.png" --out "$ICONSET/icon_${s}x${s}.png" >/dev/null
+  sips -z "$s" "$s" "$REPO/scripts/assets/TramaMatch.png" --out "$ICONSET/icon_${s}x${s}.png" >/dev/null
   d=$((s * 2))
-  sips -z "$d" "$d" "$REPO/scripts/assets/MatchMind.png" --out "$ICONSET/icon_${s}x${s}@2x.png" >/dev/null
+  sips -z "$d" "$d" "$REPO/scripts/assets/TramaMatch.png" --out "$ICONSET/icon_${s}x${s}@2x.png" >/dev/null
 done
 iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 
@@ -48,10 +54,10 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>MatchMind</string>
-  <key>CFBundleDisplayName</key><string>MatchMind</string>
+  <key>CFBundleName</key><string>Trama Match</string>
+  <key>CFBundleDisplayName</key><string>Trama Match</string>
   <key>CFBundleIdentifier</key><string>$ID</string>
-  <key>CFBundleExecutable</key><string>MatchMind</string>
+  <key>CFBundleExecutable</key><string>TramaMatch</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
@@ -60,7 +66,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSApplicationCategoryType</key><string>public.app-category.sports</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSHumanReadableCopyright</key><string>Uso personale</string>
-  <key>NSDesktopFolderUsageDescription</key><string>MatchMind tiene programma, dati e video nella cartella MatchMind sulla Scrivania.</string>
+  <key>NSDesktopFolderUsageDescription</key><string>Trama Match tiene programma, dati e video nella sua cartella sulla Scrivania.</string>
 </dict>
 </plist>
 PLIST
@@ -74,28 +80,30 @@ REPO=$REPO_Q
 export PATH="/opt/homebrew/bin:/usr/local/bin:\$PATH"
 # Node installato con nvm (serve solo quando l'interfaccia va ricostruita dopo un aggiornamento).
 [ -s "\$HOME/.nvm/nvm.sh" ] && . "\$HOME/.nvm/nvm.sh" >/dev/null 2>&1
-[ -d "\$REPO/../Dati" ] && export MATCHMIND_HOME="\${MATCHMIND_HOME:-\$(cd "\$REPO/../Dati" && pwd)}"
-LOGS="\${MATCHMIND_HOME:-\$HOME/MatchMind}/log"
+[ -d "\$REPO/../Dati" ] && export TRAMA_MATCH_HOME="\${TRAMA_MATCH_HOME:-\${MATCHMIND_HOME:-\$(cd "\$REPO/../Dati" && pwd)}}"
+DEFAULT_HOME="\$HOME/TramaMatch"
+[ -d "\$HOME/MatchMind" ] && [ ! -d "\$HOME/TramaMatch" ] && DEFAULT_HOME="\$HOME/MatchMind"
+LOGS="\${TRAMA_MATCH_HOME:-\${MATCHMIND_HOME:-\$DEFAULT_HOME}}/log"
 mkdir -p "\$LOGS"
 fail() {
-  osascript -e "display dialog \"\$1\" buttons {\"OK\"} default button 1 with icon stop with title \"MatchMind\"" >/dev/null
+  osascript -e "display dialog \"\$1\" buttons {\"OK\"} default button 1 with icon stop with title \"Trama Match\"" >/dev/null
   exit 1
 }
 : >>"\$LOGS/avvio.log" 2>/dev/null \\
-  || fail "macOS non permette a MatchMind di usare la sua cartella. Apri Impostazioni di Sistema, Privacy e sicurezza, File e cartelle, e abilita la Scrivania per MatchMind; poi riapri l'app."
-[ -x "\$REPO/start.sh" ] || fail "Non trovo MatchMind in \$REPO. Se hai spostato la cartella, rifai l'app con scripts/make-mac-app.sh."
+  || fail "macOS non permette a Trama Match di usare la sua cartella. Apri Impostazioni di Sistema, Privacy e sicurezza, File e cartelle, e abilita la Scrivania per Trama Match; poi riapri l'app."
+[ -x "\$REPO/start.sh" ] || fail "Non trovo Trama Match in \$REPO. Se hai spostato la cartella, rifai l'app con scripts/make-mac-app.sh."
 if [ ! -f "\$REPO/engine/.venv/.installed" ] || [ "\$REPO/engine/pyproject.toml" -nt "\$REPO/engine/.venv/.installed" ] \\
    || [ ! -f "\$REPO/app/dist/index.html" ] || [ -n "\$(find "\$REPO/app/src" "\$REPO/app/index.html" -newer "\$REPO/app/dist/index.html" -print -quit 2>/dev/null)" ]; then
-  osascript -e 'display notification "Aggiorno MatchMind: qualche istante." with title "MatchMind"' >/dev/null 2>&1 || true
+  osascript -e 'display notification "Aggiorno Trama Match: qualche istante." with title "Trama Match"' >/dev/null 2>&1 || true
 fi
 "\$REPO/start.sh" --prepare >>"\$LOGS/avvio.log" 2>&1 \\
-  || fail "MatchMind non è riuscito a prepararsi. Dettagli in \$LOGS/avvio.log"
-export MATCHMIND_ICON="\$(cd "\$(dirname "\$0")/../Resources" && pwd)/AppIcon.icns"
+  || fail "Trama Match non è riuscito a prepararsi. Dettagli in \$LOGS/avvio.log"
+export TRAMA_MATCH_ICON="\$(cd "\$(dirname "\$0")/../Resources" && pwd)/AppIcon.icns"
 cd "\$REPO"
 VENV_PY="\$REPO/engine/.venv/bin/python"
 # Il python del venv rilancia quello dentro Python.app, e il Mac lo vede come un'altra app (seconda icona nel Dock).
-# Una copia dentro questa app resta MatchMind; il venv si indica con __PYVENV_LAUNCHER__. Si rinnova se Python cambia.
-HERE_PY="\$(cd "\$(dirname "\$0")" && pwd)/MatchMind-python"
+# Una copia dentro questa app resta Trama Match; il venv si indica con __PYVENV_LAUNCHER__. Si rinnova se Python cambia.
+HERE_PY="\$(cd "\$(dirname "\$0")" && pwd)/TramaMatch-python"
 BASE_PY="\$("\$VENV_PY" -c 'import sys; print(sys.base_prefix)')/Resources/Python.app/Contents/MacOS/Python"
 if [ -x "\$BASE_PY" ]; then
   if ! cmp -s "\$BASE_PY" "\$HERE_PY"; then
@@ -106,12 +114,12 @@ if [ -x "\$BASE_PY" ]; then
     fi
   fi
 fi
-if [ -x "\$HERE_PY" ] && __PYVENV_LAUNCHER__="\$VENV_PY" "\$HERE_PY" -c 'import matchmind.desktop' 2>>"\$LOGS/avvio.log"; then
+if [ -x "\$HERE_PY" ] && __PYVENV_LAUNCHER__="\$VENV_PY" "\$HERE_PY" -c 'import trama_match.desktop' 2>>"\$LOGS/avvio.log"; then
   export __PYVENV_LAUNCHER__="\$VENV_PY"
-  exec "\$HERE_PY" -m matchmind.desktop >>"\$LOGS/matchmind.log" 2>&1
+  exec "\$HERE_PY" -m trama_match.desktop >>"\$LOGS/trama-match.log" 2>&1
 fi
 # Riserva: funziona comunque, con l'icona di Python accanto.
-exec "\$VENV_PY" -m matchmind.desktop >>"\$LOGS/matchmind.log" 2>&1
+exec "\$VENV_PY" -m trama_match.desktop >>"\$LOGS/trama-match.log" 2>&1
 LAUNCHER
 chmod +x "$APP/Contents/MacOS/launcher.sh"
 
@@ -133,8 +141,8 @@ int main(void) {
   return 1;
 }
 STARTER
-clang -O2 -o "$APP/Contents/MacOS/MatchMind" "$WORK/starter.c"
-cp -f "$("$REPO/engine/.venv/bin/python" -c 'import sys; print(sys.base_prefix)')/Resources/Python.app/Contents/MacOS/Python" "$APP/Contents/MacOS/MatchMind-python"
+clang -O2 -o "$APP/Contents/MacOS/TramaMatch" "$WORK/starter.c"
+cp -f "$("$REPO/engine/.venv/bin/python" -c 'import sys; print(sys.base_prefix)')/Resources/Python.app/Contents/MacOS/Python" "$APP/Contents/MacOS/TramaMatch-python"
 codesign --force --deep -s - -i "$ID" "$APP"
 touch "$APP"   # il Finder rilegge l'icona
 

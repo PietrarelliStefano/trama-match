@@ -58,7 +58,7 @@ def _brand(icon: Path | None) -> None:
 
         info = NSBundle.mainBundle().infoDictionary()
         if info is not None:
-            info["CFBundleName"] = "MatchMind"
+            info["CFBundleName"] = "Trama Match"
         if icon and icon.is_file():
             NSApplication.sharedApplication().setApplicationIconImage_(NSImage.alloc().initWithContentsOfFile_(str(icon)))
     except Exception:  # noqa: BLE001 - cosmetic only

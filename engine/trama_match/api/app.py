@@ -267,7 +267,7 @@ class AppFiles(StaticFiles):
 
 def default_export_folder(settings: Settings, project_name: str) -> Path:
     movies = Path.home() / "Movies"
-    base = movies / "MatchMind" if movies.is_dir() else settings.home / "export"
+    base = movies / "TramaMatch" if movies.is_dir() else settings.home / "export"
     return base / (re.sub(r'[\\/:*?"<>|]+', " ", project_name).strip() or "Gara")
 
 
