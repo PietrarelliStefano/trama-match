@@ -624,7 +624,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/projects/{project_id}/exports")
     def list_exports(project_id: str) -> list[dict[str, Any]]:
         # The step in progress («Clip 3 di 8») is only known to the runner, and only while the export runs.
-        return [{**job, "step": jobs.export_step(project_id, job["id"])} for job in store.list_exports(project_id)]
+        # Only a running export is at a step: one that is over shows none, whatever the runner still holds.
+        return [{**job, "step": jobs.export_step(project_id, job["id"]) if job["status"] == "running" else ""}
+                for job in store.list_exports(project_id)]
 
     @app.post("/api/projects/{project_id}/exports/{export_id}/cancel")
     def cancel_export(project_id: str, export_id: str) -> dict[str, Any]:

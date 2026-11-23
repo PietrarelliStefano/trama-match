@@ -73,6 +73,31 @@ def test_cancelled_export_leaves_no_files(client, media_dir: Path, tmp_path: Pat
     assert client.delete(f"{base}/{job['id']}").status_code == 204
 
 
+@pytest.mark.parametrize("mode", ["clips", "sequence"])
+def test_final_state_is_written_with_nothing_left_running(client, media_dir: Path, tmp_path: Path, slow_second, monkeypatch, mode: str):
+    """When «cancelled» (or done, or error) reaches the database the runner already holds no step and no token for it:
+    whoever reads the job as over never sees «Clip 2 di 2» next to it, nor an export that can still be cancelled."""
+    project, video = _project_with_video(client, media_dir)
+    base = f"/api/projects/{project['id']}/exports"
+    store, runner = client.app.state.store, client.app.state.jobs
+    seen: list[tuple[str, bool]] = []
+    original = store.set_export_state
+
+    def recording(project_id, export_id, **state):
+        original(project_id, export_id, **state)
+        if state["status"] in ("done", "error", "cancelled"):
+            key = (project_id, export_id)
+            seen.append((state["status"], key in runner._exports or key in runner._export_steps))
+
+    monkeypatch.setattr(store, "set_export_state", recording)
+    job = client.post(base, json=_body(video["id"], tmp_path / "Export", mode)).json()
+    assert slow_second.wait(30)
+    assert client.post(f"{base}/{job['id']}/cancel").status_code == 200
+    wait_for(lambda: seen, timeout=10)
+    assert seen == [("cancelled", False)]
+    assert client.get(base).json()[0]["step"] == ""
+
+
 def test_cancel_keeps_what_was_in_the_folder(client, media_dir: Path, tmp_path: Path, slow_second):
     project, video = _project_with_video(client, media_dir)
     base = f"/api/projects/{project['id']}/exports"

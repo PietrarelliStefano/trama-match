@@ -13,6 +13,7 @@ import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from pathlib import Path
+from typing import Any
 
 from . import media, render
 from .store import NotFound, ProjectStore
@@ -250,8 +251,15 @@ class JobRunner:
         with self._lock:
             token = self._exports.setdefault(key, media.CancelToken())
 
+        def finish(**state: Any) -> None:
+            # One step under the lock: whoever reads the job as over finds no step and nothing left to cancel.
+            with self._lock:
+                self._exports.pop(key, None)
+                self._export_steps.pop(key, None)
+                self.store.set_export_state(project_id, export_id, **state)
+
         def cancelled() -> None:
-            self.store.set_export_state(project_id, export_id, status="cancelled", error="")
+            finish(status="cancelled", error="")
 
         try:
             if token.cancelled:
@@ -286,8 +294,7 @@ class JobRunner:
             # Its own token: «Annulla» terminates the ffmpeg of this export only.
             with media.cancel_scope(token):
                 outputs = render.run_export(plan["name"], plan["mode"], items, out, Path(job["folder"]), workdir, progress, step)
-            self.store.set_export_state(project_id, export_id, status="done", progress=1,
-                                        outputs=[str(p) for p in outputs])
+            finish(status="done", progress=1, outputs=[str(p) for p in outputs])
         except NotFound:
             pass
         except Exception as exc:  # noqa: BLE001 - report any failure to the UI
@@ -298,7 +305,7 @@ class JobRunner:
                     cancelled()
                     return
                 log.exception("export failed for %s/%s", project_id, export_id)
-                self.store.set_export_state(project_id, export_id, status="error", error=str(exc))
+                finish(status="error", error=str(exc))
             except NotFound:
                 pass
         finally:
