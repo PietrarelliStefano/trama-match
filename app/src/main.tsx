@@ -1,6 +1,8 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-// Base styles first, so component styles can override them.
+// The suite's tokens (generated into vendor/trama by the trama repo), then the base styles that use them,
+// then component styles that can override both.
+import "../../vendor/trama/tokens.css";
 import "./styles/global.css";
 // Fonts of the banner, drawn on canvas: bundled because the app works offline.
 import "@fontsource/barlow-condensed/700.css";

@@ -250,7 +250,7 @@ MatchMind è **Trama Match**, l'app di analisi della suite Trama (nome nei testi
 riferimento è in `mind/docs/ARCHITETTURA.md` (repo `mind`): questo repo resta separato e si lega al resto **solo con contratti versionati**
 (`@mind/contracts`, `@mind/tokens`, copiati in `vendor/trama/` dal comando `pnpm sync:matchmind` del repo `mind`, mai modificati a mano) e **solo via RPC** di Supabase. **Nessun passo indietro:** analisi AI, visione, proposte tarate, ordine per importanza, editor, export e report restano come sono e
 continuano a crescere qui; l'integrazione è solo un'aggiunta. Cosa toccherà questo repo, in ordine:
-- token del marchio letti da `vendor/trama/` al posto dei valori scritti in `app/src/styles/global.css` (blocco 8 della coda di `mind`);
+- ~~token del marchio letti da `vendor/trama/` al posto dei valori scritti in `app/src/styles/global.css`~~ fatto il 23/11/2026 (token 2.0; unico cambio visibile: testo secondario più chiaro, `--muted` da `#8b95a1` a `#a6afb9`);
 - `engine/trama_match/trama_link/`: accesso all'account Trama con PKCE e ritorno su `http://127.0.0.1:<porta>/auth`, token nel Portachiavi
   (`keyring`), modello di gioco in cache, coda degli invii `match-analysis/1`, clip brevi per le sedute (`mind/docs/MATCH_TRAIN_COLLEGAMENTO.md`);
 - principi ed esito sulle clip, mappatura dei tag; licenza firmata verificata all'avvio (senza licenza resta l'uso personale offline).
@@ -285,8 +285,7 @@ l'uso personale); chiave AI dal server di Trama; `.app` autonoma firmata e notar
   lavagna nasce dalle tracce (`ai/toBoard.ts`), va tra le lavagne dell'utente in Trama e si apre nel browser. Validata con lo
   schema esportato dal repo `mind` (e, a mano il 22/11, con `validateBoard` di `board-core`: nessun errore). Indirizzo dell'app
   web in `trama.json` (`app_url`, di base `https://trama-football.vercel.app` dal 22/11; un `mind-gilt` salvato si legge come il nuovo).
-- Restano: principi ed esito sulla singola clip (tasto `P`, `+` `−` `0`; oggi l'esito è quello della mappatura del tag), token del
-  marchio letti da `vendor/trama/tokens.css` al posto di `global.css`, clip brevi per le sedute, «Apri in Trama Board», licenza.
+- Restano: principi ed esito sulla singola clip (tasto `P`, `+` `−` `0`; oggi l'esito è quello della mappatura del tag), clip brevi per le sedute, «Apri in Trama Board», licenza.
 
 ## Lavori aperti
 

@@ -1,40 +1,42 @@
 /* Layout: postazione di montaggio a tutto schermo, pagine in basso come in un editor video. */
 :root {
+  /* Values shared with the suite come from vendor/trama/tokens.css (pnpm sync:match from the trama repo, never edited here):
+     the names below stay those of Trama Match. Only what the suite does not have is written in this file. */
   color-scheme: dark;
-  --bg: #0f1215;
-  --panel: #161a1f;
-  --panel-2: #1c2128;
-  --raise: #232931;
+  --bg: var(--trama-bg);
+  --panel: var(--trama-panel);
+  --panel-2: var(--trama-surface2);
+  --raise: var(--trama-panel-raised);
   --raise-hover: #2b323c;
-  --line: #2a3139;
-  --line-strong: #646e7a; /* bordi dei campi: >= 3:1 su --panel */
-  --fg: #e5e8ec;
-  --muted: #8b95a1;
+  --line: var(--trama-line);
+  --line-strong: var(--trama-field-border); /* bordi dei campi: >= 3:1 su --panel */
+  --fg: var(--trama-text);
+  --muted: var(--trama-text-muted); /* >= 4,5:1 su fondo e pannelli (token 2.0) */
   --faint: #737d89; /* solo testo secondario grande o decorazioni: per il testo usare --muted */
-  --accent: #e6ad46; /* testina, selezione */
-  --accent-ink: #1d1503;
-  --primary: #e6ad46; /* azione principale, colore della marca Mind: testo scuro sopra 9:1, mai bianco */
-  --primary-hover: #efbd62;
+  --accent: var(--trama-accent); /* testina, selezione */
+  --accent-ink: var(--trama-accent-ink);
+  --primary: var(--trama-accent); /* azione principale, ambra della suite: testo scuro sopra 9:1, mai bianco */
+  --primary-hover: var(--trama-accent-hover);
   --primary-active: #d49a33;
-  --primary-ink: #1d1503;
-  --focus: #5b97ff; /* anello del focus: >= 5:1 su sfondi e pannelli */
+  --primary-ink: var(--trama-accent-ink);
+  --focus: var(--trama-focus); /* anello del focus: >= 5:1 su sfondi e pannelli */
   --ok: #3ccf8e;
-  --warn: #f08a3c; /* arancio, distinto dall'ambra: >= 5,8:1 sui pannelli; sempre con un'icona (.warn-icon) */
-  --danger: #f2615c;
-  --danger-strong: #c93c37; /* fondo dei pulsanti pieni: bianco sopra 5:1 */
-  --danger-ink: #ffffff;
-  --pitch: #14281a; /* prato */
+  --warn: var(--trama-warning); /* arancio, distinto dall'ambra: >= 5,8:1 sui pannelli; sempre con un'icona (.warn-icon) */
+  --danger: var(--trama-danger);
+  --danger-strong: var(--trama-danger-fill); /* fondo dei pulsanti pieni: bianco sopra 5:1 */
+  --danger-ink: var(--trama-danger-ink);
+  --pitch: var(--trama-field-grass-dark); /* prato */
   --pitch-line: rgba(255, 255, 255, 0.55);
-  --card-yellow: #f5c518;
-  --card-red: #e5484d;
-  --scrim: rgba(5, 7, 9, 0.66);
+  --card-yellow: var(--trama-field-yellow-card);
+  --card-red: var(--trama-field-red-card);
+  --scrim: rgba(5, 7, 9, 0.66); /* sopra il video serve più scuro di quello della suite */
   --video-bg: #000000;
   --shadow-md: 0 6px 20px rgba(0, 0, 0, 0.45);
-  --shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.5);
+  --shadow-lg: var(--trama-shadow-modal);
   --ring-soft: rgba(255, 255, 255, 0.18); /* contorno di pallini e stemmi */
 
-  --sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --sans: var(--trama-font-text);
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace; /* JetBrains Mono della suite non è incluso qui */
 
   --fs-xs: 11px;
   --fs-sm: 12px;
@@ -43,6 +45,7 @@
   --fs-xl: 20px;
   --fs-2xl: 26px;
 
+  /* Raggi più piccoli di quelli della suite: la postazione di montaggio è fitta. */
   --r-sm: 4px;
   --r-md: 6px;
   --r-lg: 10px;

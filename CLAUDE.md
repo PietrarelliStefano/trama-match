@@ -18,6 +18,7 @@ Video → riconoscimento partita (nome file + ESPN: `espn.guess_from_name`, `New
   - I video originali sono solo referenziati per percorso: mai copiarli, modificarli o cancellarli.
   - Lavori pesanti nel `JobRunner` (un lavoro alla volta, per i 16 GB di RAM); lo stato vive nel DB e l'interfaccia lo interroga.
 - `app/`: React 18 + TypeScript + Vite, CSS semplice con i token in `src/styles/global.css` (tema scuro). Nessuna libreria UI.
+  - I valori in comune con la suite vengono da `vendor/trama/tokens.css` (importato in `main.tsx` prima di `global.css`; `server.fs.allow` di Vite lo lascia servire in sviluppo): in `global.css` i nomi di Trama Match puntano a `var(--trama-…)`, a mano solo ciò che la suite non ha (hover, `--ok`, `--faint`, `--scrim` del video, raggi della postazione). `styles/tokens.test.ts` fallisce se un `--trama-*` usato sparisce dopo `pnpm sync:match` o se un colore della suite torna scritto a mano.
   - API in `src/api/client.ts`, tipi in `src/api/types.ts`: tienili allineati al motore.
   - Navigazione via hash (`src/lib/router.ts`): `#/p/<id>/<pagina>`.
 - Funziona offline: niente risorse da CDN o font remoti.
