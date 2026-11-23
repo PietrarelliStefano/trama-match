@@ -23,9 +23,9 @@ from .store import TokenStore, default_token_store, read_json, write_json
 OUTCOMES = contract.OUTCOMES
 LOGIN_TTL_S = 600
 # The web app of the suite, where a board made in Match opens; changeable in the settings.
-DEFAULT_APP_URL = "https://trama-football.vercel.app"
-# Addresses the app had before (22/11/2026): a saved one is read as the current address.
-OLD_APP_URLS = ("https://mind-gilt.vercel.app",)
+DEFAULT_APP_URL = "https://tramafootball.app"
+# Addresses the app had before (22/11 and 23/11/2026): a saved one is read as the current address.
+OLD_APP_URLS = ("https://mind-gilt.vercel.app", "https://trama-football.vercel.app")
 BOARD_MAX_BYTES = 512 * 1024
 
 

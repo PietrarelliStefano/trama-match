@@ -10,6 +10,7 @@ Aggiornato al **22 novembre 2026**: tienilo aggiornato alla fine di ogni blocco 
 - **L'analista** usa MatchMind per lavoro, da solo, su un Mac M1 Pro 16 GB. Scrive in italiano e va risposto in
   italiano, senza gergo tecnico superfluo; segnala i problemi guardando le clip ("37:20 propone consolidamento ma…"):
   partire sempre dal minuto e dal caso concreto.
+- **Dominio (23 novembre 2026)**: la suite è su `https://tramafootball.app`; «Apri in Trama Board» apre lì (`trama_link/routes.DEFAULT_APP_URL`), un indirizzo vecchio salvato (`mind-gilt`, `trama-football.vercel.app`) si legge come il nuovo.
 - **Rinomina (22 novembre 2026, `docs/RINOMINA.md`)**: il programma si chiama Trama Match anche dentro (pacchetto
   `trama_match`, `TRAMA_MATCH_*`, `Trama Match.app` con id `it.trama.match`). Sul Mac fatto il 22/11: cartella spostata
   in `~/Desktop/TramaMatch` con `scripts/sposta-cartella.py` e app rifatta. Prova finale riuscita (gare con i video, export,
