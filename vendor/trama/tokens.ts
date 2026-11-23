@@ -29,6 +29,12 @@ export const ui = {
     /** Floating panels at 92 % (blurred where supported). */
     panelGlass: "rgba(22, 26, 31, 0.92)",
     panelRaised: "#232931",
+    /** Tokens 2.0 (23/11): three surfaces, from the page's sections up to raised rows and menus. */
+    surface1: "#151A1F",
+    surface2: "#1B2127",
+    surface3: "#222930",
+    /** Rules between rows and sections (quieter than `line`, which stays for borders). */
+    rule: "#262D35",
     line: "#2A3139",
     /** Borders of input fields: ≥ 3:1 against the panel. */
     fieldBorder: "#646E7A",
@@ -37,10 +43,15 @@ export const ui = {
     /** Behind modal dialogs. */
     scrim: "rgba(0, 0, 0, 0.55)",
     text: "#E5E8EC",
-    textMuted: "#8B95A1",
+    /** 8.5:1 on the background (was #8B95A1, 6.2:1). */
+    textMuted: "#A6AFB9",
+    /** Recovery days and information: a quiet blue-grey, never an action. */
+    slate: "#8FA3B8",
+    /** Match days: the amber of `accent`, as a mark (alias, so the meaning is in the name). */
+    match: "#E6AD46",
     /** Colour of each product in the suite's navigation (BRAND §1), readable on this theme's panels. */
     productTrain: "#4DB582",
-    productBoard: "#E5E8EC",
+    productBoard: "#3FB8E6",
     productSquad: "#C98BD9",
   },
   light: {
@@ -59,14 +70,20 @@ export const ui = {
     panel: "#FFFFFF",
     panelGlass: "rgba(255, 255, 255, 0.94)",
     panelRaised: "#F4F5F2",
+    surface1: "#FFFFFF",
+    surface2: "#F6F7F4",
+    surface3: "#EDEFEA",
+    rule: "#DDE1DA",
     line: "#D9DDD6",
     fieldBorder: "#8A938C",
     hover: "rgba(0, 0, 0, 0.04)",
     scrim: "rgba(0, 0, 0, 0.45)",
     text: "#1B1F1C",
     textMuted: "#5D665F",
+    slate: "#4F6478",
+    match: "#E6AD46",
     productTrain: "#1D6A46",
-    productBoard: "#3A4350",
+    productBoard: "#1A6A8F",
     productSquad: "#7B3F8C",
   },
 } as const;
@@ -186,7 +203,8 @@ export const swatches = [
 export const app = {
   match: "#E6AD46",
   train: "#4DB582",
-  board: "#E5E8EC",
+  /** Sky blue, decided on 20/11 (was chalk #E5E8EC). */
+  board: "#3FB8E6",
   squad: "#C98BD9",
   scout: "#5B97FF",
 } as const;
@@ -198,6 +216,40 @@ export const font = {
   /** Everything else. */
   text: "Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif",
   mono: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
+} as const;
+
+/**
+ * Type scale (tokens 2.0, BRAND §4): size in px, font and weight of each level. Page titles and data in
+ * Barlow Condensed, the rest in Inter; data use tabular figures.
+ */
+export const type = {
+  /** Page title. */
+  page: { size: 40, font: font.display, weight: 800, lineHeight: 1 },
+  /** Section title. */
+  section: { size: 16, font: font.display, weight: 800, lineHeight: 1.1 },
+  /** Body text. */
+  text: { size: 14, font: font.text, weight: 400, lineHeight: 1.45 },
+  /** Labels of fields, columns and small headings. */
+  label: { size: 13, font: font.text, weight: 600, lineHeight: 1.3 },
+  /** Data: a number in a row, a stat, the big figure of a page. */
+  dataSm: { size: 24, font: font.display, weight: 700, lineHeight: 1 },
+  dataMd: { size: 36, font: font.display, weight: 800, lineHeight: 1 },
+  dataLg: { size: 120, font: font.display, weight: 800, lineHeight: 0.9 },
+} as const;
+
+/**
+ * Motion (tokens 2.0, BRAND §11): durations in ms, the exit curve, and the spring for reorders and for
+ * what follows the hand (Motion's `type: "spring"` options).
+ */
+export const motion = {
+  /** Side panels and drawers opening or closing. */
+  panel: 240,
+  /** Ticks, toggles and other small state changes. */
+  tick: 180,
+  /** Fast exit curve (cubic Bézier). */
+  ease: [0.22, 1, 0.36, 1],
+  /** Spring for reordering rows and dragging. */
+  spring: { stiffness: 520, damping: 40, mass: 1 },
 } as const;
 
 /** Radii in px (BRAND §5). */
