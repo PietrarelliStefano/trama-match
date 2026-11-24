@@ -64,7 +64,7 @@
 /* Bin */
 .bin { display: flex; flex-direction: column; gap: 8px; min-height: 0; height: 100%; padding: 12px; }
 .bin-head { display: flex; align-items: baseline; gap: 8px; }
-.bin-head h2 { font-size: var(--fs-md); }
+.bin-head h2 { font: var(--font-section); text-transform: uppercase; letter-spacing: 0.02em; }
 .bin-filters { display: grid; gap: 6px; }
 .bin-filters .input, .bin-filters .select { height: 28px; font-size: var(--fs-sm); }
 .bin-search { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; }
@@ -102,7 +102,7 @@
 /* Inspector */
 .ei { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .ei > *, .ei .field { min-width: 0; }
-.ei h3 { font-size: var(--fs-md); }
+.ei h3 { font: var(--font-section); text-transform: uppercase; letter-spacing: 0.02em; }
 .ei-help { margin: 0; padding-left: 16px; display: grid; gap: 6px; font-size: var(--fs-sm); }
 .ei-help kbd { font: 10px var(--mono); padding: 1px 4px; border: 1px solid var(--line-strong); border-radius: 3px; }
 .ei-head { display: flex; align-items: center; gap: 8px; }

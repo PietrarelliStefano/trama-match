@@ -2,7 +2,7 @@
 .report-warn { font-size: var(--fs-xs); margin: 4px 0; }
 
 .report-sec { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 12px; display: grid; gap: 8px; }
-.report-sec h3 { margin: 0; font-size: var(--fs-md); }
+.report-sec h3 { margin: 0; font: var(--font-section); text-transform: uppercase; letter-spacing: 0.02em; }
 .report-sec p { margin: 0; font-size: var(--fs-sm); }
 .report-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: var(--fs-sm); }
 .report-actions .input { flex: 1; min-width: 160px; }
@@ -127,7 +127,7 @@
 /* List. */
 .report-home { max-width: 980px; width: 100%; margin: 0 auto; display: grid; grid-template-rows: auto auto minmax(0, 1fr); gap: 10px; min-height: 0; align-content: start; }
 .report-home-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.report-home-head h2 { margin: 0 auto 0 0; font-size: var(--fs-xl); }
+.report-home-head h2 { margin: 0 auto 0 0; font: var(--font-page); }
 .report-cards { list-style: none; margin: 0; padding: 0 4px 0 0; display: grid; gap: 6px; align-content: start; overflow: auto; min-height: 0; }
 .report-card { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 12px; padding: 4px 8px 4px 0; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel); }
 .report-card:hover, .report-card:focus-within { border-color: var(--line-strong); }
