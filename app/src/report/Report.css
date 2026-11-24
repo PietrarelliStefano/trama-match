@@ -88,7 +88,7 @@
 .paper-header-team { display: flex; align-items: center; gap: 8px; font-size: 15px; }
 .paper-header-team.right { justify-content: flex-end; }
 .paper-header-team img { width: 48px; height: 48px; object-fit: contain; }
-.paper-header-mid { display: grid; text-align: center; font-weight: 700; font-size: 11px; background: var(--paper-bg); color: var(--paper-ink); border-radius: 6px; padding: 4px 12px; }
+.paper-header-mid { display: grid; text-align: center; font-weight: 700; font-size: 11px; background: var(--paper-bg); color: var(--paper-ink); border-radius: var(--r-sm); padding: 4px 12px; }
 .paper-section { text-align: center; text-decoration: underline; font-size: 16px; margin: 4px 0 8px; }
 .paper-band { color: #fff; background: var(--paper-blue); font-weight: 700; text-align: center; padding: 4px; margin: 10px 0 4px; }
 .paper-sub { font-size: 13px; margin: 10px 0 6px; padding-bottom: 3px; border-bottom: 2px solid; border-image: linear-gradient(90deg, var(--paper-blue), transparent 60%) 1; }
@@ -108,7 +108,7 @@
 .paper-cover-top { width: 100%; display: grid; grid-template-columns: 110px 1fr 110px; align-items: center; color: #fff; min-height: 90px; }
 .paper-cover-top > div { display: grid; }
 .paper-cover-title { font-size: 34px; }
-.paper-cover-comp { background: #fff; color: var(--team); font-weight: 700; border-radius: 8px; padding: 16px 6px; }
+.paper-cover-comp { background: #fff; color: var(--team); font-weight: 700; border-radius: var(--r-sm); padding: 16px 6px; }
 .paper-cover-season { font-weight: 700; align-self: start; }
 .paper-cover-logo { width: 38%; max-height: 32%; object-fit: contain; margin-top: 16px; }
 .paper-cover-team { width: 86%; background: var(--team); color: #fff; font-size: 30px; font-weight: 800; padding: 6px; }

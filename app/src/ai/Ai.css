@@ -54,7 +54,7 @@
 /* The origin chips of «Rivedere»: combinable, with how many each would show. */
 .rq-facets { display: flex; gap: 4px; flex-wrap: wrap; }
 .rq-facet {
-  display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 999px;
+  display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: var(--r-pill);
   border: 1px solid var(--line-strong); background: transparent; color: var(--muted); cursor: pointer; font-size: var(--fs-sm); font-weight: 600;
 }
 .rq-facet:hover { color: var(--fg); }

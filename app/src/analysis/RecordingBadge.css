@@ -1,7 +1,7 @@
 /* Over the picture, top left: no room taken from the layout, nothing over the middle of the video. */
 .rec { position: absolute; top: 10px; left: 10px; max-width: 46%; display: grid; gap: 6px; justify-items: start; pointer-events: none; z-index: 2; }
 .rec-open, .rec-flash {
-  display: flex; align-items: center; gap: 7px; max-width: 100%; padding: 3px 10px; border-radius: 999px;
+  display: flex; align-items: center; gap: 7px; max-width: 100%; padding: 3px 10px; border-radius: var(--r-pill);
   background: color-mix(in srgb, var(--bg) 82%, transparent); border: 1px solid var(--line-strong);
   font-size: var(--fs-sm); font-weight: 600; white-space: nowrap;
 }

@@ -36,7 +36,8 @@
   --ring-soft: rgba(255, 255, 255, 0.18); /* contorno di pallini e stemmi */
 
   --sans: var(--trama-font-text);
-  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace; /* JetBrains Mono della suite non è incluso qui */
+  --display: var(--trama-font-display);
+  --mono: var(--trama-font-mono); /* JetBrains Mono, incluso con @fontsource in main.tsx */
 
   --fs-xs: 11px;
   --fs-sm: 12px;
@@ -45,10 +46,10 @@
   --fs-xl: 20px;
   --fs-2xl: 26px;
 
-  /* Raggi più piccoli di quelli della suite: la postazione di montaggio è fitta. */
-  --r-sm: 4px;
-  --r-md: 6px;
-  --r-lg: 10px;
+  --r-sm: var(--trama-radius-sm);
+  --r-md: var(--trama-radius-md);
+  --r-lg: var(--trama-radius-lg);
+  --r-pill: var(--trama-radius-pill);
 }
 
 * { box-sizing: border-box; }
@@ -143,7 +144,7 @@ h1, h2, h3 { margin: 0; text-wrap: balance; font-weight: 600; }
 /* Badges */
 .badge {
   display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px;
-  border-radius: 999px; font-size: var(--fs-xs); font-weight: 600;
+  border-radius: var(--r-pill); font-size: var(--fs-xs); font-weight: 600;
   background: var(--raise); color: var(--muted); white-space: nowrap;
 }
 .badge.ok { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
