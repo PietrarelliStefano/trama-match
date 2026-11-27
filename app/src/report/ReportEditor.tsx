@@ -1,4 +1,4 @@
-import { X } from "lucide-react";
+import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import { Icon } from "../components/Icon";
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError } from "../api/client";
@@ -514,7 +514,7 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
   return (
     <div className="report-main">
       <div className="report-head">
-        <button className="btn ghost bordered sm" onClick={onBack} title="Torna all'elenco dei report">‹ Report</button>
+        <button className="btn ghost bordered sm" onClick={onBack} title="Torna all'elenco dei report"><Icon icon={ChevronLeft} /> Report</button>
         <input className="input report-name" value={doc.name} onChange={(e) => patch({ name: e.target.value })} aria-label="Nome del report" />
         <span className="muted save-ok">{saved ? "Salvato" : "Salvataggio…"}</span>
         {narrow ? (
@@ -552,8 +552,8 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
                 {body}
               </section>
               <div className="report-step">
-                {prev ? <button className="btn ghost bordered sm" onClick={() => open(prev)}>‹ {EDITOR_SECTIONS.find((s) => s.id === prev)!.label}</button> : <span />}
-                {next && <button className="btn ghost bordered sm" onClick={() => open(next)}>{EDITOR_SECTIONS.find((s) => s.id === next)!.label} ›</button>}
+                {prev ? <button className="btn ghost bordered sm" onClick={() => open(prev)}><Icon icon={ChevronLeft} /> {EDITOR_SECTIONS.find((s) => s.id === prev)!.label}</button> : <span />}
+                {next && <button className="btn ghost bordered sm" onClick={() => open(next)}>{EDITOR_SECTIONS.find((s) => s.id === next)!.label} <Icon icon={ChevronRight} /></button>}
               </div>
             </div>
           )}

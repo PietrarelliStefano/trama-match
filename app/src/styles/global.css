@@ -6,6 +6,9 @@
   --bg: var(--trama-bg);
   --panel: var(--trama-panel);
   --panel-2: var(--trama-surface2);
+  --panel-3: var(--trama-surface3); /* pulsanti sotto il puntatore, riga attiva della paletta */
+  --hover: var(--trama-hover); /* velo dei pulsanti quieti sotto il puntatore */
+  --select: var(--trama-select); /* selezione (giorno scelto, voce scelta): verde, mai ambra (BRAND.md) */
   --raise: var(--trama-panel-raised);
   --raise-hover: #2b323c;
   --line: var(--trama-line);
@@ -33,6 +36,7 @@
   --video-bg: #000000;
   --shadow-md: 0 6px 20px rgba(0, 0, 0, 0.45);
   --shadow-lg: var(--trama-shadow-modal);
+  --scrim-dialog: var(--trama-scrim); /* dietro finestre e paletta (sopra il video resta --scrim) */
   --ring-soft: rgba(255, 255, 255, 0.18); /* contorno di pallini e stemmi */
 
   --sans: var(--trama-font-text);
@@ -96,13 +100,15 @@ h1, h2, h3 { margin: 0; text-wrap: balance; font-weight: 600; }
 
 /* Buttons */
 .btn {
+  /* Come tu-btn di @trama/ui (EM3), con le altezze della postazione fitta (30/26 px, scelta di Stefano del 27/11). */
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   height: 30px; padding: 0 12px;
-  border: 1px solid var(--line-strong); border-radius: var(--r-control);
-  background: var(--raise); cursor: pointer; white-space: nowrap;
+  border: 1px solid var(--line); border-radius: var(--r-control);
+  background: var(--panel-2); cursor: pointer; white-space: nowrap; font-weight: 500;
+  transition: background-color var(--trama-motion-tick) var(--trama-motion-ease), border-color var(--trama-motion-tick) var(--trama-motion-ease);
 }
-.btn:hover:not(:disabled) { background: var(--raise-hover); }
-.btn:disabled { opacity: 0.5; cursor: default; }
+.btn:hover:not(:disabled) { background: var(--panel-3); }
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .btn.primary { background: var(--primary); border-color: var(--primary); color: var(--primary-ink); font-weight: 600; }
 /* «Regia»: il bordo destro dell'azione principale è tagliato in diagonale (la forma la dà clip-path, quindi
    l'anello del focus va dentro il pulsante, dove il taglio non lo nasconde). */
@@ -117,17 +123,19 @@ h1, h2, h3 { margin: 0; text-wrap: balance; font-weight: 600; }
 .btn.primary:hover:not(:disabled) { background: var(--primary-hover); border-color: var(--primary-hover); }
 .btn.primary:active:not(:disabled) { background: var(--primary-active); border-color: var(--primary-active); }
 .btn.danger { color: var(--danger); }
-.btn.danger.solid { background: var(--danger-strong); border-color: var(--danger-strong); color: var(--danger-ink); }
-.btn.danger.solid:hover:not(:disabled) { background: color-mix(in srgb, var(--danger-strong) 88%, black); }
-.btn.ghost { background: transparent; border-color: transparent; }
-.btn.ghost:hover:not(:disabled) { background: var(--raise); }
+.btn.danger.solid { background: var(--danger-strong); border-color: var(--danger-strong); color: var(--danger-ink); font-weight: 600; }
+.btn.danger.solid:hover:not(:disabled) { background: var(--danger-strong); opacity: 0.9; }
+/* «Quieto» della suite: senza fondo né bordo, testo attenuato che si accende sotto il puntatore. */
+.btn.ghost { background: transparent; border-color: transparent; color: var(--muted); }
+.btn.ghost:hover:not(:disabled) { background: var(--hover); color: var(--fg); }
 /* Secondary action that must not read as plain text. */
 .btn.ghost.bordered { border-color: var(--line-strong); }
 /* Disabled ghost and icon buttons keep an outline, so they stay recognisable as buttons. */
 .btn.ghost:disabled, .btn.icon:disabled { border-color: var(--line); color: var(--muted); }
 /* Toggle buttons: pressed state (use with aria-pressed). */
-/* Acceso: ambra tenue col bordo, per non confondersi con l'azione principale (ambra piena). */
-.btn.on, .btn.on:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 22%, var(--raise)); color: var(--fg); border-color: var(--accent); }
+/* Acceso, come tu-btn[aria-pressed]: bordo color testo su fondo un po' più chiaro; l'ambra resta all'azione principale
+   (BRAND.md: «selezioni in gesso/inchiostro, mai ambra»). */
+.btn.on, .btn.on:hover:not(:disabled) { background: var(--panel-3); color: var(--fg); border-color: var(--fg); }
 .btn.sm { height: 26px; padding: 0 8px; font-size: var(--fs-sm); }
 .btn.icon { width: 30px; padding: 0; }
 .btn.sm.icon { width: 26px; }
@@ -147,20 +155,21 @@ h1, h2, h3 { margin: 0; text-wrap: balance; font-weight: 600; }
 }
 
 /* Dialog */
-.scrim { position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: center; z-index: 50; padding: 16px; }
+.scrim { position: fixed; inset: 0; background: var(--scrim-dialog); display: grid; place-items: center; z-index: 50; padding: 16px; }
+/* Come tu-dialog di @trama/ui (EM3): spigolo vivo, nessuna riga interna, margini di 24 px, titolo in Barlow in minuscolo. */
 .dialog {
   width: min(560px, 100%); max-height: calc(100vh - 32px); overflow: hidden;
-  background: var(--panel); border: 1px solid var(--line-strong); border-radius: 0;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 0;
   box-shadow: var(--shadow-lg);
   display: flex; flex-direction: column;
 }
-.dialog.wide { width: min(820px, 100%); }
+.dialog.wide { width: min(880px, 100%); }
 .dialog:focus { outline: none; }
-.dialog-head { flex: none; display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; border-bottom: 1px solid var(--line); }
-.dialog-head h2 { font: var(--font-section); text-transform: uppercase; letter-spacing: 0.02em; }
+.dialog-head { flex: none; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 24px 24px 16px; }
+.dialog-head h2 { font: var(--trama-type-section-weight) 1.4rem / 1.1 var(--display); }
 /* Header and footer stay in place, only the body scrolls. */
-.dialog-body { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 16px; display: grid; gap: 14px; align-content: start; }
-.dialog-foot { flex: none; display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); }
+.dialog-body { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0 24px 8px; display: grid; gap: 14px; align-content: start; }
+.dialog-foot { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 16px 24px 24px; }
 
 /* Notices */
 .notice { padding: 10px 12px; border-radius: 0; border: 1px solid var(--line-strong); background: var(--panel-2); }

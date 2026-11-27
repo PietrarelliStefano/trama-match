@@ -165,3 +165,28 @@ export function dateTimeLabel(value: string): string {
   const day = shortItalianDate(local.iso);
   return local.timed ? `${day}, ${pad(local.hour)}:${pad(local.minute)}` : day;
 }
+
+/**
+ * While typing digits: puts the slashes in as the suite's DateField does (@trama/ui `maskDmy`, EM3), so the same keys
+ * give the same day in both: 2311 → 23/11, 23112026 → 23/11/2026; a slash typed by hand closes a part early
+ * (1/ → 01/). With `trailing` a full day or month gets its slash at once (23 → 23/); off while deleting.
+ * Only for text made of digits and slashes: «oggi», «5.11.2026» and the like are left as typed.
+ */
+export function maskDigits(text: string, trailing = true): string {
+  if (!/^[\d/]*$/.test(text)) return text;
+  const sizes = [2, 2, 4];
+  const parts = [""];
+  for (const ch of text) {
+    const i = parts.length - 1;
+    if (ch >= "0" && ch <= "9") {
+      if (parts[i].length < sizes[i]) parts[i] += ch;
+      else if (i < 2) parts.push(ch);
+    } else if (ch === "/" && i < 2 && parts[i]) {
+      parts[i] = parts[i].padStart(2, "0");
+      parts.push("");
+    }
+  }
+  const last = parts.length - 1;
+  if (trailing && last < 2 && parts[last].length === sizes[last]) parts.push("");
+  return parts.join("/");
+}

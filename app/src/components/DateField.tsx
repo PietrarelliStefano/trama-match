@@ -1,7 +1,9 @@
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { Icon } from "./Icon";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import {
   MAX_YEAR, MIN_YEAR, MONTHS, WEEKDAYS,
-  formatItalianDate, isoParts, longItalianDate, monthGrid, parseItalianDate, shiftDays, shiftMonths, toIso, todayIso,
+  formatItalianDate, isoParts, longItalianDate, maskDigits, monthGrid, parseItalianDate, shiftDays, shiftMonths, toIso, todayIso,
 } from "../lib/dates";
 import { Dialog } from "./Dialog";
 import "./DateField.css";
@@ -55,7 +57,9 @@ export function DateField({ value, onChange, onCommit, label, id, disabled }: Pr
     emit(iso);
   };
 
-  const type = (next: string) => {
+  const type = (raw: string) => {
+    // Digits get their slashes as in the suite's field (23112026 → 23/11/2026); words and dots stay as typed.
+    const next = maskDigits(raw, raw.length > text.length);
     setText(next);
     // While typing the year must be there: "5/1" is on its way to "5/11/2026".
     const iso = parseItalianDate(next);
@@ -220,13 +224,13 @@ function CalendarDialog({ title, value, onPick, onClose }: CalendarProps) {
       <div className="date-cal">
         <div className="date-cal-head">
           <button type="button" className="btn icon" disabled={!canGoBack} onClick={() => move(shiftMonths(cursor, -1), false)} aria-label="Mese precedente" title="Mese precedente (PagSu)">
-            ‹
+            <Icon icon={ChevronLeft} />
           </button>
           <strong className="date-cal-month" aria-live="polite">
             {MONTHS[month - 1]} {year}
           </strong>
           <button type="button" className="btn icon" disabled={!canGoOn} onClick={() => move(shiftMonths(cursor, 1), false)} aria-label="Mese successivo" title="Mese successivo (PagGiù)">
-            ›
+            <Icon icon={ChevronRight} />
           </button>
         </div>
         <div className="date-cal-grid" role="grid" aria-label={`${MONTHS[month - 1]} ${year}`} ref={grid} onKeyDown={onKeyDown}>

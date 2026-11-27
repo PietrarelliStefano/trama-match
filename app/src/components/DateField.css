@@ -14,18 +14,19 @@
 
 .date-cal { display: grid; gap: 10px; width: min(336px, 100%); margin: 0 auto; }
 .date-cal-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; }
-.date-cal-head .btn { font-size: var(--fs-lg); line-height: 1; }
+.date-cal-head .btn { line-height: 1; }
 .date-cal-month { text-align: center; font-size: var(--fs-lg); }
 .date-cal-month::first-letter { text-transform: uppercase; }
 .date-cal-grid { display: grid; gap: 4px; }
 .date-cal-row { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
-.date-cal-weekday { text-align: center; font-size: var(--fs-xs); color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.date-cal-weekday { text-align: center; font-size: var(--fs-sm); color: var(--muted); }
 .date-cal-day {
   height: 36px; padding: 0; border: 1px solid transparent; border-radius: var(--r-control);
   background: transparent; cursor: pointer; font-size: var(--fs-md);
 }
 .date-cal-day:hover { background: var(--raise); }
-.date-cal-day.today { border-color: var(--line-strong); }
-.date-cal-day.selected { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+/* Come tu-month-day della suite: oggi col numero nel verde della selezione, il giorno scelto col bordo verde (mai ambra). */
+.date-cal-day.today { color: var(--select); font-weight: 700; }
+.date-cal-day.selected { border-color: var(--select); font-weight: 600; }
 .date-cal-help { text-align: center; }
 .date-cal-clear { margin-right: auto; }
