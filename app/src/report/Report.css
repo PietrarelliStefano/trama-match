@@ -2,7 +2,7 @@
 .report-warn { font-size: var(--fs-xs); margin: 4px 0; }
 
 .report-sec { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 12px; display: grid; gap: 8px; }
-.report-sec h3 { margin: 0; font-size: var(--fs-md); }
+.report-sec h3 { margin: 0; font: var(--font-section); text-transform: uppercase; letter-spacing: 0.02em; }
 .report-sec p { margin: 0; font-size: var(--fs-sm); }
 .report-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: var(--fs-sm); }
 .report-actions .input { flex: 1; min-width: 160px; }
@@ -88,7 +88,7 @@
 .paper-header-team { display: flex; align-items: center; gap: 8px; font-size: 15px; }
 .paper-header-team.right { justify-content: flex-end; }
 .paper-header-team img { width: 48px; height: 48px; object-fit: contain; }
-.paper-header-mid { display: grid; text-align: center; font-weight: 700; font-size: 11px; background: var(--paper-bg); color: var(--paper-ink); border-radius: 6px; padding: 4px 12px; }
+.paper-header-mid { display: grid; text-align: center; font-weight: 700; font-size: 11px; background: var(--paper-bg); color: var(--paper-ink); border-radius: var(--r-sm); padding: 4px 12px; }
 .paper-section { text-align: center; text-decoration: underline; font-size: 16px; margin: 4px 0 8px; }
 .paper-band { color: #fff; background: var(--paper-blue); font-weight: 700; text-align: center; padding: 4px; margin: 10px 0 4px; }
 .paper-sub { font-size: 13px; margin: 10px 0 6px; padding-bottom: 3px; border-bottom: 2px solid; border-image: linear-gradient(90deg, var(--paper-blue), transparent 60%) 1; }
@@ -108,7 +108,7 @@
 .paper-cover-top { width: 100%; display: grid; grid-template-columns: 110px 1fr 110px; align-items: center; color: #fff; min-height: 90px; }
 .paper-cover-top > div { display: grid; }
 .paper-cover-title { font-size: 34px; }
-.paper-cover-comp { background: #fff; color: var(--team); font-weight: 700; border-radius: 8px; padding: 16px 6px; }
+.paper-cover-comp { background: #fff; color: var(--team); font-weight: 700; border-radius: var(--r-sm); padding: 16px 6px; }
 .paper-cover-season { font-weight: 700; align-self: start; }
 .paper-cover-logo { width: 38%; max-height: 32%; object-fit: contain; margin-top: 16px; }
 .paper-cover-team { width: 86%; background: var(--team); color: #fff; font-size: 30px; font-weight: 800; padding: 6px; }
@@ -127,7 +127,7 @@
 /* List. */
 .report-home { max-width: 980px; width: 100%; margin: 0 auto; display: grid; grid-template-rows: auto auto minmax(0, 1fr); gap: 10px; min-height: 0; align-content: start; }
 .report-home-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.report-home-head h2 { margin: 0 auto 0 0; font-size: var(--fs-xl); }
+.report-home-head h2 { margin: 0 auto 0 0; font: var(--font-page); }
 .report-cards { list-style: none; margin: 0; padding: 0 4px 0 0; display: grid; gap: 6px; align-content: start; overflow: auto; min-height: 0; }
 .report-card { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 12px; padding: 4px 8px 4px 0; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel); }
 .report-card:hover, .report-card:focus-within { border-color: var(--line-strong); }

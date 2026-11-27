@@ -12,6 +12,8 @@ import { clockFromVideo, holdClock, presentedTimeOf } from "./videoFrames";
 import type { StudioLook } from "./theme";
 import type { Tool } from "./shortcuts";
 import { newId } from "../analysis/tagging";
+import { cssToken } from "../ai/pitchCanvas";
+import { pitchObjects } from "../../../vendor/trama/tokens";
 import "./Viewer.css";
 
 export interface ViewerHandle {
@@ -838,21 +840,22 @@ function dot(ctx: CanvasRenderingContext2D, p: Point, W: number, H: number, r: n
 function drawSelection(ctx: CanvasRenderingContext2D, g: Graphic, W: number, H: number, scene: Scene, dpr: number) {
   const b = bounds(g, scene);
   const pts = pointsAt(g, scene);
+  const accent = cssToken("--accent", "#E6AD46");
   ctx.save();
-  ctx.strokeStyle = "#e6ad46";
+  ctx.strokeStyle = accent;
   ctx.lineWidth = 1.5 * dpr;
   if (g.type === "text" || g.type === "timer") {
     ctx.setLineDash([5 * dpr, 4 * dpr]);
     ctx.strokeRect(b.x0 * W - 6, b.y0 * H - 6, (b.x1 - b.x0) * W + 12, (b.y1 - b.y0) * H + 12);
     ctx.setLineDash([]);
   }
-  ctx.fillStyle = "#e6ad46";
+  ctx.fillStyle = accent;
   ctx.strokeStyle = "#111";
   for (const i of reshapePoints(g)) {
     square(ctx, pts[i], W, H, HANDLE_HALF_PX * dpr);
     ctx.strokeRect(pts[i].x * W - HANDLE_HALF_PX * dpr, pts[i].y * H - HANDLE_HALF_PX * dpr, HANDLE_HALF_PX * 2 * dpr, HANDLE_HALF_PX * 2 * dpr);
   }
-  ctx.strokeStyle = "#e6ad46";
+  ctx.strokeStyle = accent;
   ctx.fillStyle = "#ffffff";
   if (g.type === "arrow" && !g.tracks) dot(ctx, { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 }, W, H, 6 * dpr);
   if (g.type === "curve") {
@@ -873,8 +876,9 @@ function drawTrackHandles(ctx: CanvasRenderingContext2D, g: Graphic, W: number, 
   ctx.font = `700 ${11 * dpr}px -apple-system, sans-serif`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
+  const accent = cssToken("--accent", "#E6AD46");
   trackHandles(g, scene).forEach((h, i) => {
-    ctx.fillStyle = "#e6ad46";
+    ctx.fillStyle = accent;
     ctx.strokeStyle = "#111";
     ctx.lineWidth = 1.5 * dpr;
     dot(ctx, h.point, W, H, 9 * dpr);
@@ -886,7 +890,7 @@ function drawTrackHandles(ctx: CanvasRenderingContext2D, g: Graphic, W: number, 
 
 function drawDraft(ctx: CanvasRenderingContext2D, d: Draft, hover: Point | null, W: number, H: number, dpr: number) {
   ctx.save();
-  ctx.strokeStyle = "#ffd400";
+  ctx.strokeStyle = pitchObjects.zone;
   ctx.setLineDash([6 * dpr, 6 * dpr]);
   ctx.lineWidth = 2 * dpr;
   const chain = d.kind === "zone" ? d.points : d.centers;

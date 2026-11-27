@@ -5,7 +5,7 @@
   border-bottom: 1px solid var(--line); background: var(--panel);
 }
 .brand { display: flex; align-items: center; gap: 10px; }
-.brand h1 { font-size: var(--fs-lg); letter-spacing: 0.01em; }
+.brand h1 { font: 800 22px/1 var(--display); text-transform: uppercase; letter-spacing: 0.02em; }
 .pitch-mark { color: var(--accent); }
 
 .projects-body { width: min(1100px, 100%); margin: 0 auto; padding: 28px 16px 40px; display: grid; gap: 16px; align-content: start; }
@@ -15,7 +15,7 @@
 .projects-sort { width: auto; }
 .projects-none { margin: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .projects-empty-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
-.projects-title h2 { font-size: var(--fs-2xl); }
+.projects-title h2 { font: var(--font-page); }
 
 .projects-empty {
   display: grid; justify-items: center; gap: 10px; text-align: center;

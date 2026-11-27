@@ -5,6 +5,7 @@ import { DateField } from "../components/DateField";
 import { Dialog } from "../components/Dialog";
 import { FileBrowser } from "../components/FileBrowser";
 import { todayIso } from "../lib/dates";
+import { field } from "../../../vendor/trama/tokens";
 
 interface Props {
   onCreated: (project: Project) => void;
@@ -30,8 +31,8 @@ export function NewMatchDialog({ onCreated, onClose, initialVideo }: Props) {
     competition: "",
     match_date: todayIso(),
     venue: "",
-    home_color: "#3b82f6",
-    away_color: "#f97316",
+    home_color: field.teamA,
+    away_color: field.teamB,
   });
   const [video, setVideo] = useState<{ path: string; guess: VideoGuess } | null>(null);
   const [chosen, setChosen] = useState<Found | null>(null);

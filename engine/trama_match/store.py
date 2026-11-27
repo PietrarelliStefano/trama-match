@@ -133,8 +133,8 @@ class ProjectStore:
         row["home_name"] = row["home_name"].strip() or "Casa"
         row["away_name"] = row["away_name"].strip() or "Ospite"
         row["name"] = row["name"].strip() or default_name(row["home_name"], row["away_name"])
-        row["home_color"] = row["home_color"] or "#3b82f6"
-        row["away_color"] = row["away_color"] or "#f97316"
+        row["home_color"] = row["home_color"] or "#2F6FDB"  # team A of the Trama suite (vendor/trama/tokens.ts)
+        row["away_color"] = row["away_color"] or "#E4572E"  # team B of the Trama suite
         with db.opened(folder / "project.db") as conn, conn:
             conn.execute(
                 f"INSERT INTO project(id, {', '.join(PROJECT_FIELDS)}, created_at, updated_at) "

@@ -6,7 +6,7 @@
 .cbe-key { width: 40px; text-align: center; }
 .cbe-key.bad { border-color: var(--danger); color: var(--danger); }
 .cbe-num { width: 64px; }
-.cbe-chip { display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: var(--fs-xs); font-weight: 700; color: var(--accent-ink); }
+.cbe-chip { display: inline-block; padding: 1px 6px; border-radius: var(--r-sm); font-size: var(--fs-xs); font-weight: 700; color: var(--accent-ink); }
 .cbe-warn { color: var(--danger); }
 .cbe-spacer { flex: 1; }
 .color-input.sm { width: 28px; height: 28px; }

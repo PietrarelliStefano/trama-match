@@ -11,6 +11,9 @@ import "@fontsource/inter/400.css";
 import "@fontsource/inter/500.css";
 import "@fontsource/inter/600.css";
 import "@fontsource/inter/700.css";
+// Monospaced font of the suite (timecodes, numbers).
+import "@fontsource/jetbrains-mono/400.css";
+import "@fontsource/jetbrains-mono/600.css";
 import "./workspace/Workspace.css";
 import { App } from "./App";
 import { exposeToMenu } from "./lib/commands";

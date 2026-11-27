@@ -8,6 +8,7 @@ import type { BannerInfo, CardItem, TitleCard, Graphic, GraphicType, Keyframe, P
 import { fitName, type LineupCard } from "./lineupCard";
 import { inkOn } from "../analysis/lineupLayout";
 import { cssToken } from "../ai/pitchCanvas";
+import { field, swatches } from "../../../vendor/trama/tokens";
 
 export const GRAPHIC_LABELS: Record<GraphicType, string> = {
   text: "Testo",
@@ -24,7 +25,10 @@ export const GRAPHIC_LABELS: Record<GraphicType, string> = {
   timer: "Cronometro",
 };
 
-export const PALETTE = ["#ffd400", "#ffffff", "#ff3b30", "#2f8cff", "#34c759", "#af52de", "#111111"];
+/** Colours offered for graphics: the suite's swatches (vendor/trama), with the default yellow first. */
+export const PALETTE: string[] = [field.teamN, ...swatches.filter((c) => c !== field.teamN)];
+/** Default colour of shapes and lines: the suite's yellow for markings (never amber for a team). */
+const MARK = field.teamN;
 
 export const CARD_BACKGROUND = "#15171c";
 
@@ -63,17 +67,17 @@ export function defaults(type: GraphicType): Pick<Graphic, "color" | "width" | "
       return { color: "#ffffff", width: 0, size: 40 };
     case "zone":
     case "circle":
-      return { color: "#ffd400", width: 5, fill: 0.35, size: 34 };
+      return { color: MARK, width: 5, fill: 0.35, size: 34 };
     case "rect":
-      return { color: "#ffd400", width: 5, fill: 0.35, size: 34 };
+      return { color: MARK, width: 5, fill: 0.35, size: 34 };
     case "disc":
-      return { color: "#ffd400", width: 6, fill: 0 };
+      return { color: MARK, width: 6, fill: 0 };
     case "spotlight":
       return { color: "#ffffff", width: 3, fill: 0.35, cone: true, darken: false, band: SPOT_BAND };
     case "lens":
       return { color: "#ffffff", width: 4 };
     default:
-      return { color: "#ffd400", width: 7, dashed: false };
+      return { color: MARK, width: 7, dashed: false };
   }
 }
 

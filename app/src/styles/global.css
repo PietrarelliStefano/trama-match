@@ -36,7 +36,8 @@
   --ring-soft: rgba(255, 255, 255, 0.18); /* contorno di pallini e stemmi */
 
   --sans: var(--trama-font-text);
-  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace; /* JetBrains Mono della suite non è incluso qui */
+  --display: var(--trama-font-display);
+  --mono: var(--trama-font-mono); /* JetBrains Mono, incluso con @fontsource in main.tsx */
 
   --fs-xs: 11px;
   --fs-sm: 12px;
@@ -45,10 +46,16 @@
   --fs-xl: 20px;
   --fs-2xl: 26px;
 
-  /* Raggi più piccoli di quelli della suite: la postazione di montaggio è fitta. */
-  --r-sm: 4px;
-  --r-md: 6px;
-  --r-lg: 10px;
+  --r-sm: var(--trama-radius-sm);
+  --r-md: var(--trama-radius-md);
+  --r-lg: var(--trama-radius-lg);
+  --r-pill: var(--trama-radius-pill);
+  --cut-sm: var(--trama-cut-sm); /* taglio diagonale «Regia» del bordo destro (pulsanti principali, marchio) */
+  --cut-md: var(--trama-cut-md);
+
+  /* Scala dei titoli della suite (Barlow Condensed): titolo di pagina, titolo di sezione (maiuscolo). */
+  --font-page: var(--trama-type-page-weight) var(--trama-type-page-size) / var(--trama-type-page-line) var(--trama-type-page-font);
+  --font-section: var(--trama-type-section-weight) var(--trama-type-section-size) / var(--trama-type-section-line) var(--trama-type-section-font);
 }
 
 * { box-sizing: border-box; }
@@ -88,6 +95,15 @@ h1, h2, h3 { margin: 0; text-wrap: balance; font-weight: 600; }
 .btn:hover:not(:disabled) { background: var(--raise-hover); }
 .btn:disabled { opacity: 0.5; cursor: default; }
 .btn.primary { background: var(--primary); border-color: var(--primary); color: var(--primary-ink); font-weight: 600; }
+/* «Regia»: il bordo destro dell'azione principale è tagliato in diagonale (la forma la dà clip-path, quindi
+   l'anello del focus va dentro il pulsante, dove il taglio non lo nasconde). */
+.btn.primary {
+  padding-right: calc(12px + var(--cut-sm));
+  clip-path: polygon(0 0, 100% 0, calc(100% - var(--cut-sm)) 100%, 0 100%);
+}
+.btn.primary.sm { padding-right: calc(8px + var(--cut-sm)); }
+.btn.primary.icon { padding-right: 0; clip-path: none; }
+.btn.primary:focus-visible { outline-color: var(--primary-ink); outline-offset: -4px; }
 .btn.primary:hover:not(:disabled) { background: var(--primary-hover); border-color: var(--primary-hover); }
 .btn.primary:active:not(:disabled) { background: var(--primary-active); border-color: var(--primary-active); }
 .btn.danger { color: var(--danger); }
@@ -131,7 +147,7 @@ h1, h2, h3 { margin: 0; text-wrap: balance; font-weight: 600; }
 .dialog.wide { width: min(820px, 100%); }
 .dialog:focus { outline: none; }
 .dialog-head { flex: none; display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; border-bottom: 1px solid var(--line); }
-.dialog-head h2 { font-size: var(--fs-lg); }
+.dialog-head h2 { font: var(--font-section); text-transform: uppercase; letter-spacing: 0.02em; }
 /* Header and footer stay in place, only the body scrolls. */
 .dialog-body { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 16px; display: grid; gap: 14px; align-content: start; }
 .dialog-foot { flex: none; display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); }
@@ -143,7 +159,7 @@ h1, h2, h3 { margin: 0; text-wrap: balance; font-weight: 600; }
 /* Badges */
 .badge {
   display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px;
-  border-radius: 999px; font-size: var(--fs-xs); font-weight: 600;
+  border-radius: var(--r-pill); font-size: var(--fs-xs); font-weight: 600;
   background: var(--raise); color: var(--muted); white-space: nowrap;
 }
 .badge.ok { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
