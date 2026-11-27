@@ -1,7 +1,7 @@
 /* Both lineups, under the buttons and beside the timeline. */
 .lineups {
   display: grid; grid-template-rows: auto minmax(0, 1fr); min-height: 0; min-width: 0; overflow: hidden;
-  background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg);
+  background: var(--panel); border: 1px solid var(--line); border-radius: 0;
 }
 .lineups-head { display: flex; align-items: center; gap: 8px; padding: 6px 10px; min-width: 0; font-size: var(--fs-sm); border-bottom: 1px solid var(--line); }
 .lineups-team { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 auto; }
@@ -31,7 +31,7 @@ select.lineups-formation { height: 20px; width: 106px; padding: 0 2px; backgroun
 .lineups-spot { position: absolute; --dot: 20px; transform: translate(-50%, calc(var(--dot) / -2 - 6px)); display: grid; justify-items: center; gap: 1px; width: 13cqw; cursor: default; }
 .lineups-dot {
   display: grid; place-items: center; width: var(--dot); height: var(--dot); border-radius: 50%;
-  font-size: var(--fs-xs); font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums;
+  font: 700 var(--fs-sm)/1 var(--font-data); font-variant-numeric: tabular-nums;
   box-shadow: 0 0 0 1.5px var(--fg);
   position: relative;
 }

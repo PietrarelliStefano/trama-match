@@ -1,3 +1,5 @@
+import { ChevronDown, ChevronRight, Ellipsis } from "lucide-react";
+import { Icon } from "../components/Icon";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { api } from "../api/client";
 import type { AnalysisData, AnalysisInfo } from "../api/types";
@@ -380,7 +382,7 @@ export function PhaseRulesDialog({ settings: savedSettings, match, analysis, onS
             })}
             <div className="pr-adv-head" ref={advancedHead}>
               <button className="btn ghost sm pr-adv-toggle" aria-expanded={showAdvanced} aria-controls="pr-adv-body" onClick={() => { if (showAdvanced) { setAdvancedOpen(false); setQuery(""); } else setAdvancedOpen(true); }}>
-                <span className="pr-caret" aria-hidden>{showAdvanced ? "▾" : "▸"}</span> Avanzate
+                <span className="pr-caret" aria-hidden>{showAdvanced ? <Icon icon={ChevronDown} /> : <Icon icon={ChevronRight} />}</span> Avanzate
                 <span className="muted"> · {advancedKeys.length} valori{advancedChanged ? `, ${advancedChanged} cambiati` : ""}</span>
               </button>
               <input className="input pr-search" type="search" placeholder="Cerca una regola…" aria-label="Cerca tra le regole avanzate" value={query}
@@ -487,7 +489,7 @@ function MoreMenu({ open, setOpen, items, label }: { open: boolean; setOpen: (op
   return (
     <div className="pr-more" ref={box}>
       <button ref={button} className="btn ghost bordered sm icon" onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} aria-label={label} title={label}>
-        ⋯
+        <Icon icon={Ellipsis} />
       </button>
       {open && (
         <div className="pr-menu" role="menu" aria-label={label} onKeyDown={move}>

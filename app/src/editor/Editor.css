@@ -14,7 +14,7 @@
 .editor-viewer.presenting { position: fixed; inset: 0; z-index: 2000; background: #000; }
 .editor-banner {
   position: absolute; left: 8px; right: 8px; top: 8px; z-index: 1100; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-  padding: 6px 10px; border-radius: var(--r-md); border: 1px solid var(--accent); background: color-mix(in srgb, var(--bg) 90%, transparent); font-size: var(--fs-sm);
+  padding: 6px 10px; border-radius: 0; border: 1px solid var(--accent); background: color-mix(in srgb, var(--bg) 90%, transparent); font-size: var(--fs-sm);
 }
 .editor-banner span { flex: 1; min-width: 180px; }
 
@@ -29,8 +29,8 @@
 .editor-hint { font-size: var(--fs-xs); white-space: nowrap; }
 .editor-transport { display: flex; align-items: center; gap: 8px; }
 .editor-time { font-size: var(--fs-lg); }
-.editor-tools { display: flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel); }
-.tool-btn { position: relative; display: grid; place-items: center; width: 30px; height: 28px; padding: 0; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--muted); font: inherit; cursor: pointer; }
+.editor-tools { display: flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 0; background: var(--panel); }
+.tool-btn { position: relative; display: grid; place-items: center; width: 30px; height: 28px; padding: 0; border: 0; border-radius: var(--r-control); background: transparent; color: var(--muted); font: inherit; cursor: pointer; }
 /* Name and key under the icon only where there is room for them (from 1440 px); below, they are in the tooltip. */
 .tool-name, .tool-key { display: none; }
 .tool-key { position: absolute; right: 2px; top: 1px; padding: 0; border: 0; background: none; font: 600 9px var(--mono); color: inherit; opacity: 0.75; }
@@ -48,9 +48,9 @@
 .editor-menu { position: relative; }
 .editor-menu-list {
   position: absolute; right: 0; top: calc(100% + 4px); z-index: 1200; width: 300px; display: grid; gap: 2px; padding: 4px;
-  border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--panel); box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+  border: 1px solid var(--line-strong); border-radius: 0; background: var(--panel); box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
 }
-.editor-menu-list button { display: grid; gap: 2px; padding: 7px 9px; border: 0; border-radius: var(--r-sm); background: none; color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
+.editor-menu-list button { display: grid; gap: 2px; padding: 7px 9px; border: 0; border-radius: 0; background: none; color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
 .editor-menu-list button:hover, .editor-menu-list button:focus-visible { background: var(--raise); }
 .editor-menu-list button span { font-size: var(--fs-xs); }
 
@@ -71,7 +71,7 @@
 .bin-search .btn { height: 28px; min-width: 28px; padding: 0; justify-content: center; }
 .bin-all { margin-left: auto; align-self: center; }
 .bin-list { list-style: none; margin: 0; padding: 0; flex: 1; min-height: 0; overflow: auto; display: grid; align-content: start; gap: 1px; }
-.bin-row { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 5px 4px 5px 6px; border-radius: var(--r-sm); }
+.bin-row { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 5px 4px 5px 6px; border-radius: 0; }
 .bin-row { cursor: default; user-select: none; -webkit-user-select: none; }
 .bin-row:hover { background: var(--raise); }
 .bin-row.selected { background: color-mix(in srgb, var(--accent) 22%, var(--panel)); box-shadow: inset 2px 0 0 var(--accent); }
@@ -79,7 +79,7 @@
 .bin-external { padding-top: 8px; border-top: 1px solid var(--line); align-items: center; }
 .bin-external > .btn { margin-left: auto; }
 .bin-fold { display: flex; align-items: baseline; gap: 6px; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
-.bin-fold:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-sm); }
+.bin-fold:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-control); }
 .bin-list-external { flex: 0 1 auto; max-height: 150px; }
 .bin-actions { display: flex; gap: 2px; }
 .bin-dot { width: 8px; height: 24px; border-radius: 2px; }
@@ -132,7 +132,7 @@
 .ei-group-head {
   display: flex; align-items: baseline; gap: 6px; width: 100%; padding: 7px 0 5px; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-align: left;
 }
-.ei-group-head:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; border-radius: var(--r-sm); }
+.ei-group-head:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; border-radius: var(--r-control); }
 .ei-group-caret { width: 10px; color: var(--muted); font-size: var(--fs-xs); }
 .ei-group-title { font-size: var(--fs-sm); font-weight: 600; }
 .ei-group-sum { margin-left: auto; font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

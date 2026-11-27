@@ -1,3 +1,5 @@
+import { ChevronDown, ChevronRight, Star, X } from "lucide-react";
+import { Icon } from "../components/Icon";
 import { useMemo, useState } from "react";
 import { PART_LABELS, type TagEvent, type Video } from "../api/types";
 import { formatTime } from "../lib/format";
@@ -117,7 +119,7 @@ export function Bin({ entries, videos, onAdd, external, usedExternal, onAddExter
         <div className="bin-search">
           <input id="bin-search" className="input" placeholder="Cerca (esito, nota…)" value={query} onChange={(e) => setQuery(e.target.value)} />
           <button id="bin-flag" className={`btn sm${flagged ? " on" : ""}`} aria-pressed={flagged} onClick={() => setFlagged((on) => !on)}
-            title="Solo le clip segnalate (★)" aria-label="Solo le clip segnalate">★</button>
+            title="Solo le clip segnalate (★)" aria-label="Solo le clip segnalate"><Icon icon={Star} /></button>
         </div>
       </div>
       <ul className="bin-list">
@@ -136,7 +138,7 @@ export function Bin({ entries, videos, onAdd, external, usedExternal, onAddExter
               <span className="muted bin-meta tabular">
                 {formatTime(e.ev.end - e.ev.start)}
                 {e.outcome && ` · ${e.outcome}`}
-                {e.flagged && " · ★"}
+                {e.flagged && <> · <Icon icon={Star} size={12} /></>}
               </span>
             </span>
             <button className="btn ghost sm icon" onClick={(c) => { c.stopPropagation(); onAdd([e]); }} onDoubleClick={(c) => c.stopPropagation()} title="Aggiungi in fondo al montaggio" aria-label="Aggiungi">+</button>
@@ -155,7 +157,7 @@ export function Bin({ entries, videos, onAdd, external, usedExternal, onAddExter
       <div className="bin-head bin-external">
         {external.length > 0 ? (
           <button id="bin-external-toggle" className="bin-fold" aria-expanded={externalOpen} onClick={() => setExternalOpen((on) => !on)}>
-            <span aria-hidden>{externalOpen ? "▾" : "▸"}</span>
+            <span aria-hidden>{externalOpen ? <Icon icon={ChevronDown} /> : <Icon icon={ChevronRight} />}</span>
             <h2>Clip esterne</h2>
             <span className="muted tabular">{external.length}</span>
           </button>
@@ -176,7 +178,7 @@ export function Bin({ entries, videos, onAdd, external, usedExternal, onAddExter
             <span className="bin-actions">
               <button className="btn ghost sm icon" disabled={!v.ready} onClick={() => onAddExternal(v)} title="Aggiungi in fondo al montaggio" aria-label="Aggiungi">+</button>
               <button className="btn ghost sm icon" disabled={usedExternal.has(v.id)} onClick={() => onRemoveExternal(v)}
-                title={usedExternal.has(v.id) ? "È usata in un montaggio" : "Togli dall'elenco (il file resta dov'è)"} aria-label="Togli dall'elenco">✕</button>
+                title={usedExternal.has(v.id) ? "È usata in un montaggio" : "Togli dall'elenco (il file resta dov'è)"} aria-label="Togli dall'elenco"><Icon icon={X} /></button>
             </span>
           </li>
         ))}

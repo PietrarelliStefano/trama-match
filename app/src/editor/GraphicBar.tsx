@@ -1,3 +1,5 @@
+import { Check } from "lucide-react";
+import { Icon } from "../components/Icon";
 import { PALETTE } from "./graphics";
 import { durationEdit, isAttached, thicknessStep } from "./inspectorModel";
 import { keyframeCount, type Graphic, type Item } from "./model";
@@ -48,7 +50,7 @@ export function GraphicBar({ graphic: g, item, length, localTime, arrows, trackB
       {item.kind === "clip" && !isAttached(g) && (
         <button id="gbar-follow" className={`gbar-btn text${follows ? " on" : ""}`} disabled={trackBusy} onClick={onFollow}
           title={follows ? "Segue già un giocatore: clic per rifare il tracciamento da dove è stata disegnata" : "Segue il giocatore da dove è stata disegnata fino a quando sparisce"}>
-          {trackBusy ? "Traccio…" : follows ? "Segue ✓" : "Segui"}
+          {trackBusy ? "Traccio…" : follows ? <>Segue <Icon icon={Check} size={14} /></> : "Segui"}
         </button>
       )}
       <div className="gbar-group">

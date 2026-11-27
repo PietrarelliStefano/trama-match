@@ -1,3 +1,5 @@
+import { Check } from "lucide-react";
+import { Icon } from "../components/Icon";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import "./RecordingBadge.css";
 
@@ -64,7 +66,7 @@ export const RecordingBadge = forwardRef<RecordingHandle, Props>(function Record
           <span ref={clock} className="rec-clock mono" />
         </div>
       )}
-      {flash && <div key={flash.n} className="rec-flash">{flash.text} ✓</div>}
+      {flash && <div key={flash.n} className="rec-flash">{flash.text} <Icon icon={Check} size={14} /></div>}
     </div>
   );
 });

@@ -1,3 +1,5 @@
+import { ArrowRight, Play, X } from "lucide-react";
+import { Icon } from "../components/Icon";
 import { useEffect, useRef, useState } from "react";
 import type { Player, TagEvent, Video } from "../api/types";
 import { formatTime } from "../lib/format";
@@ -120,7 +122,7 @@ export function Inspector(props: Props) {
           <span className="insp-chip" style={{ background: reading.color }}>EV</span>
         )}
         <h3 className="insp-title">{reading.name}</h3>
-        <button className="btn ghost sm icon" onClick={props.onClose} aria-label="Chiudi">✕</button>
+        <button className="btn ghost sm icon" onClick={props.onClose} aria-label="Chiudi"><Icon icon={X} /></button>
       </div>
       <div className="insp-facts muted tabular">{facts.join(" · ")}</div>
 
@@ -170,7 +172,7 @@ export function Inspector(props: Props) {
                 const p = byId.get(id);
                 return (
                   <button key={id} className="insp-value on" onClick={() => props.onRemovePlayer(id)} title="Togli">
-                    {p ? `${p.number ?? ""} ${p.name}`.trim() : "Giocatore rimosso"} ✕
+                    {p ? `${p.number ?? ""} ${p.name}`.trim() : "Giocatore rimosso"} <Icon icon={X} size={12} />
                   </button>
                 );
               })}
@@ -212,7 +214,7 @@ export function Inspector(props: Props) {
       />
 
       <div className="insp-actions">
-        <button className="btn sm" onClick={props.onPlay} title="Riproduci (Invio)">▶ Riproduci</button>
+        <button className="btn sm" onClick={props.onPlay} title="Riproduci (Invio)"><Icon icon={Play} /> Riproduci</button>
         <span className="muted insp-hint">[ ] inizio/fine qui</span>
         {props.onBoard && (
           <button className="btn sm" onClick={props.onBoard} title="Crea una lavagna di Trama Board con le posizioni di questa azione">
@@ -242,7 +244,7 @@ function ZonePicker({ value, onPick }: { value: { col: number; row: number } | n
           );
         }),
       )}
-      <span className="zone-arrow" aria-hidden>→</span>
+      <span className="zone-arrow" aria-hidden><Icon icon={ArrowRight} size={14} /></span>
     </div>
   );
 }

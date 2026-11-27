@@ -1,3 +1,5 @@
+import { X } from "lucide-react";
+import { Icon } from "./Icon";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 interface DialogProps {
@@ -93,7 +95,7 @@ export function Dialog({ title, onClose, children, footer, wide }: DialogProps) 
         <div className="dialog-head">
           <h2>{title}</h2>
           <button className="btn ghost sm icon dialog-close" onClick={onClose} aria-label="Chiudi" title="Chiudi (Esc)">
-            ✕
+            <Icon icon={X} />
           </button>
         </div>
         <div className="dialog-body">{children}</div>

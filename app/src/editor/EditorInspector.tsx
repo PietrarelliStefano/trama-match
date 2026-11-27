@@ -1,3 +1,5 @@
+import { ArrowDown, ArrowUp, Check as CheckIcon, ChevronDown, ChevronRight, RotateCcw, X } from "lucide-react";
+import { Icon } from "../components/Icon";
 import { useEffect, useRef, useState } from "react";
 import type { TagEvent } from "../api/types";
 import { formatTime } from "../lib/format";
@@ -195,11 +197,11 @@ function LineupRow({ card, player, starter, onLineup }: { card: LineupCard; play
         </optgroup>
       </select>
       {starter ? (
-        <button className="btn sm" onClick={() => onLineup(toBench(card, player.id))} title="Manda in panchina (il posto resta vuoto)" aria-label={`Manda ${playerName(player)} in panchina`}>↓</button>
+        <button className="btn sm" onClick={() => onLineup(toBench(card, player.id))} title="Manda in panchina (il posto resta vuoto)" aria-label={`Manda ${playerName(player)} in panchina`}><Icon icon={ArrowDown} /></button>
       ) : card.starters.length < 11 ? (
-        <button className="btn sm" onClick={() => onLineup(toEleven(card, player.id))} title="Metti tra i titolari, al centro del campo: poi trascinalo al suo posto" aria-label={`Metti ${playerName(player)} tra i titolari`}>↑</button>
+        <button className="btn sm" onClick={() => onLineup(toEleven(card, player.id))} title="Metti tra i titolari, al centro del campo: poi trascinalo al suo posto" aria-label={`Metti ${playerName(player)} tra i titolari`}><Icon icon={ArrowUp} /></button>
       ) : (
-        <button className="btn sm" onClick={() => onLineup(removeFromBench(card, player.id))} title="Togli dalla panchina" aria-label={`Togli ${playerName(player)} dalla panchina`}>×</button>
+        <button className="btn sm" onClick={() => onLineup(removeFromBench(card, player.id))} title="Togli dalla panchina" aria-label={`Togli ${playerName(player)} dalla panchina`}><Icon icon={X} /></button>
       )}
     </div>
   );
@@ -518,7 +520,7 @@ function Group({ id, open, summary, onToggle, children }: { id: GroupId; open: b
   return (
     <section className={`ei-group${open ? " open" : ""}`} id={`eg-group-${id}`}>
       <button type="button" className="ei-group-head" aria-expanded={open} aria-controls={`eg-group-${id}-body`} onClick={() => onToggle(id)}>
-        <span className="ei-group-caret" aria-hidden>{open ? "▾" : "▸"}</span>
+        <span className="ei-group-caret" aria-hidden>{open ? <Icon icon={ChevronDown} /> : <Icon icon={ChevronRight} />}</span>
         <span className="ei-group-title">{GROUP_TITLES[id]}</span>
         {summary && <span className="ei-group-sum muted tabular">{summary}</span>}
       </button>
@@ -667,7 +669,7 @@ function GraphicPanel(props: Props & { graphic: Graphic; item: Item }) {
       {has("rotation") && (
         <div className="ei-listrow">
           <Slide id="eg-rot" label={`Rotazione ${deg(g.rotation ?? 0)}°`} min={-180} max={180} value={deg(g.rotation ?? 0)} onChange={(v) => onGraphic({ rotation: (v * Math.PI) / 180 })} />
-          <button className="btn sm" disabled={!g.rotation} onClick={() => onGraphic({ rotation: 0 })} title="Azzera la rotazione" aria-label="Azzera la rotazione">↺</button>
+          <button className="btn sm" disabled={!g.rotation} onClick={() => onGraphic({ rotation: 0 })} title="Azzera la rotazione" aria-label="Azzera la rotazione"><Icon icon={RotateCcw} /></button>
         </div>
       )}
       {has("zoom") && (
@@ -823,7 +825,7 @@ function GroupPanel({ graphic: g, item, onSelectGraphic, onOther, onOthers, onDe
           <span><button className="btn ghost sm" onClick={() => onSelectGraphic(m.id)}>Pallino {i + 1}{m.id === g.id ? " ●" : ""}</button></span>
           <button className="btn sm" onClick={() => onOther(m.id, { points: resize(m, 0.85).points })} title="Rimpicciolisci">−</button>
           <button className="btn sm" onClick={() => onOther(m.id, { points: resize(m, 1.18).points })} title="Ingrandisci">+</button>
-          <button className={`btn sm${trackingId === m.id ? " primary" : ""}`} onClick={() => { onSelectGraphic(m.id); onTrackMode(trackingId === m.id ? null : m.id); }}>{m.tracks ? "Segue ✓" : "Segui"}</button>
+          <button className={`btn sm${trackingId === m.id ? " primary" : ""}`} onClick={() => { onSelectGraphic(m.id); onTrackMode(trackingId === m.id ? null : m.id); }}>{m.tracks ? <>Segue <Icon icon={CheckIcon} size={14} /></> : "Segui"}</button>
         </div>
       ))}
       <button id="eg-trackall" className="btn sm" disabled={trackBusy || item.kind !== "clip"} onClick={() => onAutoTrack(markers.map((m) => m.id), true)}>
@@ -832,7 +834,7 @@ function GroupPanel({ graphic: g, item, onSelectGraphic, onOther, onOthers, onDe
       {lines.map((l) => (
         <div key={l.id} className="ei-listrow">
           <span className="tabular">Linea {number(l.anchors?.[0])} ↔ {number(l.anchors?.[1])}</span>
-          <button className="btn sm" onClick={() => onDeleteOne(l.id)} title="Elimina questo collegamento" aria-label="Elimina questo collegamento">✕</button>
+          <button className="btn sm" onClick={() => onDeleteOne(l.id)} title="Elimina questo collegamento" aria-label="Elimina questo collegamento"><Icon icon={X} /></button>
         </div>
       ))}
       {markers.length > 1 && (

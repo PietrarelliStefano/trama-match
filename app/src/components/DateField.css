@@ -8,7 +8,7 @@
 .date-field-error {
   position: absolute; top: 100%; left: 0; z-index: 2; margin-top: 3px; padding: 2px 7px; white-space: nowrap;
   font-size: var(--fs-sm); color: var(--danger); background: var(--panel-2);
-  border: 1px solid color-mix(in srgb, var(--danger) 50%, transparent); border-radius: var(--r-sm);
+  border: 1px solid color-mix(in srgb, var(--danger) 50%, transparent); border-radius: var(--r-control);
   box-shadow: var(--shadow-md);
 }
 
@@ -21,7 +21,7 @@
 .date-cal-row { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
 .date-cal-weekday { text-align: center; font-size: var(--fs-xs); color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
 .date-cal-day {
-  height: 36px; padding: 0; border: 1px solid transparent; border-radius: var(--r-md);
+  height: 36px; padding: 0; border: 1px solid transparent; border-radius: var(--r-control);
   background: transparent; cursor: pointer; font-size: var(--fs-md);
 }
 .date-cal-day:hover { background: var(--raise); }

@@ -1,3 +1,5 @@
+import { ArrowLeft, ArrowRight, Keyboard } from "lucide-react";
+import { Icon } from "../components/Icon";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import type { ProjectWork } from "../api/types";
@@ -9,7 +11,7 @@ import { onJobEnd, useJobs, type Job } from "../lib/jobs";
 import { notify } from "../lib/notify";
 import { navigate, PAGES, type Page } from "../lib/router";
 import { useCommands } from "../lib/useCommands";
-import { PitchMark } from "../screens/ProjectsScreen";
+import { BrandMark } from "../components/BrandMark";
 import { nextStep, type NextStep } from "../screens/workStatus";
 import { AnalisiPage } from "./pages/AnalisiPage";
 import { EditorPage } from "./pages/EditorPage";
@@ -121,9 +123,9 @@ export function Workspace({ projectId, page }: Props) {
     <div className="ws">
       <header className="ws-head">
         <button className="btn ghost sm ws-back" onClick={() => navigate({ screen: "projects" })} title="Torna alle gare" aria-label="Torna alle gare">
-          ← <span className="ws-back-text">Gare</span>
+          <Icon icon={ArrowLeft} /> <span className="ws-back-text">Gare</span>
         </button>
-        <PitchMark />
+        <BrandMark size={22} />
         {project && (
           <div className="ws-title" title={[`${project.home_name} – ${project.away_name}`, project.competition, formatDate(project.match_date)].filter(Boolean).join(" · ")}>
             <span className="team">
@@ -165,7 +167,7 @@ export function Workspace({ projectId, page }: Props) {
             >
               <span className="ws-next-eyebrow" aria-hidden>Prossimo passo</span>
               <span className={`ws-next-label${step.tone === "warn" ? " warn-icon" : ""}`}>{step.label}</span>
-              <span aria-hidden>→</span>
+              <Icon icon={ArrowRight} size={14} />
             </button>
           )}
           {project && <JobsIndicator projectId={projectId} state={jobs} onOpen={openJob} />}
@@ -173,7 +175,7 @@ export function Workspace({ projectId, page }: Props) {
             <span aria-hidden>⌘K</span>
           </button>
           <button className="btn ghost sm ws-keys" onClick={() => commands.run("help:shortcuts")} title="Scorciatoie da tastiera (?)" aria-label="Scorciatoie da tastiera">
-            <span aria-hidden="true">⌨</span>
+            <Icon icon={Keyboard} />
           </button>
         </div>
       </header>

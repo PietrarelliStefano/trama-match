@@ -1,3 +1,5 @@
+import { Pencil } from "lucide-react";
+import { Icon } from "../components/Icon";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError } from "../api/client";
 import type { ReportMark, ReportPreviewInfo } from "../api/types";
@@ -221,7 +223,7 @@ const Page = memo(function Page({ n, url, marks, root, onBusy, onChoose }: PageP
       {shown ? <img src={shown.src} alt={`Pagina ${n} del report`} draggable={false} /> : <div className="report-page-wait">Pagina {n}</div>}
       {a && (
         <div className="report-page-area" style={{ left: `${a.x * 100}%`, top: `${a.y * 100}%`, width: `${a.w * 100}%`, height: `${a.h * 100}%` }}>
-          <span>✎ {hover!.label}</span>
+          <span><Icon icon={Pencil} size={14} /> {hover!.label}</span>
         </div>
       )}
     </div>

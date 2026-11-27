@@ -1,3 +1,5 @@
+import { Check } from "lucide-react";
+import { Icon } from "../components/Icon";
 import { useMemo, useState } from "react";
 import type { Player, TeamSide } from "../api/types";
 import { Dialog } from "../components/Dialog";
@@ -60,7 +62,7 @@ export function PlayerPicker({ players, firstTeam, teamNames, selected, onToggle
                   <span className="pp-num mono">{p.number ?? "–"}</span>
                   <span className="pp-name">{p.name}</span>
                   <span className="muted pp-team">{teamNames[p.team]}{p.starter ? "" : " · panchina"}</span>
-                  {selected.includes(p.id) && <span aria-hidden>✓</span>}
+                  {selected.includes(p.id) && <span aria-hidden><Icon icon={Check} size={14} /></span>}
                 </button>
               </li>
             ))}

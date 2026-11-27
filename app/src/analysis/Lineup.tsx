@@ -1,3 +1,5 @@
+import { ArrowLeft, ArrowRight, ChevronDown, ChevronRight, TriangleAlert } from "lucide-react";
+import { Icon } from "../components/Icon";
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import type { MatchEvent, Player, Project, TeamSide, Video } from "../api/types";
@@ -82,7 +84,7 @@ export function MatchLineups({ players, project, team, video, events, onFormatio
 
   const toggleButton = (
     <button className="btn ghost sm lineups-toggle" onClick={toggle} aria-expanded={!collapsed} title={collapsed ? "Mostra le formazioni" : "Nascondi le formazioni: più spazio alla pulsantiera"}>
-      <span aria-hidden="true">{collapsed ? "▸" : "▾"}</span> Formazioni
+      <span aria-hidden="true">{collapsed ? <Icon icon={ChevronRight} /> : <Icon icon={ChevronDown} />}</span> Formazioni
     </button>
   );
   if (collapsed) {
@@ -106,11 +108,11 @@ export function MatchLineups({ players, project, team, video, events, onFormatio
           <i className="lineups-swatch" style={{ background: left.color }} />
           <b className={left.side === team ? "" : "lineups-other"}>{left.name}</b>
           <FormationChip side={left.side} formation={left.lineup.formation} sources={project.formation_sources} onFormation={onFormation} />
-          <span className="muted" title="Verso dove attacca adesso">→</span>
+          <span className="muted" title="Verso dove attacca adesso"><Icon icon={ArrowRight} size={14} /></span>
         </div>
         {secondHalf != null && <span className="lineups-half muted">{flipped ? "2° tempo" : "1° tempo"}</span>}
         <div className="lineups-team end">
-          <span className="muted" title="Verso dove attacca adesso">←</span>
+          <span className="muted" title="Verso dove attacca adesso"><Icon icon={ArrowLeft} size={14} /></span>
           <FormationChip side={right.side} formation={right.lineup.formation} sources={project.formation_sources} onFormation={onFormation} />
           <b className={right.side === team ? "" : "lineups-other"}>{right.name}</b>
           <i className="lineups-swatch" style={{ background: right.color }} />
@@ -169,7 +171,7 @@ function FormationChip({ side, formation, sources, onFormation }: { side: TeamSi
   const detail = choices.map((c) => `${c.sources.join(", ")}: ${c.formation}`).join(" · ");
   return (
     <span className="lineups-conflict" title={`Le fonti non concordano sul modulo iniziale (${detail}). Scegli quello giusto guardando il video.`}>
-      <span className="lineups-warning" aria-hidden="true">⚠</span>
+      <span className="lineups-warning" aria-hidden="true"><Icon icon={TriangleAlert} size={14} /></span>
       <select
         className="lineups-formation"
         value={formation}

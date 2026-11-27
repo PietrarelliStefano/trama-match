@@ -1,3 +1,5 @@
+import { Pencil } from "lucide-react";
+import { Icon } from "../components/Icon";
 import { memo, useState } from "react";
 import type { SetPieceItem } from "../api/types";
 import { onGridKeyDown } from "./gridKeys";
@@ -40,7 +42,7 @@ const Item = memo(function Item({ it, side, hint, onChange }: { it: SetPieceItem
                     ) : (
                       <>
                         <span>{r.label}</span>
-                        <button className="btn ghost sm icon report-sp-rename" tabIndex={-1} title="Rinomina la riga" aria-label={`Rinomina ${r.label}`} onClick={() => setRenaming(ri)}>✎</button>
+                        <button className="btn ghost sm icon report-sp-rename" tabIndex={-1} title="Rinomina la riga" aria-label={`Rinomina ${r.label}`} onClick={() => setRenaming(ri)}><Icon icon={Pencil} /></button>
                       </>
                     )}
                   </th>

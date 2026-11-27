@@ -1,3 +1,5 @@
+import { ArrowLeftRight, ArrowRight, Check, X } from "lucide-react";
+import { Icon } from "../components/Icon";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { AnalysisData, AnalysisInfo, AnalysisObject, AnalysisSample, Project, TagEvent, TeamSide } from "../api/types";
 import type { Codebook } from "../analysis/codebook";
@@ -150,12 +152,12 @@ function TeamMapping({ project, data, info, onChange }: { project: Project; data
       {(["0", "1"] as const).map((k) => (
         <div key={k} className="ai-team">
           <i className="ai-swatch" style={{ background: clusterColor(data, Number(k) as 0 | 1) }} />
-          <span>→</span>
+          <span><Icon icon={ArrowRight} size={14} /></span>
           <i className="team-dot" style={{ background: map[k] === "home" ? project.home_color : project.away_color }} />
           <b>{names[map[k]]}</b>
         </div>
       ))}
-      <button className="btn ghost sm" onClick={swap} title="Le maglie sono assegnate alla squadra sbagliata">Scambia ⇄</button>
+      <button className="btn ghost sm" onClick={swap} title="Le maglie sono assegnate alla squadra sbagliata">Scambia <Icon icon={ArrowLeftRight} size={14} /></button>
     </div>
   );
 }
@@ -227,7 +229,7 @@ function MiniPitch({ project, data, info, getTime, secondHalf, onChange }: { pro
         <span className="ai-minipitch-dir">
           {!info.team_map.home_attacks && (
             <button className="btn sm" onClick={confirm} title="Le porte scritte qui sono come nel video in questo momento: se è così, conferma (serve anche ad assegnare i portieri)">
-              Stimata · conferma ✓
+              Stimata · conferma <Icon icon={Check} size={14} />
             </button>
           )}
           <button
@@ -235,7 +237,7 @@ function MiniPitch({ project, data, info, getTime, secondHalf, onChange }: { pro
             onClick={flip}
             title={info.team_map.home_attacks ? "Direzione d'attacco confermata: invertila se è sbagliata" : "La stima è sbagliata: inverti le porte"}
           >
-            Inverti porte ⇄
+            Inverti porte <Icon icon={ArrowLeftRight} size={14} />
           </button>
         </span>
         <span>Porta {homeLeft ? project.away_name : project.home_name}</span>
@@ -307,7 +309,7 @@ export function AiSettings({ onClose, canPropose, proposing, hasProposals, onPro
       )}
       <div className="ai-settings-head">
         <h3>Impostazioni AI</h3>
-        <button className="btn ghost sm icon" onClick={onClose} title="Chiudi (Esc)" aria-label="Chiudi le impostazioni AI">✕</button>
+        <button className="btn ghost sm icon" onClick={onClose} title="Chiudi (Esc)" aria-label="Chiudi le impostazioni AI"><Icon icon={X} /></button>
       </div>
       <section className="ai-settings-section">
         <h4>Proposte</h4>

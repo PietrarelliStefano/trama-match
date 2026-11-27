@@ -1,0 +1,116 @@
+// Schermate delle pagine principali per i blocchi estetici (docs/PIANO_ESTETICA.md): prima e dopo, a 1280 e 390 px.
+//
+//   node scripts/schermate.mjs <cartella di uscita>
+//
+// Serve l'interfaccia costruita (cd app && npm run build) e il motore installato (engine/.venv). Lo script avvia il
+// motore su una cartella dati temporanea, crea una gara di prova (video WebM sintetico, rose, tag, proposte, un montaggio
+// e un report) e fotografa Gare, Gara, Analisi (Taggare e Rivedere), Editor ed Export, Report. Non tocca i dati veri.
+// Trama Match ha solo il tema scuro: le schermate sono tutte in quello.
+import { spawn, execFileSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+const { chromium } = require("playwright");
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const out = path.resolve(process.argv[2] ?? "schermate");
+mkdirSync(out, { recursive: true });
+const home = mkdtempSync(path.join(tmpdir(), "trama-schermate-"));
+const port = 8790 + Math.floor(Math.random() * 100);
+const base = `http://127.0.0.1:${port}`;
+
+const engine = spawn(path.join(root, "engine/.venv/bin/python"), ["-m", "trama_match.main"], {
+  env: { ...process.env, TRAMA_MATCH_HOME: home, TRAMA_MATCH_PORT: String(port), TRAMA_MATCH_STATIC_DIR: path.join(root, "app/dist") },
+  stdio: "ignore",
+});
+
+async function api(method, url, body) {
+  const res = await fetch(base + url, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+  if (!res.ok) throw new Error(`${method} ${url}: ${res.status} ${await res.text()}`);
+  return res.status === 204 ? null : res.json();
+}
+
+async function ready() {
+  for (let i = 0; i < 100; i++) {
+    try {
+      if ((await fetch(base + "/api/health")).ok) return;
+    } catch { /* not up yet */ }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  throw new Error("Il motore non parte");
+}
+
+function event(id, video, start, end, moment, owner, phase, extra = {}) {
+  const attack = owner === "home";
+  return {
+    id, video_id: video, kind: "moment", moment, owner, attack_phase: attack ? phase : "", defense_phase: attack ? "" : phase,
+    code: "", at: null, start, end, labels: {}, players: [], note: "", origin: "manual", status: "confirmed", ...extra,
+  };
+}
+
+try {
+  await ready();
+  const video = path.join(home, "partita.webm");
+  execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=25:duration=120",
+    "-c:v", "libvpx-vp9", "-b:v", "300k", "-deadline", "realtime", "-cpu-used", "8", video]);
+  const project = await api("POST", "/api/projects", {
+    home_name: "Frosinone", away_name: "Sassuolo", name: "Frosinone – Sassuolo", competition: "Serie A", match_date: "2026-10-16",
+    venue: "Stirpe", home_color: "#F2C230", away_color: "#1E8F4E",
+  });
+  await api("PATCH", `/api/projects/${project.id}`, { analysis_team: "home", home_formation: "4-3-3", away_formation: "4-2-3-1" });
+  const v = await api("POST", `/api/projects/${project.id}/videos`, { path: video, part: "ALTRO" });
+  await api("PATCH", `/api/projects/${project.id}/videos/${v.id}`, { kickoff_offset: 2.5, second_half: 60 });
+  const players = (prefix, n) => Array.from({ length: 14 }, (_, i) => ({
+    number: i + 1, name: `${prefix} ${String.fromCharCode(65 + i)}.`, role: i === 0 ? "G" : i < 5 ? "D" : i < 8 ? "M" : "F",
+    starter: i < 11, minutes: i < 11 ? 90 : 0,
+  }));
+  await api("PUT", `/api/projects/${project.id}/players/home`, { players: players("Rossi", 14) });
+  await api("PUT", `/api/projects/${project.id}/players/away`, { players: players("Bianchi", 14) });
+  const phases = [["possesso", "home", "costruzione_bassa"], ["possesso", "away", "pressing_alto"], ["transizione", "home", "contropiede"],
+    ["possesso", "home", "sviluppo_medio"], ["transizione", "away", "riaggressione"], ["possesso", "away", "blocco_medio"]];
+  const upsert = phases.map(([moment, owner, phase], i) => event(`t${i}`, v.id, 5 + i * 14, 17 + i * 14, moment, owner, phase));
+  upsert.push(event("p1", v.id, 92, 104, "possesso", "home", "sviluppo_alto", {
+    origin: "ai", status: "proposed", ai_score: 0.72, ai_reason: "Palla oltre la metà campo per 9 s con 6 giocatori avanti",
+  }));
+  await api("POST", `/api/projects/${project.id}/events/batch`, { upsert, delete: [] });
+  await api("POST", `/api/projects/${project.id}/sequences`, { name: "Costruzione dal basso", doc: null });
+  await api("POST", "/api/reports", { name: "Frosinone: ultime partite" });
+
+  const browser = await chromium.launch();
+  const pages = [
+    ["01-gare", "#/"],
+    ["02-gara", `#/p/${project.id}/gara`],
+    ["03-analisi", `#/p/${project.id}/analisi`],
+    ["05-editor", `#/p/${project.id}/editor`],
+    ["06-export", `#/p/${project.id}/export`],
+    ["07-report", `#/p/${project.id}/report`],
+  ];
+  for (const [width, height, suffix] of [[1280, 800, "1280"], [390, 844, "390"]]) {
+    const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 });
+    const page = await ctx.newPage();
+    for (const [name, hash] of pages) {
+      await page.goto(`${base}/${hash}`);
+      await page.waitForLoadState("networkidle");
+      await page.waitForTimeout(800);
+      await page.screenshot({ path: path.join(out, `${name}-${suffix}.png`), fullPage: false });
+      if (name === "03-analisi") {
+        const review = page.getByText(/^Rivedere/).first();
+        if (await review.count()) {
+          await review.click();
+          await page.waitForTimeout(600);
+          await page.screenshot({ path: path.join(out, `04-analisi-rivedere-${suffix}.png`), fullPage: false });
+        }
+      }
+    }
+    await ctx.close();
+  }
+  await browser.close();
+  console.log(`Schermate in ${out}`);
+} finally {
+  engine.kill();
+  rmSync(home, { recursive: true, force: true });
+}

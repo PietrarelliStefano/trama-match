@@ -1,3 +1,6 @@
+import { ArrowRight, Keyboard } from "lucide-react";
+import { Icon } from "../components/Icon";
+import { BrandMark } from "../components/BrandMark";
 import { useEffect, useMemo, useState } from "react";
 import { commands, onFileDrop } from "../lib/commands";
 import { notify } from "../lib/notify";
@@ -144,7 +147,7 @@ export function ProjectsScreen() {
       {dropping && <div className="projects-drop" aria-hidden>Rilascia il video per creare una nuova gara</div>}
       <header className="projects-head">
         <div className="brand">
-          <PitchMark />
+          <BrandMark />
           <h1>Trama Match</h1>
         </div>
         <div className="projects-actions">
@@ -152,7 +155,7 @@ export function ProjectsScreen() {
             <span aria-hidden>⌘K</span>
           </button>
           <button className="btn ghost sm projects-key" onClick={() => commands.run("help:shortcuts")} title="Scorciatoie da tastiera (?)" aria-label="Scorciatoie da tastiera">
-            <span aria-hidden>⌨</span>
+            <Icon icon={Keyboard} />
           </button>
           <button className="btn primary" onClick={() => setCreating(true)} title="Nuova gara (⌘N)">
             Nuova gara
@@ -269,7 +272,7 @@ export function ProjectsScreen() {
                 <button className={`match-next${step.tone ? ` ${step.tone}` : ""}`} onClick={() => take(p.id, step)} title={step.title} aria-label={`Prossimo passo per ${p.name}: ${step.label}`}>
                   <span className="match-next-eyebrow">Prossimo passo</span>
                   <span className={`match-next-label${step.tone === "warn" ? " warn-icon" : ""}`}>{step.label}</span>
-                  <span aria-hidden>→</span>
+                  <Icon icon={ArrowRight} size={14} />
                 </button>
               )}
               <button

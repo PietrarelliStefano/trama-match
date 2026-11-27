@@ -1,3 +1,5 @@
+import { Pause, Play, StepBack, StepForward } from "lucide-react";
+import { Icon } from "./Icon";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { formatTime } from "../lib/format";
 import { isTyping } from "../lib/keys";
@@ -209,11 +211,11 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
         <div className="player-buttons">
           <button className="btn ghost sm" onClick={() => nudge(-10)} disabled={!src} title="−10 s (⇧←)">−10</button>
           <button className="btn ghost sm" onClick={() => nudge(-2)} disabled={!src} title="−2 s (←)">−2</button>
-          <button className="btn ghost sm icon" onClick={() => step(-1)} disabled={!src} title="Fotogramma precedente (,)" aria-label="Fotogramma precedente">◀︎|</button>
+          <button className="btn ghost sm icon" onClick={() => step(-1)} disabled={!src} title="Fotogramma precedente (,)" aria-label="Fotogramma precedente"><Icon icon={StepBack} />|</button>
           <button className="btn sm player-play" onClick={toggle} disabled={!src} title="Riproduci/pausa (spazio)" aria-label={playing ? "Pausa" : "Riproduci"}>
-            {playing ? "❚❚" : "▶"}
+            {playing ? <Icon icon={Pause} /> : <Icon icon={Play} />}
           </button>
-          <button className="btn ghost sm icon" onClick={() => step(1)} disabled={!src} title="Fotogramma successivo (.)" aria-label="Fotogramma successivo">|▶︎</button>
+          <button className="btn ghost sm icon" onClick={() => step(1)} disabled={!src} title="Fotogramma successivo (.)" aria-label="Fotogramma successivo"><Icon icon={StepForward} /></button>
           <button className="btn ghost sm" onClick={() => nudge(2)} disabled={!src} title="+2 s (→)">+2</button>
           <button className="btn ghost sm" onClick={() => nudge(10)} disabled={!src} title="+10 s (⇧→)">+10</button>
         </div>

@@ -6,6 +6,8 @@
  * seen (lib/virtualList.ts). Keys: ↑ ↓ every item, ← → the proposals, A accept, E accept and edit, X reject,
  * Enter play. A confirmed tag selected opens the inspector of the page; a proposal its detail under the list.
  */
+import { ArrowDown, ArrowRight, ArrowUp, Check, ChevronDown, ChevronRight, Ellipsis, Play, Star } from "lucide-react";
+import { Icon } from "../components/Icon";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { TagEvent, TeamSide, Video } from "../api/types";
 import { FLAGS, MOMENTO_INFO, type Codebook, type Momento } from "../analysis/codebook";
@@ -372,11 +374,11 @@ export function ReviewQueue({ events, team, book, canPropose, proposing = false,
               {shown.length} in elenco{proposalsShown.length ? ` · ${proposalsShown.length} da rivedere` : ""}
             </span>
             <button className="btn ghost sm" onClick={() => onPlay(flat)} disabled={!flat.length} title="Riproduci in sequenza le clip in elenco, nell'ordine dell'elenco">
-              ▶ Riproduci
+              <Icon icon={Play} /> Riproduci
             </button>
             <div className="rq-more" ref={menuRef} onKeyDown={(e) => { if (e.key === "Escape" && menu) { e.stopPropagation(); setMenu(false); } }}>
               <button className="btn ghost bordered sm icon" onClick={() => setMenu((m) => !m)} aria-haspopup="menu" aria-expanded={menu} aria-label="Azioni sulle proposte in elenco" title="Azioni sulle proposte in elenco">
-                ⋯
+                <Icon icon={Ellipsis} />
               </button>
               {menu && (
                 <div className="rq-menu" role="menu">
@@ -585,19 +587,19 @@ function ItemRow({ item, group: g, pos, selected, minute, team, byImportance, su
         {outcome && <span className="muted"> · {outcome}</span>}
         {typeof p.labels.zona === "string" && <span className="muted"> · {zoneName(p.labels.zona, p.owner, team)}</span>}
       </span>
-      {sub && <span className="rq-sub muted" title="Sottofase suggerita dal tracking">→ {SUBPHASE_NAME[sub]}</span>}
+      {sub && <span className="rq-sub muted" title="Sottofase suggerita dal tracking"><Icon icon={ArrowRight} size={12} /> {SUBPHASE_NAME[sub]}</span>}
       {edges.length > 0 && (
         <span className="rq-edge" title={`Al limite tra ${edges.map((x) => `${x.between[0]} e ${x.between[1]}`).join(", ")}: guardala prima di accettarla`}>≈</span>
       )}
       {rank && (
         <span className="rq-eff tabular" title={`${rank.position}ª tra i ${rank.list === "forza" ? "punti di forza" : "punti deboli"} di questo codice${rank.effectiveness !== null ? ` · efficacia della clip ${Math.round(rank.effectiveness * 100)}%` : ""}`}>
-          <b>{rank.list === "forza" ? "▲" : "▼"} {rank.position}ª</b>
+          <b>{rank.list === "forza" ? <Icon icon={ArrowUp} size={12} /> : <Icon icon={ArrowDown} size={12} />} {rank.position}ª</b>
           {rank.effectiveness !== null && <span className="muted"> {Math.round(rank.effectiveness * 100)}%</span>}
         </span>
       )}
-      {flags.length > 0 && <span className="rq-flag" title={flags.map((f) => FLAGS.find((x) => x.id === f)?.name).join(", ")}>★</span>}
+      {flags.length > 0 && <span className="rq-flag" title={flags.map((f) => FLAGS.find((x) => x.id === f)?.name).join(", ")}><Icon icon={Star} size={12} /></span>}
       {!proposal ? (
-        <span className="rq-origin ok" title={imported ? "Tag confermato (importato)" : p.origin === "ai" ? "Tag confermato (proposta dell'AI accettata)" : "Tag confermato"}>✓</span>
+        <span className="rq-origin ok" title={imported ? "Tag confermato (importato)" : p.origin === "ai" ? "Tag confermato (proposta dell'AI accettata)" : "Tag confermato"}><Icon icon={Check} size={14} /></span>
       ) : imported ? (
         <span className="rq-origin muted" title="Proposta importata: i tagli sono quelli del file. Non ancora ordinata">imp.</span>
       ) : p.ai_score == null ? (
@@ -682,7 +684,7 @@ function Detail({ p, name, ranked, list, onAccept, onEdit, onReject, onPlay, gen
         {suggestion?.phase && onAcceptPlain && <button className="btn sm" onClick={onAcceptPlain} title="Accetta senza la sottofase suggerita">Tieni generica</button>}
         <button className="btn sm" onClick={onEdit}>Modifica (E)</button>
         <button className="btn sm" onClick={onReject}>Scarta (X)</button>
-        <button className="btn ghost sm" onClick={onPlay}>▶ (Invio)</button>
+        <button className="btn ghost sm" onClick={onPlay}><Icon icon={Play} /> Riproduci (Invio)</button>
       </div>
     </div>
   );
@@ -739,7 +741,7 @@ function GroupHead({ group, team, book, list, n, onN, onAccept, open, onOpen }: 
         </p>
       ) : r && (
         <button className="rq-patterns-toggle muted" onClick={onOpen} aria-expanded={open} disabled={!count}>
-          <span aria-hidden="true">{count ? (open ? "▾" : "▸") : "·"}</span>{" "}
+          <span aria-hidden="true">{count ? (open ? <Icon icon={ChevronDown} /> : <Icon icon={ChevronRight} />) : "·"}</span>{" "}
           {count ? `${count} ${count === 1 ? "situazione ricorrente" : "situazioni ricorrenti"}` : r.code === "rigore" || r.code === "calcio_inizio" ? "Ordinate solo per efficacia" : "Nessuna situazione ricorrente"}
           {r.matches > 1 ? ` in ${r.matches} partite` : ""} · efficacia media {Math.round(r.mean * 100)}%
         </button>

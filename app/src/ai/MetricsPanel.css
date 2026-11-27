@@ -38,7 +38,7 @@
 .mx-playhead { position: absolute; left: 0; bottom: 0; width: 1px; background: var(--accent); pointer-events: none; opacity: 0.8; }
 .mx-tip {
   position: absolute; top: 14px; transform: translateX(8px); z-index: 2; pointer-events: none;
-  display: grid; gap: 1px; padding: 4px 7px; border-radius: var(--r-sm); white-space: nowrap;
+  display: grid; gap: 1px; padding: 4px 7px; border-radius: 0; white-space: nowrap;
   background: var(--panel-2); border: 1px solid var(--line-strong); box-shadow: var(--shadow-md); font-size: var(--fs-xs);
 }
 .mx-tip.left { transform: translateX(calc(-100% - 8px)); }

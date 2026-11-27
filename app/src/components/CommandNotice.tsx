@@ -1,3 +1,5 @@
+import { X } from "lucide-react";
+import { Icon } from "./Icon";
 import { useSyncExternalStore } from "react";
 import { notices } from "../lib/notify";
 import "./CommandNotice.css";
@@ -34,7 +36,7 @@ export function NoticeHost() {
           )}
           {!n.subtle && (
             <button className="btn ghost sm icon notice-close" onClick={() => notices.dismiss(n.id)} aria-label="Chiudi l'avviso" title="Chiudi">
-              ✕
+              <Icon icon={X} />
             </button>
           )}
         </div>
