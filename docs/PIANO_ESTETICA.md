@@ -22,7 +22,7 @@ Chiudere le incoerenze rimaste dopo il piano 2.0 e portare Trama Match alla stes
 | E5 | Telefono: elenchi compatti, schede, avvisi | rosa di 24 giocatori in meno di 5 schermate | 1–2 |
 | E6 | Libreria, miniature, grafico del carico | schede allineate, miniature uguali | 1 |
 | E7 | Modalità campo leggibile all'aperto | testo ≥ 16 px, comandi a tutta larghezza | 1 |
-| E8 | `Select` della suite al posto dei menu nativi (facoltativo, da decidere) | nessun `<select>` nativo nelle pagine | 1–2 |
+| E8 | `Select` della suite su computer, menu nativi sul telefono | nessun `<select>` nativo sopra il punto di rottura del telefono | 1–2 |
 
 ### E1 — Intestazioni
 - Oggi convivono due forme: «Settimana», «Lavagne» (minuscolo, briciola grigia «Train · U19 Prova») e «PARTITE», «ROSA», «LIBRERIA» (maiuscolo, briciola colorata). La regola 2.0 è il minuscolo: tutte le pagine passano a `PageHeader` con la prima forma; il colore del prodotto resta solo nel segno accanto alla briciola.
@@ -31,7 +31,7 @@ Chiudere le incoerenze rimaste dopo il piano 2.0 e portare Trama Match alla stes
 
 ### E2 — Azioni
 - Pulsanti dell'AI («Proponi la settimana con l'AI», «Crea con l'assistente»): via il bordo blu fisso, che sembra un focus; variante con l'icona dell'assistente e bordo neutro. Il blu resta solo all'anello di focus.
-- Lavagna: oggi «Presenta» e «Riproduci» sono entrambi ambra e «Riproduci» compare due volte. Proposta: ambra a «Riproduci» sul campo (l'azione più usata), «Presenta» neutro, il selettore in alto diventa «Modifica / Anteprima». Alternativa: ambra a «Presenta» e ▶ neutro sul campo.
+- Lavagna: oggi «Presenta» e «Riproduci» sono entrambi ambra e «Riproduci» compare due volte. Deciso (Stefano, 27/11): ambra a «Riproduci» sul campo (l'azione più usata), «Presenta» neutro, il selettore in alto diventa «Modifica / Anteprima».
 - Settimana: quattro pulsanti di pari peso più «…». Restano visibili «Proponi la settimana» e «Condividi»; «Partita della settimana» e «Copia e modelli» nel menu «…».
 - Accettazione: controllo e2e «al massimo un pulsante ambra visibile per schermata» su tutte le pagine del giro.
 
@@ -60,14 +60,14 @@ Chiudere le incoerenze rimaste dopo il piano 2.0 e portare Trama Match alla stes
 ### E7 — Modalità campo
 - Etichette da 11–12 a 16 px, testo dell'esercizio 18 px, cronometro dominante, «Pausa» e «Da capo» a tutta larghezza, velocità nel menu. Offline invariato.
 
-### E8 — `Select` (da decidere)
-- I menu nativi stonano con il resto, ma sul telefono il selettore di sistema è più comodo. Proposta: componente della suite su computer, nativo sotto il punto di rottura del telefono. Si fa solo con il sì di Stefano.
+### E8 — `Select`
+- Deciso (Stefano, 27/11): componente della suite su computer, menu nativo sotto il punto di rottura del telefono, dove il selettore di sistema è più comodo. Un solo componente in `@trama/ui` che sceglie da sé; tastiera completa (frecce, Invio, Esc, ricerca per lettera) e voce nel catalogo.
 
 ## Blocchi del repo `trama-match`
 
 | PR | Contenuto | Uscita | Sessioni |
 |---|---|---|---|
-| EM1 | Unire la PR #18 (titoli della suite, taglio sul pulsante principale) | `main` con i token 2.0 nelle forme | — |
+| ~~EM1~~ | ~~Unire la PR #18~~ **fatto** il 27/11 (`a46c0ed`); da vedere nella finestra del Mac | `main` con i token 2.0 nelle forme | — |
 | EM2 | Forme: raggi dai token (angoli vivi), titoli e numeri in Barlow Condensed, marchio «T» ambra in testata, icone `lucide-react` al posto dei simboli Unicode | Gare, Gara, Analisi, Editor affiancabili alla suite | 1–2 |
 | EM3 | Dialog, DateField, paletta ⌘K e pulsanti sulla specifica di `@trama/ui` | stesso aspetto e stessa tastiera della suite | 1–2 |
 | EM4 | Gara: «Imposta il calcio d'inizio» una sola volta, dove si agisce; «non impostato» in Inter, monospace solo per i codici tempo | un solo avviso per pagina | 1 |
@@ -77,9 +77,9 @@ Chiudere le incoerenze rimaste dopo il piano 2.0 e portare Trama Match alla stes
 Vincoli: `lucide-react` entra come dipendenza inclusa nel pacchetto (l'app funziona offline); `styles/tokens.test.ts` resta verde; i test di `analysis/`, `ai/` ed `editor/` non si toccano. Da vedere nella finestra del Mac prima del merge (WKWebView).
 
 ## Ordine
-`E1 → E2`, poi `E3…E7` in parallelo; `E8` solo se approvato. In `trama-match`: `EM1 → EM2 → EM3`, poi `EM4…EM6` in parallelo.
+`E1 → E2`, poi `E3…E8` in parallelo (E3 ed E4 dopo C2 di `PIANO_CRITICITA.md`: toccano gli stessi file). In `trama-match`: `EM2 → EM3` dopo CM2, poi `EM4…EM6` in parallelo.
 
-Totale: 13 PR (14 con E8), 13–18 sessioni.
+Totale: 13 PR da fare (EM1 già chiusa), 13–18 sessioni.
 
 ## Lista di controllo di ogni PR
 - e2e e test del pacchetto verdi; contrasto ≥ 4,5:1 e bersagli ≥ 44 px ancora misurati
@@ -88,12 +88,12 @@ Totale: 13 PR (14 con E8), 13–18 sessioni.
 - tastiera: Tab, Esc, focus blu visibile
 - `styles-budget.json` abbassato; `docs/STATO.md` aggiornato
 
-## Decisioni da prendere
-- E2: quale azione resta ambra nella lavagna.
-- E8: `Select` della suite sì o no.
+## Decisioni prese (27/11/2026, Stefano)
+- E2: nella lavagna resta ambra «Riproduci» sul campo.
+- E8: `Select` della suite su computer, nativo sul telefono.
 
 ## Avvio in Claude Code
 Repo `trama`:
-> Leggi `CLAUDE.md`, `docs/STATO.md`, `docs/BRAND.md` e `docs/PIANO_ESTETICA.md`. Esegui il blocco E1: solo aspetto, nessuna funzione o rotta cambia. Prima lancia l'e2e con `SHOTS` per le schermate di partenza, poi lavora, rilancia e allega prima e dopo alla PR. A PR unita aggiorna `docs/STATO.md` e passa al blocco successivo. Fermati alle voci in «Decisioni da prendere».
+> Leggi `CLAUDE.md`, `docs/STATO.md`, `docs/BRAND.md` e `docs/PIANO_ESTETICA.md`. Esegui il blocco E1: solo aspetto, nessuna funzione o rotta cambia. Prima lancia l'e2e con `SHOTS` per le schermate di partenza, poi lavora, rilancia e allega prima e dopo alla PR. A PR unita aggiorna `docs/STATO.md` e passa al blocco successivo. Fermati e chiedi se un caso non è coperto dal piano.
 
 Repo `trama-match`: stessa frase, partendo da EM2, con `docs/PIANO_ESTETICA.md` e la specifica dei componenti in `vendor/trama/`.
