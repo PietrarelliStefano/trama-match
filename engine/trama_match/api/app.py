@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from typing import Any
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -54,6 +55,14 @@ def _host_name(header: str) -> str:
     return header.rsplit(":", 1)[0] if header.count(":") == 1 else header
 
 
+def _origin_name(header: str) -> str | None:
+    """The host name of an Origin header ("http://[::1]:5173" → "::1"); None when it names no host ("null")."""
+    try:
+        return urlsplit(header.strip()).hostname
+    except ValueError:
+        return None
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or load_settings()
     store = ProjectStore(settings.projects_dir)
@@ -74,6 +83,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def only_local_names(request: Request, call_next):
         if _host_name(request.headers.get("host", "")) not in hosts:
             return JSONResponse({"detail": "Indirizzo non consentito: apri Trama Match da http://127.0.0.1"}, status_code=400)
+        # A page of another site open in the same browser can send requests here (the Host is right: it is the
+        # analyst's browser that sends them) and the browser marks them with that site's Origin. Requests without
+        # an Origin (navigations, <video>, tools on the Mac) are not marked and stay allowed; "null" (sandboxed
+        # frames, file:// pages) is something the app never sends, so it is refused like another site.
+        origin = request.headers.get("origin")
+        if origin is not None and _origin_name(origin) not in hosts:
+            return JSONResponse({"detail": "Richiesta da un'altra pagina non consentita: usa Trama Match da http://127.0.0.1"}, status_code=403)
         return await call_next(request)
 
     @app.exception_handler(NotFound)

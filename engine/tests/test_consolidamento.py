@@ -278,6 +278,38 @@ def test_only_local_host_names_are_answered(client):
     assert refused.status_code == 400 and "non consentito" in refused.json()["detail"]
 
 
+def test_requests_from_other_sites_are_refused(client):
+    """CM5: a page of another site in the same browser reaches 127.0.0.1 with the right Host, but its Origin tells."""
+    for origin in ("https://attacker.example", "http://evil.test:8765", "null", "http://127.0.0.1.evil.test"):
+        refused = client.post("/api/projects", json={"home_name": "A", "away_name": "B"}, headers={"origin": origin})
+        assert refused.status_code == 403, origin
+        assert "altra pagina" in refused.json()["detail"]
+        assert client.get("/api/projects", headers={"origin": origin}).status_code == 403
+    assert client.get("/api/projects").json() == []   # nothing was created
+
+
+def test_the_app_window_and_the_browser_keep_working(client):
+    """The Mac window and ./start.sh (same origin), the Vite dev server (localhost:5173) and requests without Origin."""
+    for origin in ("http://127.0.0.1:8765", "http://localhost:5173", "http://[::1]:8765", "http://testserver"):
+        made = client.post("/api/projects", json={"home_name": "A", "away_name": "B"}, headers={"origin": origin})
+        assert made.status_code == 201, origin
+    assert client.get("/api/health").status_code == 200
+    assert len(client.get("/api/projects").json()) == 4
+
+
+def test_extra_allowed_hosts_count_for_the_origin_too(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from trama_match.api.app import create_app
+    from trama_match.config import Settings
+
+    monkeypatch.setenv("TRAMA_MATCH_ALLOWED_HOSTS", "studio.local")
+    settings = Settings(home=tmp_path / "home", host="127.0.0.1", port=0, static_dir=None)
+    with TestClient(create_app(settings)) as c:
+        assert c.get("/api/health", headers={"origin": "http://studio.local:8765"}).status_code == 200
+        assert c.get("/api/health", headers={"origin": "http://other.local"}).status_code == 403
+
+
 # -- C: small API errors -----------------------------------------------------------------
 
 
