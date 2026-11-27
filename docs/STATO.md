@@ -3,7 +3,7 @@
 Il punto della situazione per chi riprende il progetto (una nuova sessione di Claude o l'analista).
 `CLAUDE.md` dice com'è fatto il programma, `PROGETTAZIONE.md` perché; qui: a che punto siamo,
 come si lavora con l'analista, cosa è stato tarato e con quali numeri, cosa resta aperto.
-Aggiornato al **22 novembre 2026**: tienilo aggiornato alla fine di ogni blocco di lavoro.
+Aggiornato al **27 novembre 2026**: tienilo aggiornato alla fine di ogni blocco di lavoro.
 
 ## Come si lavora
 
@@ -291,6 +291,8 @@ l'uso personale); chiave AI dal server di Trama; `.app` autonoma firmata e notar
 
 **Piani di azione del 27/11/2026** (dall'analisi dei due repo): `docs/PIANO_CRITICITA.md` (C1 e C2 prima della prova sul campo A1), `docs/PIANO_ESTETICA.md`, `docs/PIANO_FUNZIONALITA.md` (dopo A2, salvo F2). Ogni piano ha in fondo la frase di avvio; chi prende un blocco scrive qui «in corso: blocco, data».
 
+- **CM1** chiuso (la #18 è unita). **CM2** (27/11/2026): ESLint 9 in `app/eslint.config.js` (base consigliata JS e typescript-eslint, regole degli hook React, `_` iniziale = valore lasciato fuori apposta), `npm run lint` con zero avvisi; ruff in `ruff.toml` alla radice (solo `E4`, `E9`, `F`: errori veri, lo stile compatto resta e non si riformatta; esclusi i prototipi in `scripts/eval/prototipi`); tutti e due nel CI. Dipendenze: `vite` 6.4, `vitest` **4.1.12** (il piano diceva 3, ma con vitest 3 `npm audit` resta rosso: tinypool e `@vitest/mocker` sono vulnerabili fino alla 4.1.11), `vite-node` a parte per `scripts/eval/`, `typescript` fermo a 5.6 (la 5.9 cambia i tipi di `ImageData` e non è di questo blocco), pacchetto `trama-match-app`. `npm audit` pulito. **Da confermare con la suite**: le regole ESLint sono quelle consigliate, non copiate dal repo `trama` (la sessione non poteva leggerlo); se la suite ne ha altre, si aggiungono in un blocco a parte.
+
 1. **Fasi di gioco** (transizioni, pressing alto / blocco medio / blocco basso, costruzione): non verificabili con ESPN.
    Servono le decisioni dell'analista (accetta / scarta / correggi in coda) su almeno 15–20 minuti, poi uno zip della
    gara: "Qualità AI" e `quality.ts` danno precisione per tipo.
@@ -318,6 +320,7 @@ l'uso personale); chiave AI dal server di Trama; `.app` autonoma firmata e notar
 
 ## Errori da non ripetere
 
+- npm 10 (quello di Node 22) si ferma con `Cannot read properties of null (reading 'edgesOut')` quando aggiunge vitest 4 (dipendenze facoltative tra pari): il lockfile va rigenerato con `npx npm@11 install`; `npm ci` di npm 10 lo legge senza problemi (è ciò che usa il CI).
 - La finestra dell'app (WKWebView) può tenersi in cache `index.html` e riaprire una versione vecchia senza chiedere nulla al motore. Ora la pagina esce con `Cache-Control: no-cache` e la finestra apre `/?v=<data della build>`. Per capire quale versione gira: cerca `GET /assets/index-` in `Dati/log/matchmind.log`.
 - `pkill -f <schema>` dentro un comando Bash uccide anche la shell che lo esegue: `for p in $(pgrep -f "[u]vicorn"); do kill $p; done`, in un comando separato.
 - Il Mac ha bash 3.2: `"$VAR…"` (carattere non ASCII subito dopo il nome) dà "unbound variable"; scrivere `${VAR}…`.

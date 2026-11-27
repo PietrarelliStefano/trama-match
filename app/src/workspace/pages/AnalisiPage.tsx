@@ -397,8 +397,11 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
     return () => cancelAnimationFrame(raf);
   }, [playlist, getTime]);
 
-  const selectedReading = selected ? readEvent(selected, team, book) : null;
-  const groups = selected && selectedReading ? groupsFor(selected, selectedReading, book) : [];
+  const selectedReading = useMemo(() => (selected ? readEvent(selected, team, book) : null), [selected, team, book]);
+  const groups = useMemo(
+    () => (selected && selectedReading ? groupsFor(selected, selectedReading, book) : []),
+    [selected, selectedReading, book],
+  );
 
   const proposalSelected = !!proposalId && state.events.some((e) => e.id === proposalId && e.status === "proposed");
   const modeRef = useRef(mode);

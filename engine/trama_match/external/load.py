@@ -11,9 +11,9 @@ import math
 from pathlib import Path
 from typing import Any, Callable
 
-Progress = Callable[[float], None]   # share of the reading done (0..1); may raise to stop the import
-
 from .model import ExtEvent, ExtFrame, ExtMatch, ExtPlayer
+
+Progress = Callable[[float], None]   # share of the reading done (0..1); may raise to stop the import
 
 LENGTH, WIDTH = 105.0, 68.0
 STEP_S = 0.2   # Trama Match analyses 5 samples a second

@@ -21,7 +21,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "httpx2>=2"]
+dev = ["pytest>=8", "httpx2>=2", "ruff>=0.16,<0.17"]
 # Mac app (scripts/make-mac-app.sh): native window instead of the browser
 # keyring: the Trama link keeps its refresh token in the macOS Keychain (trama_link), never in a file
 desktop = ["pywebview>=5.4", "keyring>=25"]

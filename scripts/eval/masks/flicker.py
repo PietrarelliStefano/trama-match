@@ -1,7 +1,8 @@
 """Trembling of a white ring that follows each player, from the real code: colour rule and player shapes, with and
 without `playermask.steadied`. Lower is steadier. Run: engine/.venv/bin/python scripts/eval/masks/flicker.py"""
 from common import ANALYSIS as A, HOME as H, VIDEO as V
-import numpy as np,cv2,time
+import numpy as np
+import cv2
 from trama_match.vision.frames import read_frames
 from trama_match.vision import frontmask,ground,playermask as pm,playershape,pointtrack
 s=pointtrack.load_samples(A);ti=[x["t"] for x in s];W,Hh=1280,720;fit=(0,0,W,Hh);model=playershape.load(H)

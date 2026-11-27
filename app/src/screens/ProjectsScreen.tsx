@@ -108,7 +108,6 @@ export function ProjectsScreen() {
       window.removeEventListener("dragleave", leave);
       window.removeEventListener("drop", drop);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // A match from open tracking and event data, to try the analysis without a provider: the project is created at

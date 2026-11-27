@@ -109,9 +109,10 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
   // Smooth time display while playing (timeupdate fires only ~4 times a second), without a render per frame.
   useEffect(() => {
     if (!playing) return;
+    const el = video.current;
     let raf = 0;
     const tick = () => {
-      const t = video.current?.currentTime ?? 0;
+      const t = el?.currentTime ?? 0;
       showTime(t);
       onTimeChange?.(t);
       raf = requestAnimationFrame(tick);
@@ -120,7 +121,7 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
     return () => {
       cancelAnimationFrame(raf);
       // Where it stopped, for the next render.
-      setTime(video.current?.currentTime ?? 0);
+      setTime(el?.currentTime ?? 0);
     };
   }, [playing, onTimeChange, showTime]);
 

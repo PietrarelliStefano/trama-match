@@ -214,6 +214,8 @@ export function ReviewQueue({ events, team, book, canPropose, proposing = false,
   // shorter or by a change of height (the detail of the selection opening) tells the page only later, with a
   // scroll event: until then the window was the old one and the list could be painted empty. Checked after every
   // render, before the browser paints (declared after the effect that scrolls, so it sees where that one went).
+  // No dependency list on purpose: the state changes only when the real scroll differs, so it settles in one pass.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useLayoutEffect(() => {
     const el = listRef.current;
     if (el && (el.scrollTop !== view.top || el.clientHeight !== view.height)) setView({ top: el.scrollTop, height: el.clientHeight });

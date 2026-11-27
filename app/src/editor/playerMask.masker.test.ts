@@ -16,10 +16,9 @@ interface Call {
 class FakeCanvas {
   constructor(public width = 0, public height = 0, public log: Call[] = []) {}
   getContext() {
-    const canvas = this;
     return {
-      drawImage: (from: unknown) => canvas.log.push({ op: "draw", canvas, from }),
-      putImageData: () => canvas.log.push({ op: "put", canvas }),
+      drawImage: (from: unknown) => this.log.push({ op: "draw", canvas: this, from }),
+      putImageData: () => this.log.push({ op: "put", canvas: this }),
       clearRect: () => undefined,
       getImageData: (_x: number, _y: number, w: number, h: number) => ({ data: w === KW && h === KH ? grassFrame() : new Uint8ClampedArray(w * h * 4) }),
     };

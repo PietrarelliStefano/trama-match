@@ -1,0 +1,13 @@
+# Ruff for the engine and the Python tools (run in CI: `ruff check .`).
+# Only rules that catch real mistakes (undefined names, unused imports and variables, syntax, imports out of place):
+# the code keeps its compact style (several statements on a line) and is not reformatted.
+target-version = "py311"
+line-length = 120
+extend-exclude = [
+    "scripts/eval/prototipi",   # one-off prototypes kept for reference, not maintained
+    "app",
+    "vendor",
+]
+
+[lint]
+select = ["E4", "E9", "F"]
