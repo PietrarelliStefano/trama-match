@@ -97,6 +97,25 @@ try {
       await page.waitForLoadState("networkidle");
       await page.waitForTimeout(800);
       await page.screenshot({ path: path.join(out, `${name}-${suffix}.png`), fullPage: false });
+      if (name === "01-gare") {
+        await page.getByRole("button", { name: "Cerca un comando o una gara" }).click();
+        await page.waitForTimeout(400);
+        await page.screenshot({ path: path.join(out, `01b-paletta-${suffix}.png`) });
+        await page.keyboard.press("Escape");
+        await page.getByRole("button", { name: "Nuova gara" }).first().click();
+        await page.waitForTimeout(400);
+        await page.screenshot({ path: path.join(out, `01c-nuova-gara-${suffix}.png`) });
+        await page.keyboard.press("Escape");
+      }
+      if (name === "02-gara") {
+        const calendar = page.getByRole("button", { name: /Scegli dal calendario/ }).first();
+        if (await calendar.count()) {
+          await calendar.click();
+          await page.waitForTimeout(400);
+          await page.screenshot({ path: path.join(out, `02b-calendario-${suffix}.png`) });
+          await page.keyboard.press("Escape");
+        }
+      }
       if (name === "03-analisi") {
         const review = page.getByText(/^Rivedere/).first();
         if (await review.count()) {

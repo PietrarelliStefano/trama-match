@@ -1,20 +1,21 @@
-.palette-scrim { place-items: start center; padding-top: min(18vh, 140px); }
+/* Come la CommandPalette di @trama/ui (tu-command, EM3): finestra a spigolo vivo, campo alto con lente ed «Esc»,
+   gruppi come intestazioni, riga attiva con fondo più chiaro e segno color testo a sinistra. */
+.palette-scrim { place-items: start center; padding-top: 12vh; }
 .palette {
-  width: min(600px, 100%); max-height: min(70vh, 560px); display: flex; flex-direction: column; overflow: hidden;
-  background: var(--panel); border: 1px solid var(--line-strong); border-radius: 0; box-shadow: var(--shadow-lg);
+  width: min(640px, 100%); max-height: min(70vh, 560px); display: flex; flex-direction: column; overflow: hidden;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 0; box-shadow: var(--shadow-lg);
 }
-.palette-input { flex: none; height: 44px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; font-size: var(--fs-lg); padding: 0 16px; }
+.palette-field { flex: none; display: flex; align-items: center; gap: 12px; padding: 0 16px; border-bottom: 1px solid var(--line); color: var(--muted); }
+.palette-input { flex: 1; min-width: 0; height: 56px; border: 0; border-radius: 0; background: transparent; color: var(--fg); font-size: 1.05rem; padding: 0; }
 .palette-input:focus-visible { outline: none; }
-.palette-list { list-style: none; margin: 0; padding: 6px; overflow: auto; flex: 1 1 auto; min-height: 0; }
+.palette-list { list-style: none; margin: 0; padding: 8px; overflow: auto; flex: 1 1 auto; min-height: 0; }
+.palette-group { padding: 12px 12px 4px; color: var(--muted); font-size: var(--fs-sm); font-weight: 600; }
 .palette-row {
-  display: grid; grid-template-columns: 78px minmax(0, 1fr) auto; align-items: center; gap: 10px;
-  padding: 6px 10px; border-radius: 0; cursor: pointer;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  min-height: 36px; padding: 0 12px; border-radius: 0; cursor: pointer;
 }
-.palette-row.first { margin-top: 4px; }
-.palette-row.active { background: var(--raise); box-shadow: inset 2px 0 0 var(--accent); }
-.palette-group { font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: 0.06em; }
+.palette-row.active { background: var(--panel-3); box-shadow: inset 2px 0 0 var(--fg); }
 .palette-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.palette-detail { font-size: var(--fs-sm); white-space: nowrap; }
-.palette-empty { padding: 16px 10px; }
-.palette kbd { font: var(--fs-xs) var(--mono); padding: 1px 6px; border-radius: var(--r-control); border: 1px solid var(--line-strong); background: var(--bg); color: var(--fg); white-space: nowrap; }
-.palette-foot { flex: none; display: flex; gap: 16px; padding: 8px 14px; border-top: 1px solid var(--line); font-size: var(--fs-xs); }
+.palette-detail { color: var(--muted); font-size: var(--fs-sm); white-space: nowrap; }
+.palette-empty { padding: 16px 12px; }
+.palette kbd { font: 600 var(--fs-xs) / 1.2 var(--sans); padding: 2px 6px; border-radius: var(--r-control); border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }

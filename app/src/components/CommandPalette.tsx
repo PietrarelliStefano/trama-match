@@ -1,3 +1,4 @@
+import { Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api/client";
 import type { Video } from "../api/types";
@@ -7,6 +8,7 @@ import { notify } from "../lib/notify";
 import { minuteLabel, minuteTarget, paletteItems, type PaletteContext, type PaletteItem } from "../lib/palette";
 import { navigate, type Route } from "../lib/router";
 import { requestSeek } from "../lib/seekRequest";
+import { Icon } from "./Icon";
 import "./CommandPalette.css";
 
 interface Props {
@@ -16,7 +18,8 @@ interface Props {
 
 /**
  * ⌘K: every command of the menus, «vai al minuto» and the matches, in one field, keyboard only
- * (↑ ↓ to move, Invio to run, Esc to close). The rows come from lib/palette.ts.
+ * (↑ ↓ to move, Invio to run, Esc to close). The rows come from lib/palette.ts. Same look and keys as the suite's
+ * CommandPalette in @trama/ui (EM3): magnifier and «Esc» in the field, groups as headings, the active row marked on the left.
  */
 export function CommandPalette({ route, onClose }: Props) {
   const [query, setQuery] = useState("");
@@ -43,7 +46,7 @@ export function CommandPalette({ route, onClose }: Props) {
   );
   useEffect(() => setCursor(0), [query]);
   useEffect(() => {
-    list.current?.children[cursor]?.scrollIntoView?.({ block: "nearest" });
+    list.current?.querySelector(`[data-index="${cursor}"]`)?.scrollIntoView?.({ block: "nearest" });
   }, [cursor]);
 
   const run = (item: PaletteItem | undefined) => {
@@ -74,6 +77,8 @@ export function CommandPalette({ route, onClose }: Props) {
       }}
     >
       <div className="palette" role="dialog" aria-modal="true" aria-label="Cerca un comando o una gara">
+        <div className="palette-field">
+        <Icon icon={Search} size={18} />
         <input
           id="palette-input"
           className="input palette-input"
@@ -104,35 +109,34 @@ export function CommandPalette({ route, onClose }: Props) {
             }
           }}
         />
+        <kbd>Esc</kbd>
+        </div>
         <ul className="palette-list" id="palette-list" role="listbox" ref={list}>
           {items.length === 0 && <li className="palette-empty muted">Nessun comando o gara con «{query.trim()}».</li>}
           {items.map((item, i) => {
             const head = item.group !== lastGroup ? item.group : "";
             lastGroup = item.group;
             return (
-              <li
-                key={item.id}
-                id={`palette-${i}`}
-                role="option"
-                aria-selected={i === cursor}
-                className={`palette-row${i === cursor ? " active" : ""}${head && i > 0 ? " first" : ""}`}
-                onMouseMove={() => setCursor(i)}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => run(item)}
-              >
-                <span className="palette-group muted">{head}</span>
-                <span className="palette-label">{item.label}</span>
-                {item.kind === "match" && <span className="palette-detail muted">{item.detail}</span>}
-                {item.kind === "command" && item.keys && <kbd>{item.keys}</kbd>}
+              <li key={item.id} role="none">
+                {head && <div className="palette-group" role="presentation">{head}</div>}
+                <div
+                  id={`palette-${i}`}
+                  data-index={i}
+                  role="option"
+                  aria-selected={i === cursor}
+                  className={`palette-row${i === cursor ? " active" : ""}`}
+                  onMouseMove={() => setCursor(i)}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => run(item)}
+                >
+                  <span className="palette-label">{item.label}</span>
+                  {item.kind === "match" && <span className="palette-detail">{item.detail}</span>}
+                  {item.kind === "command" && item.keys && <kbd>{item.keys}</kbd>}
+                </div>
               </li>
             );
           })}
         </ul>
-        <div className="palette-foot muted">
-          <span><kbd>↑</kbd> <kbd>↓</kbd> scegli</span>
-          <span><kbd>Invio</kbd> esegui</span>
-          <span><kbd>Esc</kbd> chiudi</span>
-        </div>
       </div>
     </div>
   );

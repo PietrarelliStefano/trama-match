@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatItalianDate, longItalianDate, monthGrid, parseItalianDate, shiftDays, shiftMonths, todayIso, weekdayOf } from "./dates";
+import { formatItalianDate, longItalianDate, maskDigits, monthGrid, parseItalianDate, shiftDays, shiftMonths, todayIso, weekdayOf } from "./dates";
 
 const today = "2026-11-10";
 const parse = (text: string, yearOptional = false) => parseItalianDate(text, { today, yearOptional });
@@ -116,5 +116,24 @@ describe("le due forme scritte", () => {
     expect(dateTimeLabel(local.toISOString())).toBe("7 nov 2026, 14:05");
     expect(dateTimeLabel("2026-11-07")).toBe("7 nov 2026");
     expect(dateTimeLabel("")).toBe("");
+  });
+});
+
+describe("maskDigits (come il DateField della suite)", () => {
+  it("mette le barre mentre si scrivono le cifre", () => {
+    expect(maskDigits("2311")).toBe("23/11/");
+    expect(maskDigits("23112026")).toBe("23/11/2026");
+    expect(maskDigits("23")).toBe("23/");
+    expect(maskDigits("23", false)).toBe("23");
+    expect(maskDigits("1/")).toBe("01/");
+    expect(maskDigits("05/11//")).toBe("05/11/");
+  });
+  it("lascia com'è ciò che non è fatto di cifre e barre", () => {
+    expect(maskDigits("oggi")).toBe("oggi");
+    expect(maskDigits("5.11.2026")).toBe("5.11.2026");
+    expect(maskDigits("")).toBe("");
+  });
+  it("le stesse cifre danno lo stesso giorno", () => {
+    expect(parseItalianDate(maskDigits("16102026"))).toBe("2026-10-16");
   });
 });
