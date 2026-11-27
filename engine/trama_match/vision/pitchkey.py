@@ -8,7 +8,8 @@ comes in from outside it or is wider than a person, otherwise the grass with wha
 and patches of grass that also differ from the grass around them flickered in front of the graphic.
 Inside the analysis's boxes the key says nothing: `playermask.py` is more precise there.
 A shirt the colour of the grass cannot be told apart here.
-`app/src/editor/pitchKey.ts` is the same algorithm for the preview: keep them in step.
+`app/src/editor/pitchKey.ts` is the same algorithm for the preview: keep them in step. The common golden test
+(`tests/golden-masks/`, `tests/test_golden_masks.py` and `goldenMasks.test.ts`) fails when they give different pixels.
 """
 
 from __future__ import annotations

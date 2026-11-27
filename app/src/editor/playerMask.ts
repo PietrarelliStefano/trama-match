@@ -3,9 +3,12 @@
  * Same algorithm as `engine/trama_match/vision/playermask.py`, which does it for the export:
  * inside each person's box a pixel belongs to the player if it differs from the local pitch
  * colour (the median of the box's border); white pixels where the calibration says a pitch line
- * runs are dropped, unless the player is on both sides of them. Keep them in step.
+ * runs are dropped, unless the player is on both sides of them. Keep them in step: the common golden test
+ * (`goldenMasks.test.ts`, `tests/golden-masks/`) fails when the two give different pixels; OpenCV's own
+ * operations (HSV, elliptic kernels, rounding) are repeated exactly in `opencv.ts`.
  */
 import { apply, type GroundView, type Mat } from "./ground";
+import { circle, ellipse, saturationOf, type Kernel } from "./opencv";
 import { keyBoth, KEY_HEIGHT, KEY_WIDTH, type KeyRequest } from "./pitchKey";
 import { presentedTime, presentedTimeOf } from "./videoFrames";
 
@@ -111,14 +114,8 @@ function median(values: number[]): number {
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
-function diskOffsets(radius: number): [number, number][] {
-  const out: [number, number][] = [];
-  for (let dy = -radius; dy <= radius; dy++) for (let dx = -radius; dx <= radius; dx++) if (dx * dx + dy * dy <= radius * radius) out.push([dx, dy]);
-  return out;
-}
-
 /** Closes gaps in a small boolean image: dilation, then erosion, with what is outside not counting against. */
-function closed(on: Uint8Array, w: number, h: number, disk: [number, number][]): Uint8Array {
+function closed(on: Uint8Array, w: number, h: number, disk: Kernel): Uint8Array {
   const grown = new Uint8Array(on.length);
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
@@ -145,7 +142,8 @@ function closed(on: Uint8Array, w: number, h: number, disk: [number, number][]):
 function withoutLines(frame: Uint8ClampedArray, frameW: number, player: Uint8Array, X0: number, Y0: number, w: number, h: number, near: [number, number][]) {
   const scale = frameW / 1920;
   const strip = new Uint8Array(w * h);
-  const reach = diskOffsets(Math.max(2, Math.round(LINE_REACH * scale)));
+  // A filled cv2.circle in the export.
+  const reach = circle(Math.max(2, Math.round(LINE_REACH * scale)));
   for (const [px, py] of near) {
     const [cx, cy] = [Math.trunc(px) - X0, Math.trunc(py) - Y0];
     for (const [dx, dy] of reach) {
@@ -160,12 +158,12 @@ function withoutLines(frame: Uint8ClampedArray, frameW: number, player: Uint8Arr
       if (!player[at]) continue;
       const i = ((y + Y0) * frameW + x + X0) * 4;
       const value = Math.max(frame[i], frame[i + 1], frame[i + 2]);
-      const low = Math.min(frame[i], frame[i + 1], frame[i + 2]);
-      const saturation = value > 0 ? ((value - low) * 255) / value : 0;
+      const saturation = saturationOf(frame[i], frame[i + 1], frame[i + 2]);
       kept[at] = strip[at] && saturation < LINE_MAX_SATURATION && value > LINE_MIN_VALUE ? 0 : 1;
     }
   }
-  const whole = closed(kept, w, h, diskOffsets(Math.max(1, Math.round(BODY_GAP * scale))));
+  // cv2.MORPH_CLOSE with an elliptic kernel in the export.
+  const whole = closed(kept, w, h, ellipse(Math.max(1, Math.round(BODY_GAP * scale))));
   const out = new Uint8Array(w * h);
   for (let i = 0; i < out.length; i++) out[i] = kept[i] || (whole[i] && player[i]) ? 1 : 0;
   // Small pieces left by the cut go away.
