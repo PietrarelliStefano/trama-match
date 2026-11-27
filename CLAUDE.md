@@ -14,6 +14,7 @@ Video → riconoscimento partita (nome file + ESPN: `espn.guess_from_name`, `New
 ## Architettura
 - `engine/`: Python 3.11+, FastAPI, SQLite (stdlib `sqlite3`), ffmpeg/ffprobe via subprocess.
   - Un progetto = una cartella in `$TRAMA_MATCH_HOME/progetti/<id>/` con `project.db` e `cache/`.
+  - Rotte HTTP in `trama_match/api/routes/`, un modulo per area (`projects`, `videos`, `analysis`, `editor`, `exports`, `user_settings`, `external`, `match_data`, `reports`; la suite in `trama_link/routes.py`, i profili delle regole in `phase_profiles.py`): ognuno ha `register(app, ctx)` con le rotte registrate direttamente sull'app (non `include_router`: FastAPI le includerebbe con regole di corrispondenza sue), corpi delle richieste in `api/models.py`, oggetti comuni in `api/context.py`. `api/app.py` tiene solo avvio, controllo dell'Host, errori e l'ordine di registrazione; `tests/test_api_routes.py` controlla che nessuna rotta ne nasconda un'altra.
   - Schema in `trama_match/db.py`: le migrazioni si **aggiungono** in coda a `MIGRATIONS`, non si modificano quelle esistenti.
   - I video originali sono solo referenziati per percorso: mai copiarli, modificarli o cancellarli.
   - Lavori pesanti nel `JobRunner` (un lavoro alla volta, per i 16 GB di RAM); lo stato vive nel DB e l'interfaccia lo interroga.
