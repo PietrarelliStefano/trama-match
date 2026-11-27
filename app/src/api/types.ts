@@ -611,6 +611,10 @@ export interface ClaudeStatus {
   configured: boolean;
   hint: string;
   model: string;
+  /** Where the key is, or where a new one would go: the Mac's Keychain, or segreti.json (600) when there is none. */
+  storage?: "keychain" | "file";
+  /** Said on the page when the key is (or would be) in the file. */
+  warning?: string;
 }
 
 /** `ref`: a name the engine gives back with the place where the block was drawn (preview → field). */

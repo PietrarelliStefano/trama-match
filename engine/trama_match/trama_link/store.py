@@ -16,24 +16,26 @@ class TokenStore(Protocol):
 
 
 class KeychainStore:
-    """The refresh token in the macOS Keychain (`keyring`); nothing is ever written to a file."""
+    """A secret in the macOS Keychain (`keyring`): by default the link's refresh token; nothing is ever written to a file.
+    `claude.py` keeps the Anthropic key here too, under its own account."""
 
-    def __init__(self) -> None:
-        import keyring  # optional dependency: only who links needs it
+    def __init__(self, account: str = ACCOUNT) -> None:
+        import keyring  # optional dependency (extra "desktop")
 
         self._keyring = keyring
+        self._account = account
 
     def get(self) -> str | None:
-        return self._keyring.get_password(SERVICE, ACCOUNT)
+        return self._keyring.get_password(SERVICE, self._account)
 
     def set(self, token: str | None) -> None:
         if token is None:
             try:
-                self._keyring.delete_password(SERVICE, ACCOUNT)
+                self._keyring.delete_password(SERVICE, self._account)
             except Exception:  # noqa: BLE001 - already gone
                 pass
         else:
-            self._keyring.set_password(SERVICE, ACCOUNT, token)
+            self._keyring.set_password(SERVICE, self._account, token)
 
 
 class MemoryStore:

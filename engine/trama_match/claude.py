@@ -1,13 +1,16 @@
 """Comments of the team report, by Claude (the only online AI feature).
 
 Only aggregated figures and tag counts are sent, never video or images. The
-API key is the analyst's own and is stored in $TRAMA_MATCH_HOME/segreti.json
-with permissions limited to the user.
+API key is the analyst's own and lives in the macOS Keychain, like the Trama link's token. Where there is no
+Keychain (`./start.sh` without the extra "desktop"), it stays in $TRAMA_MATCH_HOME/segreti.json with permissions
+limited to the user, and the Report page says so. A key found in the file is moved to the Keychain as soon as
+there is one, and the file loses it (CM6, 27/11/2026).
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import os
 from pathlib import Path
 from typing import Any
@@ -49,6 +52,26 @@ class ClaudeError(Exception):
     pass
 
 
+log = logging.getLogger("trama_match.claude")
+
+KEY_ACCOUNT = "anthropic-api-key"   # in the Keychain, next to the Trama link's token (service "Trama Match")
+FILE_FIELD = "anthropic_api_key"
+FILE_WARNING = ("Il Portachiavi del Mac non è disponibile, quindi la chiave sta in un file protetto (segreti.json, "
+                "leggibile solo dal tuo utente). Aprendo Trama Match dall'app per Mac passa da sola nel Portachiavi.")
+
+
+def _keychain():
+    """The Keychain entry of the key, or None when this machine has no Keychain (no `keyring`, or no backend)."""
+    try:
+        from .trama_link.store import KeychainStore
+
+        store = KeychainStore(KEY_ACCOUNT)
+        store.get()
+        return store
+    except Exception:  # noqa: BLE001 - no keyring module or no backend
+        return None
+
+
 def _secrets(home: Path) -> Path:
     return home / "segreti.json"
 
@@ -61,19 +84,25 @@ def _read(home: Path) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
-def get_key(home: Path) -> str | None:
-    key = _read(home).get("anthropic_api_key")
+def _file_key(home: Path) -> str | None:
+    key = _read(home).get(FILE_FIELD)
     return key if isinstance(key, str) and key else None
 
 
-def set_key(home: Path, key: str | None) -> None:
+def _write_file(home: Path, key: str | None) -> None:
+    """The key in segreti.json (600), or out of it; a file left with nothing in it goes away."""
     path = _secrets(home)
-    path.parent.mkdir(parents=True, exist_ok=True)
     data = _read(home)
+    if not key and FILE_FIELD not in data:
+        return   # nothing to take out (an unreadable file is left as it is)
     if key:
-        data["anthropic_api_key"] = key.strip()
+        data[FILE_FIELD] = key
     else:
-        data.pop("anthropic_api_key", None)
+        data.pop(FILE_FIELD, None)
+    if not data:
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     # O_CREAT's mode only applies to a new file: a .tmp left by an earlier run keeps its own permissions.
@@ -83,9 +112,50 @@ def set_key(home: Path, key: str | None) -> None:
     tmp.replace(path)
 
 
+def _load(home: Path) -> tuple[str | None, str]:
+    """The key and where it is ("keychain" or "file"; for no key, where a new one would go)."""
+    chain = _keychain()
+    in_file = _file_key(home)
+    if chain is None:
+        return in_file, "file"
+    if in_file:
+        # Moved to the Keychain, and out of the file only once the Keychain gives it back.
+        try:
+            chain.set(in_file)
+            if chain.get() != in_file:
+                raise RuntimeError("the Keychain did not keep the key")
+            _write_file(home, None)
+        except Exception as exc:  # noqa: BLE001 - the file still has it: nothing is lost
+            log.warning("Chiave di Claude non spostata nel Portachiavi: resta nel file (%s)", exc)
+            return in_file, "file"
+    try:
+        key = chain.get()
+    except Exception:  # noqa: BLE001 - locked or unavailable Keychain
+        return None, "keychain"
+    return (key or None), "keychain"
+
+
+def get_key(home: Path) -> str | None:
+    return _load(home)[0]
+
+
+def set_key(home: Path, key: str | None) -> None:
+    key = key.strip() if key else None
+    chain = _keychain()
+    if chain is not None:
+        try:
+            chain.set(key)
+            _write_file(home, None)
+            return
+        except Exception as exc:  # noqa: BLE001 - kept in the file instead, and the page says so
+            log.warning("Portachiavi non scrivibile, la chiave di Claude va nel file: %s", exc)
+    _write_file(home, key)
+
+
 def key_status(home: Path) -> dict[str, Any]:
-    key = get_key(home)
-    return {"configured": bool(key), "hint": f"…{key[-4:]}" if key else "", "model": MODEL}
+    key, storage = _load(home)
+    return {"configured": bool(key), "hint": f"…{key[-4:]}" if key else "", "model": MODEL, "storage": storage,
+            "warning": FILE_WARNING if storage == "file" else ""}
 
 
 def summarize(home: Path, facts: dict[str, Any]) -> dict[str, Any]:

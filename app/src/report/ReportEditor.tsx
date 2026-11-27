@@ -683,15 +683,17 @@ function ClaudeKey({ status, onChange }: { status: ClaudeStatus | null; onChange
   if (status?.configured) {
     return (
       <p className="muted report-key">
-        Chiave API impostata ({status.hint}) · modello {status.model}{" "}
+        Chiave API impostata ({status.hint}{status.storage === "keychain" ? ", nel Portachiavi" : ""}) · modello {status.model}{" "}
         <button className="btn ghost sm" onClick={() => api.removeClaudeKey().then(onChange).catch((e) => setError(errorText(e)))}>Togli</button>
         {error && <span className="report-error"> {error}</span>}
+        {status.warning && <span className="report-key-warning warn-icon">{status.warning}</span>}
       </p>
     );
   }
   return (
     <div className="report-key">
-      <p className="muted">Per i commenti proposti da Claude serve una chiave API di Anthropic: platform.claude.com → Settings → API keys. Resta salvata solo su questo Mac. Senza chiave i commenti si scrivono a mano.</p>
+      <p className="muted">Per i commenti proposti da Claude serve una chiave API di Anthropic: platform.claude.com → Settings → API keys. Resta salvata solo su questo Mac{status?.storage === "keychain" ? ", nel Portachiavi" : ""}. Senza chiave i commenti si scrivono a mano.</p>
+      {status?.warning && <p className="report-key-warning warn-icon">{status.warning}</p>}
       <div className="report-actions">
         <input className="input" type="password" placeholder="sk-ant-…" value={key} onChange={(e) => setKey(e.target.value)} autoComplete="off" />
         <button className="btn sm" disabled={!key.trim()} onClick={() => api.setClaudeKey(key.trim()).then((s) => { setKey(""); onChange(s); }).catch((e) => setError(errorText(e)))}>Salva chiave</button>

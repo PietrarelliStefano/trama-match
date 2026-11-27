@@ -7,8 +7,15 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from trama_match import claude
 from trama_match.api.app import create_app
 from trama_match.config import Settings
+
+
+@pytest.fixture(autouse=True)
+def _no_real_keychain(monkeypatch):
+    """Tests never touch the Keychain of the Mac they run on: the Claude key goes to the file unless a test hands a store."""
+    monkeypatch.setattr(claude, "_keychain", lambda: None)
 
 
 def _make_video(path: Path, *extra: str, seconds: int = 2) -> Path:
