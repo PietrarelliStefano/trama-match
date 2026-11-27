@@ -78,12 +78,17 @@ try {
   }));
   await api("POST", `/api/projects/${project.id}/events/batch`, { upsert, delete: [] });
   await api("POST", `/api/projects/${project.id}/sequences`, { name: "Costruzione dal basso", doc: null });
+  // A second match with the halves in two videos and no kickoff set: what Gara says when it is missing.
+  const bare = await api("POST", "/api/projects", { home_name: "Lecce", away_name: "Pisa", competition: "Serie A", match_date: "2026-11-02" });
+  await api("POST", `/api/projects/${bare.id}/videos`, { path: video, part: "1T" });
+  await api("POST", `/api/projects/${bare.id}/videos`, { path: video, part: "2T" });
   await api("POST", "/api/reports", { name: "Frosinone: ultime partite" });
 
   const browser = await chromium.launch();
   const pages = [
     ["01-gare", "#/"],
     ["02-gara", `#/p/${project.id}/gara`],
+    ["02c-gara-senza-calcio", `#/p/${bare.id}/gara`],
     ["03-analisi", `#/p/${project.id}/analisi`],
     ["05-editor", `#/p/${project.id}/editor`],
     ["06-export", `#/p/${project.id}/export`],
