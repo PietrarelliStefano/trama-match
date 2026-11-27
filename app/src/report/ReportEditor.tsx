@@ -1,3 +1,5 @@
+import { X } from "lucide-react";
+import { Icon } from "../components/Icon";
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError } from "../api/client";
 import type { ClaudeStatus, Project, ProjectSummary, ReportDoc, ReportMatch, ReportSection, SetPieceDoc, SetPieceItem, SquadRow } from "../api/types";
@@ -411,7 +413,7 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
                       {teamProjects.map((p) => <option key={p.id} value={p.id}>{p.home_name} – {p.away_name}{p.match_date ? ` · ${dateIt(p.match_date)}` : ""}</option>)}
                     </select>
                   </td>
-                  <td><button className="btn ghost sm icon" title="Togli la gara dal report" aria-label={`Togli la gara dal report: ${m.opponent}`} onClick={() => patch((d) => ({ matches: d.matches.filter((_, k) => k !== i) }))}>✕</button></td>
+                  <td><button className="btn ghost sm icon" title="Togli la gara dal report" aria-label={`Togli la gara dal report: ${m.opponent}`} onClick={() => patch((d) => ({ matches: d.matches.filter((_, k) => k !== i) }))}><Icon icon={X} /></button></td>
                 </tr>
               ))}
             </tbody>

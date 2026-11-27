@@ -1,3 +1,5 @@
+import { ArrowDown, ArrowUp, X } from "lucide-react";
+import { Icon } from "../../components/Icon";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
 import type { EspnMatch, Player, Project, TeamSide } from "../../api/types";
@@ -276,10 +278,10 @@ export function RosterPanel({ project, onChange, side, finder: withFinder = true
                   <td><input id={`rs-${i}`} type="checkbox" checked={p.starter} onChange={(e) => set(i, { starter: e.target.checked })} aria-label="Titolare" /></td>
                   <td className="roster-min tabular muted" title={subText(p) || undefined}>
                     {p.minutes ? `${p.minutes}'` : p.minutes === 0 || anyMinutes ? "–" : ""}
-                    {p.sub_in != null && <span className="roster-sub in">↑</span>}
-                    {p.sub_out != null && <span className="roster-sub out">↓</span>}
+                    {p.sub_in != null && <span className="roster-sub in"><Icon icon={ArrowUp} size={12} /></span>}
+                    {p.sub_out != null && <span className="roster-sub out"><Icon icon={ArrowDown} size={12} /></span>}
                   </td>
-                  <td><button className="btn ghost sm" onClick={() => save(draft.filter((_, j) => j !== i))} aria-label={`Togli ${p.name || "il giocatore"} dalla rosa`} title="Togli dalla rosa">✕</button></td>
+                  <td><button className="btn ghost sm" onClick={() => save(draft.filter((_, j) => j !== i))} aria-label={`Togli ${p.name || "il giocatore"} dalla rosa`} title="Togli dalla rosa"><Icon icon={X} /></button></td>
                 </tr>
               ))}
             </tbody>

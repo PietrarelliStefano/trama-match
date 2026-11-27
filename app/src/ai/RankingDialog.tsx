@@ -1,3 +1,5 @@
+import { ChevronDown, ChevronRight } from "lucide-react";
+import { Icon } from "../components/Icon";
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { Dialog, useCloseGuard } from "../components/Dialog";
 import { describeModel, MIN_POSITIVES, SIGNAL_LABELS, SIGNALS, type LearnResult } from "./learn";
@@ -228,7 +230,7 @@ export function RankingDialog({ choice, onSave, onLearn, onClose }: Props) {
           <div className="rk-adv-head" ref={advancedHead}>
             <button className="btn ghost sm rk-adv-toggle" aria-expanded={showAdvanced} aria-controls="rk-adv-body"
               onClick={() => { if (showAdvanced) { setAdvancedOpen(false); setQuery(""); } else setAdvancedOpen(true); }}>
-              <span className="rk-caret" aria-hidden>{showAdvanced ? "▾" : "▸"}</span> Avanzate
+              <span className="rk-caret" aria-hidden>{showAdvanced ? <Icon icon={ChevronDown} /> : <Icon icon={ChevronRight} />}</span> Avanzate
               <span className="muted"> · {advancedKeys.length} valori{advancedChanged ? `, ${advancedChanged} cambiati` : ""}</span>
             </button>
             <input className="input rk-search" type="search" placeholder="Cerca un peso…" aria-label="Cerca tra i pesi avanzati" value={query}

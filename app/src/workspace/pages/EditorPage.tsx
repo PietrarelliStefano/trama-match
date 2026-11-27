@@ -1,3 +1,5 @@
+import { ChevronDown, Pause, Play, Redo2, Undo2 } from "lucide-react";
+import { Icon } from "../../components/Icon";
 import { isConfirmed } from "../../analysis/tagging";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../api/client";
@@ -529,7 +531,7 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
         <div className="editor-toolbar">
           <div className="editor-transport">
             <button className="btn sm editor-play" onClick={() => viewer.current?.toggle()} title="Riproduci/pausa (spazio)" aria-label={playing ? "Pausa (spazio)" : "Riproduci (spazio)"} disabled={!total}>
-              {playing ? "❚❚" : "▶"}
+              {playing ? <Icon icon={Pause} /> : <Icon icon={Play} />}
             </button>
             <LiveTime getTime={getTime} total={total} />
           </div>
@@ -556,7 +558,7 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
             <button className="btn sm" onClick={freeze} disabled={!total} title="Fermo immagine di 3 s alla testina (F)">Fermo immagine</button>
             <div className="editor-menu">
               <button id="editor-cards" className={`btn sm${cardMenu ? " on" : ""}`} aria-haspopup="menu" aria-expanded={cardMenu} onClick={() => setCardMenu((on) => !on)}
-                title="Titolo d'apertura, cartello vuoto o formazione">Cartello ▾</button>
+                title="Titolo d'apertura, cartello vuoto o formazione">Cartello <Icon icon={ChevronDown} /></button>
               {cardMenu && (
                 <div className="editor-menu-list" role="menu">
                   <button id="editor-title" role="menuitem" autoFocus onClick={addTitle}>
@@ -757,8 +759,8 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
           <button className="btn ghost bordered sm" onClick={() => void seq.create(`Montaggio ${seq.list!.length + 1}`)}>Nuovo montaggio</button>
           <span className="seq-spacer" />
           <span className="muted seq-save">{seq.error ? <button className="btn ghost sm danger" onClick={() => void seq.retry()}>Non salvato · Riprova</button> : seq.saving ? "Salvataggio…" : "Salvato"}</span>
-          <button className="btn ghost bordered sm" onClick={seq.undo} disabled={!seq.canUndo} title={`Annulla${seq.undoLabel ? `: ${seq.undoLabel}` : ""} (⌘Z)`} aria-label={`Annulla${seq.undoLabel ? `: ${seq.undoLabel}` : ""} (⌘Z)`}>↶</button>
-          <button className="btn ghost bordered sm" onClick={seq.redo} disabled={!seq.canRedo} title={`Ripeti${seq.redoLabel ? `: ${seq.redoLabel}` : ""} (⇧⌘Z)`} aria-label={`Ripeti${seq.redoLabel ? `: ${seq.redoLabel}` : ""} (⇧⌘Z)`}>↷</button>
+          <button className="btn ghost bordered sm" onClick={seq.undo} disabled={!seq.canUndo} title={`Annulla${seq.undoLabel ? `: ${seq.undoLabel}` : ""} (⌘Z)`} aria-label={`Annulla${seq.undoLabel ? `: ${seq.undoLabel}` : ""} (⌘Z)`}><Icon icon={Undo2} /></button>
+          <button className="btn ghost bordered sm" onClick={seq.redo} disabled={!seq.canRedo} title={`Ripeti${seq.redoLabel ? `: ${seq.redoLabel}` : ""} (⇧⌘Z)`} aria-label={`Ripeti${seq.redoLabel ? `: ${seq.redoLabel}` : ""} (⇧⌘Z)`}><Icon icon={Redo2} /></button>
           <button className="btn sm primary" onClick={async () => {
             // Export reads the montage from the engine: the last change must be there first.
             await seq.flush();

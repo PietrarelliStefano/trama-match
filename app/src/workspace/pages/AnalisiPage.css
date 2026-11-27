@@ -10,11 +10,11 @@
 /* Video and pitch side by side: the pitch (105×68 plus margins) takes the room it needs. */
 .analisi-player.side { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 8px; }
 .analisi-player.side > * { min-width: 0; min-height: 0; }
-.analisi-pitch { position: relative; border-radius: var(--r-lg); background: var(--pitch); overflow: hidden; }
+.analisi-pitch { position: relative; border-radius: 0; background: var(--pitch); overflow: hidden; }
 
 .part-tabs { display: flex; gap: 4px; }
 .part-tab {
-  padding: 5px 12px; border-radius: var(--r-md); border: 1px solid var(--line);
+  padding: 5px 12px; border-radius: var(--r-control); border: 1px solid var(--line);
   background: var(--panel); color: var(--muted); cursor: pointer; font-weight: 600; font-size: var(--fs-sm);
 }
 .part-tab.active { color: var(--fg); border-color: var(--accent); }
@@ -35,7 +35,7 @@
 .analisi-side:has(> .lineups.empty), .analisi-side:has(> .lineups.collapsed) { grid-template-rows: minmax(0, 1fr) auto; }
 .analisi-right {
   display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-height: 0;
-  background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 0; overflow: hidden;
 }
 /* The two modes of the column («Taggare · Rivedere») and the way to the AI settings, always on top. */
 .mode-bar { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-bottom: 1px solid var(--line); min-width: 0; }
@@ -59,7 +59,7 @@
 .team-choice { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; margin-top: 8px; }
 .team-choice-btn {
   display: grid; justify-items: center; gap: 6px; min-width: 180px; padding: 18px 20px;
-  border: 1px solid var(--line-strong); border-radius: var(--r-lg); background: var(--panel); cursor: pointer;
+  border: 1px solid var(--line-strong); border-radius: var(--r-card); background: var(--panel); cursor: pointer;
   font-size: var(--fs-lg); font-weight: 600;
 }
 .team-choice-btn:hover { border-color: var(--accent); }

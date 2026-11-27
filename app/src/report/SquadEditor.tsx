@@ -1,3 +1,5 @@
+import { X } from "lucide-react";
+import { Icon } from "../components/Icon";
 import { memo, useCallback } from "react";
 import type { SquadRow } from "../api/types";
 import { onGridKeyDown } from "./gridKeys";
@@ -58,7 +60,7 @@ const Row = memo(function Row({ row, index, onChange }: { row: SquadRow; index: 
           )}
         </td>
       ))}
-      <td><button className="btn ghost sm icon" title="Togli il giocatore" aria-label={`Togli il giocatore: ${row.name}`} onClick={() => onChange((rows) => rows.filter((_, k) => k !== index))}>✕</button></td>
+      <td><button className="btn ghost sm icon" title="Togli il giocatore" aria-label={`Togli il giocatore: ${row.name}`} onClick={() => onChange((rows) => rows.filter((_, k) => k !== index))}><Icon icon={X} /></button></td>
     </tr>
   );
 });

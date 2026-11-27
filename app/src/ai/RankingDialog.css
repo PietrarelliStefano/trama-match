@@ -16,8 +16,8 @@
 .rk-root .rk-default { font-size: var(--fs-xs); white-space: nowrap; }
 .rk-repeat { display: inline-flex; }
 .rk-repeat .btn { border-radius: 0; min-width: 76px; }
-.rk-repeat .btn:first-child { border-radius: var(--r-sm) 0 0 var(--r-sm); }
-.rk-repeat .btn:last-child { border-radius: 0 var(--r-sm) var(--r-sm) 0; }
+.rk-repeat .btn:first-child { border-radius: var(--r-control) 0 0 var(--r-control); }
+.rk-repeat .btn:last-child { border-radius: 0 var(--r-control) var(--r-control) 0; }
 .rk-repeat .btn + .btn { margin-left: -1px; }
 .rk-advanced { display: grid; gap: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
 .rk-adv-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }

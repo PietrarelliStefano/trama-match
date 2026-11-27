@@ -4,7 +4,7 @@
 .sc-done { display: flex; gap: 10px; align-items: center; justify-content: space-between; font-size: var(--fs-sm); }
 .sc-sync { display: grid; grid-template-columns: minmax(0, 1fr) 130px auto; gap: 10px; align-items: end; }
 .sc-summary { margin-right: auto; align-self: center; font-size: var(--fs-sm); }
-.sc-table { display: grid; border: 1px solid var(--line); border-radius: var(--r-md); }
+.sc-table { display: grid; border: 1px solid var(--line); border-radius: 0; }
 .sc-row {
   display: grid; grid-template-columns: minmax(0, 1.3fr) 44px minmax(0, 1.5fr) minmax(0, 1.1fr) minmax(0, 1.1fr);
   gap: 8px; align-items: center; padding: 6px 8px; border-top: 1px solid var(--line); font-size: var(--fs-sm);
@@ -25,17 +25,17 @@
 .sc-sides { display: grid; gap: 6px; }
 .sc-side {
   display: grid; grid-template-columns: 170px minmax(0, 1fr) minmax(0, 300px); gap: 10px; align-items: center;
-  padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--r-md); font-size: var(--fs-sm);
+  padding: 6px 8px; border: 1px solid var(--line); border-radius: 0; font-size: var(--fs-sm);
 }
 .sc-side-fallback { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; align-items: center; }
 .sc-side-fallback .select { min-width: 0; width: 100%; }
 .sc-side-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-.sc-result { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--panel-2); font-size: var(--fs-sm); }
+.sc-result { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: 0; background: var(--panel-2); font-size: var(--fs-sm); }
 .sc-result-players { display: grid; gap: 4px; }
-.sc-multi { display: grid; gap: 4px; margin: 0; padding: 6px 10px 8px; border: 1px solid var(--line); border-radius: var(--r-md); }
+.sc-multi { display: grid; gap: 4px; margin: 0; padding: 6px 10px 8px; border: 1px solid var(--line); border-radius: 0; }
 .sc-multi legend { padding: 0 4px; color: var(--muted); }
 .sc-multi .sc-same-check, .sc-result-players .sc-same-check { align-items: baseline; }
-.sc-labels { display: grid; border: 1px solid var(--line); border-radius: var(--r-md); }
+.sc-labels { display: grid; border: 1px solid var(--line); border-radius: 0; }
 .sc-lrow {
   display: grid; grid-template-columns: minmax(0, 1.1fr) 34px minmax(0, 1.3fr) 112px minmax(0, 1.5fr) minmax(0, 1.4fr);
   gap: 8px; align-items: center; padding: 5px 8px; border-top: 1px solid var(--line); font-size: var(--fs-sm);

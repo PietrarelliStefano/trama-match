@@ -1,3 +1,5 @@
+import { ArrowLeftRight, Redo2, Undo2 } from "lucide-react";
+import { Icon } from "../../components/Icon";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAnalisiView } from "./analisiView";
 import { api } from "../../api/client";
@@ -674,7 +676,7 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
             <span className="muted">Analisi per</span>
             <i className="team-dot" style={{ background: team === "home" ? project.home_color : project.away_color }} />
             <b>{teamNames[team]}</b>
-            <span className="muted">⇄</span>
+            <span className="muted"><Icon icon={ArrowLeftRight} size={14} /></span>
           </button>
           <LiveClock getTime={getTime} video={video} />
           {topData && (
@@ -693,8 +695,8 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
           )}
           <div className="analisi-actions">
             <SaveState saving={state.saving} error={state.error} onRetry={() => store.retry()} />
-            <button className="btn ghost sm" onClick={() => store.undo()} disabled={!state.canUndo} title="Annulla (⌘Z)">↶</button>
-            <button className="btn ghost sm" onClick={() => store.redo()} disabled={!state.canRedo} title="Ripeti (⇧⌘Z)">↷</button>
+            <button className="btn ghost sm" onClick={() => store.undo()} disabled={!state.canUndo} title="Annulla (⌘Z)" aria-label="Annulla"><Icon icon={Undo2} /></button>
+            <button className="btn ghost sm" onClick={() => store.redo()} disabled={!state.canRedo} title="Ripeti (⇧⌘Z)" aria-label="Ripeti"><Icon icon={Redo2} /></button>
             <button className="btn sm" onClick={() => setDialog("editor")}>Personalizza</button>
             <button className="btn sm" onClick={() => setDialog("export")} disabled={!confirmed.length}>Esporta</button>
           </div>

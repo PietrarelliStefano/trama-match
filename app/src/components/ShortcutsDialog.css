@@ -2,5 +2,5 @@
 .keys-section { display: grid; gap: 6px; align-content: start; }
 .keys-section h3 { margin: 0 0 2px; font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
 .keys-row { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 10px; align-items: baseline; font-size: var(--fs-sm); }
-.keys-row kbd { font: var(--fs-xs) var(--mono); padding: 1px 6px; border-radius: var(--r-sm); border: 1px solid var(--line-strong); background: var(--bg); color: var(--fg); justify-self: start; white-space: nowrap; }
+.keys-row kbd { font: var(--fs-xs) var(--mono); padding: 1px 6px; border-radius: var(--r-control); border: 1px solid var(--line-strong); background: var(--bg); color: var(--fg); justify-self: start; white-space: nowrap; }
 @media (max-width: 760px) { .keys-grid { grid-template-columns: 1fr; } }

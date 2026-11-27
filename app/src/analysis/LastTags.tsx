@@ -1,3 +1,5 @@
+import { Play, X } from "lucide-react";
+import { Icon } from "../components/Icon";
 import type { TagEvent, Video } from "../api/types";
 import { formatTime } from "../lib/format";
 import { MOMENTO_INFO, type Codebook, type Team } from "./codebook";
@@ -51,8 +53,8 @@ export function LastTags({ tags, openId, video, team, book, selectedId, onSelect
                   <span className="lt-name">{r.name}</span>
                   {recording && <span className="lt-rec" title="In registrazione: dura fino al prossimo momento">● in corso</span>}
                 </button>
-                <button className="btn ghost sm icon lt-act" onClick={() => onPlay(ev)} disabled={ev.end <= ev.start} title="Riproduci il tag" aria-label={`Riproduci ${r.name}`}>▶</button>
-                <button className="btn ghost sm icon lt-act" onClick={() => onDelete(ev)} title="Elimina il tag (poi «Annulla» o ⌘Z)" aria-label={`Elimina ${r.name}`}>✕</button>
+                <button className="btn ghost sm icon lt-act" onClick={() => onPlay(ev)} disabled={ev.end <= ev.start} title="Riproduci il tag" aria-label={`Riproduci ${r.name}`}><Icon icon={Play} /></button>
+                <button className="btn ghost sm icon lt-act" onClick={() => onDelete(ev)} title="Elimina il tag (poi «Annulla» o ⌘Z)" aria-label={`Elimina ${r.name}`}><Icon icon={X} /></button>
               </li>
             );
           })}

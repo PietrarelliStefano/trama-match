@@ -10,7 +10,7 @@
 .notices:empty { display: none; }
 .notice-toast {
   display: flex; align-items: center; gap: 10px; max-width: 100%; padding: 6px 6px 6px 14px; pointer-events: auto;
-  border-radius: var(--r-md); background: var(--panel-2); border: 1px solid var(--line-strong);
+  border-radius: 0; background: var(--panel-2); border: 1px solid var(--line-strong);
   border-left: 3px solid var(--line-strong); box-shadow: var(--shadow-md); font-size: var(--fs-sm);
 }
 .notice-toast.ok { border-left-color: var(--ok); }

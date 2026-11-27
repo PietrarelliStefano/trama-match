@@ -1,3 +1,5 @@
+import { X } from "lucide-react";
+import { Icon } from "../components/Icon";
 import { useMemo, useState } from "react";
 import type { ReportListItem } from "../api/types";
 import { displayName, fixtureText, visibleReports } from "./listing";
@@ -73,7 +75,7 @@ export function ReportList({ list, team, error, onCreate, onOpen, onRename, onDu
                 <span className="report-card-actions">
                   <button className="btn ghost sm" onClick={() => setRenaming({ id: r.id, text: name })}>Rinomina</button>
                   <button className="btn ghost sm" onClick={() => onDuplicate(r)}>Duplica</button>
-                  <button className="btn ghost sm icon" title="Elimina il report" aria-label={`Elimina ${name}`} onClick={() => onRemove(r)}>✕</button>
+                  <button className="btn ghost sm icon" title="Elimina il report" aria-label={`Elimina ${name}`} onClick={() => onRemove(r)}><Icon icon={X} /></button>
                 </span>
               </li>
             );

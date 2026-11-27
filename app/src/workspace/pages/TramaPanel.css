@@ -6,6 +6,6 @@
 .trama-ok { color: var(--ok); font-weight: 600; }
 .trama-table { width: 100%; border-collapse: collapse; }
 .trama-table th, .trama-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
-.trama-table .num { text-align: right; }
+.trama-table .num { text-align: right; font-size: var(--fs-md); }
 .trama-table .select { width: 100%; min-width: 0; }
 .trama-num { width: 72px; }

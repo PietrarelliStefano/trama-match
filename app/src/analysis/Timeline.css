@@ -1,4 +1,4 @@
-.tl { display: flex; flex-direction: column; min-height: 0; height: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; }
+.tl { display: flex; flex-direction: column; min-height: 0; height: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: 0; overflow: hidden; }
 .tl-toolbar { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
 .tl-count { font-size: var(--fs-sm); }
 .tl-tools { margin-left: auto; display: flex; align-items: center; gap: 8px; }

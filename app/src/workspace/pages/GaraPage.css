@@ -16,7 +16,7 @@
 .video-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .video-row {
   display: grid; gap: 6px; padding: 10px; cursor: pointer;
-  border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel-2);
+  border: 1px solid var(--line); border-radius: 0; background: var(--panel-2);
 }
 .video-row:hover { border-color: var(--line-strong); }
 .video-row.selected { border-color: var(--accent); }
@@ -60,7 +60,7 @@
 .roster-actions { display: flex; gap: 6px; justify-content: flex-end; }
 .roster-paste { display: grid; gap: 6px; }
 .roster-paste .input { height: auto; padding: 8px 10px; font-family: var(--mono); }
-.lineup-finder { display: grid; gap: 8px; margin-top: 10px; padding: 10px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel-2); }
+.lineup-finder { display: grid; gap: 8px; margin-top: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 0; background: var(--panel-2); }
 .lineup-finder p { margin: 0; font-size: var(--fs-sm); }
 .lineup-match { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; font-size: var(--fs-sm); }
 .lineup-finder .report-error { color: var(--danger); }

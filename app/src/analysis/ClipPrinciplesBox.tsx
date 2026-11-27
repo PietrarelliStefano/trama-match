@@ -1,3 +1,5 @@
+import { X } from "lucide-react";
+import { Icon } from "../components/Icon";
 import { useState } from "react";
 import type { ClipOutcome, TagEvent } from "../api/types";
 import { principleLabel, searchPrinciples, withOutcome, withPrinciple, withoutPrinciple, type ModelPrinciple } from "./clipPrinciples";
@@ -36,7 +38,7 @@ export function ClipPrinciplesBox({
               onClick={() => onChange((e) => withoutPrinciple(e, id))}
               title={p ? "Togli" : "Principio non più nel modello di gioco: non viene inviato"}
             >
-              {p ? principleLabel(p, model) : "Non più nel modello"} ✕
+              {p ? principleLabel(p, model) : "Non più nel modello"} <Icon icon={X} size={12} />
             </button>
           );
         })}

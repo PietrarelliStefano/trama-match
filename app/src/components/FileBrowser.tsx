@@ -1,3 +1,5 @@
+import { FileVideo, Folder } from "lucide-react";
+import { Icon } from "./Icon";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { api } from "../api/client";
 import type { FsListing } from "../api/types";
@@ -221,7 +223,7 @@ export function FileBrowser({ title, mode = "file", kind = "video", initialPath,
                   aria-selected={selected === entry.path}
                 >
                   <span className="fb-icon" aria-hidden>
-                    {entry.is_dir ? "▸" : "▶"}
+                    {entry.is_dir ? <Icon icon={Folder} /> : <Icon icon={FileVideo} />}
                   </span>
                   <span className="fb-name">{entry.name}</span>
                   <span className="fb-size muted tabular">{entry.is_dir ? "" : formatBytes(entry.size)}</span>
