@@ -403,3 +403,61 @@ def test_pdf_over_the_page_limit_says_so_and_bad_blocks_are_422(client):
     assert "pagine" in unquote(res.headers["x-trama-warning"])
     bad = client.post(f"/api/reports/{rid}/pdf", json={"blocks": [{"type": "image", "src": "data:image/png;base64,AAAA"}]})
     assert bad.status_code == 422 and bad.json()["detail"]
+
+
+# -- CM6: the Claude key in the Keychain ---------------------------------------------------
+
+
+def test_claude_key_moves_from_the_file_to_the_keychain(tmp_path: Path, monkeypatch):
+    from trama_match.trama_link.store import MemoryStore
+
+    secrets = tmp_path / "segreti.json"
+    secrets.write_text('{"anthropic_api_key": "sk-ant-dal-file-1234"}')
+    chain = MemoryStore()
+    monkeypatch.setattr(claude, "_keychain", lambda: chain)
+    status = claude.key_status(tmp_path)
+    assert status == {"configured": True, "hint": "…1234", "model": claude.MODEL, "storage": "keychain", "warning": ""}
+    assert chain.get() == "sk-ant-dal-file-1234"
+    assert not secrets.exists()   # the file had nothing else: it goes away
+    claude.set_key(tmp_path, "  sk-ant-nuova-5678 ")
+    assert chain.get() == "sk-ant-nuova-5678" and not secrets.exists()
+    claude.set_key(tmp_path, None)
+    assert chain.get() is None and claude.key_status(tmp_path)["configured"] is False
+
+
+def test_other_secrets_stay_in_the_file(tmp_path: Path, monkeypatch):
+    from trama_match.trama_link.store import MemoryStore
+
+    secrets = tmp_path / "segreti.json"
+    secrets.write_text('{"anthropic_api_key": "sk-ant-x-0000", "altro": "resta"}')
+    chain = MemoryStore()
+    monkeypatch.setattr(claude, "_keychain", lambda: chain)
+    assert claude.get_key(tmp_path) == "sk-ant-x-0000"
+    assert json.loads(secrets.read_text()) == {"altro": "resta"}
+    assert stat.S_IMODE(secrets.stat().st_mode) == 0o600
+
+
+def test_without_keychain_the_key_stays_in_the_file_with_a_warning(tmp_path: Path, client):
+    claude.set_key(tmp_path, "sk-ant-solo-file-9999")
+    status = claude.key_status(tmp_path)
+    assert status["storage"] == "file" and "Portachiavi" in status["warning"] and status["hint"] == "…9999"
+    assert stat.S_IMODE((tmp_path / "segreti.json").stat().st_mode) == 0o600
+    answer = client.put("/api/settings/claude", json={"api_key": "sk-ant-abcdefghijklmnopqrstuvwxyz"}).json()
+    assert answer["storage"] == "file" and answer["warning"]
+    assert "abcdefghij" not in json.dumps(answer)   # the key itself never comes back
+
+
+def test_a_keychain_that_fails_keeps_the_key_in_the_file(tmp_path: Path, monkeypatch):
+    class Broken:
+        def get(self):
+            return None
+
+        def set(self, token):
+            raise RuntimeError("Portachiavi bloccato")
+
+    (tmp_path / "segreti.json").write_text('{"anthropic_api_key": "sk-ant-resta-4321"}')
+    monkeypatch.setattr(claude, "_keychain", lambda: Broken())
+    assert claude.key_status(tmp_path)["storage"] == "file"
+    assert claude.get_key(tmp_path) == "sk-ant-resta-4321"   # nothing lost
+    claude.set_key(tmp_path, "sk-ant-nuova-1111")
+    assert json.loads((tmp_path / "segreti.json").read_text())["anthropic_api_key"] == "sk-ant-nuova-1111"

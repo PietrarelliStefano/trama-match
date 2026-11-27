@@ -49,7 +49,9 @@ def test_claude_key_is_private(client, tmp_path):
     assert client.put("/api/settings/claude", json={"api_key": "not-a-key"}).status_code == 422
     key = "sk-ant-api03-" + "a" * 40 + "WXYZ"
     out = client.put("/api/settings/claude", json={"api_key": key}).json()
-    assert out == {"configured": True, "hint": "…WXYZ", "model": "claude-opus-5-5"}
+    assert {k: out[k] for k in ("configured", "hint", "model", "storage")} == {
+        "configured": True, "hint": "…WXYZ", "model": "claude-opus-5-5", "storage": "file"}
+    assert "Portachiavi" in out["warning"]   # tests run without the Keychain (conftest): the key is in the file
     path = tmp_path / "home" / "segreti.json"
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert key not in json.dumps(client.get("/api/settings/claude").json())
