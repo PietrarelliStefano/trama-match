@@ -92,9 +92,9 @@ export function GaraPage({ project, onChange, reload, dataVersion = 0 }: Props) 
     void addRef.current(path);
   }), []);
 
-  const withKickoff = project.videos.filter((v) => v.kickoff_offset != null).length;
+  // Only the count: the missing kickoff is said once, on the panel where it is set (EM4).
   const counts: Record<string, string> = {
-    video: project.videos.length ? `${project.videos.length}${withKickoff < project.videos.length ? " · calcio d'inizio da impostare" : ""}` : "nessuno",
+    video: project.videos.length ? String(project.videos.length) : "nessuno",
   };
 
   return (
@@ -103,7 +103,7 @@ export function GaraPage({ project, onChange, reload, dataVersion = 0 }: Props) 
         {GARA_TABS.map((t) => (
           <button key={t.id} id={`gara-tab-${t.id}`} role="tab" aria-selected={tab === t.id} aria-controls="gara-panel" className={`part-tab${tab === t.id ? " active" : ""}`} onClick={() => setGaraTab(t.id)}>
             {t.label}
-            {counts[t.id] && <span className={`gara-tab-note tabular${t.id === "video" && withKickoff < project.videos.length ? " warn warn-icon" : ""}`}> {counts[t.id]}</span>}
+            {counts[t.id] && <span className="gara-tab-note tabular"> {counts[t.id]}</span>}
           </button>
         ))}
       </div>
@@ -164,6 +164,7 @@ export function GaraPage({ project, onChange, reload, dataVersion = 0 }: Props) 
               <KickoffMark
                 label={`Calcio d'inizio · ${PART_LABELS[selected.part]}`}
                 value={selected.kickoff_offset}
+                required
                 fps={selected.fps}
                 help="Porta il video al fischio d'inizio e premi «Imposta qui»: il minuto di gioco sarà calcolato da questo punto."
                 onGo={(t) => player.current?.seek(t)}
@@ -244,6 +245,8 @@ export function GaraPage({ project, onChange, reload, dataVersion = 0 }: Props) 
 interface KickoffMarkProps {
   label: string;
   value: number | null;
+  /** Without it minutes and match events cannot be placed: the one warning of the page when missing. */
+  required?: boolean;
   fps: number;
   help: string;
   onGo: (t: number) => void;
@@ -251,12 +254,16 @@ interface KickoffMarkProps {
 }
 
 /** A moment of the video set by the analyst (kickoff, second half), with "go" and "set here". */
-function KickoffMark({ label, value, fps, help, onGo, onSet }: KickoffMarkProps) {
+function KickoffMark({ label, value, required, fps, help, onGo, onSet }: KickoffMarkProps) {
   return (
-    <div className="kickoff panel">
+    <div className={`kickoff panel${required && value == null ? " missing" : ""}`}>
       <div>
         <div className="eyebrow">{label}</div>
-        <div className="kickoff-value mono">{value == null ? <span className="muted">non impostato</span> : formatTime(value, fps)}</div>
+        {value == null ? (
+          <div className={`kickoff-unset${required ? " warn-icon" : " muted"}`}>Non impostato</div>
+        ) : (
+          <div className="kickoff-value mono">{formatTime(value, fps)}</div>
+        )}
       </div>
       <p className="muted kickoff-help">{help}</p>
       <div className="kickoff-actions">
@@ -328,6 +335,8 @@ function VideoRow({
         {video.file_name}
       </div>
       <div className="video-details muted tabular">{details.join(" · ")}</div>
+      {/* The selected video says it on its kickoff panel; another one without kickoff says it here, where it is chosen. */}
+      {!selected && video.ready && video.kickoff_offset == null && <div className="video-kickoff warn-icon">Calcio d'inizio da impostare</div>}
       {(video.proxy_status === "running" || video.proxy_status === "pending") && (
         <div className="progress" aria-label="Preparazione">
           <i style={{ width: `${Math.round(video.proxy_progress * 100)}%` }} />

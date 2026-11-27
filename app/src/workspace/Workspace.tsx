@@ -112,7 +112,9 @@ export function Workspace({ projectId, page }: Props) {
     };
   }, [projectId, project, page, jobsKey]);
   // While an import fills the match, what is missing is about to arrive: no step to suggest yet.
-  const step = project && !jobs.active.some((j) => j.kind === "import") ? nextStep(work) : null;
+  // In Gara the missing kickoff is already said where it is set: the bar does not repeat it (EM4, one warning per page).
+  const suggested = project && !jobs.active.some((j) => j.kind === "import") ? nextStep(work) : null;
+  const step = suggested?.key === "kickoff" && page === "gara" ? null : suggested;
   const takeStep = (s: NextStep) => {
     if (s.tab) setGaraTab(s.tab);
     if (s.view) requestAnalisiView(s.view);
