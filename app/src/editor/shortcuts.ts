@@ -30,21 +30,21 @@ export const TOOL_KEYS: Record<Tool, string> = {
   timer: "H",
 };
 
-/** Names of the tools: in full for tooltips, short under the icons. */
-export const TOOL_NAMES: Record<Tool, { full: string; short: string }> = {
-  arrow: { full: "Freccia", short: "Freccia" },
-  curve: { full: "Freccia curva", short: "Curva" },
-  line: { full: "Linea", short: "Linea" },
-  disc: { full: "Cerchio", short: "Cerchio" },
-  rect: { full: "Rettangolo", short: "Rettang." },
-  circle: { full: "Zona", short: "Zona" },
-  zone: { full: "Collega", short: "Collega" },
-  link: { full: "Zona collegata", short: "Pallini" },
-  spotlight: { full: "Faretto", short: "Faretto" },
-  lens: { full: "Lente", short: "Lente" },
-  freehand: { full: "Mano libera", short: "Mano" },
-  text: { full: "Testo", short: "Testo" },
-  timer: { full: "Cronometro", short: "Crono" },
+/** Names of the tools, in full: the buttons are icons, the name and the key are in the tooltip (EM5). */
+export const TOOL_NAMES: Record<Tool, { full: string }> = {
+  arrow: { full: "Freccia" },
+  curve: { full: "Freccia curva" },
+  line: { full: "Linea" },
+  disc: { full: "Cerchio" },
+  rect: { full: "Rettangolo" },
+  circle: { full: "Zona" },
+  zone: { full: "Collega" },
+  link: { full: "Zona collegata" },
+  spotlight: { full: "Faretto" },
+  lens: { full: "Lente" },
+  freehand: { full: "Mano libera" },
+  text: { full: "Testo" },
+  timer: { full: "Cronometro" },
 };
 
 /** Letters the Editor uses for something else than a tool, and those of the player. */

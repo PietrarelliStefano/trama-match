@@ -67,8 +67,19 @@ export function EditorInspector(props: Props) {
   const { item, graphic, graphicItem } = props;
   if (graphic && graphicItem) return <GraphicPanel {...props} graphic={graphic} item={graphicItem} />;
   if (item) return <ItemPanel {...props} item={item} />;
-  const help = (
-      <ul className="ei-help muted">
+  return (
+    <div className="ei">
+      {/* Empty montage: the column stays free (EM5); how it works is behind «?» in the toolbar. */}
+      {!props.empty && <p className="muted ei-note">Seleziona una clip o una grafica, nella timeline o sul video, per modificarla.</p>}
+      {props.banner?.on && <StudioLookFields {...props} />}
+    </div>
+  );
+}
+
+/** How the montage works: shown by the «?» of the Editor's toolbar (EM5), no longer in the right-hand column. */
+export function EditorHelp() {
+  return (
+      <ul className="ei-help">
         <li>Aggiungi clip dal pannello a sinistra (+ o doppio clic), anche esterne al tagging.</li>
         <li>Trascina le clip nella timeline per riordinarle, tira i bordi per accorciarle.</li>
         <li><kbd>S</kbd> taglia alla testina · <kbd>F</kbd> fermo immagine di 3 s · <kbd>P</kbd> presenta.</li>
@@ -77,25 +88,6 @@ export function EditorInspector(props: Props) {
         <li>Clicca un disegno per spostarlo; il pallino bianco curva la freccia, la rotazione è qui a destra.</li>
         <li><kbd>Spazio</kbd> riproduci · <kbd>←</kbd> <kbd>→</kbd> ±1 s · <kbd>,</kbd> <kbd>.</kbd> fotogramma · <kbd>Canc</kbd> elimina · <kbd>⌘Z</kbd> annulla.</li>
       </ul>
-  );
-  return (
-    <div className="ei">
-      {props.empty ? (
-        <>
-          <h3>Montaggio</h3>
-          {help}
-        </>
-      ) : (
-        <>
-          <p className="muted ei-note">Seleziona una clip o una grafica, nella timeline o sul video, per modificarla.</p>
-          <details className="ei-more">
-            <summary>Come si usa il montaggio</summary>
-            {help}
-          </details>
-        </>
-      )}
-      {props.banner?.on && <StudioLookFields {...props} />}
-    </div>
   );
 }
 
