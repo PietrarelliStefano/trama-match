@@ -83,7 +83,7 @@ export function TramaPanel({ project }: { project: Project }) {
     return () => window.clearInterval(timer);
   }, [waiting, refresh]);
 
-  const principles = model.principles ?? [];
+  const principles = useMemo(() => model.principles ?? [], [model.principles]);
   const known = useMemo(() => new Set(principles.map((p) => p.id)), [principles]);
   const rows = useMemo(() => tagRows(events, team, book), [events, team, book]);
   const num = (v: string) => (v.trim() === "" ? null : Math.max(0, Math.min(99, Math.round(Number(v)) || 0)));

@@ -1,10 +1,11 @@
 """Prototype behind `steadied`: other ways of steadying the mask, on the same measure as flicker.py. It has its own copy
 of the colour rule, which may drift from the engine's; edit V_ for the variants. Argument: a PNG for the look.
 Results are in docs/STATO.md."""
-import sys,pickle
-from common import ANALYSIS as A, HOME as H, VIDEO as V
+import sys
+from common import ANALYSIS as A, VIDEO as V
 from bisect import bisect_left
-import numpy as np,cv2
+import numpy as np
+import cv2
 from trama_match.vision.frames import read_frames
 from trama_match.vision import ground,playermask as pm,pointtrack
 s=pointtrack.load_samples(A);ti=[x["t"] for x in s];W,Hh=1280,720

@@ -718,7 +718,7 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
   // A tool chosen or left by its key, with the pointer still over the picture.
   useEffect(() => {
     showCursor(hover.current);
-  }); // eslint-disable-line react-hooks/exhaustive-deps
+  });
 
   useEffect(() => {
     if (!draft) return;

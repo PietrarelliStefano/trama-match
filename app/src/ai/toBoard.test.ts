@@ -5,6 +5,7 @@ import { BOARD_LIMITS, boardFromAction, keyInstants, MAX_KEYS, MIN_KEYS, teamCol
 
 const vendor = (name: string) => JSON.parse(readFileSync(new URL(`../../../vendor/trama/${name}`, import.meta.url), "utf8"));
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- a JSON Schema node can hold anything
 type Schema = Record<string, any>;
 /** Enough JSON Schema for the generated board format: errors as paths, empty when valid. */
 function check(schema: Schema, value: unknown, path = "$"): string[] {

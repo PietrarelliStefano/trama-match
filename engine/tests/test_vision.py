@@ -313,7 +313,6 @@ def test_replays_are_found_where_the_scoreboard_disappears():
 
 
 def test_dark_green_and_yellow_shirts_are_not_taken_for_grass():
-    import cv2
 
     from trama_match.vision import lines, teams
 

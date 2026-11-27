@@ -1,8 +1,9 @@
 """Trembling due to the mask with a light cone cut around the player against pool under and shaft in front (simulated beam,
 fixed in place). Argument: a PNG, old look above and new below."""
 import sys
-from common import ANALYSIS as A, HOME as H, VIDEO as V
-import numpy as np,cv2
+from common import ANALYSIS as A, VIDEO as V
+import numpy as np
+import cv2
 from trama_match.vision.frames import read_frames
 from trama_match.vision import ground,playermask as pm,pointtrack
 s=pointtrack.load_samples(A);ti=[x["t"] for x in s];W,Hh=1280,720;fit=(0,0,W,Hh)

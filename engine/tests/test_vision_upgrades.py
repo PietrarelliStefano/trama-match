@@ -7,7 +7,6 @@ Everything here runs on synthetic pictures (vision/synthetic.py) with stand-ins 
 from __future__ import annotations
 
 import copy
-import gzip
 import json
 import shutil
 import subprocess
@@ -653,7 +652,6 @@ def test_golden_set_is_extracted_and_scored_on_a_synthetic_clip(tmp_path, monkey
         import golden_score
     finally:
         sys.path.remove(str(EVAL))
-    import sqlite3
 
     from trama_match import db
 
