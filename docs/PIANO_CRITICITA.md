@@ -75,19 +75,19 @@ Chiudere tutte le criticità dell'analisi, dalle alte alle basse, senza cambiare
 
 | PR | Priorità | Contenuto | Uscita | Sessioni |
 |---|---|---|---|---|
-| CM1 | media | Decidere la PR #18: unirla (CI verde dal 24/11) o chiuderla | `main` allineato | — |
+| ~~CM1~~ | media | ~~Decidere la PR #18~~ **fatto** il 27/11: unita su `main` (`a46c0ed`) | `main` allineato | — |
 | CM2 | media | ESLint con le regole della suite, ruff nel CI, `vite` 6 e `vitest` 3, pacchetto `trama-match-app` | `npm audit` pulito, lint verde | 1–2 |
 | CM3 | media | `api/app.py` diviso in router per area (gare, video, analisi, export, report, impostazioni, trama), comportamento identico | test del motore invariati e verdi | 1–2 |
 | CM4 | media | Test d'oro comune per maschera dei giocatori, chroma key e regola del colore: stessi fotogrammi e stesse maschere attese letti da TypeScript e da Python | una divergenza tra anteprima ed export rompe un test | 2 |
 | CM5 | bassa | Rifiuto delle richieste con `Origin` non locale, accanto al controllo sull'Host | test con origine esterna → 403; finestra del Mac e browser invariati | 1 |
-| CM6 | bassa | Chiave AI nel Portachiavi come il token di Trama, con passaggio automatico da `segreti.json` | chiave letta dal Portachiavi; file rimosso dopo il passaggio | 1 |
+| CM6 | bassa | Chiave AI **solo** nel Portachiavi come il token di Trama, con passaggio automatico da `segreti.json`; nessun ripiego su file | chiave letta dal Portachiavi; file rimosso dopo il passaggio; senza Portachiavi i commenti AI del report sono spenti con un messaggio chiaro | 1 |
 
-Note: CM3 prima di CM5 (il controllo sta in un punto solo). CM6 ha una scelta aperta: con `./start.sh` nel browser l'extra `desktop` può mancare; proposta: senza Portachiavi resta il file con permessi 600 e un avviso.
+Note: CM3 prima di CM5 (il controllo sta in un punto solo). CM6, decisione di Stefano del 27/11: Match si usa solo dall'app per Mac, quindi niente ripiego; avviato dal browser senza Portachiavi, il report funziona ma senza commenti AI.
 
 ## Ordine
-`C1 → C2` (prima di A1) → `C3, C4, C5` in parallelo → `C6, C7, C8`. In `trama-match`: `CM1` subito, poi `CM2 → CM3 → CM5`, `CM4` e `CM6` in parallelo.
+`C1 → C2` (prima di A1) → `C3, C4, C5` in parallelo → `C6, C7, C8`. In `trama-match`: `CM2 → CM3 → CM5`, `CM4` e `CM6` in parallelo.
 
-Totale: 14 PR, 14–18 sessioni.
+Totale: 13 PR da fare (CM1 già chiusa), 14–18 sessioni.
 
 ## Lista di controllo di ogni PR
 - formattazione, lint, tipi e test verdi; in `trama` anche `pnpm test:db` ed e2e
@@ -98,7 +98,6 @@ Totale: 14 PR, 14–18 sessioni.
 ## Serve Stefano
 - tetto di spesa sulla console del fornitore AI (C1)
 - due account di prova e segreti su GitHub (C5)
-- decisione sulla PR #18 (CM1) e sul ripiego della chiave AI (CM6)
 - pulizia dei rami e impostazione di GitHub (C8)
 
 ## Avvio in Claude Code

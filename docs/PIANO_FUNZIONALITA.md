@@ -3,7 +3,7 @@
 Stato al 27/11/2026, su `trama` (`c1907dc`) e `trama-match` (`82ae643`). Origine: analisi dei due repo del 27/11/2026 (documento `mind/ANALISI_2026-11-27.md` del progetto «Sviluppo» su Claude, §2). Lo stesso file sta in `docs/` dei due repo: ognuno esegue i suoi blocchi.
 
 ## Obiettivo
-Aggiungere le nove funzioni che mancano e non dipendono da ciò che è in attesa (pagamenti, account dei giocatori). Ogni blocco è una specifica breve: prima di scrivere codice Claude Code la espande nel documento di progettazione indicato e la fa approvare.
+Aggiungere le otto funzioni che mancano e non dipendono da ciò che è in attesa (pagamenti, account dei giocatori). Ogni blocco è una specifica breve: prima di scrivere codice Claude Code la espande nel documento di progettazione indicato e la fa approvare.
 
 ## Requisiti comuni
 - La roadmap dice «prima le correzioni dalla prova sul campo, poi le funzioni nuove»: questo piano parte **dopo** A2, salvo F2 che serve ai colleghi in prova.
@@ -15,20 +15,20 @@ Aggiungere le nove funzioni che mancano e non dipendono da ciò che è in attesa
 
 | PR | Funzione | Dipende da | Sessioni |
 |---|---|---|---|
-| F1 | Convocazione come immagine e come link | — | 2 |
+| F1 | Convocazione come immagine | — | 1–2 |
 | F2 | Rosa da CSV o incollata da Excel | — | 1 |
 | F3 | Statistiche di stagione | — | 2 |
-| F4 | Promemoria per lo staff | decisione sul canale | 2 |
+| ~~F4~~ | ~~Promemoria per lo staff~~ rimandato (Stefano, 27/11) | — | — |
 | F5 | Stato della connessione e dei salvataggi in coda | C2 di `PIANO_CRITICITA.md` | 1 |
 
-### F1 — Convocazione come immagine e come link
+### F1 — Convocazione come immagine
 - **Obiettivo:** mandare la convocazione su WhatsApp in dieci secondi, senza account dei giocatori.
-- **Requisiti:** da Partite › Convocazione, «Condividi»: immagine PNG 1:1 e 9:16 nella grafica «Regia» (avversario, data, ora e luogo del ritrovo, elenco dei convocati, stemma e colore del club da `BoardSettings.brand`), con condivisione di sistema dove c'è e scaricamento altrove; in più un link in sola lettura con scadenza.
-- **Modello dati:** `share_links.kind` accetta anche `callup` (nuova migrazione sul vincolo); `create_share('callup', <evento>)`; funzione di lettura pubblica che restituisce solo i campi mostrati.
+- **Requisiti:** da Partite › Convocazione, «Condividi»: immagine PNG 1:1 e 9:16 nella grafica «Regia» (avversario, data, ora e luogo del ritrovo, elenco dei convocati, stemma e colore del club da `BoardSettings.brand`), con condivisione di sistema dove c'è e scaricamento altrove. Nessun link pubblico (decisione di Stefano, 27/11).
+- **Modello dati:** nessuna tabella e nessuna migrazione: l'immagine nasce sul dispositivo dai dati che lo staff già vede e non passa dal server.
 - **Disegno:** in `board-export`, accanto ai cartelli (`cards.ts`): stessi caratteri e token, funzione pura dal documento della convocazione al fotogramma.
-- **Casi limite:** più di 25 convocati (due colonne, poi carattere ridotto); nomi lunghi; convocazione cambiata dopo l'invio (il link mostra l'ultima, l'immagine porta data e ora); partita senza luogo.
-- **Rischio:** il link pubblico espone nomi di minorenni. Proposta: il link mostra cognome e iniziale, scade a fine giornata di gara e si può revocare; l'immagine nasce sul dispositivo e non passa dal server.
-- **Accettazione:** test del disegno (nessun testo fuori dal riquadro con 30 nomi); test RLS: link scaduto o revocato non restituisce nulla; e2e: immagine scaricata nei due formati.
+- **Casi limite:** più di 25 convocati (due colonne, poi carattere ridotto); nomi lunghi; convocazione cambiata dopo l'invio (l'immagine porta data e ora di creazione); partita senza luogo.
+- **Rischio:** l'immagine porta nomi di minorenni e una volta inviata non si ritira. Per questo niente link pubblico; un'opzione «cognome e iniziale» accanto a «nome completo».
+- **Accettazione:** test del disegno (nessun testo fuori dal riquadro con 30 nomi); e2e: immagine scaricata nei due formati, nessuna richiesta di rete durante la creazione.
 - **Documento:** `docs/SQUAD_BASE.md`, nuova sezione.
 
 ### F2 — Rosa da CSV o incollata da Excel
@@ -46,7 +46,8 @@ Aggiungere le nove funzioni che mancano e non dipendono da ciò che è in attesa
 - **Accettazione:** sui dati dell'e2e i totali coincidono con la somma dei report delle partite.
 - **Documento:** `docs/SQUAD_BASE.md`.
 
-### F4 — Promemoria per lo staff
+### F4 — Promemoria per lo staff (rimandato)
+Decisione di Stefano del 27/11: niente per ora. La specifica resta come riferimento.
 - **Obiettivo:** «Mancano 2 RPE» e «2 convocati non hanno risposto» arrivano senza aprire «Oggi».
 - **Scelta da fare:** email serale (Resend e cron Vercel ci sono già, funziona ovunque) oppure notifiche push della PWA (immediate, ma su iPhone solo con l'app installata e servono chiavi VAPID e una tabella delle sottoscrizioni). Proposta: email adesso, push come secondo passo.
 - **Requisiti:** preferenza per utente e per squadra (spento di base), orario scelto; contenuto = le voci di «Da fare» ancora aperte, **solo conteggi, mai nomi**; un collegamento per voce che apre il passo giusto.
@@ -72,7 +73,7 @@ Aggiungere le nove funzioni che mancano e non dipendono da ciò che è in attesa
 
 ### F6 — Export verticale
 - **Obiettivo:** clip per reel e storie senza passare da un altro programma.
-- **Requisiti:** `SequenceDoc.format` (`16:9` predefinito, `9:16`, `1:1`); per ogni clip una finestra di ritaglio: fissa, oppure agganciata a un punto tracciato (stesso `tracks` delle grafiche, levigata); anteprima con il riquadro di ritaglio sul video intero e vista «come uscirà».
+- **Requisiti:** `SequenceDoc.format` (`16:9` predefinito, `9:16`, `1:1`); per ogni clip una finestra di ritaglio: fissa, oppure agganciata a un punto tracciato, giocatore o pallone (stesso `tracks` delle grafiche, levigata). L'inseguimento c'è dalla prima versione (decisione di Stefano, 27/11); anteprima con il riquadro di ritaglio sul video intero e vista «come uscirà».
 - **Ordine di disegno:** grafiche e maschere sul fotogramma intero come oggi → ritaglio → banner, cartelli e lente ridisposti per il formato. Così coordinate, tracciamento e «sotto ai giocatori» non cambiano.
 - **Motore:** `render.py` aggiunge il ritaglio per fotogramma dopo la composizione; `plan.ts` manda la finestra come manda `lensFrames`; cartelli e banner ridisegnati da `graphics.ts` nelle misure del formato (riferimento: i cartelli verticali di `board-export`).
 - **Casi limite:** finestra che esce dal fotogramma (si ferma al bordo); stacco di regia dentro la clip (la finestra salta, non scivola); dissolvenze tra clip con finestre diverse; fermo immagine; video non 16:9.
@@ -101,16 +102,16 @@ Aggiungere le nove funzioni che mancano e non dipendono da ciò che è in attesa
 Export della lavagna in un worker, riordino delle fasi col trascinamento, modelli di spazi (rondo, partita a tema), clip di Match nelle sedute dopo la privacy.
 
 ## Ordine
-`F2` subito (serve ai colleghi), poi dopo A2: `F1 → F3 → F5 → F4`. In `trama-match`: `F9 → F8 → F7 → F6` (dal più piccolo al più grande; F6 è il più utile, ma tocca l'export e conviene farlo con il test d'oro CM4 già in piedi).
+`F2` subito (serve ai colleghi), poi dopo A2: `F1 → F3 → F5`. In `trama-match`: `F9 → F8 → F7 → F6` (dal più piccolo al più grande; F6 è il più utile, ma tocca l'export e conviene farlo con il test d'oro CM4 già in piedi).
 
-Totale: 9 PR, 15–18 sessioni.
+Totale: 8 PR, 12–15 sessioni.
 
-## Decisioni da prendere
-- F1: nomi nel link pubblico (cognome e iniziale, scadenza a fine giornata) o solo immagine.
-- F4: email, push o entrambe.
-- F6: ritaglio che segue un punto tracciato da subito, o prima solo fisso.
+## Decisioni prese (27/11/2026, Stefano)
+- F1: solo immagine, nessun link pubblico.
+- F4: rimandato.
+- F6: il ritaglio segue un punto tracciato dalla prima versione.
 
 ## Avvio in Claude Code
-> Leggi `CLAUDE.md`, `docs/STATO.md` e `docs/PIANO_FUNZIONALITA.md`. Per il blocco F2: scrivi prima la specifica completa nel documento di progettazione indicato (obiettivo, requisiti, modello dati, API, casi limite, criteri di accettazione) e mostramela; dopo il mio sì, implementa su un ramo nuovo con i test dell'accettazione, apri la PR e aspetta la CI. Fermati alle voci in «Decisioni da prendere».
+> Leggi `CLAUDE.md`, `docs/STATO.md` e `docs/PIANO_FUNZIONALITA.md`. Per il blocco F2: scrivi prima la specifica completa nel documento di progettazione indicato (obiettivo, requisiti, modello dati, API, casi limite, criteri di accettazione) e mostramela; dopo il mio sì, implementa su un ramo nuovo con i test dell'accettazione, apri la PR e aspetta la CI. Fermati e chiedi se un caso non è coperto dal piano.
 
 In `trama-match` stessa frase, partendo da F9.
