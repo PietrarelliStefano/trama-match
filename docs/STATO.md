@@ -289,6 +289,8 @@ l'uso personale); chiave AI dal server di Trama; `.app` autonoma firmata e notar
 
 ## Lavori aperti
 
+**Piani di azione del 27/11/2026** (dall'analisi dei due repo): `docs/PIANO_CRITICITA.md` (C1 e C2 prima della prova sul campo A1), `docs/PIANO_ESTETICA.md`, `docs/PIANO_FUNZIONALITA.md` (dopo A2, salvo F2). Ogni piano ha in fondo la frase di avvio; chi prende un blocco scrive qui «in corso: blocco, data».
+
 1. **Fasi di gioco** (transizioni, pressing alto / blocco medio / blocco basso, costruzione): non verificabili con ESPN.
    Servono le decisioni dell'analista (accetta / scarta / correggi in coda) su almeno 15–20 minuti, poi uno zip della
    gara: "Qualità AI" e `quality.ts` danno precisione per tipo.
