@@ -8,7 +8,8 @@ shirts as grass, while mown stripes and shadows change the pitch colour across t
 A white pitch line in the box also differs from the grass, and would stay in front of the
 graphic like a stick coming out of the player. Where the calibration says a line runs, white
 pixels are dropped; those with the player on both sides (a white sock, say) are given back.
-`app/src/editor/playerMask.ts` is the same algorithm for the preview: keep them in step.
+`app/src/editor/playerMask.ts` is the same algorithm for the preview: keep them in step. The common golden test
+(`tests/golden-masks/`, `tests/test_golden_masks.py` and `goldenMasks.test.ts`) fails when they give different pixels.
 Outside the boxes, and without an analysis, `pitchkey.py` does the work.
 """
 
@@ -125,6 +126,15 @@ def player_mask(frame: np.ndarray, boxes: list[list[float]], fit: tuple[float, f
     """Float mask of the frame, 1 on players. `fit` = where the video is in the frame (x, y, w, h);
     `region` (x0, y0, x1, y1) limits the work to where it is needed; `pitch` = pitch metres → frame 0..1,
     when known, to leave out the white lines; `previous` = the mask of the frame before, to hold what was player."""
+    mask = player_pixels(frame, boxes, fit, region, pitch, previous)
+    return cv2.GaussianBlur(mask, (0, 0), 0.8).astype(np.float32) / 255.0
+
+
+def player_pixels(frame: np.ndarray, boxes: list[list[float]], fit: tuple[float, float, float, float],
+                  region: tuple[int, int, int, int] | None = None, pitch: np.ndarray | None = None,
+                  previous: np.ndarray | None = None) -> np.ndarray:
+    """The players' pixels before the edges are softened (uint8, 255 on players): what `playerMask.markPlayer` gives in the
+    preview, pixel for pixel (the common golden test, `tests/golden-masks/`). Arguments as `player_mask`."""
     h, w = frame.shape[:2]
     mask = np.zeros((h, w), np.uint8)
     rx0, ry0, rx1, ry1 = region or (0, 0, w, h)
@@ -156,7 +166,7 @@ def player_mask(frame: np.ndarray, boxes: list[list[float]], fit: tuple[float, f
                 player = _without_lines(part, player, lines[near] - [X0, Y0], scale)
         player = _without_specks(player)
         mask[Y0:Y1, X0:X1][player] = 255
-    return cv2.GaussianBlur(mask, (0, 0), 0.8).astype(np.float32) / 255.0
+    return mask
 
 
 def steadied(mask: np.ndarray, previous: np.ndarray, tracks: dict, before: dict, fit: tuple[float, float, float, float]) -> np.ndarray:

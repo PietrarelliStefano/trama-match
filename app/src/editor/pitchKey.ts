@@ -1,12 +1,14 @@
 /**
  * Chroma key of the pitch: what is grass, where the field ends and what stands on it, without any analysis.
- * Same algorithm as `engine/trama_match/vision/pitchkey.py`, which does it for the export: keep them in step.
+ * Same algorithm as `engine/trama_match/vision/pitchkey.py`, which does it for the export: keep them in step
+ * (common golden test: `goldenMasks.test.ts`, `tests/golden-masks/`; OpenCV's operations exactly in `opencv.ts`).
  * No fixed green: the frame's own grass colour comes first, then the colour around each pixel.
  * The field is the pitch's outline when the calibration knows it, as the grass's colour wobbles and climbs
  * green boards; what stands on it is only what is shaped like a person, and inside the analysis's boxes
  * the key says nothing: lines, shadows and patches of grass flickered in front of the graphic.
  */
 import type { Mat } from "./ground";
+import { ellipse, roundHalfEven, writeHsv, type Kernel } from "./opencv";
 
 export const KEY_WIDTH = 960;
 export const KEY_HEIGHT = 540;
@@ -43,13 +45,10 @@ const FIELD_MARGIN = 1.5;
 const EDGE_CLOSE = 2;
 const BOX_MARGIN = 6;
 
-type Disk = [number, number][];
+type Disk = Kernel;
 
-function disk(radius: number): Disk {
-  const out: Disk = [];
-  for (let dy = -radius; dy <= radius; dy++) for (let dx = -radius; dx <= radius; dx++) if (dx * dx + dy * dy <= radius * radius) out.push([dx, dy]);
-  return out;
-}
+/** The export's kernels are cv2.MORPH_ELLIPSE, which is not a disk from radius 2 up. */
+const disk = ellipse;
 
 function dilate(on: Uint8Array, w: number, h: number, d: Disk): Uint8Array {
   const out = new Uint8Array(on.length);
@@ -83,23 +82,6 @@ function erode(on: Uint8Array, w: number, h: number, d: Disk): Uint8Array {
     }
   }
   return out;
-}
-
-/** Writes hue (0..179), saturation and value (0..255) as OpenCV gives them. No tuples: this runs for every pixel. */
-function writeHsv(out: Uint8Array, at: number, r: number, g: number, b: number) {
-  const v = r > g ? (r > b ? r : b) : g > b ? g : b;
-  const low = r < g ? (r < b ? r : b) : g < b ? g : b;
-  const c = v - low;
-  out[at + 2] = v;
-  if (c === 0) {
-    out[at] = 0;
-    out[at + 1] = 0;
-    return;
-  }
-  let h = (v === r ? (g - b) / c : v === g ? 2 + (b - r) / c : 4 + (r - g) / c) * 30;
-  if (h < 0) h += 180;
-  out[at] = Math.round(h) % 180;
-  out[at + 1] = Math.round((255 * c) / v);
 }
 
 export interface GrassModel {
@@ -465,7 +447,8 @@ export function pitchKey(rgba: Uint8ClampedArray, w = KEY_WIDTH, h = KEY_HEIGHT,
         }
       }
       const n = SMALL * SMALL;
-      writeHsv(smallHsv, (y * sw + x) * 3, Math.round(r / n), Math.round(g / n), Math.round(b / n));
+      // cv2.INTER_AREA: the mean of the block, halves to the even neighbour.
+      writeHsv(smallHsv, (y * sw + x) * 3, roundHalfEven(r / n), roundHalfEven(g / n), roundHalfEven(b / n));
     }
   }
   const model = grassModel(smallHsv);
