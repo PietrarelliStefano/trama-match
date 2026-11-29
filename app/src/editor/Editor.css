@@ -32,15 +32,8 @@
 .editor-tools { display: flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 0; background: var(--panel); }
 .tool-btn { position: relative; display: grid; place-items: center; width: 30px; height: 28px; padding: 0; border: 0; border-radius: var(--r-control); background: transparent; color: var(--muted); font: inherit; cursor: pointer; }
 /* Name and key under the icon only where there is room for them (from 1440 px); below, they are in the tooltip. */
-.tool-name, .tool-key { display: none; }
-.tool-key { position: absolute; right: 2px; top: 1px; padding: 0; border: 0; background: none; font: 600 9px var(--mono); color: inherit; opacity: 0.75; }
 .tool-lock { position: absolute; left: 1px; top: 1px; display: grid; place-items: center; width: 13px; height: 13px; border-radius: 50%; background: var(--accent-ink); color: var(--accent); }
 .tool-btn.locked { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--accent); }
-@media (min-width: 1440px) {
-  .tool-btn { width: 46px; height: 42px; align-content: center; gap: 1px; }
-  .tool-name { display: block; font-size: 10px; line-height: 1.1; white-space: nowrap; }
-  .tool-key { display: block; }
-}
 .tool-btn:hover:not(:disabled) { background: var(--raise); color: var(--fg); }
 .tool-btn.on { background: var(--accent); color: var(--accent-ink); }
 .tool-btn:disabled { opacity: 0.35; cursor: default; }
@@ -84,7 +77,8 @@
 .bin-actions { display: flex; gap: 2px; }
 .bin-dot { width: 8px; height: 24px; border-radius: 2px; }
 .bin-text { display: grid; min-width: 0; }
-.bin-name { font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Names wrap instead of ending in «…» (EM5): a code and its outcome are read whole. */
+.bin-name { font-size: var(--fs-sm); overflow-wrap: break-word; }
 .bin-meta { font-size: var(--fs-xs); }
 .bin-empty { padding: 12px 4px; }
 .bin-empty-page { display: grid; gap: 10px; justify-items: start; padding: 14px; }
@@ -94,7 +88,10 @@
 @media (max-height: 800px) {
   .bin { gap: 6px; padding: 10px; }
   .bin-row { padding: 3px 4px 3px 6px; }
-  .bin-row .bin-text { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: baseline; }
+  /* Name and details on one line when they fit; otherwise the details go under, never the name squeezed or cut. */
+  .bin-row .bin-text { display: flex; flex-wrap: wrap; column-gap: 8px; align-items: baseline; }
+  .bin-row .bin-name { flex: 1 1 12ch; }
+  .bin-row .bin-meta { flex: 0 1 auto; }
   .bin-row .bin-dot { height: 16px; }
   .bin-row .btn.icon { height: 22px; min-height: 0; }
 }
@@ -103,8 +100,8 @@
 .ei { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .ei > *, .ei .field { min-width: 0; }
 .ei h3 { font: var(--font-section); text-transform: uppercase; letter-spacing: 0.02em; }
-.ei-help { margin: 0; padding-left: 16px; display: grid; gap: 6px; font-size: var(--fs-sm); }
-.ei-help kbd { font: 10px var(--mono); padding: 1px 4px; border: 1px solid var(--line-strong); border-radius: 3px; }
+.ei-help { margin: 0; padding-left: 18px; display: grid; gap: 8px; line-height: 1.5; }
+.ei-help kbd { font: 600 var(--fs-xs) / 1.2 var(--sans); padding: 1px 5px; border: 1px solid var(--line); border-radius: var(--r-control); color: var(--muted); }
 .ei-head { display: flex; align-items: center; gap: 8px; }
 .ei-sub { font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ei-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
@@ -148,8 +145,6 @@
 }
 .ei:has(> .ei-foot) { display: flex; flex-direction: column; min-height: 100%; }
 .ei > .ei-foot { margin-top: auto; }
-.ei-more summary { cursor: pointer; font-size: var(--fs-sm); color: var(--muted); }
-.ei-more[open] summary { margin-bottom: 8px; }
 .ei-text { height: auto; padding: 8px 10px; resize: vertical; }
 .ei-look-color { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px; align-items: center; }
 .ei-look-color .input { height: 28px; }

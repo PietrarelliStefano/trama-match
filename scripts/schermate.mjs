@@ -121,6 +121,15 @@ try {
           await page.keyboard.press("Escape");
         }
       }
+      if (name === "05-editor") {
+        const help = page.getByRole("button", { name: "Come si usa il montaggio" }).first();
+        if (await help.count()) {
+          await help.click();
+          await page.waitForTimeout(400);
+          await page.screenshot({ path: path.join(out, `05b-editor-aiuto-${suffix}.png`) });
+          await page.keyboard.press("Escape");
+        }
+      }
       if (name === "03-analisi") {
         const review = page.getByText(/^Rivedere/).first();
         if (await review.count()) {

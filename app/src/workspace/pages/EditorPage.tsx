@@ -1,4 +1,4 @@
-import { ChevronDown, Pause, Play, Redo2, Undo2 } from "lucide-react";
+import { ChevronDown, CircleHelp, Pause, Play, Redo2, Undo2 } from "lucide-react";
 import { Icon } from "../../components/Icon";
 import { isConfirmed } from "../../analysis/tagging";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -7,7 +7,7 @@ import type { Player, Project, TagEvent, Video } from "../../api/types";
 import { buildCodebook, type CodebookSettings } from "../../analysis/codebook";
 import { newId } from "../../analysis/tagging";
 import { Bin, binEntries, type BinEntry } from "../../editor/Bin";
-import { EditorInspector, rememberedCredits } from "../../editor/EditorInspector";
+import { EditorHelp, EditorInspector, rememberedCredits } from "../../editor/EditorInspector";
 import { alphaAt, bannerFonts, GRAPHIC_LABELS, lineupAssets, titleAssets, pointsAt, rebase, sceneOf, settledAt, trackHandles } from "../../editor/graphics";
 import { GraphicBar } from "../../editor/GraphicBar";
 import { arrowAction, canNudge, offersFollow } from "../../editor/inspectorModel";
@@ -27,7 +27,7 @@ import { barLabel } from "../../editor/SequenceTimeline";
 import { notify } from "../../lib/notify";
 import { useCommands } from "../../lib/useCommands";
 import type { BoxSample } from "../../editor/playerMask";
-import { ConfirmDialog } from "../../components/Dialog";
+import { ConfirmDialog, Dialog } from "../../components/Dialog";
 import { FileBrowser } from "../../components/FileBrowser";
 import { formatTime } from "../../lib/format";
 import { isTyping } from "../../lib/keys";
@@ -51,6 +51,7 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
   const [tool, setTool] = useState<Tool | null>(null);
   // The tool stays on after each drawing (⇧-click, double click or ⇧ + its key), until Esc.
   const [toolLocked, setToolLocked] = useState(false);
+  const [helping, setHelping] = useState(false);
   const [cardMenu, setCardMenu] = useState(false);
   // The item just inserted: the playhead goes onto it once the viewer knows the new montage.
   const [landOn, setLandOn] = useState<string | null>(null);
@@ -528,6 +529,11 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
 
       <section className="editor-center">
         {notice && <div className="notice error editor-notice" onClick={() => setNotice("")}>{notice}</div>}
+        {helping && (
+          <Dialog title="Come si usa il montaggio" onClose={() => setHelping(false)}>
+            <EditorHelp />
+          </Dialog>
+        )}
         <div className="editor-toolbar">
           <div className="editor-transport">
             <button className="btn sm editor-play" onClick={() => viewer.current?.toggle()} title="Riproduci/pausa (spazio)" aria-label={playing ? "Pausa (spazio)" : "Riproduci (spazio)"} disabled={!total}>
@@ -545,8 +551,6 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
                   onClick={(e) => pickTool(t, e.shiftKey || e.detail >= 2)}
                   title={locked ? `${TOOL_NAMES[t].full}: resta attivo, Esc per lasciarlo` : toolTitle(t)} disabled={!total}>
                   <ToolIcon type={t} />
-                  <span className="tool-name">{TOOL_NAMES[t].short}</span>
-                  <kbd className="tool-key" aria-hidden>{TOOL_KEYS[t]}</kbd>
                   {locked && <span className="tool-lock" aria-hidden><LockIcon /></span>}
                 </button>
               );
@@ -580,6 +584,9 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
             </div>
             <button id="editor-banner" className={`btn sm${seq.doc.banner?.on ? " on" : ""}`} aria-pressed={!!seq.doc.banner?.on} onClick={toggleBanner} title="Fascia in basso su ogni clip: numero, titolo, descrizione e squadra">Banner</button>
             <button className="btn sm" onClick={() => setPresenting(true)} disabled={!total} title="A tutta finestra, senza maniglie (P)">Presenta</button>
+            <button className="btn ghost sm icon" onClick={() => setHelping(true)} title="Come si usa il montaggio" aria-label="Come si usa il montaggio">
+              <Icon icon={CircleHelp} />
+            </button>
           </div>
         </div>
         <div className={`editor-viewer${presenting ? " presenting" : ""}`}>
