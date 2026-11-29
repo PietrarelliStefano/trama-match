@@ -94,6 +94,16 @@ try {
     ["06-export", `#/p/${project.id}/export`],
     ["07-report", `#/p/${project.id}/report`],
   ];
+  // Gare also at 1440 px, the width where a capped page left empty bands at the sides (EM6).
+  {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
+    const page = await ctx.newPage();
+    await page.goto(`${base}/#/`);
+    await page.waitForLoadState("networkidle");
+    await page.waitForTimeout(800);
+    await page.screenshot({ path: path.join(out, "01-gare-1440.png") });
+    await ctx.close();
+  }
   for (const [width, height, suffix] of [[1280, 800, "1280"], [390, 844, "390"]]) {
     const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 });
     const page = await ctx.newPage();

@@ -8,7 +8,8 @@
 .brand h1 { font: 800 22px/1 var(--display); text-transform: uppercase; letter-spacing: 0.02em; }
 .pitch-mark { color: var(--accent); }
 
-.projects-body { width: min(1100px, 100%); margin: 0 auto; padding: 28px 16px 40px; display: grid; gap: 16px; align-content: start; }
+/* A tutta larghezza (EM6): niente fasce vuote ai lati sugli schermi larghi; le schede riempiono la griglia. */
+.projects-body { width: 100%; padding: 28px clamp(16px, 3vw, 40px) 40px; display: grid; gap: 16px; align-content: start; }
 .projects-title { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .projects-tools { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; align-self: center; }
 .projects-search { width: 240px; }
