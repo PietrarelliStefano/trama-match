@@ -23,7 +23,7 @@ describe("token della suite", () => {
       "--bg": "--trama-bg", "--panel": "--trama-panel", "--line": "--trama-line", "--fg": "--trama-text",
       "--muted": "--trama-text-muted", "--primary": "--trama-accent", "--primary-ink": "--trama-accent-ink",
       "--focus": "--trama-focus", "--warn": "--trama-warning", "--danger": "--trama-danger",
-      "--pitch": "--trama-field-grass-dark", "--card-yellow": "--trama-field-yellow-card", "--card-red": "--trama-field-red-card",
+      "--pitch": "--trama-field-trama-grass", "--card-yellow": "--trama-field-yellow-card", "--card-red": "--trama-field-red-card",
     };
     for (const [local, suite] of Object.entries(shared)) expect(value(local), local).toBe(`var(${suite})`);
   });

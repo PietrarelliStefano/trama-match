@@ -1,6 +1,15 @@
 /** Drawing a 105×68 pitch, players and heat maps on a canvas. */
 import type { AnalysisInfo, AnalysisSample, TeamSide } from "../api/types";
+import { field, pitchObjects, swatches, ui } from "../../../vendor/trama/tokens";
 import { PITCH_LENGTH, PITCH_WIDTH, sideOf, type TopDownItem } from "./ai";
+
+/** The Trama pitch of the suite (identity 3.0, BRAND §13): dark grass, opaque chalk lines, discs with a chalk ring. */
+export const TRAMA = field.trama;
+/** Referees in the editor's violet (the third group), dots of no known team in the muted grey of the interface. */
+const REFEREE = swatches[7];
+const UNKNOWN = ui.dark.textMuted;
+const BALL = pitchObjects.white;
+const BALL_RIM = pitchObjects.ballBorder;
 
 export interface PitchFrame {
   /** pixels per metre */
@@ -23,18 +32,15 @@ export function cssToken(name: string, fallback: string): string {
   }
 }
 
-/** The lawn of printed pictures (PDF, PNG stills): on white paper the screen's dark --pitch would be a black block. */
-export const PRINT_GRASS = "#3b7d40";
-export const PRINT_LINE = "rgba(255,255,255,0.9)";
-
-export function drawPitch(ctx: CanvasRenderingContext2D, f: PitchFrame, grass = cssToken("--pitch", "#14281a"), line = cssToken("--pitch-line", "rgba(255,255,255,0.55)")) {
+/** The pitch, the same on screen and on paper (the PDF insets it, as the suite's match plan). */
+export function drawPitch(ctx: CanvasRenderingContext2D, f: PitchFrame, grass: string = TRAMA.grass, line: string = TRAMA.line) {
   const { k, ox, oy } = f;
   const X = (x: number) => ox + x * k;
   const Y = (y: number) => oy + y * k;
   ctx.fillStyle = grass;
   ctx.fillRect(ox - 6, oy - 6, PITCH_LENGTH * k + 12, PITCH_WIDTH * k + 12);
   ctx.strokeStyle = line;
-  ctx.lineWidth = Math.max(1, k * 0.18);
+  ctx.lineWidth = Math.max(1, k * 0.18 * TRAMA.lineWeight);
   ctx.strokeRect(X(0), Y(0), PITCH_LENGTH * k, PITCH_WIDTH * k);
   ctx.beginPath();
   ctx.moveTo(X(PITCH_LENGTH / 2), Y(0));
@@ -66,19 +72,19 @@ export function drawPlayers(
     const side = sideOf(obj, map);
     ctx.beginPath();
     ctx.arc(f.ox + pos[0] * f.k, f.oy + pos[1] * f.k, r, 0, Math.PI * 2);
-    ctx.fillStyle = side ? colors[side] : obj[2] === -3 ? "#d94fd1" : "#b8bec6";
+    ctx.fillStyle = side ? colors[side] : UNKNOWN;
     ctx.fill();
     ctx.lineWidth = 1.2;
-    ctx.strokeStyle = "rgba(0,0,0,0.7)";
+    ctx.strokeStyle = TRAMA.ring;
     ctx.stroke();
   }
   const ball = sample.ball?.[3];
   if (ball) {
     ctx.beginPath();
     ctx.arc(f.ox + ball[0] * f.k, f.oy + ball[1] * f.k, Math.max(2.5, r * 0.6), 0, Math.PI * 2);
-    ctx.fillStyle = "#ffffff";
+    ctx.fillStyle = BALL;
     ctx.fill();
-    ctx.strokeStyle = "#111";
+    ctx.strokeStyle = BALL_RIM;
     ctx.stroke();
   }
 }
@@ -112,8 +118,6 @@ export function drawHeat(ctx: CanvasRenderingContext2D, f: PitchFrame, grid: Flo
   ctx.restore();
 }
 
-const REFEREE = "#d94fd1";
-const UNKNOWN = "#b8bec6";
 
 function itemColor(item: TopDownItem, map: AnalysisInfo["team_map"], colors: Record<TeamSide, string>): string {
   if (item.team === -3) return REFEREE;
@@ -143,7 +147,7 @@ export function drawTopDown(
     ctx.globalAlpha = 1;
   };
   for (const item of frame.items) trail(item, itemColor(item, map, colors), Math.max(1.5, f.k * 0.35));
-  if (frame.ball) trail(frame.ball, "#ffffff", Math.max(1, f.k * 0.25));
+  if (frame.ball) trail(frame.ball, BALL, Math.max(1, f.k * 0.25));
   // Ghosts first, so players in the picture stay on top.
   const ordered = [...frame.items].sort((a, b) => Number(b.ghost) - Number(a.ghost));
   for (const item of ordered) {
@@ -154,17 +158,17 @@ export function drawTopDown(
     ctx.fillStyle = itemColor(item, map, colors);
     ctx.fill();
     ctx.lineWidth = Math.max(1, f.k * 0.22);
-    ctx.strokeStyle = "rgba(0,0,0,0.75)";
+    ctx.strokeStyle = TRAMA.ring;
     ctx.stroke();
   }
   ctx.globalAlpha = 1;
   if (frame.ball) {
     ctx.beginPath();
     ctx.arc(X(frame.ball.x), Y(frame.ball.y), Math.max(3, r * 0.55), 0, Math.PI * 2);
-    ctx.fillStyle = "#ffffff";
+    ctx.fillStyle = BALL;
     ctx.fill();
     ctx.lineWidth = Math.max(1, f.k * 0.2);
-    ctx.strokeStyle = "#111111";
+    ctx.strokeStyle = BALL_RIM;
     ctx.stroke();
   }
   ctx.restore();
