@@ -10,6 +10,8 @@ import type {
   ExternalJob,
   SportscodeFile,
   SportscodeSettings,
+  MatchFile,
+  MatchImport,
   AiStatus, AnalysisData, AnalysisInfo, ClaudeStatus, LineupMatch, OpenForm, ReportBlock, ReportDoc, ReportListItem, ReportPreviewInfo, ReportSummary, TeamForm, TeamSquad, EventOps, ExportJob, FsListing, Health, Part, Player, Project, ProjectInput, ProjectSummary, ProjectWork, Sequence, TagEvent, TeamSide, Video,
 } from "./types";
 
@@ -133,6 +135,15 @@ export const api = {
   updateProject: (id: string, patch: Partial<ProjectInput> & { analysis_team?: "" | TeamSide; rules_profile?: string; rules_overrides?: Record<string, number | boolean> }) =>
     request<Project>("PATCH", `/api/projects/${enc(id)}`, patch),
   deleteProject: (id: string) => request<void>("DELETE", `/api/projects/${enc(id)}`),
+  /** «Esporta la gara…» (F8): one .zip in the folder (empty = the Desktop); never the videos. */
+  exportProject: (id: string, folder: string) => request<MatchFile>("POST", `/api/projects/${enc(id)}/export`, { folder }),
+  /** «Importa una gara…» (F8): always a new match. */
+  importProject: (path: string) => request<MatchImport>("POST", "/api/projects/import", { path }),
+  transferFolder: () => request<{ folder: string }>("GET", "/api/match-files/folder"),
+  revealMatchFile: (path: string) => request<void>("POST", "/api/match-files/reveal", { path }),
+  /** «Trova il file…»: the same video (same length) in a new place; the missing ones in the same folder follow. */
+  relinkVideo: (projectId: string, videoId: string, path: string) =>
+    request<{ video: Video; relinked: Video[] }>("POST", `/api/projects/${enc(projectId)}/videos/${enc(videoId)}/relink`, { path }),
 
   addVideo: (projectId: string, path: string, part: Part) =>
     request<Video>("POST", `/api/projects/${enc(projectId)}/videos`, { path, part }),
@@ -295,6 +306,6 @@ export const api = {
   reportPreviewPageUrl: (id: string, page: number, version: string, width = 1240) => `/api/reports/${enc(id)}/preview/${page}?width=${width}&v=${enc(version)}`,
   reportSummary: (id: string, facts: unknown) => request<ReportSummary>("POST", `/api/reports/${enc(id)}/summary`, { facts }),
 
-  browse: (path?: string, kind: "video" | "data" = "video") =>
+  browse: (path?: string, kind: "video" | "data" | "archive" = "video") =>
     request<FsListing>("GET", `/api/fs?kind=${kind}${path ? `&path=${enc(path)}` : ""}`),
 };

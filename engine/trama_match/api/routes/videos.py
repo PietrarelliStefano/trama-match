@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse
 from ... import media
 from ...store import PARTS
 from ..context import Context
-from ..models import VideoIn, VideoPatch
+from ..models import PathIn, VideoIn, VideoPatch
 
 
 def register(app: FastAPI, ctx: Context) -> None:
@@ -47,6 +47,44 @@ def register(app: FastAPI, ctx: Context) -> None:
         video = store.update_video(project_id, video_id, changes)
         if changes.keys() & {"part", "position", "kickoff_offset"}:
             jobs.enqueue_poster(project_id)   # the first video or its kickoff may have changed
+        return video
+
+    @app.post("/api/projects/{project_id}/videos/{video_id}/relink")
+    def relink_video(project_id: str, video_id: str, body: PathIn) -> dict[str, Any]:
+        """«Trova il file…»: the same video in a new place. Accepted only if it lasts as long as the one of the match
+        (within 1 s); then the other missing videos of the match with their file in the same folder follow by themselves."""
+        video = store.get_video(project_id, video_id)
+        path = Path(body.path).expanduser()
+        try:
+            info = media.probe(path)
+        except media.MediaError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        if not media.same_duration(video["duration"], info.duration):
+            raise HTTPException(422, f"Questo video dura {media.clock(info.duration)}, quello della gara "
+                                     f"{media.clock(video['duration'])}: è un altro file?")
+        path = path.resolve()
+        relinked = [_relink(project_id, video_id, path, info)]
+        project = store.get_project(project_id)
+        for other in project["videos"] + project["clips"]:
+            if other["id"] == video_id or not other["missing"]:
+                continue
+            candidate = path.parent / Path(other["path"]).name
+            if not candidate.is_file():
+                continue
+            try:
+                found = media.probe(candidate)
+            except media.MediaError:
+                continue
+            if media.same_duration(other["duration"], found.duration):
+                relinked.append(_relink(project_id, other["id"], candidate.resolve(), found))
+        jobs.enqueue_poster(project_id)
+        return {"video": relinked[0], "relinked": relinked}
+
+    def _relink(project_id: str, video_id: str, path: Path, info: media.ProbeResult) -> dict[str, Any]:
+        video = store.relink_video(project_id, video_id, path, info)
+        if video["proxy_status"] == "pending":
+            jobs.enqueue_proxy(project_id, video_id)
+            video = store.get_video(project_id, video_id)
         return video
 
     @app.delete("/api/projects/{project_id}/videos/{video_id}", status_code=204)

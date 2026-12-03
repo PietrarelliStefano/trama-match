@@ -8,6 +8,7 @@ import { VideoPlayer, type PlayerHandle } from "../../components/VideoPlayer";
 import { formatBytes, formatDuration, formatTime, resolutionLabel } from "../../lib/format";
 import { onFileDrop } from "../../lib/commands";
 import { notify } from "../../lib/notify";
+import { relinkedMessage } from "../../screens/matchTransfer";
 import "./GaraPage.css";
 import { ExternalDataPanel } from "./ExternalDataPanel";
 import { GARA_TABS, setGaraTab, useGaraTab } from "./garaTabs";
@@ -36,6 +37,8 @@ export function GaraPage({ project, onChange, reload, dataVersion = 0 }: Props) 
   const [error, setError] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(project.videos[0]?.id ?? null);
   const [removing, setRemoving] = useState<Video | null>(null);
+  // «Trova il file…» (F8): the video whose file moved.
+  const [finding, setFinding] = useState<Video | null>(null);
   // Bumped when an import filled the rosters: the panel reads the players again.
   const [rosterKey, setRosterKey] = useState(0);
   const player = useRef<PlayerHandle>(null);
@@ -82,6 +85,14 @@ export function GaraPage({ project, onChange, reload, dataVersion = 0 }: Props) 
       setSelectedId(video.id);
     });
     setAdding(false);
+  };
+
+  const findVideo = async (video: Video, path: string) => {
+    setFinding(null);
+    await run(async () => {
+      const result = await api.relinkVideo(project.id, video.id, path);
+      notify(relinkedMessage(result.relinked.length), { tone: "ok", subtle: result.relinked.length === 1 });
+    });
   };
 
   // A video dragged from the Finder onto the window of the Mac app: added to this match.
@@ -136,6 +147,7 @@ export function GaraPage({ project, onChange, reload, dataVersion = 0 }: Props) 
                         onSelect={() => setSelectedId(v.id)}
                         onPart={(part) => run(() => api.updateVideo(project.id, v.id, { part }))}
                         onRetry={() => run(() => api.retryProxy(project.id, v.id))}
+                        onFind={() => setFinding(v)}
                         onRemove={() => setRemoving(v)}
                       />
                     </li>
@@ -155,7 +167,7 @@ export function GaraPage({ project, onChange, reload, dataVersion = 0 }: Props) 
                   !selected
                     ? "Aggiungi un video per vederlo qui."
                     : selected.missing
-                      ? "Il file non si trova più nel percorso salvato."
+                      ? "Il file non si trova più nel percorso salvato: usa «Trova il file…» nell'elenco dei video."
                       : "Il video è in preparazione: sarà riproducibile tra poco."
                 }
               />
@@ -219,6 +231,13 @@ export function GaraPage({ project, onChange, reload, dataVersion = 0 }: Props) 
       )}
 
       {picking && <FileBrowser title="Scegli il video della partita" onPick={addVideo} onClose={() => setPicking(false)} />}
+      {finding && (
+        <FileBrowser
+          title={`Dov'è «${finding.file_name}»?`}
+          onPick={(path) => void findVideo(finding, path)}
+          onClose={() => setFinding(null)}
+        />
+      )}
       {removing && (
         <ConfirmDialog
           title="Togli il video dalla gara"
@@ -286,6 +305,7 @@ function VideoRow({
   onSelect,
   onPart,
   onRetry,
+  onFind,
   onRemove,
 }: {
   video: Video;
@@ -293,6 +313,7 @@ function VideoRow({
   onSelect: () => void;
   onPart: (part: Part) => void;
   onRetry: () => void;
+  onFind: () => void;
   onRemove: () => void;
 }) {
   const details = [
@@ -335,6 +356,21 @@ function VideoRow({
         {video.file_name}
       </div>
       <div className="video-details muted tabular">{details.join(" · ")}</div>
+      {video.missing && (
+        <div className="video-find">
+          <button
+            className="btn sm"
+            title="Il video è stato spostato o la gara viene da un altro computer: sceglilo dove si trova ora (tag e pre-analisi restano)"
+            onClick={(e) => {
+              e.stopPropagation();
+              onFind();
+            }}
+          >
+            Trova il file…
+          </button>
+          <span className="muted">Tag e pre-analisi restano agganciati.</span>
+        </div>
+      )}
       {/* The selected video says it on its kickoff panel; another one without kickoff says it here, where it is chosen. */}
       {!selected && video.ready && video.kickoff_offset == null && <div className="video-kickoff warn-icon">Calcio d'inizio da impostare</div>}
       {(video.proxy_status === "running" || video.proxy_status === "pending") && (

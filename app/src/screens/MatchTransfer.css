@@ -1,0 +1,6 @@
+/* «Esporta la gara…» (F8). */
+.mt-body { display: grid; gap: 14px; }
+.mt-body p { margin: 0; }
+.mt-folder { display: flex; gap: 6px; }
+.mt-folder .input { flex: 1 1 auto; min-width: 0; font-size: var(--fs-sm); }
+.mt-name { font-size: var(--fs-sm); overflow-wrap: anywhere; }

@@ -14,6 +14,7 @@ import { ConfirmDialog, Dialog } from "../components/Dialog";
 import { formatDate, formatDuration } from "../lib/format";
 import { navigate } from "../lib/router";
 import { MatchPoster } from "./MatchPoster";
+import { ExportMatchDialog, ImportMatch } from "./MatchTransfer";
 import { NewMatchDialog } from "./NewMatchDialog";
 import { nextStep, workChips, workStage, type NextStep } from "./workStatus";
 import "./ProjectsScreen.css";
@@ -61,6 +62,9 @@ export function ProjectsScreen() {
   const setCreating = (open: boolean) => setCreatingWith(open ? "" : false);
   const [deleting, setDeleting] = useState<ProjectSummary | null>(null);
   const [sampling, setSampling] = useState(false);
+  // «Importa una gara…» / «Esporta la gara…» (F8).
+  const [importing, setImporting] = useState(false);
+  const [exporting, setExporting] = useState<ProjectSummary | null>(null);
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<SortKey>(readSort);
 
@@ -70,7 +74,7 @@ export function ProjectsScreen() {
     if (step.view) requestAnalisiView(step.view);
     navigate({ screen: "project", projectId: id, page: step.page });
   };
-  useCommands({ "projects:new": () => setCreating(true), "help:sample": () => setSampling(true) });
+  useCommands({ "projects:new": () => setCreating(true), "projects:import": () => setImporting(true), "help:sample": () => setSampling(true) });
 
   // A video dragged onto the window starts «Nuova gara» with it. Only the Mac app knows the path of a dropped
   // file (it calls `window.tramaMatch.dropFile`); a browser never gives it to the page, and says so.
@@ -158,6 +162,9 @@ export function ProjectsScreen() {
           <button className="btn ghost sm projects-key" onClick={() => commands.run("help:shortcuts")} title="Scorciatoie da tastiera (?)" aria-label="Scorciatoie da tastiera">
             <Icon icon={Keyboard} />
           </button>
+          <button className="btn projects-import" onClick={() => setImporting(true)} title="Apri un file .zip fatto con «Esporta la gara…»">
+            Importa una gara…
+          </button>
           <button className="btn primary" onClick={() => setCreating(true)} title="Nuova gara (⌘N)">
             Nuova gara
           </button>
@@ -214,6 +221,9 @@ export function ProjectsScreen() {
               </button>
               <button className="btn ghost bordered" onClick={createSample} disabled={sampling} title={sampleTitle}>
                 Partita di esempio
+              </button>
+              <button className="btn ghost bordered" onClick={() => setImporting(true)} title="Apri un file .zip fatto con «Esporta la gara…»">
+                Importa una gara…
               </button>
             </div>
             <p className="muted hint">Le partite di esempio scaricano i dati da Internet la prima volta.</p>
@@ -277,20 +287,32 @@ export function ProjectsScreen() {
                   <Icon icon={ArrowRight} size={14} />
                 </button>
               )}
-              <button
-                className="btn ghost sm match-delete"
-                onClick={() => setDeleting(p)}
-                aria-label={`Elimina ${p.name}`}
-                title="Elimina la gara"
-              >
-                Elimina
-              </button>
+              <div className="match-tools">
+                <button
+                  className="btn ghost sm match-tool"
+                  onClick={() => setExporting(p)}
+                  aria-label={`Esporta ${p.name}`}
+                  title="Esporta la gara in un file (tag, montaggi, report; senza i video)"
+                >
+                  Esporta
+                </button>
+                <button
+                  className="btn ghost sm match-tool match-delete"
+                  onClick={() => setDeleting(p)}
+                  aria-label={`Elimina ${p.name}`}
+                  title="Elimina la gara"
+                >
+                  Elimina
+                </button>
+              </div>
             </li>
             );
           })}
         </ul>
       </main>
 
+      {importing && <ImportMatch onClose={() => setImporting(false)} />}
+      {exporting && <ExportMatchDialog project={exporting} onClose={() => setExporting(null)} />}
       {sampling && <SampleDialog onClose={() => setSampling(false)} onCreated={open} />}
       {creating !== false && (
         <NewMatchDialog

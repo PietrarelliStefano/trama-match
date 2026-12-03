@@ -1,4 +1,4 @@
-import { FileVideo, Folder } from "lucide-react";
+import { FileArchive, FileText, FileVideo, Folder } from "lucide-react";
 import { Icon } from "./Icon";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { api } from "../api/client";
@@ -7,7 +7,7 @@ import { formatBytes } from "../lib/format";
 import { Dialog } from "./Dialog";
 import "./FileBrowser.css";
 
-type FileKind = "video" | "data";
+type FileKind = "video" | "data" | "archive";
 /** What is remembered apart: videos, data files, and the folders chosen as a destination (exports). */
 type Memory = FileKind | "folder";
 
@@ -40,11 +40,18 @@ export function filterEntries<T extends { name: string }>(entries: T[], typed: s
   return entries.filter((e) => words.every((w) => plain(e.name).includes(w)));
 }
 
+const EMPTY: Record<FileKind, string> = {
+  video: "Nessun video o cartella qui.",
+  data: "Nessun file di dati o cartella qui.",
+  archive: "Nessuna gara esportata (.zip) o cartella qui.",
+};
+const FILE_ICON = { video: FileVideo, data: FileText, archive: FileArchive };
+
 interface FileBrowserProps {
   title: string;
   /** "folder" picks the open folder instead of a video file. */
   mode?: "file" | "folder";
-  /** Which files are listed: videos, or outside tracking and event data. */
+  /** Which files are listed: videos, outside tracking and event data, or matches exported by Trama Match (.zip). */
   kind?: FileKind;
   initialPath?: string;
   onPick: (path: string) => void;
@@ -150,7 +157,7 @@ export function FileBrowser({ title, mode = "file", kind = "video", initialPath,
             </button>
           ) : (
             <button className="btn primary" disabled={!selected} onClick={() => selected && pick(selected)}>
-              {kind === "data" ? "Scegli il file" : "Scegli il video"}
+              {kind === "video" ? "Scegli il video" : "Scegli il file"}
             </button>
           )}
         </>
@@ -210,7 +217,7 @@ export function FileBrowser({ title, mode = "file", kind = "video", initialPath,
           />
           {error && <div className="notice error">{error}</div>}
           <ul className="fb-list" role="listbox" aria-label="File e cartelle" ref={list} onKeyDown={onListKey}>
-            {listing?.entries.length === 0 && <li className="fb-empty">{kind === "data" ? "Nessun file di dati o cartella qui." : "Nessun video o cartella qui."}</li>}
+            {listing?.entries.length === 0 && <li className="fb-empty">{EMPTY[kind]}</li>}
             {listing && listing.entries.length > 0 && shown.length === 0 && <li className="fb-empty">Niente con «{filter.trim()}» in questa cartella.</li>}
             {shown.map((entry, i) => (
               <li key={entry.path}>
@@ -223,7 +230,7 @@ export function FileBrowser({ title, mode = "file", kind = "video", initialPath,
                   aria-selected={selected === entry.path}
                 >
                   <span className="fb-icon" aria-hidden>
-                    {entry.is_dir ? <Icon icon={Folder} /> : <Icon icon={FileVideo} />}
+                    <Icon icon={entry.is_dir ? Folder : FILE_ICON[kind]} />
                   </span>
                   <span className="fb-name">{entry.name}</span>
                   <span className="fb-size muted tabular">{entry.is_dir ? "" : formatBytes(entry.size)}</span>
@@ -231,7 +238,7 @@ export function FileBrowser({ title, mode = "file", kind = "video", initialPath,
               </li>
             ))}
           </ul>
-          {mode === "file" && (
+          {mode === "file" && kind === "video" && (
             <p className="muted fb-hint">
               Il video resta dov'è: Trama Match salva solo il percorso, quindi non serve spazio aggiuntivo e l'apertura è
               immediata.

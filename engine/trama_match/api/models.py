@@ -69,6 +69,16 @@ class VideoIn(BaseModel):
     part: str = "1T"
 
 
+class PathIn(BaseModel):
+    """A file chosen with Trama Match's file picker: «Trova il file…», «Importa una gara…»."""
+    path: str = Field(min_length=1)
+
+
+class MatchExportIn(BaseModel):
+    """«Esporta la gara…»: the folder the file goes in (empty = the Desktop)."""
+    folder: str = ""
+
+
 class VideoPatch(BaseModel):
     part: str | None = None
     position: int | None = None

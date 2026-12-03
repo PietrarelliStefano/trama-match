@@ -7,7 +7,7 @@
 .gara-data { max-width: 980px; }
 @media (max-width: 900px) { .gara-rosters { grid-template-columns: 1fr; } }
 .gara { display: grid; grid-template-columns: minmax(300px, 400px) minmax(0, 1fr); gap: 14px; align-items: start; }
-.gara-side { display: grid; gap: 14px; }
+.gara-side { display: grid; gap: 14px; min-width: 0; }
 .gara-preview { display: grid; gap: 12px; position: sticky; top: 0; }
 .gara-player { height: min(calc(100vh - 320px), 720px); min-height: 280px; }
 .gara-empty { margin: 0; }
@@ -24,6 +24,7 @@
 .part-select { width: auto; height: 26px; padding: 0 6px; font-size: var(--fs-sm); font-weight: 600; }
 .video-status { display: inline-flex; align-items: center; gap: 4px; }
 .video-remove { margin-left: auto; color: var(--muted); }
+.video-find { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; font-size: var(--fs-sm); }
 .video-remove:hover { color: var(--danger); }
 .video-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .video-details { font-size: var(--fs-sm); }
