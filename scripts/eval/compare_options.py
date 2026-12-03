@@ -114,7 +114,6 @@ def main() -> int:
         video = Path("sintetico")
         print("Scena sintetica con modelli finti: serve solo a provare lo script, i numeri non dicono nulla del video vero.")
     else:
-        import os
 
         from trama_match.vision import models as vision_models
 
@@ -124,11 +123,10 @@ def main() -> int:
             return 1
         if args.get("modelli"):
             home = Path(args["modelli"]).parent
-        elif os.environ.get("MATCHMIND_HOME"):
-            home = Path(os.environ["MATCHMIND_HOME"])
         else:
-            sibling = Path(__file__).resolve().parents[3] / "Dati"
-            home = sibling if sibling.is_dir() else Path.home() / "MatchMind"
+            from trama_match.config import load_settings
+
+            home = load_settings().home   # as the program: $TRAMA_MATCH_HOME, Dati next to it, ~/TramaMatch
         if not vision_models.describe(home)["installed"]:
             print(f"Modelli AI non trovati in {home / 'models'}: installali con ./scripts/install-ai.sh o indica modelli=<cartella>.")
             return 1

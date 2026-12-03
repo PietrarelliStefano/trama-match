@@ -13,6 +13,50 @@ oggi non si tocca: si torna indietro cambiando una riga.
 
 ---
 
+## 0. Prima misura, senza addestrare (dicembre 2026)
+
+Correggere 1.000–3.000 fotogrammi (passo 5) è troppo per una persona sola. Prima si misura ciò che c'è già, senza
+etichettare nulla: il rilevatore di oggi sul set d'oro corretto finora (100 fotogrammi su 200 al 3/12/2026) e le
+opzioni spente pensate per il pallone su 10 minuti di Frosinone–Sassuolo. Se un'opzione basta, l'addestramento non
+serve; altrimenti si addestra in versione leggera (si corregge solo il pallone, dataset pubblico come base).
+
+Dal Terminale, nella cartella del programma:
+
+```bash
+cd ~/Desktop/TramaMatch/Programma
+```
+
+**1. Il rilevatore di oggi sul set d'oro.** Su Roboflow, progetto del set d'oro → *Generate → New Version* (nessun
+ridimensionamento, nessuna augmentation) → *Export* → **COCO** → scarica lo zip e decomprimilo in
+`~/roboflow/set_oro_export` (oppure lascialo in Download, decompresso). Si dà allo script la **cartella** dell'export:
+Roboflow divide le immagini in `train/`, `valid/`, `test/`, ognuna col suo `_annotations.coco.json`, e vanno lette tutte.
+
+```bash
+engine/.venv/bin/python scripts/eval/golden_score.py ../Dati/progetti/set_oro_9a9bec27277a/set_oro.json riquadri="$(dirname "$(dirname "$(find ~/roboflow ~/Downloads -name _annotations.coco.json 2>/dev/null | head -1)")")"
+```
+
+Lo script scrive quanti fotogrammi ha trovato in ogni parte: la somma deve essere il numero dei corretti.
+
+Se lo script avvisa che alcuni fotogrammi sono «uguali a ciò che ha visto il modello», sono quelli caricati e non
+ancora corretti: ripeti il comando aggiungendo in fondo `fotogrammi=` con i numeri di quelli corretti (il numero
+all'inizio del nome del file), per esempio `fotogrammi=1-100`. Senza questo, i non corretti darebbero al rilevatore di
+oggi un voto troppo alto.
+
+**2. Le opzioni del pallone su Frosinone–Sassuolo** (10 minuti dal 10°, cinque analisi del tratto: com'è ora più
+quattro varianti; sul Mac da mezz'ora a un'ora, lo script dice quanto manca):
+
+```bash
+engine/.venv/bin/python scripts/eval/compare_options.py ../Video/FROSINONE-SASSUOLO-SA-G07-20261016-TACT.mp4 inizio=600 durata=600 "prova=ball_fps=10;ball_tiles_after_reject;detect_tiles;detect_tiles,detect_height=1080"
+```
+
+Se il video ha un altro nome, scrivi il comando fino a `compare_options.py ` e trascina il file nella finestra del
+Terminale. Le virgolette attorno a `prova=…` servono (il «;» altrimenti spezza il comando).
+
+Manda le due tabelle stampate (solo numeri). Criterio proposto per accendere un'opzione: **palla vista almeno +5 punti**
+rispetto a «com'è ora», persone per campione non meno di oggi, tempo per campione non oltre 1,5 volte.
+
+---
+
 ## Prima di iniziare: gli agenti e i Workflows online di Roboflow
 
 Roboflow offre anche «agenti» e Workflows che analizzano una partita nel cloud a partire da un video caricato. Vanno

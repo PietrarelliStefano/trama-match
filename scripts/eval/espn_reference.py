@@ -7,13 +7,12 @@ of its whole-match video (part ALTRO). Writes a JSON list of {kind, side, t, tex
 - shots: gol, tiro_porta, tiro_fuori, tiro_respinto (from match_events, seconds placed on the video);
 - stoppages from the commentary: fallo, punizione, fuorigioco, cambio, ritardo, gol, corner,
   cartellino, var — play was certainly stopped around them (ESPN times are good to ±15-30 s).
-Needs Internet (ESPN), or the match already in the opendata cache of $MATCHMIND_HOME.
+Needs Internet (ESPN), or the match already in the opendata cache of $TRAMA_MATCH_HOME.
 """
 
 from __future__ import annotations
 
 import json
-import os
 import sqlite3
 import sys
 from pathlib import Path
@@ -35,7 +34,9 @@ def main(db: str, out: str) -> None:
     if len(videos) != 1 or videos[0]["kickoff_offset"] is None or videos[0]["second_half"] is None:
         sys.exit("Serve un solo video della partita intera (parte Altro) con calcio d'inizio e inizio del 2° tempo.")
     starts = {1: videos[0]["kickoff_offset"], 2: videos[0]["second_half"]}
-    cache = Path(os.environ.get("MATCHMIND_HOME", Path.home() / "MatchMind")).expanduser() / "cache" / "opendata"
+    from trama_match.config import load_settings
+
+    cache = load_settings().home / "cache" / "opendata"
     cache.mkdir(parents=True, exist_ok=True)
     doc = espn.summary(project["espn_league"], project["espn_event"], cache)
 

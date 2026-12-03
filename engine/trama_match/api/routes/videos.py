@@ -33,6 +33,7 @@ def register(app: FastAPI, ctx: Context) -> None:
         if not info.playable:
             jobs.enqueue_proxy(project_id, video["id"])
             video = store.get_video(project_id, video["id"])
+        jobs.enqueue_poster(project_id)
         return video
 
     @app.patch("/api/projects/{project_id}/videos/{video_id}")
@@ -43,11 +44,15 @@ def register(app: FastAPI, ctx: Context) -> None:
                 raise HTTPException(422, f"Valore mancante: {key}")
         if "part" in changes and changes["part"] not in PARTS:
             raise HTTPException(422, f"Parte di gara non valida: {changes['part']}")
-        return store.update_video(project_id, video_id, changes)
+        video = store.update_video(project_id, video_id, changes)
+        if changes.keys() & {"part", "position", "kickoff_offset"}:
+            jobs.enqueue_poster(project_id)   # the first video or its kickoff may have changed
+        return video
 
     @app.delete("/api/projects/{project_id}/videos/{video_id}", status_code=204)
     def delete_video(project_id: str, video_id: str) -> None:
         store.delete_video(project_id, video_id)
+        jobs.enqueue_poster(project_id)
 
     @app.post("/api/projects/{project_id}/videos/{video_id}/proxy", status_code=202)
     def retry_proxy(project_id: str, video_id: str) -> dict[str, Any]:

@@ -82,7 +82,28 @@ try {
   const bare = await api("POST", "/api/projects", { home_name: "Lecce", away_name: "Pisa", competition: "Serie A", match_date: "2026-11-02" });
   await api("POST", `/api/projects/${bare.id}/videos`, { path: video, part: "1T" });
   await api("POST", `/api/projects/${bare.id}/videos`, { path: video, part: "2T" });
+  // A third match without a video, with logos (F9: the colours placeholder); logos are only set by ESPN, so here
+  // two synthetic ones go straight into the cache and the database.
+  const empty = await api("POST", "/api/projects", { home_name: "Roma", away_name: "Lazio", competition: "Serie A", match_date: "2026-11-09",
+    home_color: "#8E1F2F", away_color: "#87D8F7" });
+  const logos = path.join(home, "cache", "loghi");
+  mkdirSync(logos, { recursive: true });
+  for (const [name, color] of [["espn-1.png", "0xF2C230"], ["espn-2.png", "0x1E8F4E"], ["espn-3.png", "0x8E1F2F"], ["espn-4.png", "0x87D8F7"]]) {
+    execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", `color=c=${color}:s=96x96`,
+      "-vf", "format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='if(lt(hypot(X-48,Y-48),44),255,0)'", "-frames:v", "1", path.join(logos, name)]);
+  }
+  const setLogos = (id, homeLogo, awayLogo) => execFileSync(path.join(root, "engine/.venv/bin/python"), ["-c",
+    "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute('UPDATE project SET home_logo=?, away_logo=?', sys.argv[2:]); c.commit()",
+    path.join(home, "progetti", id, "project.db"), homeLogo, awayLogo]);
+  setLogos(project.id, "espn-1.png", "espn-2.png");
+  setLogos(empty.id, "espn-3.png", "espn-4.png");
   await api("POST", "/api/reports", { name: "Frosinone: ultime partite" });
+  // The card pictures are made in the background (F9): wait for those of the two matches with a video.
+  for (let i = 0; i < 100; i++) {
+    const listed = await api("GET", "/api/projects");
+    if (listed.filter((p) => p.poster).length >= 2) break;
+    await new Promise((r) => setTimeout(r, 200));
+  }
 
   const browser = await chromium.launch();
   const pages = [

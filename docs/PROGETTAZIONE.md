@@ -73,6 +73,38 @@ Ispirata a DaVinci Resolve: **schede ("pagine") in basso**. Ogni pagina è una f
 
 All'avvio si apre una **schermata Progetti** con l'elenco delle partite e il comando "nuova gara".
 
+### 3.0 Anteprima nella scheda della gara (F9, dicembre 2026)
+
+**Obiettivo.** Riconoscere una gara a colpo d'occhio nella schermata Gare: in cima a ogni scheda un fotogramma della partita.
+
+**Requisiti.**
+- Il fotogramma è del **primo video della gara**: il primo per posizione tra quelli che non sono clip esterne (`part != "CLIP"`, ordine `position, created_at`, come in Gara).
+- Istante: il **calcio d'inizio** di quel video se impostato (`kickoff_offset`), altrimenti il **10%** della durata.
+- File `cache/poster.jpg` nella cartella della gara: largo 640 px, dimensioni di visualizzazione (SAR e rotazione applicati, come `media.probe`), JPEG di circa 40 KB. Accanto `cache/poster.json` dice da cosa è stato fatto (id del video, percorso, istante): serve a capire se va rifatto.
+- Nella scheda: riquadro 16:9 in cima, con il fotogramma; sopra, in basso a sinistra, i loghi delle due squadre quando ci sono. Senza fotogramma (gara senza video, o anteprima non ancora pronta): segnaposto con i due colori delle squadre divisi in diagonale e i loghi al centro (se mancano, i pallini colorati di oggi). Testi e stato del lavoro della scheda restano come sono.
+
+**Quando si crea o si rifà.** Una sola funzione decide quale anteprima serve (video, percorso, istante) e la confronta con `poster.json`; se differisce mette in coda il lavoro. Si chiama:
+- dopo l'aggiunta di un video, la modifica di parte, posizione o calcio d'inizio, l'eliminazione di un video;
+- all'avvio del motore, per tutte le gare (così le gare già esistenti ricevono l'anteprima la prima volta; poi il confronto con `poster.json` non rifà nulla).
+
+**Motore.**
+- Lavoro nel `JobRunner`, ma in una **seconda fila di un solo posto** riservata alle anteprime: un fotogramma costa meno di un secondo e poca memoria, e nella fila unica aspetterebbe la fine di una pre-analisi di un'ora. I lavori pesanti restano uno alla volta. Più richieste per la stessa gara diventano una sola.
+- Il fotogramma si legge dal **file originale** (ffmpeg lo apre anche quando il browser non saprebbe riprodurlo, quindi non serve aspettare il proxy); se l'originale manca, dal proxy se c'è. ffmpeg con `-ss` prima di `-i`, un fotogramma, `scale=…iw*sar…,setsar=1`, stderr in `DEVNULL`, scrittura su `poster.part.jpg` poi rinomina: mai un file a metà. Il video originale è solo letto.
+- `GET /api/projects/{id}/poster` → il JPEG (404 se non c'è). In `GET /api/projects` ogni gara ha `poster`: un numero che cambia quando il file cambia (data di modifica), `null` se non c'è; l'interfaccia chiede `/poster?v=<numero>`, così una nuova anteprima si vede senza problemi di cache.
+- Nessuna migrazione del database.
+
+**Casi limite.**
+- Video mancante (spostato, disco staccato) e nessun proxy: resta l'**ultima anteprima** e `poster.json` non cambia; si riprova al prossimo avvio o alla prossima modifica.
+- Gara senza video, o con sole clip esterne: niente file (un'anteprima vecchia si toglie), segnaposto con i colori.
+- Calcio d'inizio oltre la fine del video: si usa il 10%.
+- ffmpeg non riesce: nessun avviso all'analista (è solo un'immagine), riga nel registro, segnaposto.
+- Partite di esempio: hanno un video segnaposto, l'anteprima è quella.
+- Eliminare la gara toglie anche l'anteprima (sta nella sua cartella).
+
+**Accettazione.**
+- Test del motore: anteprima creata all'aggiunta del video, al calcio d'inizio e al 10%; rifatta quando cambia il calcio d'inizio o il primo video; non rifatta se nulla cambia; video mancante → resta la vecchia; gara senza video → nessun file e 404; `poster` nell'elenco cambia con il file; le clip esterne non contano.
+- Schermata di Gare con tre gare (una con anteprima, una senza video, una con i loghi) a 1280 e 1440 px, da `scripts/schermate.mjs`.
+
 ### 3.1 Pagina **Gara** (generazione della partita)
 
 - **Video**: si allegano uno o più file, indicando la parte di gara di ciascuno (1T, 2T, supplementari). Il video viene **riferito**, non copiato: il progetto memorizza il percorso del file. In background vengono generati un *proxy* leggero e le miniature per lo scorrimento rapido.

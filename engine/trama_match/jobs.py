@@ -15,7 +15,7 @@ from concurrent.futures import Future, ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import Any
 
-from . import media, render
+from . import media, poster, render
 from .store import NotFound, ProjectStore
 
 log = logging.getLogger(__name__)
@@ -42,6 +42,10 @@ class JobRunner:
         # Cancelled on shutdown: progress callbacks raise, running ffmpeg processes are terminated.
         self._token = media.CancelToken()
         self._futures: set[Future] = set()
+        # The pictures on the match cards (poster.py) have a line of their own, one at a time: a frame costs
+        # under a second and little memory, and in the main line it would wait for an hour-long analysis.
+        self._poster_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="trama-match-poster")
+        self._posters: set[str] = set()   # matches whose picture is queued and not started yet
 
     def _submit(self, fn, *args) -> None:
         if self._token.cancelled:
@@ -77,7 +81,43 @@ class JobRunner:
         self.store.set_proxy_state(project_id, video_id, status="pending", progress=0)
         self._submit(self._run_proxy, project_id, video_id)
 
+    def enqueue_poster(self, project_id: str) -> None:
+        """Checks the match's card picture and makes it again if needed; requests while one is waiting become one."""
+        with self._lock:
+            if self._token.cancelled or project_id in self._posters:
+                return
+            self._posters.add(project_id)
+        try:
+            self._poster_pool.submit(self._run_poster, project_id)
+        except RuntimeError:   # shut down meanwhile
+            with self._lock:
+                self._posters.discard(project_id)
+
+    def _run_poster(self, project_id: str) -> None:
+        with self._lock:
+            self._posters.discard(project_id)   # a change from now on queues it again
+        with media.cancel_scope(self._token):
+            try:
+                poster.refresh_quietly(self.store, project_id)
+            except media.Cancelled:
+                pass
+
+    def _all_posters(self) -> None:
+        """At startup: every match, so those made before F9 get their picture (the others are already up to date)."""
+        try:
+            ids = [p["id"] for p in self.store.list_projects()]
+        except Exception:  # noqa: BLE001 - it is only pictures
+            log.exception("posters: list of matches not read")
+            return
+        for project_id in ids:
+            self.enqueue_poster(project_id)
+
     def resume(self) -> None:
+        if not self._token.cancelled:
+            try:
+                self._poster_pool.submit(self._all_posters)
+            except RuntimeError:
+                pass
         for project_id, video_id in self.store.pending_proxies():
             self.enqueue_proxy(project_id, video_id)
         for project_id, video_id in self.store.interrupted_analyses():
@@ -164,6 +204,7 @@ class JobRunner:
         for token in import_tokens:
             token.cancel()
         self._pool.shutdown(wait=False, cancel_futures=True)
+        self._poster_pool.shutdown(wait=False, cancel_futures=True)
         with self._lock:
             running = list(self._futures)
         if running:
@@ -211,6 +252,7 @@ class JobRunner:
         finally:
             with self._lock:
                 self._imports.pop(key, None)
+            self.enqueue_poster(project_id)   # a sample match gets its placeholder video here
 
     def _run_proxy(self, project_id: str, video_id: str) -> None:
         try:

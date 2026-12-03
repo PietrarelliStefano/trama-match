@@ -2,8 +2,8 @@
 
     engine/.venv/bin/python scripts/eval/bench_models.py [cartella dei modelli] [giri=20]
 
-Senza argomenti cerca i modelli dove li cerca MatchMind (`Dati/models` accanto al programma, oppure
-`~/MatchMind/models`, o `$MATCHMIND_HOME/models`). Non modifica nulla e funziona anche senza modelli (lo dice ed esce).
+Senza argomenti cerca i modelli dove li cerca Trama Match (`$TRAMA_MATCH_HOME/models`, `Dati/models` accanto al
+programma, oppure `~/TramaMatch/models`). Non modifica nulla e funziona anche senza modelli (lo dice ed esce).
 
 Per rilevatore (`detector`), rilevatore RF-DETR se installato (`detector_rfdetr`, docs/ROBOFLOW.md) e punti del campo (`pitch`) stampa i millisecondi per immagine (mediana e minimo su
 `giri` esecuzioni, dopo 3 di riscaldamento) con:
@@ -32,10 +32,10 @@ def models_dir() -> Path:
     args = [a for a in sys.argv[1:] if "=" not in a]
     if args:
         return Path(args[0])
-    if os.environ.get("MATCHMIND_HOME"):
-        return Path(os.environ["MATCHMIND_HOME"]) / "models"
-    sibling = Path(__file__).resolve().parents[3] / "Dati"
-    return (sibling if sibling.is_dir() else Path.home() / "MatchMind") / "models"
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "engine"))
+    from trama_match.config import load_settings
+
+    return load_settings().home / "models"   # as the program: $TRAMA_MATCH_HOME, Dati next to it, ~/TramaMatch
 
 
 def main() -> int:
