@@ -30,6 +30,11 @@ DEFAULTS: dict[str, Any] = {
     "track_team_weight": 0.4,
     # A track is split where its shirt colour changes for good (pipeline._assign_teams).
     "team_split_on_color": True,
+    # --- validated on the video, ON ---
+    # Look at the two tiles also when every ball of the full frame was discarded (a spare ball off the pitch).
+    # Frosinone–Sassuolo, 10 minutes (3/12/2026, compare_options.py): ball seen 78.7% → 79.8%, time ×1.01, nothing
+    # else changed; the other ball options were worse or slower (docs/STATO.md).
+    "ball_tiles_after_reject": True,
     # --- da provare sul video, OFF ---
     # Calibrations from the keypoints alone that disagree with their neighbours are replaced (calibtime.py).
     # On the synthetic sequence: frames over 3 m from 6.7 / 3.0 / 10.0% to 4.3 / 2.0 / 9.0% when the keypoints
@@ -40,7 +45,8 @@ DEFAULTS: dict[str, Any] = {
     "detect_low_conf": None,          # e.g. 0.1: weak boxes (0.1-0.3) kept only to continue a track
     "team_l_weight": 1.0,             # e.g. 0.5: lightness counts half in the shirt colours
     "team_window_s": 0.0,             # e.g. 900: team colours followed every 15 minutes (light changing)
-    "ball_tiles_after_reject": False,  # look at the two tiles also when every ball of the full frame was discarded
+    # Tried on Frosinone–Sassuolo (3/12/2026), stay off: ball_fps=10 ball 78.7% → 79.6% for ×1.32 the time;
+    # detect_tiles ball → 74.9% (1080p: 73.8%), with 1.3–1.6 more people a sample, likely not real players.
     "ball_fps": 0.0,                  # e.g. 10: the ball is also looked for between two samples, when fast or lost
     "detect_tiles": False,            # players and ball from two tiles of the frame (twice the detail, twice the time)
     "detect_height": 720,             # 1080: the tiles are cut from the 1080p picture (with detect_tiles)

@@ -15,6 +15,8 @@ oggi non si tocca: si torna indietro cambiando una riga.
 
 ## 0. Prima misura, senza addestrare (dicembre 2026)
 
+**Fatta il 3/12/2026**: numeri e decisione (addestramento in pausa, `ball_tiles_after_reject` accesa) in `docs/STATO.md`, voce 16 dei lavori aperti. Se l'export di Roboflow contiene anche fotogrammi non corretti, misura solo la parte che li ha (`riquadri=<export>/test/_annotations.coco.json`) o usa `fotogrammi=`.
+
 Correggere 1.000–3.000 fotogrammi (passo 5) è troppo per una persona sola. Prima si misura ciò che c'è già, senza
 etichettare nulla: il rilevatore di oggi sul set d'oro corretto finora (100 fotogrammi su 200 al 3/12/2026) e le
 opzioni spente pensate per il pallone su 10 minuti di Frosinone–Sassuolo. Se un'opzione basta, l'addestramento non
