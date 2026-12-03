@@ -33,12 +33,29 @@
   display: grid; gap: 12px; width: 100%; padding: 16px; text-align: left;
   background: transparent; border: 0; border-radius: var(--r-card); cursor: pointer;
 }
-.match-meta { padding-right: 64px; }
+/* Picture at the top of the card (F9): full width over the card's padding, 16:9 like the video. */
+.match-poster {
+  position: relative; margin: -16px -16px 0; aspect-ratio: 16 / 9; overflow: hidden;
+  border-radius: var(--r-card) var(--r-card) 0 0; border-bottom: 1px solid var(--line); background: var(--panel-2);
+}
+.match-poster > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+.match-poster-marks {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 28px;
+}
+.match-poster-marks .team-logo { filter: drop-shadow(0 1px 3px rgb(0 0 0 / 0.6)); }
+/* Over the frame the logos go to the bottom left, on a shade that keeps them readable. */
+.match-poster.has-picture .match-poster-marks {
+  inset: auto 0 0 0; justify-content: flex-start; gap: 6px; padding: 24px 10px 8px;
+  background: linear-gradient(to top, var(--scrim), transparent);
+}
 .match-teams { display: grid; gap: 6px; font-size: var(--fs-lg); font-weight: 600; }
 .match-work { display: flex; flex-wrap: wrap; gap: 4px; }
 .work-chip.run { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .match-foot { display: flex; justify-content: space-between; gap: 8px; font-size: var(--fs-sm); flex-wrap: wrap; }
-.match-delete { position: absolute; top: 10px; right: 10px; color: var(--muted); transition: opacity 0.12s; }
+.match-delete {
+  position: absolute; top: 10px; right: 10px; color: var(--fg); transition: opacity 0.12s;
+  background: var(--scrim);   /* over the picture */
+}
 /* Shown only when the card is pointed at or has the keyboard focus. */
 @media (hover: hover) {
   .match-card:not(:hover):not(:focus-within) .match-delete { opacity: 0; }

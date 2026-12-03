@@ -13,6 +13,7 @@ import type { ExternalSample, ProjectSummary } from "../api/types";
 import { ConfirmDialog, Dialog } from "../components/Dialog";
 import { formatDate, formatDuration } from "../lib/format";
 import { navigate } from "../lib/router";
+import { MatchPoster } from "./MatchPoster";
 import { NewMatchDialog } from "./NewMatchDialog";
 import { nextStep, workChips, workStage, type NextStep } from "./workStatus";
 import "./ProjectsScreen.css";
@@ -237,6 +238,7 @@ export function ProjectsScreen() {
             return (
             <li key={p.id} className="match-card">
               <button className="match-open" onClick={() => open(p.id)} aria-label={`Apri ${p.name}`}>
+                <MatchPoster {...p} />
                 <div className="match-meta eyebrow">
                   {[p.competition, formatDate(p.match_date)].filter(Boolean).join(" · ") || "Gara"}
                 </div>

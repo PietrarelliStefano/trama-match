@@ -107,6 +107,7 @@ export const api = {
   matchEvents: (projectId: string) =>
     request<{ events: MatchEvent[]; linked: boolean }>("GET", `/api/projects/${projectId}/espn/match-events`),
   logoUrl: (name: string) => `/api/logos/${enc(name)}`,
+  posterUrl: (projectId: string, stamp: number) => `/api/projects/${enc(projectId)}/poster?v=${stamp}`,
   teamSquad: (league: string, team: string, before?: string) =>
     request<TeamSquad>("GET", `/api/espn/team-squad?league=${enc(league)}&team=${enc(team)}${before ? `&before=${enc(before)}` : ""}`),
   teamForm: (league: string, team: string, before?: string) =>

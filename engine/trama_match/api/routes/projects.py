@@ -5,8 +5,9 @@ from __future__ import annotations
 from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import FileResponse
 
-from ... import fs
+from ... import fs, poster
 from ..context import Context
 from ..models import ProjectIn, ProjectPatch, RosterIn
 
@@ -32,6 +33,14 @@ def register(app: FastAPI, ctx: Context) -> None:
     def project_work(project_id: str) -> dict[str, Any]:
         """What has been done on the match so far (the same summary as in the list of matches)."""
         return store.project_work(project_id)
+
+    @app.get("/api/projects/{project_id}/poster")
+    def project_poster(project_id: str) -> FileResponse:
+        """The picture on the match's card (poster.py); the list gives `poster` to put in the address."""
+        path = poster.poster_path(store, project_id)
+        if not path.is_file():
+            raise HTTPException(404, "Nessuna anteprima per questa gara")
+        return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "no-cache"})
 
     @app.patch("/api/projects/{project_id}")
     def update_project(project_id: str, body: ProjectPatch) -> dict[str, Any]:
