@@ -7,7 +7,7 @@ import { formatBytes } from "../lib/format";
 import { Dialog } from "./Dialog";
 import "./FileBrowser.css";
 
-type FileKind = "video" | "data";
+type FileKind = "video" | "data" | "archive";
 /** What is remembered apart: videos, data files, and the folders chosen as a destination (exports). */
 type Memory = FileKind | "folder";
 
@@ -40,11 +40,17 @@ export function filterEntries<T extends { name: string }>(entries: T[], typed: s
   return entries.filter((e) => words.every((w) => plain(e.name).includes(w)));
 }
 
+const EMPTY_TEXT: Record<FileKind, string> = {
+  video: "Nessun video o cartella qui.",
+  data: "Nessun file di dati o cartella qui.",
+  archive: "Nessuna gara esportata (.zip) o cartella qui.",
+};
+
 interface FileBrowserProps {
   title: string;
   /** "folder" picks the open folder instead of a video file. */
   mode?: "file" | "folder";
-  /** Which files are listed: videos, or outside tracking and event data. */
+  /** Which files are listed: videos, outside tracking and event data, or exported matches (.zip). */
   kind?: FileKind;
   initialPath?: string;
   onPick: (path: string) => void;
@@ -150,7 +156,7 @@ export function FileBrowser({ title, mode = "file", kind = "video", initialPath,
             </button>
           ) : (
             <button className="btn primary" disabled={!selected} onClick={() => selected && pick(selected)}>
-              {kind === "data" ? "Scegli il file" : "Scegli il video"}
+              {kind === "video" ? "Scegli il video" : "Scegli il file"}
             </button>
           )}
         </>
@@ -210,7 +216,7 @@ export function FileBrowser({ title, mode = "file", kind = "video", initialPath,
           />
           {error && <div className="notice error">{error}</div>}
           <ul className="fb-list" role="listbox" aria-label="File e cartelle" ref={list} onKeyDown={onListKey}>
-            {listing?.entries.length === 0 && <li className="fb-empty">{kind === "data" ? "Nessun file di dati o cartella qui." : "Nessun video o cartella qui."}</li>}
+            {listing?.entries.length === 0 && <li className="fb-empty">{EMPTY_TEXT[kind]}</li>}
             {listing && listing.entries.length > 0 && shown.length === 0 && <li className="fb-empty">Niente con «{filter.trim()}» in questa cartella.</li>}
             {shown.map((entry, i) => (
               <li key={entry.path}>

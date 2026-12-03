@@ -36,6 +36,8 @@ export function GaraPage({ project, onChange, reload, dataVersion = 0 }: Props) 
   const [error, setError] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(project.videos[0]?.id ?? null);
   const [removing, setRemoving] = useState<Video | null>(null);
+  // A video whose file is not at the saved path (moved, or a match imported from an archive): its new place.
+  const [relinking, setRelinking] = useState<Video | null>(null);
   // Bumped when an import filled the rosters: the panel reads the players again.
   const [rosterKey, setRosterKey] = useState(0);
   const player = useRef<PlayerHandle>(null);
@@ -137,6 +139,7 @@ export function GaraPage({ project, onChange, reload, dataVersion = 0 }: Props) 
                         onPart={(part) => run(() => api.updateVideo(project.id, v.id, { part }))}
                         onRetry={() => run(() => api.retryProxy(project.id, v.id))}
                         onRemove={() => setRemoving(v)}
+                        onRelink={() => setRelinking(v)}
                       />
                     </li>
                   ))}
@@ -155,7 +158,7 @@ export function GaraPage({ project, onChange, reload, dataVersion = 0 }: Props) 
                   !selected
                     ? "Aggiungi un video per vederlo qui."
                     : selected.missing
-                      ? "Il file non si trova più nel percorso salvato."
+                      ? "Il file non si trova più nel percorso salvato: usa «Ricollega…» nell'elenco dei video."
                       : "Il video è in preparazione: sarà riproducibile tra poco."
                 }
               />
@@ -219,6 +222,23 @@ export function GaraPage({ project, onChange, reload, dataVersion = 0 }: Props) 
       )}
 
       {picking && <FileBrowser title="Scegli il video della partita" onPick={addVideo} onClose={() => setPicking(false)} />}
+      {relinking && (
+        <FileBrowser
+          title={`Dov'è ora «${relinking.file_name}»?`}
+          onPick={(path) => {
+            const target = relinking;
+            setRelinking(null);
+            void run(async () => {
+              const video = await api.relinkVideo(project.id, target.id, path);
+              // Tags and montages are times on this video: another file of a different length would not match them.
+              if (Math.abs(video.duration - target.duration) > 1)
+                notify(`Il file scelto dura ${formatDuration(video.duration)}, quello di prima ${formatDuration(target.duration)}: controlla che sia lo stesso video, altrimenti i tag non combaciano.`);
+              else notify(`Video ricollegato: ${video.file_name}.`);
+            });
+          }}
+          onClose={() => setRelinking(null)}
+        />
+      )}
       {removing && (
         <ConfirmDialog
           title="Togli il video dalla gara"
@@ -287,6 +307,7 @@ function VideoRow({
   onPart,
   onRetry,
   onRemove,
+  onRelink,
 }: {
   video: Video;
   selected: boolean;
@@ -294,6 +315,7 @@ function VideoRow({
   onPart: (part: Part) => void;
   onRetry: () => void;
   onRemove: () => void;
+  onRelink: () => void;
 }) {
   const details = [
     formatDuration(video.duration),
@@ -320,7 +342,7 @@ function VideoRow({
             </option>
           ))}
         </select>
-        <VideoStatus video={video} onRetry={onRetry} />
+        <VideoStatus video={video} onRetry={onRetry} onRelink={onRelink} />
         <button
           className="btn ghost sm video-remove"
           onClick={(e) => {
@@ -347,8 +369,23 @@ function VideoRow({
   );
 }
 
-function VideoStatus({ video, onRetry }: { video: Video; onRetry: () => void }) {
-  if (video.missing && !video.ready) return <span className="badge danger">File non trovato</span>;
+function VideoStatus({ video, onRetry, onRelink }: { video: Video; onRetry: () => void; onRelink: () => void }) {
+  if (video.missing && !video.ready)
+    return (
+      <span className="video-status">
+        <span className="badge danger">File non trovato</span>
+        <button
+          className="btn ghost sm"
+          title="Scegli dove si trova ora il file: tag, pre-analisi e montaggi restano"
+          onClick={(e) => {
+            e.stopPropagation();
+            onRelink();
+          }}
+        >
+          Ricollega…
+        </button>
+      </span>
+    );
   if (video.proxy_status === "error")
     return (
       <span className="video-status">

@@ -11,6 +11,7 @@ import { TeamMark } from "../components/TeamMark";
 import { api } from "../api/client";
 import type { ExternalSample, ProjectSummary } from "../api/types";
 import { ConfirmDialog, Dialog } from "../components/Dialog";
+import { FileBrowser } from "../components/FileBrowser";
 import { formatDate, formatDuration } from "../lib/format";
 import { navigate } from "../lib/router";
 import { MatchPoster } from "./MatchPoster";
@@ -61,6 +62,10 @@ export function ProjectsScreen() {
   const setCreating = (open: boolean) => setCreatingWith(open ? "" : false);
   const [deleting, setDeleting] = useState<ProjectSummary | null>(null);
   const [sampling, setSampling] = useState(false);
+  // «Esporta gara» (F8): the match whose destination folder is being chosen; «Importa gara»: the archive being chosen.
+  const [exporting, setExporting] = useState<ProjectSummary | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [archiveBusy, setArchiveBusy] = useState<"" | "export" | "import">("");
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<SortKey>(readSort);
 
@@ -140,6 +145,37 @@ export function ProjectsScreen() {
     }
   };
 
+  const exportTo = async (target: ProjectSummary, folder: string) => {
+    setArchiveBusy("export");
+    try {
+      const out = await api.exportProjectArchive(target.id, folder);
+      const parts = [out.analyses ? `${out.analyses} pre-analisi` : "", out.reports ? `${out.reports} report` : ""].filter(Boolean);
+      notify(`Gara esportata in ${out.path}${parts.length ? ` (con ${parts.join(" e ")})` : ""}. I video non sono nell'archivio.`);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setArchiveBusy("");
+    }
+  };
+
+  const importFrom = async (path: string) => {
+    setArchiveBusy("import");
+    setError("");
+    try {
+      const out = await api.importProjectArchive(path);
+      notify(
+        out.missing_videos
+          ? `Gara importata. ${out.missing_videos === 1 ? "Un video non si trova" : `${out.missing_videos} video non si trovano`} nel percorso salvato: in Gara › Video usa «Ricollega…».`
+          : "Gara importata.",
+      );
+      setGaraTab("video");
+      open(out.project.id);
+    } catch (e) {
+      setError((e as Error).message);
+      setArchiveBusy("");
+    }
+  };
+
   const shown = useMemo(() => (projects ? visibleProjects(projects, query, sort) : []), [projects, query, sort]);
   const sampleTitle = "Crea una gara con dati aperti (tracking o eventi) per provare l'analisi: serve Internet la prima volta";
 
@@ -157,6 +193,14 @@ export function ProjectsScreen() {
           </button>
           <button className="btn ghost sm projects-key" onClick={() => commands.run("help:shortcuts")} title="Scorciatoie da tastiera (?)" aria-label="Scorciatoie da tastiera">
             <Icon icon={Keyboard} />
+          </button>
+          <button
+            className="btn ghost bordered"
+            onClick={() => setImporting(true)}
+            disabled={!!archiveBusy}
+            title="Crea una gara da un archivio .zip fatto con «Esporta gara» (copia di sicurezza o gara ricevuta)"
+          >
+            {archiveBusy === "import" ? "Importo…" : "Importa gara"}
           </button>
           <button className="btn primary" onClick={() => setCreating(true)} title="Nuova gara (⌘N)">
             Nuova gara
@@ -277,20 +321,54 @@ export function ProjectsScreen() {
                   <Icon icon={ArrowRight} size={14} />
                 </button>
               )}
-              <button
-                className="btn ghost sm match-delete"
-                onClick={() => setDeleting(p)}
-                aria-label={`Elimina ${p.name}`}
-                title="Elimina la gara"
-              >
-                Elimina
-              </button>
+              <div className="match-actions">
+                <button
+                  className="btn ghost sm"
+                  onClick={() => setExporting(p)}
+                  disabled={!!archiveBusy}
+                  aria-label={`Esporta ${p.name}`}
+                  title="Esporta la gara in un archivio .zip: tag, proposte, pre-analisi, montaggi e report, senza i video"
+                >
+                  Esporta
+                </button>
+                <button
+                  className="btn ghost sm match-delete"
+                  onClick={() => setDeleting(p)}
+                  aria-label={`Elimina ${p.name}`}
+                  title="Elimina la gara"
+                >
+                  Elimina
+                </button>
+              </div>
             </li>
             );
           })}
         </ul>
       </main>
 
+      {exporting && (
+        <FileBrowser
+          title={`Dove salvare «${exporting.name}»`}
+          mode="folder"
+          onPick={(folder) => {
+            const target = exporting;
+            setExporting(null);
+            void exportTo(target, folder);
+          }}
+          onClose={() => setExporting(null)}
+        />
+      )}
+      {importing && (
+        <FileBrowser
+          title="Scegli la gara esportata (.zip)"
+          kind="archive"
+          onPick={(path) => {
+            setImporting(false);
+            void importFrom(path);
+          }}
+          onClose={() => setImporting(false)}
+        />
+      )}
       {sampling && <SampleDialog onClose={() => setSampling(false)} onCreated={open} />}
       {creating !== false && (
         <NewMatchDialog

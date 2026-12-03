@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse
 from ... import media
 from ...store import PARTS
 from ..context import Context
-from ..models import VideoIn, VideoPatch
+from ..models import VideoIn, VideoPatch, VideoRelinkIn
 
 
 def register(app: FastAPI, ctx: Context) -> None:
@@ -47,6 +47,22 @@ def register(app: FastAPI, ctx: Context) -> None:
         video = store.update_video(project_id, video_id, changes)
         if changes.keys() & {"part", "position", "kickoff_offset"}:
             jobs.enqueue_poster(project_id)   # the first video or its kickoff may have changed
+        return video
+
+    @app.post("/api/projects/{project_id}/videos/{video_id}/relink")
+    def relink_video(project_id: str, video_id: str, body: VideoRelinkIn) -> dict[str, Any]:
+        """The same video at another path: a moved file, or a match imported from an archive (F8)."""
+        store.get_video(project_id, video_id)
+        path = Path(body.path).expanduser()
+        try:
+            info = media.probe(path)
+        except media.MediaError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        video = store.relink_video(project_id, video_id, path.resolve(), info)
+        if not info.playable:
+            jobs.enqueue_proxy(project_id, video_id)
+            video = store.get_video(project_id, video_id)
+        jobs.enqueue_poster(project_id)
         return video
 
     @app.delete("/api/projects/{project_id}/videos/{video_id}", status_code=204)

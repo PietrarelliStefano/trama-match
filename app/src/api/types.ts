@@ -110,6 +110,24 @@ export interface FsEntry {
   size: number;
 }
 
+/** What «Esporta gara» wrote (F8). */
+export interface ArchiveExport {
+  path: string;
+  size: number;
+  analyses: number;
+  reports: number;
+  videos: number;
+}
+
+/** The match created by «Importa gara» (F8), with what came with it. */
+export interface ArchiveImport {
+  project: Project;
+  analyses: number;
+  reports: number;
+  missing_videos: number;
+  exported_at: string | null;
+}
+
 export interface FsListing {
   path: string;
   parent: string | null;

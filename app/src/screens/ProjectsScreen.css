@@ -52,13 +52,11 @@
 .match-work { display: flex; flex-wrap: wrap; gap: 4px; }
 .work-chip.run { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .match-foot { display: flex; justify-content: space-between; gap: 8px; font-size: var(--fs-sm); flex-wrap: wrap; }
-.match-delete {
-  position: absolute; top: 10px; right: 10px; color: var(--fg); transition: opacity 0.12s;
-  background: var(--scrim);   /* over the picture */
-}
+.match-actions { position: absolute; top: 10px; right: 10px; display: flex; gap: 6px; transition: opacity 0.12s; }
+.match-actions .btn { color: var(--fg); background: var(--scrim); }   /* over the picture */
 /* Shown only when the card is pointed at or has the keyboard focus. */
 @media (hover: hover) {
-  .match-card:not(:hover):not(:focus-within) .match-delete { opacity: 0; }
+  .match-card:not(:hover):not(:focus-within) .match-actions { opacity: 0; }
 }
 .match-delete:hover { color: var(--danger); }
 

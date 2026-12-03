@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
 
-from ... import fs, poster
+from ... import archive, fs, poster
 from ..context import Context
-from ..models import ProjectIn, ProjectPatch, RosterIn
+from ..models import ArchiveExportIn, ArchiveImportIn, ProjectIn, ProjectPatch, RosterIn
 
 
 def register(app: FastAPI, ctx: Context) -> None:
@@ -50,6 +51,31 @@ def register(app: FastAPI, ctx: Context) -> None:
     def delete_project(project_id: str) -> None:
         store.delete_project(project_id)
 
+    # -- archive (F8) --------------------------------------------------------
+    @app.post("/api/projects/import-archive", status_code=201)
+    def import_archive(body: ArchiveImportIn) -> dict[str, Any]:
+        """A new match from a zip written by «Esporta gara»; the videos are linked again from Gara."""
+        try:
+            result = archive.import_project(store, ctx.reports, Path(body.path))
+        except archive.ArchiveError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        project_id = result["project"]["id"]
+        for video in result["project"]["videos"] + result["project"]["clips"]:
+            if video["proxy_status"] == "pending":
+                ctx.jobs.enqueue_proxy(project_id, video["id"])
+        ctx.jobs.enqueue_poster(project_id)
+        return result
+
+    @app.post("/api/projects/{project_id}/archive")
+    def export_archive(project_id: str, body: ArchiveExportIn) -> dict[str, Any]:
+        """The match as a zip in the chosen folder: database, pre-analyses, montages and reports, never the videos."""
+        try:
+            return archive.export_project(store, ctx.reports, project_id, Path(body.folder))
+        except archive.ArchiveError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except OSError as exc:
+            raise HTTPException(422, f"Esportazione non riuscita: {exc.strerror or exc}") from exc
+
     # -- rosters -----------------------------------------------------------
     @app.get("/api/projects/{project_id}/players")
     def list_players(project_id: str) -> list[dict[str, Any]]:
@@ -61,7 +87,7 @@ def register(app: FastAPI, ctx: Context) -> None:
 
     # -- local files -------------------------------------------------------
     @app.get("/api/fs")
-    def browse(path: str | None = Query(default=None), kind: Literal["video", "data"] = "video") -> dict[str, Any]:
+    def browse(path: str | None = Query(default=None), kind: Literal["video", "data", "archive"] = "video") -> dict[str, Any]:
         try:
             return fs.list_dir(path, kind, settings.home)
         except FileNotFoundError as exc:

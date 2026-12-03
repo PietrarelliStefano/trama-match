@@ -105,6 +105,30 @@ All'avvio si apre una **schermata Progetti** con l'elenco delle partite e il com
 - Test del motore: anteprima creata all'aggiunta del video, al calcio d'inizio e al 10%; rifatta quando cambia il calcio d'inizio o il primo video; non rifatta se nulla cambia; video mancante → resta la vecchia; gara senza video → nessun file e 404; `poster` nell'elenco cambia con il file; le clip esterne non contano.
 - Schermata di Gare con tre gare (una con anteprima, una senza video, una con i loghi) a 1280 e 1440 px, da `scripts/schermate.mjs`.
 
+### 3.0bis Esporta e importa gara (F8, dicembre 2026)
+
+**Obiettivo.** Copia di sicurezza di una gara e invio dei casi di taratura (lo zip che prima l'analista faceva dal Terminale) senza Terminale.
+
+**Requisiti.**
+- In Gare, su ogni scheda (accanto a «Elimina», visibili al passaggio): **«Esporta»** → scelta della cartella con il selettore dei file → `Gara - <nome>.zip` (mai sovrascritto: «(2)», «(3)»…). In testata **«Importa gara»** → scelta di un `.zip` (nuovo tipo `archive` del selettore) → nuova gara aperta in Gara › Video.
+- Contenuto dello zip: `trama-gara.json` (formato `trama-match-gara`, versione 1, versione dello schema, data, nome e squadre, elenco dei video con nome del file e parte), `project.db` (copia coerente con il backup di SQLite, anche mentre si salva), `cache/analysis/*.json.gz` (pre-analisi, senza ricomprimerle), `report/<id>.json` per i report che usano la gara tra le loro partite. **Mai** i video, i proxy, l'anteprima della scheda, gli avanzi degli export. Montaggi, tag, proposte, export fatti, rose, regole della gara stanno nel database.
+- Importazione: **id nuovo**, nessuna gara esistente toccata; nome e dati come nell'originale. I report entrano con un id nuovo e il loro collegamento a questa gara segue l'id nuovo (le altre partite del report restano come sono). I video conservano il percorso salvato: se il file c'è (copia di sicurezza sullo stesso Mac) sono subito pronti; se manca risultano «File non trovato».
+- **Ricollega** (nuovo, il piano lo dava per esistente ma non c'era): in Gara › Video, sul video mancante, «Ricollega…» → scelta del file → `POST /api/projects/{id}/videos/{video}/relink` rilegge il file con ffprobe e cambia solo percorso e dati tecnici: l'**id resta**, quindi tag, pre-analisi e montaggi restano attaccati. Se il file non è riproducibile parte il proxy. Se la durata differisce di più di 1 s l'interfaccia avvisa (i tag sono tempi sul video).
+- Proxy e lavori in corso appartengono al computer di partenza: all'importazione `proxy_path` si svuota (proxy rifatto se serve), pre-analisi, export e importazioni rimaste «in coda / in corso» diventano «errore: interrotta, la gara è stata importata».
+
+**API.** `POST /api/projects/{id}/archive {folder}` → `{path, size, analyses, reports, videos}`; `POST /api/projects/import-archive {path}` → `{project, analyses, reports, missing_videos, exported_at}` (201); errori dell'archivio → 422 con il motivo in italiano. Nessuna migrazione.
+
+**Sicurezza dell'importazione.**
+- Nomi ammessi solo quelli che l'export scrive (`trama-gara.json`, `project.db`, `cache/analysis/<alfanumerico>.json.gz`, `report/<alfanumerico>.json`): qualunque altro nome, `..`, percorsi assoluti, barre rovesciate o doppioni → rifiutato. Nessun file è mai scritto con il nome preso dall'archivio fuori da questo schema.
+- Dimensioni: zip al massimo 4 GB, contenuto al massimo 8 GB, contati sui byte davvero letti (le intestazioni dello zip possono mentire), al massimo 2000 file; descrizione 1 MB, report 50 MB.
+- Database: `quick_check`, solo tabelle e indici (un trigger o una vista → rifiutato), `trusted_schema=OFF`, una sola gara dentro; poi le migrazioni lo portano alla versione di questo programma.
+- Archivio o schema **più nuovi** di questo programma → «La gara è stata esportata da una versione più nuova di Trama Match: aggiorna il programma e riprova.» (anche se la descrizione mente, la migrazione rifiuta lo schema più recente).
+- Si estrae in `progetti/.import-<id>` e si rinomina solo alla fine: un errore non lascia gare a metà. Disco pieno → messaggio chiaro.
+
+**Casi limite.** Gara senza pre-analisi o senza report: zip più piccolo. Report che usano più gare: viaggiano interi, ma solo il collegamento a questa gara viene aggiornato. Stessa gara importata due volte: due gare distinte. Video spostato e poi ricollegato a un file diverso: avviso sulla durata, la scelta resta all'analista.
+
+**Accettazione.** `engine/tests/test_archive.py`: andata e ritorno con tag, proposte (con `ai_original`), montaggio, pre-analisi, stato dell'analisi e report uguali; video mancante ricollegato con lo stesso id; lavoro in corso non riportato; cartella inesistente; secondo export senza sovrascrivere; archivi manomessi rifiutati senza lasciare nulla (percorsi che escono, file estranei, versione o schema più nuovi, database con trigger, database rotto, descrizione assente o estranea, file non zip, limite di dimensione).
+
 ### 3.1 Pagina **Gara** (generazione della partita)
 
 - **Video**: si allegano uno o più file, indicando la parte di gara di ciascuno (1T, 2T, supplementari). Il video viene **riferito**, non copiato: il progetto memorizza il percorso del file. In background vengono generati un *proxy* leggero e le miniature per lo scorrimento rapido.

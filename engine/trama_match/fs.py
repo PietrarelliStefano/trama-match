@@ -50,14 +50,16 @@ def shortcuts(data_home: Path | None = None) -> list[dict[str, str]]:
 
 # Files of outside tracking and event data (see trama_match/external).
 DATA_EXTENSIONS = {".json", ".jsonl", ".xml", ".txt", ".csv", ".dat"}
+# Matches exported with «Esporta gara» (archive.py).
+ARCHIVE_EXTENSIONS = {".zip"}
 
 
 def list_dir(path: str | None, kind: str = "video", data_home: Path | None = None) -> dict[str, Any]:
-    """Folders and the files of one kind ("video" or "data") in a folder.
+    """Folders and the files of one kind ("video", "data" or "archive") in a folder.
 
     Without a path it opens where the videos are (the `Video` folder, when there is one), otherwise the home.
     """
-    wanted = DATA_EXTENSIONS if kind == "data" else VIDEO_EXTENSIONS
+    wanted = {"data": DATA_EXTENSIONS, "archive": ARCHIVE_EXTENSIONS}.get(kind, VIDEO_EXTENSIONS)
     if path:
         folder = Path(path).expanduser()
     else:

@@ -1,6 +1,8 @@
 import type { GroundSample } from "../editor/ground";
 import type { BoxSample } from "../editor/playerMask";
 import type {
+  ArchiveExport,
+  ArchiveImport,
   EspnMatch,
   VideoGuess,
   MatchEvent,
@@ -133,6 +135,11 @@ export const api = {
   updateProject: (id: string, patch: Partial<ProjectInput> & { analysis_team?: "" | TeamSide; rules_profile?: string; rules_overrides?: Record<string, number | boolean> }) =>
     request<Project>("PATCH", `/api/projects/${enc(id)}`, patch),
   deleteProject: (id: string) => request<void>("DELETE", `/api/projects/${enc(id)}`),
+  /** «Esporta gara» (F8): a zip in the folder, without the videos; never overwrites. */
+  exportProjectArchive: (id: string, folder: string) =>
+    request<ArchiveExport>("POST", `/api/projects/${enc(id)}/archive`, { folder }),
+  /** «Importa gara» (F8): a new match from a zip; its videos are linked again from Gara. */
+  importProjectArchive: (path: string) => request<ArchiveImport>("POST", "/api/projects/import-archive", { path }),
 
   addVideo: (projectId: string, path: string, part: Part) =>
     request<Video>("POST", `/api/projects/${enc(projectId)}/videos`, { path, part }),
@@ -142,6 +149,9 @@ export const api = {
     request<Video>("PATCH", `/api/projects/${enc(projectId)}/videos/${enc(videoId)}`, patch),
   deleteVideo: (projectId: string, videoId: string) =>
     request<void>("DELETE", `/api/projects/${enc(projectId)}/videos/${enc(videoId)}`),
+  /** The same video at another path (a moved file, or a match imported from an archive): the id and tags stay. */
+  relinkVideo: (projectId: string, videoId: string, path: string) =>
+    request<Video>("POST", `/api/projects/${enc(projectId)}/videos/${enc(videoId)}/relink`, { path }),
   retryProxy: (projectId: string, videoId: string) =>
     request<Video>("POST", `/api/projects/${enc(projectId)}/videos/${enc(videoId)}/proxy`),
   streamUrl: (projectId: string, video: Video) =>
@@ -295,6 +305,6 @@ export const api = {
   reportPreviewPageUrl: (id: string, page: number, version: string, width = 1240) => `/api/reports/${enc(id)}/preview/${page}?width=${width}&v=${enc(version)}`,
   reportSummary: (id: string, facts: unknown) => request<ReportSummary>("POST", `/api/reports/${enc(id)}/summary`, { facts }),
 
-  browse: (path?: string, kind: "video" | "data" = "video") =>
+  browse: (path?: string, kind: "video" | "data" | "archive" = "video") =>
     request<FsListing>("GET", `/api/fs?kind=${kind}${path ? `&path=${enc(path)}` : ""}`),
 };

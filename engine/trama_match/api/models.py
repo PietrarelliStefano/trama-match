@@ -69,6 +69,18 @@ class VideoIn(BaseModel):
     part: str = "1T"
 
 
+class VideoRelinkIn(BaseModel):
+    path: str
+
+
+class ArchiveExportIn(BaseModel):
+    folder: str
+
+
+class ArchiveImportIn(BaseModel):
+    path: str
+
+
 class VideoPatch(BaseModel):
     part: str | None = None
     position: int | None = None
