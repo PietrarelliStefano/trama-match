@@ -87,6 +87,8 @@ export interface ProjectSummary {
   rules_overrides?: string;
   video_count: number;
   duration: number;
+  /** The card's picture (F9): changes when the file changes, null without one. Goes in `api.posterUrl`. */
+  poster?: number | null;
   work?: ProjectWork;
 }
 

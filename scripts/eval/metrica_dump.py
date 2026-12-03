@@ -2,7 +2,7 @@
 
     engine/.venv/bin/python scripts/eval/metrica_dump.py <cartella di uscita>
 
-Downloads the sample (Internet, or the copy already in $MATCHMIND_HOME/dati-aperti) and writes:
+Downloads the sample (Internet, or the copy already in $TRAMA_MATCH_HOME/dati-aperti) and writes:
 - analysis.json.gz: the analysis document the app makes from it (external/convert.py, one video for the
   whole match: 1st half from 0 s, 2nd half from the end of the 1st + 10 s, as samples.create_sample_project);
 - events.json: {second_half, team_map, events: [{t, team, type, result, set_piece, x, y, end_x, end_y}]},
@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import gzip
 import json
-import os
 import sys
 from pathlib import Path
 
@@ -25,7 +24,9 @@ from trama_match.external.load import _read, _seconds, _xy, load  # noqa: E402
 def main(out_dir: str) -> None:
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    home = Path(os.environ.get("MATCHMIND_HOME", Path.home() / "MatchMind")).expanduser()
+    from trama_match.config import load_settings
+
+    home = load_settings().home
     files = samples.download("metrica3", home)
     match = load("metrica_epts", files)
     lengths = {p: max(f.t for f in match.frames if f.period == p) for p in (1, 2)}

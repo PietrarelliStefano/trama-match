@@ -34,6 +34,8 @@ VIDEO_FIELDS = ("part", "position", "kickoff_offset", "second_half")
 PARTS = ("1T", "2T", "1TS", "2TS", "RIG", "ALTRO", "CLIP")
 # A video that is not part of the match: only the editor's montage can use it.
 EXTERNAL_PART = "CLIP"
+# The picture on the match's card (poster.py), in the match's cache folder.
+POSTER_FILE = "poster.jpg"
 
 
 class NotFound(Exception):
@@ -209,10 +211,18 @@ class ProjectStore:
         videos = [v for v in everything if v["part"] != EXTERNAL_PART]
         project["video_count"] = len(videos)
         project["duration"] = round(sum(v["duration"] for v in videos), 3)
+        project["poster"] = self.poster_stamp(project_id)
         if with_videos:
             project["videos"] = videos
             project["clips"] = [v for v in everything if v["part"] == EXTERNAL_PART]
         return project
+
+    def poster_stamp(self, project_id: str) -> int | None:
+        """Changes when the card's picture changes (the interface puts it in the address); None without one."""
+        try:
+            return (self.cache_dir(project_id) / POSTER_FILE).stat().st_mtime_ns
+        except OSError:
+            return None
 
     def update_project(self, project_id: str, data: dict[str, Any]) -> dict[str, Any]:
         changes = {k: v for k, v in data.items() if k in PROJECT_FIELDS and v is not None}

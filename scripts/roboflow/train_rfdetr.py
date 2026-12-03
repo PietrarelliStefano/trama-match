@@ -1,4 +1,4 @@
-"""Addestra RF-DETR (Apache-2.0) su un dataset COCO esportato da Roboflow e lo esporta in ONNX per MatchMind.
+"""Addestra RF-DETR (Apache-2.0) su un dataset COCO esportato da Roboflow e lo esporta in ONNX per Trama Match.
 
 Gira in un ambiente Python a parte con `rfdetr` (porta con sé PyTorch, qualche GB): sul Mac, su un computer con
 scheda NVIDIA o su Google Colab. Non serve al programma: serve solo per addestrare.

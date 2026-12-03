@@ -1,4 +1,4 @@
-"""Installa in MatchMind un rilevatore RF-DETR esportato in ONNX (da train_rfdetr.py o scaricato da Roboflow).
+"""Installa in Trama Match un rilevatore RF-DETR esportato in ONNX (da train_rfdetr.py o scaricato da Roboflow).
 
   engine/.venv/bin/python scripts/roboflow/install_model.py <modello.onnx> --dataset "<dataset e licenza>"
       [--classi ball,goalkeeper,player,referee | --classi classi.json] [--conf 0.3] [--palla 0.15] [--attiva] [--home <Dati>]
@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import shutil
 import sys
 import time
@@ -34,10 +33,9 @@ TARGET = "detector_rfdetr.onnx"
 
 
 def default_home() -> Path:
-    if os.environ.get("MATCHMIND_HOME"):
-        return Path(os.environ["MATCHMIND_HOME"])
-    sibling = ROOT.parent / "Dati"
-    return sibling if sibling.is_dir() else Path.home() / "MatchMind"
+    from trama_match.config import load_settings
+
+    return load_settings().home   # as the program: $TRAMA_MATCH_HOME, Dati next to it, ~/TramaMatch
 
 
 def read_classes(arg: str | None, onnx: Path) -> dict[int, str]:
@@ -103,7 +101,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--classi", default=None)
     p.add_argument("--conf", type=float, default=0.3, help="soglia per le persone")
     p.add_argument("--palla", type=float, default=0.15, help="soglia per il pallone")
-    p.add_argument("--home", type=Path, default=None, help="cartella dati di MatchMind (predefinita: Dati accanto al programma, o ~/MatchMind)")
+    p.add_argument("--home", type=Path, default=None, help="cartella dati di Trama Match (predefinita: $TRAMA_MATCH_HOME, Dati accanto al programma, o ~/TramaMatch)")
     p.add_argument("--attiva", action="store_true", help="scrive \"detector\": \"rfdetr\" in visione.json")
     a = p.parse_args(argv)
     if a.onnx is None:
