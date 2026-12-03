@@ -8,7 +8,7 @@ import type { Computed } from "./compute";
 import { shortName } from "../analysis/lineupLayout";
 import { matchShapes } from "./formations";
 import type { ReportImages } from "./compose";
-import { deliveryImage, gridImage, heatImage, overviewImage, pitchFonts, recoveriesImage, shapeImage } from "./pitchDraw";
+import { deliveryImage, gridImage, heatImage, overviewImage, pitchFonts, PRINT, recoveriesImage, shapeImage } from "./pitchDraw";
 import { deliveries } from "./setPieces";
 import { grid, ATTACK_GRID, BOX_GRID, BUILD_GRID, type Pt2 } from "./zones";
 
@@ -43,7 +43,7 @@ export async function reportImages(doc: ReportDoc, computed: Computed | null): P
   out.logo = logo;
   out.home_logo = home;
   out.away_logo = away;
-  const colour = doc.cover?.color || doc.squad_info?.color || "#c0262d";
+  const colour = doc.cover?.color || doc.squad_info?.color || PRINT.red;
   const ov = doc.overview;
   if (ov?.slots?.length) out.overview = overviewImage(ov.slots, doc.squad ?? [], doc.team, ov.formation, colour);
   const z = computed?.zones;

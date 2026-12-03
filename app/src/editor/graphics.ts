@@ -7,7 +7,6 @@ import { lookFrom, luminance, mix, type StudioLook } from "./theme";
 import type { BannerInfo, CardItem, TitleCard, Graphic, GraphicType, Keyframe, Point } from "./model";
 import { fitName, type LineupCard } from "./lineupCard";
 import { inkOn } from "../analysis/lineupLayout";
-import { cssToken } from "../ai/pitchCanvas";
 import { field, swatches } from "../../../vendor/trama/tokens";
 
 export const GRAPHIC_LABELS: Record<GraphicType, string> = {
@@ -1528,21 +1527,16 @@ export async function lineupAssets(c: LineupCard, look?: StudioLook): Promise<vo
   ]);
 }
 
-/** The markings of a pitch seen from the side, kept quiet: the players are what is read. */
-function drawLineupPitch(ctx: CanvasRenderingContext2D, x0: number, y0: number, pw: number, ph: number, s: number, look: StudioLook) {
-  const grass = mix(cssToken("--pitch", "#14281a"), look.background, 0.18);
+/** The Trama pitch of the suite (identity 3.0, BRAND §13), seen from the side: dark grass, no stripes, thin chalk lines. */
+function drawLineupPitch(ctx: CanvasRenderingContext2D, x0: number, y0: number, pw: number, ph: number, s: number) {
   ctx.save();
   roundRect(ctx, x0, y0, pw, ph, 14 * s);
   ctx.clip();
-  ctx.fillStyle = grass;
+  ctx.fillStyle = field.trama.grass;
   ctx.fillRect(x0, y0, pw, ph);
-  // Mown stripes.
-  ctx.fillStyle = "rgba(255, 255, 255, 0.022)";
-  const STRIPES = 12;
-  for (let i = 0; i < STRIPES; i += 2) ctx.fillRect(x0 + (i * pw) / STRIPES, y0, pw / STRIPES, ph);
-  ctx.strokeStyle = "rgba(255, 255, 255, 0.2)";
-  ctx.fillStyle = "rgba(255, 255, 255, 0.2)";
-  ctx.lineWidth = Math.max(1, 2.5 * s);
+  ctx.strokeStyle = field.trama.line;
+  ctx.fillStyle = field.trama.line;
+  ctx.lineWidth = Math.max(1, 2.5 * s * field.trama.lineWeight);
   const m = 22 * s;
   const [fx, fy, fw, fh] = [x0 + m, y0 + m, pw - 2 * m, ph - 2 * m];
   // Lengths along the pitch follow its drawn length, widths its drawn width: the card's pitch is not to scale.
@@ -1647,13 +1641,13 @@ export function drawLineupCard(ctx: CanvasRenderingContext2D, c: LineupCard, w: 
   ctx.font = BANNER_NUMBER.replace("{size}", String(teamSize));
   ctx.fillText(team, x(textX), 196 * s);
 
-  drawLineupPitch(ctx, px0, py0, pw, ph, s, look);
+  drawLineupPitch(ctx, px0, py0, pw, ph, s);
 
   // The eleven.
   const r = LINEUP_DISC * s;
   const ink = inkOn(look.accent);
-  // A disc of a very light colour gets a dark rim, the others a light one: either way it stands out from the grass.
-  const rim = luminance(look.accent) > 0.7 ? "rgba(8, 12, 16, 0.85)" : "rgba(255, 255, 255, 0.92)";
+  // The chalk ring of the Trama discs: on the dark grass it frames light and dark colours alike.
+  const rim = field.trama.ring;
   const at = c.starters.map((p) => ({ p, cx: px0 + p.x * pw, cy: py0 + p.y * ph }));
   const nameWidth = widthAtOne(BANNER_TITLE);
   for (const { p, cx, cy } of at) {
@@ -1693,7 +1687,7 @@ export function drawLineupCard(ctx: CanvasRenderingContext2D, c: LineupCard, w: 
     ctx.shadowColor = "rgba(0, 0, 0, 0.75)";
     ctx.shadowBlur = 6 * s;
     ctx.shadowOffsetY = 1 * s;
-    ctx.fillStyle = "#f2f6fa";
+    ctx.fillStyle = field.trama.ink;
     fit.lines.forEach((line, i) => ctx.fillText(line, cx, first + i * lineH));
     ctx.restore();
   }

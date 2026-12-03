@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef } from "react";
 import type { AnalysisData, AnalysisInfo, Project, TeamSide } from "../api/types";
 import { buildTopDown, topDownAt, type TopDownIndex } from "./ai";
-import { cssToken, drawPitch, drawTopDown, fitPitch, PRINT_GRASS, PRINT_LINE } from "./pitchCanvas";
+import { field, font, ui } from "../../../vendor/trama/tokens";
+import { drawPitch, drawTopDown, fitPitch, TRAMA } from "./pitchCanvas";
 
 interface Props {
   data: AnalysisData;
@@ -40,7 +41,7 @@ export function TopDownView({ data, teamMap, colors, mirror, getTime, flipFrom }
       c.height = h;
       const ctx = c.getContext("2d");
       if (!ctx) return;
-      ctx.fillStyle = cssToken("--pitch", "#14281a");
+      ctx.fillStyle = TRAMA.grass;
       ctx.fillRect(0, 0, w, h);
       const f = fitPitch(w, h, 16 * dpr);
       drawPitch(ctx, f);
@@ -73,35 +74,35 @@ export function topDownSnapshot({ data, teamMap, project, mirror, t, label, flip
   c.width = W;
   c.height = H;
   const ctx = c.getContext("2d")!;
-  ctx.fillStyle = "#ffffff";
+  ctx.fillStyle = field.paper;
   ctx.fillRect(0, 0, W, H);
   const colors = { home: project.home_color, away: project.away_color };
   // Header: teams with their colours, and the moment.
   ctx.textBaseline = "middle";
-  ctx.font = "600 40px -apple-system, 'Helvetica Neue', Arial, sans-serif";
+  ctx.font = `600 40px ${font.text}`;
   let x = 50;
   for (const side of ["home", "away"] as const) {
     ctx.beginPath();
     ctx.arc(x + 16, head / 2, 16, 0, Math.PI * 2);
     ctx.fillStyle = colors[side];
     ctx.fill();
-    ctx.strokeStyle = "#222";
+    ctx.strokeStyle = ui.light.text;
     ctx.lineWidth = 2;
     ctx.stroke();
-    ctx.fillStyle = "#16191d";
+    ctx.fillStyle = ui.light.text;
     const name = side === "home" ? project.home_name : project.away_name;
     ctx.fillText(name, x + 44, head / 2);
     x += 44 + ctx.measureText(name).width + 60;
   }
   ctx.textAlign = "right";
-  ctx.fillStyle = "#555b63";
+  ctx.fillStyle = ui.light.textMuted;
   ctx.fillText(label, W - 50, head / 2);
   ctx.textAlign = "left";
   // Pitch.
   ctx.save();
   ctx.translate(0, head);
   const f = fitPitch(W, H - head, 40);
-  drawPitch(ctx, f, PRINT_GRASS, PRINT_LINE);
+  drawPitch(ctx, f);
   // A report shows the two teams only: dots whose team is unknown are left out.
   const frame = topDownAt(buildTopDown(data), t, 0);
   frame.items = frame.items.filter((i) => i.team === 0 || i.team === 1);

@@ -8,6 +8,7 @@ import {
 import { addItems, applyTheme, bannerInfos, clipFromEvent, emptyDoc, itemLength, layout, newLineupCard, normalizeDoc, setLineup, updateItem, type CardItem } from "./model";
 import { buildRequest } from "./plan";
 import { lookFrom, luminance } from "./theme";
+import { field } from "../../../vendor/trama/tokens";
 
 const player = (n: number, name: string, role: string, pos: string, starter = true, team: "home" | "away" = "home"): Player => ({
   id: `${team}${n}`, team, number: n, name, role, starter, position: n, pos,
@@ -373,8 +374,8 @@ describe("line-up card in the export", () => {
     expect(styleOf(light, "LAZIO")).toBe("#10151a");
     expect(styleOf(dark, "4-2-3-1")).toBe("#ffffff");
     expect(luminance(styleOf(light, "4-2-3-1"))).toBeLessThan(0.2);
-    // On the grass the names stay light either way.
-    expect(styleOf(light, "CASTELLANOS")).toBe("#f2f6fa");
+    // On the Trama grass the names stay in its chalk ink either way.
+    expect(styleOf(light, "CASTELLANOS")).toBe(field.trama.ink);
   });
 
   it("shrinks a long surname between two neighbours instead of cutting it", () => {

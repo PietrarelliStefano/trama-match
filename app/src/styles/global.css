@@ -28,7 +28,7 @@
   --danger: var(--trama-danger);
   --danger-strong: var(--trama-danger-fill); /* fondo dei pulsanti pieni: bianco sopra 5:1 */
   --danger-ink: var(--trama-danger-ink);
-  --pitch: var(--trama-field-grass-dark); /* prato */
+  --pitch: var(--trama-field-trama-grass); /* prato del campo Trama (BRAND §13) */
   --pitch-line: rgba(255, 255, 255, 0.55);
   --card-yellow: var(--trama-field-yellow-card);
   --card-red: var(--trama-field-red-card);
