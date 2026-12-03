@@ -556,10 +556,10 @@ def ball_run(monkeypatch, options):
 
 
 def test_tiles_are_looked_at_also_when_every_ball_of_the_full_frame_was_discarded(monkeypatch):
-    doc, detector = ball_run(monkeypatch, None)
+    doc, detector = ball_run(monkeypatch, {"ball_tiles_after_reject": False})
     assert "tile" not in detector.calls                              # as before: one candidate, discarded, no second look
     assert all(s["ball"] is None for s in doc["samples"]) and doc["spare_balls"] == len(doc["samples"])
-    doc, detector = ball_run(monkeypatch, {"ball_tiles_after_reject": True})
+    doc, detector = ball_run(monkeypatch, None)                      # on by default since 3/12/2026
     assert detector.calls.count("tile") == 2 * len(doc["samples"])
     seen = [s["ball"][3] for s in doc["samples"] if s["ball"]]
     assert len(seen) == len(doc["samples"])

@@ -10,7 +10,7 @@ variante, con i numeri da confrontare. Non tocca le gare né le impostazioni: an
 engine/trama_match/vision/options.py). Senza `prova` si provano, una alla volta:
     smooth_positions=false,…         com'era prima di novembre 2026: senza levigatura delle posizioni, pallone stimato,
                                      squadra nel tracciamento e divisione sul colore (ciò che è acceso da allora)
-    ball_tiles_after_reject          ritagli del pallone anche quando i candidati dell'immagine intera sono scartati
+    ball_tiles_after_reject=false    senza i ritagli del pallone dopo uno scarto (acceso dal 3/12/2026)
     ball_fps=10                      pallone cercato anche tra due campioni, quando è veloce o perso
     detect_tiles                     giocatori e pallone da due ritagli dell'immagine 720p (2 esecuzioni del rilevatore)
     detect_tiles,detect_height=1080  lo stesso dall'immagine 1080p
@@ -46,7 +46,7 @@ from trama_match.vision import pipeline  # noqa: E402
 
 # What November 2026 switched on (validated on simulated data only): all off = the pre-analysis as it was before.
 BEFORE = "smooth_positions=false,ball_estimate=false,track_team_weight=0,team_split_on_color=false"
-DEFAULT_TRIALS = (BEFORE + ";ball_tiles_after_reject;ball_fps=10;detect_tiles;detect_tiles,detect_height=1080;detect_low_conf=0.1;"
+DEFAULT_TRIALS = (BEFORE + ";ball_tiles_after_reject=false;ball_fps=10;detect_tiles;detect_tiles,detect_height=1080;detect_low_conf=0.1;"
                   "track_kalman;calib_check_neighbours;calib_smooth;team_l_weight=0.5,team_window_s=900")
 
 
