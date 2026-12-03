@@ -127,7 +127,7 @@ Video → riconoscimento partita (nome file + ESPN: `espn.guess_from_name`, `New
 
 ## Comandi
 - Test motore: `engine/.venv/bin/pytest -q engine` · lint: `engine/.venv/bin/ruff check .` (dalla radice, `ruff.toml`: solo errori veri, niente riformattazione)
-- Test e build interfaccia: `cd app && npm run lint && npm test && npm run build` (`tsc -b` per i tipi; ESLint in `app/eslint.config.js`, zero avvisi; `npm audit` deve restare pulito). Gli strumenti in `scripts/eval/` girano con `npx vite-node` (dipendenza di sviluppo a parte: vitest 4 non la porta più)
+- Test e build interfaccia: `cd app && npm run lint && npm test && npm run build` (`tsc -b` per i tipi; ESLint in `app/eslint.config.js`, zero avvisi, con le regole della suite che valgono qui: `import type` per i tipi, niente `<input type="date|time">`, `confirm()`, `prompt()`; `npm audit` deve restare pulito). Gli strumenti in `scripts/eval/` girano con `npx vite-node` (dipendenza di sviluppo a parte: vitest 4 non la porta più)
 - Avvio: `./start.sh` (browser; `--prepare` prepara ed esce) · app per Mac: `scripts/make-mac-app.sh` crea `Trama Match.app` (id `it.trama.match`) (avviatore compilato e firmato → `launcher.sh`, che usa questa cartella, `start.sh --prepare`, poi `python -m trama_match.desktop` con la copia `TramaMatch-python` del Python di base, così il Mac la vede come Trama Match e non come Python: motore in un thread + finestra pywebview/WKWebView, extra `desktop`; log in `$TRAMA_MATCH_HOME/log`; la cartella dati è `Dati` accanto al programma, se esiste, altrimenti `~/TramaMatch`) · sviluppo: `./dev.sh`
 
 ## Note
