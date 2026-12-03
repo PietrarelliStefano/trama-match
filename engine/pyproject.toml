@@ -38,7 +38,7 @@ include = ["trama_match*"]
 
 [tool.setuptools.package-data]
 # Unicode font for the PDF report (ReportLab's own fonts lack ć, ğ, ł, ș…).
-trama_match = ["fonts/*.ttf", "fonts/LICENSE"]
+trama_match = ["fonts/*.ttf", "fonts/LICENSE", "fonts/OFL.txt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

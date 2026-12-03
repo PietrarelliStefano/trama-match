@@ -1,3 +1,7 @@
+Archivo (Archivo_700Bold.ttf) and Barlow Condensed (BarlowCondensed_700Bold.ttf): titles and «Regia» bars of the PDF
+report (identity 3.0 of the Trama suite), copied from the suite's packages/tokens/fonts/pdf (Latin-1 subset; letters
+outside it fall back to DejaVu Sans). SIL Open Font License 1.1, text in OFL.txt.
+
 DejaVu Sans (DejaVuSans.ttf, DejaVuSans-Bold.ttf), https://dejavu-fonts.github.io/
 Used by trama_match/report_pdf.py for the PDF report (full Latin Extended: ć č ğ ł ș …).
 

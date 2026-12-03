@@ -152,7 +152,7 @@ def test_picture_height_limit_and_real_arrow(tmp_path):
     assert report_pdf.STYLES["note"].fontSize >= 7 and report_pdf.STYLES["caption"].fontSize >= 7
 
 
-def test_header_bands_in_the_teams_colours_with_readable_names(tmp_path):
+def test_header_graphite_band_with_the_teams_colours_under_it(tmp_path):
     header = {"type": "header", "home": "Parma", "away": "AS Roma", "home_color": "#f5d400", "away_color": "#990a2c",
               "lines": ["Stagione 2026-27 · Serie A – 12ª giornata", "Sabato 21 novembre 2026 – h.18.00"]}
     result = report_pdf.build_pdf([header, {"type": "paragraph", "text": "Testo"}], tmp_path / "b.pdf", "Report", "")
@@ -161,13 +161,15 @@ def test_header_bands_in_the_teams_colours_with_readable_names(tmp_path):
     subprocess.run(["pdftoppm", "-r", "50", "-png", "-singlefile", str(result.path), str(tmp_path / "b")], check=True)
     im = PILImage.open(tmp_path / "b.png").convert("RGB")
     w, _ = im.size
-    y = int(8 / 25.4 * 50)   # 8 mm from the top: inside the band, above the names
+    # 8 mm from the top: the graphite of the suite's frame (BRAND e1), the same under both names.
+    y = int(8 / 25.4 * 50)
+    for x in (0.25, 0.75):
+        assert all(abs(v - 0x12) < 10 for v in im.getpixel((int(w * x), y)))
+    # Just under the band (25 mm + half of the 1.6 mm bar): the two teams' colours, solid.
+    y = int(25.8 / 25.4 * 50)
     left, right = im.getpixel((int(w * 0.25), y)), im.getpixel((int(w * 0.75), y))
     assert abs(left[0] - 0xF5) < 12 and abs(left[1] - 0xD4) < 12 and left[2] < 40      # solid yellow, not a tint
     assert abs(right[0] - 0x99) < 12 and right[1] < 40 and abs(right[2] - 0x2C) < 12   # solid red
-    # Dark ink on the yellow band, white on the red one.
-    assert not report_pdf._dark(report_pdf._colour("#f5d400", report_pdf.INK))
-    assert report_pdf._dark(report_pdf._colour("#990a2c", report_pdf.INK))
     assert "Parma" in "".join(_text_pages(result.path))
 
 
@@ -220,3 +222,23 @@ def test_pages_as_pictures(tmp_path):
         report_pdf.render_page(res.path, 3)
     with pytest.raises(FileNotFoundError):
         report_pdf.render_page(tmp_path / "manca.pdf", 1)
+
+
+def test_cover_and_header_titles_in_archivo_and_barlow_with_a_fallback(tmp_path):
+    # Identity 3.0: titles in Archivo and «Regia» bars in Barlow Condensed (bundled TTF); a name with letters outside
+    # their Latin-1 subset is still written whole, in the body font.
+    assert report_pdf._face("AS Roma", "title") == report_pdf.TITLE_FONT
+    assert report_pdf._face("SERIE A", "bar") == report_pdf.BAR_FONT
+    assert report_pdf._face("Beşiktaş", "title") == report_pdf.fonts()[1]
+    blocks = [
+        {"type": "header", "home": "Beşiktaş", "away": "AS Roma", "lines": ["Stagione 2026-27"]},
+        {"type": "cover", "title": "Team Report", "team": "Beşiktaş", "season": "Stagione 2026-27", "competition": "Süper Lig",
+         "sections": [{"label": "1 - Rosa e statistiche"}]},
+        {"type": "paragraph", "text": "Testo"},
+    ]
+    result = report_pdf.build_pdf(blocks, tmp_path / "c.pdf", "Report", "")
+    raw = result.path.read_bytes()
+    assert b"Archivo" in raw and b"BarlowCondensed" in raw
+    text = "".join(_text_pages(result.path))
+    assert "Beşiktaş" in text and "Team Report" in text
+    assert report_pdf._numbered("1 - ROSA") == ("1", "ROSA") and report_pdf._numbered("ROSA") == ("", "ROSA")
