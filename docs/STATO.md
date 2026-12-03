@@ -287,6 +287,34 @@ l'uso personale); chiave AI dal server di Trama; `.app` autonoma firmata e notar
   web in `trama.json` (`app_url`, di base `https://trama-football.vercel.app` dal 22/11; un `mind-gilt` salvato si legge come il nuovo).
 - Restano: principi ed esito sulla singola clip (tasto `P`, `+` `−` `0`; oggi l'esito è quello della mappatura del tag), clip brevi per le sedute, «Apri in Trama Board», licenza.
 
+## Prove da fare sul Mac (elenco unico, 3/12/2026)
+
+Raccolte dalle sezioni sopra: ciò che qui è provato solo con i test e nel browser di prova (Chromium), mai nella finestra WKWebView né con file e servizi veri. Quando una prova è fatta, toglila da qui e scrivi l'esito nella sua sezione; se fallisce, apri un lavoro in «Lavori aperti».
+
+**Funzioni nuove (dicembre 2026)**
+- [ ] **F9 anteprima**: al primo avvio dopo l'aggiornamento ogni gara vera riceve l'anteprima in Gare (qualche secondo per gara).
+- [ ] **F8 esporta e importa**: esportare una gara vera, importarla (gara nuova), controllare tag, proposte, montaggi e report; spostare un video e ritrovarlo con «Trova il file…».
+- [ ] **F7 coda**: una notte vera con due o tre gare (pre-analisi, copie di lavoro, un export «Messo in coda»); mentre lavora `pmset -g assertions` deve mostrare `caffeinate`; al mattino il riepilogo in Gare.
+- [ ] **F6 verticale**: un reel 9:16 che segue un giocatore e uno che segue il pallone, più un 1:1; aprirli sul telefono (il banner deve stare sopra i pulsanti di Instagram).
+
+**Finestra del Mac e sistema**
+- [ ] Menu, trascinamento di un video sulla finestra (`menus.install_file_drop`), «Mostra nel Finder», anteprima PDF con `pypdfium2` (sezione «XML vero di Sportscode e secondo blocco»).
+- [ ] Chiusura dell'app durante un'analisi: deve riprendere alla riapertura (sezione «Consolidamento»).
+- [ ] Collegamento a Trama: accesso vero (Google nel browser di sistema, token nel Portachiavi), sezione «Trama Match nella suite».
+- [ ] FotMob (piede e allenatore nel report): da qui risponde 403.
+
+**Editor ed export**
+- [ ] Riproduzione con la finestra in primo piano: confermare che i blocchi di circa 1 s sono spariti («Lavori aperti» 10, «Sfarfallio»).
+- [ ] Cono, anelli e bordo del faretto in movimento e in un export vero («Lavori aperti» 12).
+- [ ] Maschera dei giocatori sulle linee bianche, a video fermo e in export («Lavori aperti» 9).
+- [ ] Export con dissolvenze; PDF del report con nomi slavi o turchi.
+
+**Report**
+- [ ] Posizioni FP/FNP della sezione 4 su una gara vera con pre-analisi.
+
+**Visione: script da lanciare** (con `engine/.venv/bin/python`, mandando ciò che stampano; dettagli nella stessa sezione)
+- [ ] `scripts/eval/diagnose.py`, `bench_models.py`, `compare_options.py`, `golden_frames.py` + `golden_score.py`, `relink.py`.
+
 ## Lavori aperti
 
 **Piani di azione del 27/11/2026** (dall'analisi dei due repo): `docs/PIANO_CRITICITA.md` (C1 e C2 prima della prova sul campo A1), `docs/PIANO_ESTETICA.md`, `docs/PIANO_FUNZIONALITA.md` (dopo A2, salvo F2). Ogni piano ha in fondo la frase di avvio; chi prende un blocco scrive qui «in corso: blocco, data».
