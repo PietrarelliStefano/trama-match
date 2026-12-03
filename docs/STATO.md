@@ -340,7 +340,14 @@ Raccolte dalle sezioni sopra: ciò che qui è provato solo con i test e nel brow
 
 1. **Fasi di gioco** (transizioni, pressing alto / blocco medio / blocco basso, costruzione): non verificabili con ESPN.
    Servono le decisioni dell'analista (accetta / scarta / correggi in coda) su almeno 15–20 minuti, poi uno zip della
-   gara: "Qualità AI" e `quality.ts` danno precisione per tipo.
+   gara: "Qualità AI" e `quality.ts` danno precisione per tipo. **Strumento pronto (3/12/2026)**: con lo zip di
+   «Esporta» sulla scheda della gara, `cd app && npx vite-node ../scripts/eval/decisions.ts -- "<Gara ….zip>" [altri zip]
+   [--json uscita.json] [--pulsantiera ../Dati/pulsantiera.json] [--squadra casa|ospite]` stampa per tipo giuste,
+   tempi, cambiate, scartate, in attesa, non proposte, precisione e copertura, la mediana degli spostamenti di inizio e
+   fine (+ = l'AI parte o finisce troppo presto), in cosa sono state cambiate le sbagliate e i minuti rivisti per video.
+   Legge lo zip con `decisions_dump.py` (solo libreria standard, sola lettura, mai note, giocatori o etichette); le
+   funzioni nuove stanno in `quality.ts` (`changedTo`, `timeShifts`, `reviewedMinutes`, `coverage`). Misura e basta:
+   un predefinito cambia solo se il dato regge, come per le altre regole.
 2. **Cross** (regola nuova da rimisurare sul video): 5 trovati su 24 reali (ESPN box score: 12 per squadra). A 5 campioni al secondo la palla in aria si perde.
 3. **Tiri** (regole nuove da rimisurare sul video): mancano soprattutto quelli da fuori area e i respinti (la palla si perde prima della porta).
 4. **Gioco fermo** (regole nuove da rimisurare sul video): copre circa un quinto della partita contro circa il 40% reale; mancano i primi secondi dopo

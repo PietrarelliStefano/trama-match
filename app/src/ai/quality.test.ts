@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { TagEvent } from "../api/types";
 import { buildCodebook } from "../analysis/codebook";
 import { withOriginal } from "./proposals";
-import { benchmark, benchmarkEspn, matchPairs, precision, quality, verdict } from "./quality";
+import { benchmark, benchmarkEspn, changedTo, coverage, matchPairs, precision, quality, reviewedMinutes, timeShifts, verdict } from "./quality";
 
 const book = buildCodebook();
 const base = (over: Partial<TagEvent>): TagEvent => ({
@@ -67,5 +67,38 @@ describe("confronto con eventi esterni, uno a uno", () => {
     const espn = [{ kind: "tiro_porta", side: "home", t: 105 }, { kind: "gol", side: "home", t: 420 }, { kind: "tiro_fuori", side: "away", t: 110 }, { kind: "cambio", side: "home", t: 100 }];
     expect(benchmarkEspn(mine, espn, "v1")).toMatchObject({ real: 3, found: 4, right: 2, caught: 2 });
     expect(benchmarkEspn(mine, [{ kind: "cambio", side: "home", t: 1 }], "v1")).toBeNull();
+  });
+});
+
+describe("decisioni nel dettaglio (scripts/eval/decisions.ts)", () => {
+  const events = [
+    ai({}, { status: "confirmed", start: 12, end: 18 }),                                   // +2 s at the start
+    ai({ start: 40, end: 48 }, { status: "confirmed", start: 44, end: 52 }),               // +4 / +4
+    ai({ start: 60, end: 68 }, { status: "confirmed", start: 60, end: 66 }),               // 0 / −2
+    ai({ start: 80, end: 88 }, { status: "confirmed", attack_phase: "consolidamento" }),
+    ai({ start: 90, end: 98 }, { status: "confirmed", attack_phase: "consolidamento" }),
+    ai({ start: 300, end: 308 }, { status: "rejected" }),
+    ai({ start: 900, end: 908 }),                                                           // still waiting
+    ai({ video_id: "v2", start: 5, end: 13 }),
+  ];
+
+  it("dice in cosa sono state cambiate le proposte", () => {
+    expect(changedTo(events, "home", book)).toEqual([{ from: "Contropiede", to: expect.any(String), n: 2 }]);
+    expect(changedTo(events, "home", book)[0].to).not.toBe("Contropiede");
+  });
+
+  it("dà la mediana degli spostamenti con il segno", () => {
+    expect(timeShifts(events, "home", book)).toEqual([{ name: "Contropiede", n: 3, start: 2, end: 0 }]);
+  });
+
+  it("dice quanto della partita è stato rivisto", () => {
+    const r = reviewedMinutes(events);
+    expect(r.find((x) => x.video_id === "v1")).toEqual({ video_id: "v1", decided: 6, waiting: 1, minutes: (308 - 10) / 60 });
+    expect(r.find((x) => x.video_id === "v2")).toEqual({ video_id: "v2", decided: 0, waiting: 1, minutes: 0 });
+  });
+
+  it("calcola la copertura", () => {
+    expect(coverage({ giusta: 2, tempi: 1, mancata: 1 })).toBeCloseTo(0.75);
+    expect(coverage({ giusta: 0, tempi: 0, mancata: 0 })).toBeNull();
   });
 });
