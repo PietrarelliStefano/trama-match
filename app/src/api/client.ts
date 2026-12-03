@@ -1,6 +1,8 @@
 import type { GroundSample } from "../editor/ground";
 import type { BoxSample } from "../editor/playerMask";
 import type {
+  QueueKind,
+  QueueState,
   EspnMatch,
   VideoGuess,
   MatchEvent,
@@ -153,6 +155,16 @@ export const api = {
     request<Video>("PATCH", `/api/projects/${enc(projectId)}/videos/${enc(videoId)}`, patch),
   deleteVideo: (projectId: string, videoId: string) =>
     request<void>("DELETE", `/api/projects/${enc(projectId)}/videos/${enc(videoId)}`),
+  /** The night queue of several matches (F7). */
+  queue: () => request<QueueState>("GET", "/api/queue"),
+  addToQueue: (projectId: string, kind: QueueKind, target: string) =>
+    request<QueueState>("POST", "/api/queue/items", { project_id: projectId, kind, target }),
+  removeFromQueue: (itemId: string) => request<QueueState>("DELETE", `/api/queue/items/${enc(itemId)}`),
+  orderQueue: (ids: string[]) => request<QueueState>("PUT", "/api/queue/order", { ids }),
+  startQueue: () => request<QueueState>("POST", "/api/queue/start"),
+  stopQueue: () => request<QueueState>("POST", "/api/queue/stop"),
+  clearQueue: () => request<QueueState>("POST", "/api/queue/clear"),
+  queueSeen: () => request<QueueState>("POST", "/api/queue/seen"),
   retryProxy: (projectId: string, videoId: string) =>
     request<Video>("POST", `/api/projects/${enc(projectId)}/videos/${enc(videoId)}/proxy`),
   streamUrl: (projectId: string, video: Video) =>

@@ -9,13 +9,15 @@ import { setGaraTab } from "../workspace/pages/garaTabs";
 import { requestAnalisiView } from "../workspace/pages/analisiView";
 import { TeamMark } from "../components/TeamMark";
 import { api } from "../api/client";
-import type { ExternalSample, ProjectSummary } from "../api/types";
+import type { ExternalSample, ProjectSummary, QueueState } from "../api/types";
 import { ConfirmDialog, Dialog } from "../components/Dialog";
 import { formatDate, formatDuration } from "../lib/format";
 import { navigate } from "../lib/router";
 import { MatchPoster } from "./MatchPoster";
 import { ExportMatchDialog, ImportMatch } from "./MatchTransfer";
 import { NewMatchDialog } from "./NewMatchDialog";
+import { NightQueueDialog } from "./NightQueueDialog";
+import { hasNewSummary, pendingCount, summaryText } from "./nightQueue";
 import { nextStep, workChips, workStage, type NextStep } from "./workStatus";
 import "./ProjectsScreen.css";
 
@@ -65,6 +67,9 @@ export function ProjectsScreen() {
   // «Importa una gara…» / «Esporta la gara…» (F8).
   const [importing, setImporting] = useState(false);
   const [exporting, setExporting] = useState<ProjectSummary | null>(null);
+  // The night queue of several matches (F7): its state for the button and the morning summary.
+  const [queue, setQueue] = useState<QueueState | null>(null);
+  const [queueOpen, setQueueOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<SortKey>(readSort);
 
@@ -133,7 +138,21 @@ export function ProjectsScreen() {
 
   useEffect(() => {
     void load();
+    api.queue().then(setQueue).catch(() => undefined);
   }, []);
+
+  // While the queue works the cards change (analyses done): read both again now and then, and once at the end.
+  const queueWorking = !!queue && queue.run.state !== "idle";
+  useEffect(() => {
+    if (!queueWorking || queueOpen) return;
+    const id = window.setInterval(() => {
+      api.queue().then((s) => {
+        setQueue(s);
+        void load();
+      }).catch(() => undefined);
+    }, 5000);
+    return () => window.clearInterval(id);
+  }, [queueWorking, queueOpen]);
 
   const changeSort = (value: SortKey) => {
     setSort(value);
@@ -161,6 +180,13 @@ export function ProjectsScreen() {
           </button>
           <button className="btn ghost sm projects-key" onClick={() => commands.run("help:shortcuts")} title="Scorciatoie da tastiera (?)" aria-label="Scorciatoie da tastiera">
             <Icon icon={Keyboard} />
+          </button>
+          <button
+            className="btn ghost bordered projects-queue"
+            onClick={() => setQueueOpen(true)}
+            title="Lavori di più gare uno dopo l'altro, per esempio di notte: pre-analisi, copie di lavoro, export"
+          >
+            Coda{pendingCount(queue) > 0 && <span className="num">{pendingCount(queue)}</span>}
           </button>
           <button className="btn projects-import" onClick={() => setImporting(true)} title="Apri un file .zip fatto con «Esporta la gara…»">
             Importa una gara…
@@ -207,6 +233,16 @@ export function ProjectsScreen() {
           )}
         </div>
         {error && <div className="notice error">{error}</div>}
+        {queue && hasNewSummary(queue) && !queueOpen && (
+          <div className="notice queue-summary" role="status">
+            <span className={queue.summary.error || (queue.summary.stopped && !queue.summary.stopped.startsWith("Fermata")) ? "warn-icon" : ""}>
+              Coda finita: {summaryText(queue.summary)}.
+            </span>
+            <button className="btn ghost sm bordered" onClick={() => setQueueOpen(true)}>
+              Vedi il riepilogo
+            </button>
+          </div>
+        )}
         {projects && projects.length === 0 && (
           <div className="projects-empty">
             <PitchMark large />
@@ -311,6 +347,16 @@ export function ProjectsScreen() {
         </ul>
       </main>
 
+      {queueOpen && (
+        <NightQueueDialog
+          projects={projects ?? []}
+          onClose={() => {
+            setQueueOpen(false);
+            void load();
+          }}
+          onChange={setQueue}
+        />
+      )}
       {importing && <ImportMatch onClose={() => setImporting(false)} />}
       {exporting && <ExportMatchDialog project={exporting} onClose={() => setExporting(null)} />}
       {sampling && <SampleDialog onClose={() => setSampling(false)} onCreated={open} />}

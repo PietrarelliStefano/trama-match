@@ -96,3 +96,6 @@
 @media (max-width: 640px) {
   .projects-import { display: none; }
 }
+
+/* Morning summary of the night queue (F7). */
+.queue-summary { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }

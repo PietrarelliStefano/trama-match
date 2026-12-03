@@ -74,6 +74,16 @@ class PathIn(BaseModel):
     path: str = Field(min_length=1)
 
 
+class QueueItemIn(BaseModel):
+    project_id: str
+    kind: Literal["analysis", "proxy", "export"]
+    target: str = Field(min_length=1, max_length=64)
+
+
+class QueueOrderIn(BaseModel):
+    ids: list[str] = Field(max_length=1000)
+
+
 class MatchExportIn(BaseModel):
     """«Esporta la gara…»: the folder the file goes in (empty = the Desktop)."""
     folder: str = ""
@@ -232,3 +242,5 @@ class ExportIn(BaseModel):
     files: dict[str, str] = {}
     # Or a batch sent one by one to /export-layers.
     layers: str = ""
+    # «Metti in coda» (F7): prepared now, rendered by the night queue.
+    queue: bool = False
