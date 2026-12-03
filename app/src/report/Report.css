@@ -2,7 +2,7 @@
 .report-warn { font-size: var(--fs-xs); margin: 4px 0; }
 
 .report-sec { background: var(--panel); border: 1px solid var(--line); border-radius: 0; padding: 12px; display: grid; gap: 8px; }
-.report-sec h3 { margin: 0; font: var(--font-section); text-transform: uppercase; letter-spacing: 0.02em; }
+.report-sec h3 { margin: 0; font: var(--font-section); letter-spacing: var(--trama-type-section-tracking); }
 .report-sec p { margin: 0; font-size: var(--fs-sm); }
 .report-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: var(--fs-sm); }
 .report-actions .input { flex: 1; min-width: 160px; }

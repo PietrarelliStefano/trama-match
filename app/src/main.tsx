@@ -5,6 +5,8 @@ import { createRoot } from "react-dom/client";
 import "../../vendor/trama/tokens.css";
 import "./styles/global.css";
 // Fonts of the banner, drawn on canvas: bundled because the app works offline.
+// Identity 3.0 of the suite: Archivo with its width axis for titles (100 %) and figures (62 %).
+import "@fontsource-variable/archivo/wdth.css";
 import "@fontsource/barlow-condensed/700.css";
 import "@fontsource/barlow-condensed/800.css";
 import "@fontsource/inter/400.css";

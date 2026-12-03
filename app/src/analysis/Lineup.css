@@ -31,7 +31,7 @@ select.lineups-formation { height: 20px; width: 106px; padding: 0 2px; backgroun
 .lineups-spot { position: absolute; --dot: 20px; transform: translate(-50%, calc(var(--dot) / -2 - 6px)); display: grid; justify-items: center; gap: 1px; width: 13cqw; cursor: default; }
 .lineups-dot {
   display: grid; place-items: center; width: var(--dot); height: var(--dot); border-radius: 50%;
-  font: 700 var(--fs-sm)/1 var(--font-data); font-variant-numeric: tabular-nums;
+  font: 700 var(--fs-sm)/1 var(--font-data); font-stretch: var(--font-data-stretch); font-variant-numeric: tabular-nums;
   box-shadow: 0 0 0 1.5px var(--fg);
   position: relative;
 }

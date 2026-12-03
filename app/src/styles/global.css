@@ -41,7 +41,9 @@
 
   --sans: var(--trama-font-text);
   --display: var(--trama-font-display);
-  --font-data: var(--trama-type-data-sm-font); /* numeri isolati: Barlow Condensed dei dati della suite */
+  --font-data: var(--trama-type-data-sm-font); /* numeri isolati: Archivo stretto dei dati della suite (identità 3.0) */
+  --font-data-stretch: var(--trama-type-data-sm-stretch);
+  --font-title: var(--trama-font-title); /* titoli: Archivo a larghezza piena, scritti come sono */
   --mono: var(--trama-font-mono); /* JetBrains Mono, incluso con @fontsource in main.tsx */
 
   --fs-xs: 11px;
@@ -63,7 +65,7 @@
   --cut-sm: var(--trama-cut-sm); /* taglio diagonale «Regia» del bordo destro (pulsanti principali, marchio) */
   --cut-md: var(--trama-cut-md);
 
-  /* Scala dei titoli della suite (Barlow Condensed): titolo di pagina, titolo di sezione (maiuscolo). */
+  /* Scala dei titoli della suite (identità 3.0: Archivo, come scritti, mai in maiuscolo): titolo di pagina, titolo di sezione. */
   --font-page: var(--trama-type-page-weight) var(--trama-type-page-size) / var(--trama-type-page-line) var(--trama-type-page-font);
   --font-section: var(--trama-type-section-weight) var(--trama-type-section-size) / var(--trama-type-section-line) var(--trama-type-section-font);
 }
@@ -86,9 +88,9 @@ button, input, select, textarea { font: inherit; color: inherit; }
 h1, h2, h3 { margin: 0; text-wrap: balance; font-weight: 600; }
 .tabular { font-variant-numeric: tabular-nums; }
 .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
-/* Numeri isolati (minuti, punteggi, maglie, conteggi) nel carattere dei dati della suite (--trama-type-data-*: Barlow Condensed);
+/* Numeri isolati (minuti, punteggi, maglie, conteggi) nel carattere dei dati della suite (--trama-type-data-*: Archivo al 62%);
    i codici tempo restano in --mono, il testo misto in Inter. */
-.num { font-family: var(--font-data); font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: 0.01em; }
+.num { font-family: var(--font-data); font-stretch: var(--font-data-stretch); font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: 0.01em; }
 .muted { color: var(--muted); }
 .eyebrow {
   font-size: var(--fs-xs);
@@ -156,7 +158,7 @@ h1, h2, h3 { margin: 0; text-wrap: balance; font-weight: 600; }
 
 /* Dialog */
 .scrim { position: fixed; inset: 0; background: var(--scrim-dialog); display: grid; place-items: center; z-index: 50; padding: 16px; }
-/* Come tu-dialog di @trama/ui (EM3): spigolo vivo, nessuna riga interna, margini di 24 px, titolo in Barlow in minuscolo. */
+/* Come tu-dialog di @trama/ui (EM3): spigolo vivo, nessuna riga interna, margini di 24 px, titolo in Archivo come scritto. */
 .dialog {
   width: min(560px, 100%); max-height: calc(100vh - 32px); overflow: hidden;
   background: var(--panel); border: 1px solid var(--line); border-radius: 0;
@@ -166,7 +168,7 @@ h1, h2, h3 { margin: 0; text-wrap: balance; font-weight: 600; }
 .dialog.wide { width: min(880px, 100%); }
 .dialog:focus { outline: none; }
 .dialog-head { flex: none; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 24px 24px 16px; }
-.dialog-head h2 { font: var(--trama-type-section-weight) 1.4rem / 1.1 var(--display); }
+.dialog-head h2 { font: var(--trama-type-section-weight) 1.4rem / 1.1 var(--font-title); letter-spacing: var(--trama-type-section-tracking); }
 /* Header and footer stay in place, only the body scrolls. */
 .dialog-body { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0 24px 8px; display: grid; gap: 14px; align-content: start; }
 .dialog-foot { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 16px 24px 24px; }

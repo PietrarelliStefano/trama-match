@@ -53,7 +53,7 @@
 .page { height: 100%; overflow: auto; padding: 14px max(16px, env(safe-area-inset-right, 0px)) 14px max(16px, env(safe-area-inset-left, 0px)); }
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 0; }
 .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
-.panel-head h2 { font: var(--font-section); text-transform: uppercase; letter-spacing: 0.02em; }
+.panel-head h2 { font: var(--font-section); letter-spacing: var(--trama-type-section-tracking); }
 .panel-body { padding: 14px; display: grid; gap: 12px; }
 
 .placeholder { height: 100%; display: grid; place-content: center; justify-items: center; gap: 10px; text-align: center; padding: 16px; }
