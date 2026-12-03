@@ -12,7 +12,7 @@
   display: grid; grid-template-columns: 52px 30px minmax(0, 1fr) auto; gap: 6px; align-items: center; min-width: 0; height: 20px;
   padding: 0 4px; border: 0; background: transparent; text-align: left; cursor: pointer; font-size: var(--fs-sm);
 }
-.lt-time { color: var(--muted); font: 600 var(--fs-md)/1 var(--font-data); font-variant-numeric: tabular-nums; }
+.lt-time { color: var(--muted); font: 600 var(--fs-md)/1 var(--font-data); font-stretch: var(--font-data-stretch); font-variant-numeric: tabular-nums; }
 .lt-chip { text-align: center; border-radius: 3px; font-size: var(--fs-xs); font-weight: 700; color: var(--accent-ink); }
 .lt-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lt-rec { color: var(--danger); font-size: var(--fs-xs); white-space: nowrap; }
