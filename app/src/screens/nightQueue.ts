@@ -2,7 +2,7 @@
  * The night queue of several matches (F7): what the dialog in Gare shows, as pure functions.
  * The engine keeps the queue (`night_queue.py`, `$TRAMA_MATCH_HOME/coda.json`) and runs one job at a time.
  */
-import type { QueueItem, QueueKind, QueueState, QueueSummary } from "../api/types";
+import type { QueueCandidate, QueueItem, QueueKind, QueueState, QueueSummary } from "../api/types";
 
 export const KIND_LABELS: Record<QueueKind, string> = {
   analysis: "Pre-analisi AI",
@@ -65,4 +65,22 @@ export function itemDetail(item: Pick<QueueItem, "status" | "error" | "note" | "
   if (item.status === "error" || item.status === "skipped") return item.error;
   if (item.status === "done") return [durationText(item.seconds), item.note].filter(Boolean).join(" · ");
   return item.note;
+}
+
+/** «Più gare…» (F7b): «2 video da analizzare · 1 h 30 min». */
+export function candidateLine(c: Pick<QueueCandidate, "videos" | "seconds">): string {
+  const what = c.videos === 1 ? "1 video da analizzare" : `${c.videos} video da analizzare`;
+  const long = durationText(c.seconds);
+  return long ? `${what} · ${long}` : what;
+}
+
+/** The warning next to a match with videos whose file is gone; empty when all are there. */
+export function missingNote(c: Pick<QueueCandidate, "missing">): string {
+  if (!c.missing) return "";
+  return c.missing === 1 ? "1 video non trovato: verrà saltato" : `${c.missing} video non trovati: verranno saltati`;
+}
+
+/** The ticked matches in the order of the list (the order the queue gets them in). */
+export function chosenInOrder(candidates: Pick<QueueCandidate, "project_id">[], ticked: ReadonlySet<string>): string[] {
+  return candidates.map((c) => c.project_id).filter((id) => ticked.has(id));
 }

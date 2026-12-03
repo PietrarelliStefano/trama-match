@@ -8,7 +8,7 @@ from fastapi import FastAPI, HTTPException
 
 from ...night_queue import QueueError
 from ..context import Context
-from ..models import QueueItemIn, QueueOrderIn
+from ..models import QueueBatchIn, QueueItemIn, QueueOrderIn
 
 
 def register(app: FastAPI, ctx: Context) -> None:
@@ -30,6 +30,18 @@ def register(app: FastAPI, ctx: Context) -> None:
             queue().add(body.project_id, body.kind, body.target)
         except QueueError as exc:
             raise refused(exc) from exc
+        return queue().state()
+
+    @app.get("/api/queue/candidates")
+    def queue_candidates() -> list[dict[str, Any]]:
+        """The matches with pre-analyses still to do, for «Più gare…»."""
+        return queue().candidates()
+
+    @app.post("/api/queue/batch", status_code=201)
+    def queue_batch(body: QueueBatchIn) -> dict[str, Any]:
+        if not ctx.jobs.models_installed():
+            raise HTTPException(409, "Modelli AI non installati: esegui scripts/install-ai.sh dalla cartella di Trama Match")
+        queue().add_analyses(body.project_ids)
         return queue().state()
 
     @app.delete("/api/queue/items/{item_id}")

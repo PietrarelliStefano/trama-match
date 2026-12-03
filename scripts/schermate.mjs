@@ -167,6 +167,24 @@ try {
         await page.waitForTimeout(500);
         await page.screenshot({ path: path.join(out, `01f-importa-gara-${suffix}.png`) });
         await page.keyboard.press("Escape");
+        // F7b: «Coda» → «Più gare…», with three matches to analyse (one with a video that is gone).
+        await page.route("**/api/queue/candidates", (route) => route.fulfill({ json: [
+          { project_id: "a", name: "Frosinone – Sassuolo", videos: 2, seconds: 5760, missing: 0 },
+          { project_id: "b", name: "Lecce – Pisa", videos: 1, seconds: 5820, missing: 0 },
+          { project_id: "c", name: "Roma – Lazio", videos: 2, seconds: 5700, missing: 1 },
+        ] }));
+        const queueButton = page.getByRole("button", { name: /^Coda/ }).first();
+        if (await queueButton.isVisible()) {
+          await queueButton.click();
+          await page.getByRole("button", { name: "Più gare…" }).click();
+          await page.waitForTimeout(400);
+          await page.getByRole("checkbox").nth(0).check();
+          await page.getByRole("checkbox").nth(2).check();
+          await page.waitForTimeout(200);
+          await page.screenshot({ path: path.join(out, `01g-coda-piu-gare-${suffix}.png`) });
+          await page.keyboard.press("Escape");
+        }
+        await page.unroute("**/api/queue/candidates");
       }
       if (name === "02-gara") {
         const calendar = page.getByRole("button", { name: /Scegli dal calendario/ }).first();

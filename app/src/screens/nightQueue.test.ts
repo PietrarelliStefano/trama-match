@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { durationText, hasNewSummary, itemDetail, moveItem, pendingCount, summaryText } from "./nightQueue";
+import { candidateLine, chosenInOrder, durationText, hasNewSummary, itemDetail, missingNote, moveItem, pendingCount, summaryText } from "./nightQueue";
 
 const items = [
   { id: "a", status: "done" as const },
@@ -44,5 +44,25 @@ describe("coda notturna", () => {
     expect(itemDetail({ status: "done", error: "", note: "Già pronto.", seconds: 75, progress: null })).toBe("1 min · Già pronto.");
     expect(itemDetail({ status: "running", error: "", note: "", seconds: null, progress: 0.42 })).toBe("42%");
     expect(itemDetail({ status: "waiting", error: "", note: "Modelli AI non installati", seconds: null, progress: null })).toBe("Modelli AI non installati");
+  });
+});
+
+describe("più gare in un colpo (F7b)", () => {
+  it("descrive la gara da analizzare", () => {
+    expect(candidateLine({ videos: 1, seconds: 2880 })).toBe("1 video da analizzare · 48 min");
+    expect(candidateLine({ videos: 2, seconds: 5700 })).toBe("2 video da analizzare · 1 h 35 min");
+    expect(candidateLine({ videos: 3, seconds: 0 })).toBe("3 video da analizzare · 0 s");
+  });
+
+  it("avvisa dei video che mancano", () => {
+    expect(missingNote({ missing: 0 })).toBe("");
+    expect(missingNote({ missing: 1 })).toBe("1 video non trovato: verrà saltato");
+    expect(missingNote({ missing: 2 })).toBe("2 video non trovati: verranno saltati");
+  });
+
+  it("tiene l'ordine dell'elenco, non quello dei clic", () => {
+    const list = [{ project_id: "a" }, { project_id: "b" }, { project_id: "c" }];
+    expect(chosenInOrder(list, new Set(["c", "a"]))).toEqual(["a", "c"]);
+    expect(chosenInOrder(list, new Set(["x"]))).toEqual([]);
   });
 });

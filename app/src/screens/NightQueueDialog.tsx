@@ -1,11 +1,11 @@
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api/client";
-import type { AnalysisInfo, Project, ProjectSummary, QueueItem, QueueKind, QueueState } from "../api/types";
+import type { AnalysisInfo, Project, ProjectSummary, QueueCandidate, QueueItem, QueueKind, QueueState } from "../api/types";
 import { Dialog } from "../components/Dialog";
 import { Icon } from "../components/Icon";
 import { formatDateTime } from "../lib/format";
-import { durationText, hasNewSummary, itemDetail, KIND_LABELS, moveItem, STATUS_LABELS, summaryText } from "./nightQueue";
+import { candidateLine, chosenInOrder, durationText, hasNewSummary, itemDetail, KIND_LABELS, missingNote, moveItem, STATUS_LABELS, summaryText } from "./nightQueue";
 import "./NightQueueDialog.css";
 
 interface Props {
@@ -138,7 +138,12 @@ export function NightQueueDialog({ projects, onClose, onChange }: Props) {
           ))}
         </ol>
       )}
-      <AddJobs projects={projects} queued={items} onAdd={(pid, kind, target) => act(() => api.addToQueue(pid, kind, target))} />
+      <AddJobs
+        projects={projects}
+        queued={items}
+        onAdd={(pid, kind, target) => act(() => api.addToQueue(pid, kind, target))}
+        onAddMatches={(ids) => act(() => api.addMatchesToQueue(ids))}
+      />
     </Dialog>
   );
 }
@@ -177,8 +182,14 @@ interface Candidate {
 }
 
 /** The jobs a match can give to the queue: pre-analysis of each video, the working copy of those that need one. */
-function AddJobs({ projects, queued, onAdd }: { projects: ProjectSummary[]; queued: QueueItem[]; onAdd: (pid: string, kind: QueueKind, target: string) => Promise<void> }) {
+function AddJobs({ projects, queued, onAdd, onAddMatches }: {
+  projects: ProjectSummary[];
+  queued: QueueItem[];
+  onAdd: (pid: string, kind: QueueKind, target: string) => Promise<void>;
+  onAddMatches: (projectIds: string[]) => Promise<void>;
+}) {
   const [projectId, setProjectId] = useState("");
+  const [many, setMany] = useState(false);
   const [candidates, setCandidates] = useState<Candidate[] | null>(null);
 
   useEffect(() => {
@@ -210,17 +221,25 @@ function AddJobs({ projects, queued, onAdd }: { projects: ProjectSummary[]; queu
 
   return (
     <section className="nq-add">
-      <label className="field">
-        <span>Aggiungi lavori di una gara</span>
-        <select id="nq-project" className="select" value={projectId} onChange={(e) => setProjectId(e.target.value)}>
-          <option value="">Scegli la gara…</option>
-          {projects.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-      </label>
+      {many && <ManyMatches onAdd={onAddMatches} onClose={() => setMany(false)} />}
+      <div className="nq-add-row">
+        <label className="field">
+          <span>Aggiungi lavori di una gara</span>
+          <select id="nq-project" className="select" value={projectId} onChange={(e) => setProjectId(e.target.value)}>
+            <option value="">Scegli la gara…</option>
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        {!many && (
+          <button className="btn" onClick={() => setMany(true)} title="Le pre-analisi da fare di più gare, in un colpo">
+            Più gare…
+          </button>
+        )}
+      </div>
       {candidates && candidates.length === 0 && <p className="muted">Questa gara non ha video da analizzare.</p>}
       {candidates && candidates.length > 0 && (
         <ul className="nq-candidates">
@@ -239,5 +258,65 @@ function AddJobs({ projects, queued, onAdd }: { projects: ProjectSummary[]; queu
       )}
       <p className="muted nq-hint">Gli export si mettono in coda dalla pagina Export della gara, con «Metti in coda».</p>
     </section>
+  );
+}
+
+/** «Più gare…» (F7b): tick the matches, every pre-analysis still to do goes at the end, in the list's order. */
+function ManyMatches({ onAdd, onClose }: { onAdd: (projectIds: string[]) => Promise<void>; onClose: () => void }) {
+  const [candidates, setCandidates] = useState<QueueCandidate[] | null>(null);
+  const [ticked, setTicked] = useState<Set<string>>(new Set());
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    api.queueCandidates().then(setCandidates).catch(() => setCandidates([]));
+  }, []);
+
+  const toggle = (id: string) =>
+    setTicked((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  const chosen = candidates ? chosenInOrder(candidates, ticked) : [];
+
+  return (
+    <div className="nq-many" role="group" aria-label="Pre-analisi di più gare">
+      <div className="nq-many-head">
+        <b>Pre-analisi di più gare</b>
+        <span className="muted">Entrano in fondo alla coda nell'ordine dell'elenco; quelle già fatte restano fuori.</span>
+      </div>
+      {candidates === null && <p className="muted">Cerco le gare…</p>}
+      {candidates?.length === 0 && <p className="muted">Nessuna gara ha pre-analisi da fare.</p>}
+      {candidates && candidates.length > 0 && (
+        <ul className="nq-many-list">
+          {candidates.map((c) => (
+            <li key={c.project_id}>
+              <label>
+                <input type="checkbox" checked={ticked.has(c.project_id)} onChange={() => toggle(c.project_id)} />
+                <span className="nq-many-name">{c.name}</span>
+                <span className="muted">{candidateLine(c)}</span>
+              </label>
+              {missingNote(c) && <span className="warn-icon nq-many-missing">{missingNote(c)}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="nq-many-actions">
+        <button className="btn ghost" onClick={onClose}>
+          Annulla
+        </button>
+        <button
+          className="btn"
+          disabled={!chosen.length || busy}
+          onClick={() => {
+            setBusy(true);
+            void onAdd(chosen).then(onClose).finally(() => setBusy(false));
+          }}
+        >
+          {chosen.length > 1 ? `Metti in coda ${chosen.length} gare` : "Metti in coda"}
+        </button>
+      </div>
+    </div>
   );
 }
