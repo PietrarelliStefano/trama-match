@@ -11,6 +11,7 @@ import { PlayerMasker, type BoxSample } from "./playerMask";
 import { clockFromVideo, holdClock, presentedTimeOf } from "./videoFrames";
 import type { StudioLook } from "./theme";
 import type { Tool } from "./shortcuts";
+import { cropCenterAt, isVertical, windowAt, windowWidth, type VideoFormat } from "./crop";
 import { newId } from "../analysis/tagging";
 import { cssToken } from "../ai/pitchCanvas";
 import { pitchObjects } from "../../../vendor/trama/tokens";
@@ -39,6 +40,12 @@ interface Props {
   viewOf: (itemId: string) => GroundView | null;
   bannerOf: (itemId: string) => BannerInfo | null;
   look?: StudioLook;
+  /** Vertical and square formats (F6): the window is shown on the whole frame, the rest dimmed. */
+  format?: VideoFormat;
+  /** «Come uscirà»: nothing outside the window. */
+  asOutput?: boolean;
+  /** Set while a point of the picture is being chosen (the player a vertical window follows): the next click. */
+  onPickPoint?: (pt: Point) => void;
   tool: Tool | null;
   /** The tool stays on after each drawing, until Esc: nothing asks for a label in between. */
   toolLocked?: boolean;
@@ -245,7 +252,17 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
     const ctx = cv.getContext("2d");
     if (!ctx) return;
     ctx.clearRect(0, 0, W, H);
+    drawFrame(ctx, W, H);
+  }
+
+  function drawFrame(ctx: CanvasRenderingContext2D, FW: number, H: number) {
+    const dpr = window.devicePixelRatio || 1;
     const t = clock.current.t;
+    const format = latest.current.format;
+    const cut = isVertical(format);
+    const win = windowWidth(format);
+    // The window of the item on top, for dimming the rest.
+    let shownWindow: { left: number; width: number } | null = null;
     const { placed: pl, selectedGraphicId: selected, trackingId: tracking, presenting } = latest.current;
     const d = drag.current;
     const tot = latest.current.total;
@@ -257,87 +274,112 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
       const local = t - p.start;
       const crossing = p.overlapIn > 0 && local < p.overlapIn;
       const video = p.item.kind === "card" ? null : (p.index % 2 === 0 ? videoA : videoB).current;
-      if (p.item.kind === "card") {
-        ctx.save();
-        ctx.globalAlpha = crossing ? local / p.overlapIn : 1;
-        const ld = lineupDrag.current;
-        const held = ld && ld.moved && ld.itemId === p.item.id && p.item.lineup ? movePlayer(p.item.lineup, ld.playerId, ld.x, ld.y) : null;
-        drawCard(ctx, held ? { ...p.item, lineup: held } : p.item, W, H, true, latest.current.look);
-        ctx.restore();
-        const spot = held?.starters.find((x) => x.id === ld!.playerId);
-        if (held && spot) {
-          // The disc in hand.
-          const c = lineupPoint(held, spot);
+      // A card of a vertical or square montage is laid out for the format: drawn in the window, in the middle.
+      const cutCard = cut && p.item.kind === "card";
+      const W = cutCard ? win * FW : FW;
+      shownWindow = !cut ? null : p.item.kind === "card" ? windowAt(0.5, format) : windowAt(cropCenterAt(p.item.crop, videoTime(p.item, local), format), format);
+      ctx.save();
+      if (cutCard) ctx.translate(((1 - win) / 2) * FW, 0);
+      try {
+        if (p.item.kind === "card") {
           ctx.save();
-          ctx.strokeStyle = "#ffffff";
-          ctx.lineWidth = 2 * dpr;
-          ctx.setLineDash([5 * dpr, 4 * dpr]);
-          ctx.beginPath();
-          ctx.arc(c.x * W, c.y * H, (46 / 1080) * H, 0, Math.PI * 2);
-          ctx.stroke();
+          ctx.globalAlpha = crossing ? local / p.overlapIn : 1;
+          const ld = lineupDrag.current;
+          const held = ld && ld.moved && ld.itemId === p.item.id && p.item.lineup ? movePlayer(p.item.lineup, ld.playerId, ld.x, ld.y) : null;
+          drawCard(ctx, held ? { ...p.item, lineup: held } : p.item, W, H, true, latest.current.look);
+          ctx.restore();
+          const spot = held?.starters.find((x) => x.id === ld!.playerId);
+          if (held && spot) {
+            // The disc in hand.
+            const c = lineupPoint(held, spot);
+            ctx.save();
+            ctx.strokeStyle = "#ffffff";
+            ctx.lineWidth = 2 * dpr;
+            ctx.setLineDash([5 * dpr, 4 * dpr]);
+            ctx.beginPath();
+            // On a vertical card the line-up is a band `win` high in the middle (`drawLineupCard`).
+            const [band, top] = cutCard ? [win, (1 - win) / 2] : [1, 0];
+            ctx.arc(c.x * W, (top + c.y * band) * H, (46 / 1080) * H * band, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+          }
+          opaque = true;
+        } else if (crossing && opaque && video) {
+          // Its <video> is under the canvas, behind what the outgoing item painted: the picture dissolves in here
+          // instead, over the outgoing one and its graphics, as the export's xfade does.
+          ctx.save();
+          ctx.globalAlpha = local / p.overlapIn;
+          drawPicture(ctx, video, W, H);
           ctx.restore();
         }
-        opaque = true;
-      } else if (crossing && opaque && video) {
-        // Its <video> is under the canvas, behind what the outgoing item painted: the picture dissolves in here
-        // instead, over the outgoing one and its graphics, as the export's xfade does.
-        ctx.save();
-        ctx.globalAlpha = local / p.overlapIn;
-        drawPicture(ctx, video, W, H);
+        const list = drawnGraphics(p.item).map((g) => (d && d.graphic.id === g.id ? d.graphic : g));
+        const scene = sceneOf(list, trackClock(p.item, local), latest.current.viewOf(p.item.id), videoTime(p.item, local));
+        let pitchLayer: HTMLCanvasElement | null = null;
+        // What lies on the pitch is drawn apart, with the players cut out of it.
+        if (p.item.kind !== "card" && list.some((g) => g.under && alphaAt(g, local) > 0)) {
+          const layer = (underCanvas.current ??= document.createElement("canvas"));
+          if (layer.width !== W || layer.height !== H) {
+            layer.width = W;
+            layer.height = H;
+          }
+          const under = layer.getContext("2d")!;
+          under.clearRect(0, 0, W, H);
+          for (const g of list) drawGraphic(under, g, local, W, H, scene, "under");
+          const samples = latest.current.boxesOf(p.item.id);
+          const mask = video ? (masker.current ??= new PlayerMasker()).of(video, samples ?? [], latest.current.viewOf(p.item.id), latest.current.frontMaskUrl(p.item.id, video.currentTime)) : null;
+          if (mask) {
+            under.save();
+            under.globalCompositeOperation = "destination-out";
+            under.drawImage(mask, 0, 0, W, H);
+            under.restore();
+          }
+          // The picture too, on the same canvas: the page shows <video> and canvas each at its own pace, and a mask
+          // made for one frame over the next one leaves a sliver of the graphic on a running player, at every frame.
+          if (video && !crossing && drawPicture(ctx, video, W, H)) opaque = true;
+          ctx.drawImage(layer, 0, 0);
+          pitchLayer = layer;
+        }
+        if (p.item.kind !== "card") {
+          for (const g of list) if (g.type === "lens") drawLensPicture(ctx, g, local, W, H, scene, video, pitchLayer);
+        }
+        for (const g of list) drawGraphic(ctx, g, local, W, H, scene, "over");
+        const banner = latest.current.bannerOf(p.item.id);
+        if (banner) {
+          ctx.save();
+          ctx.globalAlpha = crossing ? local / p.overlapIn : 1;
+          if (shownWindow && p.item.kind !== "card") {
+            // As in the export: the banner is laid out on the cut video.
+            ctx.translate(shownWindow.left * FW, 0);
+            drawBanner(ctx, banner, shownWindow.width * FW, H);
+          } else {
+            drawBanner(ctx, banner, W, H);
+          }
+          ctx.restore();
+        }
+        if (presenting) continue;
+        const shown = list.find((g) => g.id === selected);
+        if (shown) {
+          drawSelection(ctx, shown, W, H, scene, dpr);
+          if (alphaAt(shown, local) > 0) selectedBox = cutCard ? toCardBox(bounds(shown, scene), format) : bounds(shown, scene);
+        }
+        const followed = list.find((g) => g.id === tracking);
+        if (followed) drawTrackHandles(ctx, followed, W, H, scene, dpr);
+      } finally {
         ctx.restore();
       }
-      const list = drawnGraphics(p.item).map((g) => (d && d.graphic.id === g.id ? d.graphic : g));
-      const scene = sceneOf(list, trackClock(p.item, local), latest.current.viewOf(p.item.id), videoTime(p.item, local));
-      let pitchLayer: HTMLCanvasElement | null = null;
-      // What lies on the pitch is drawn apart, with the players cut out of it.
-      if (p.item.kind !== "card" && list.some((g) => g.under && alphaAt(g, local) > 0)) {
-        const layer = (underCanvas.current ??= document.createElement("canvas"));
-        if (layer.width !== W || layer.height !== H) {
-          layer.width = W;
-          layer.height = H;
-        }
-        const under = layer.getContext("2d")!;
-        under.clearRect(0, 0, W, H);
-        for (const g of list) drawGraphic(under, g, local, W, H, scene, "under");
-        const samples = latest.current.boxesOf(p.item.id);
-        const mask = video ? (masker.current ??= new PlayerMasker()).of(video, samples ?? [], latest.current.viewOf(p.item.id), latest.current.frontMaskUrl(p.item.id, video.currentTime)) : null;
-        if (mask) {
-          under.save();
-          under.globalCompositeOperation = "destination-out";
-          under.drawImage(mask, 0, 0, W, H);
-          under.restore();
-        }
-        // The picture too, on the same canvas: the page shows <video> and canvas each at its own pace, and a mask
-        // made for one frame over the next one leaves a sliver of the graphic on a running player, at every frame.
-        if (video && !crossing && drawPicture(ctx, video, W, H)) opaque = true;
-        ctx.drawImage(layer, 0, 0);
-        pitchLayer = layer;
-      }
-      if (p.item.kind !== "card") {
-        for (const g of list) if (g.type === "lens") drawLensPicture(ctx, g, local, W, H, scene, video, pitchLayer);
-      }
-      for (const g of list) drawGraphic(ctx, g, local, W, H, scene, "over");
-      const banner = latest.current.bannerOf(p.item.id);
-      if (banner) {
-        ctx.save();
-        ctx.globalAlpha = crossing ? local / p.overlapIn : 1;
-        drawBanner(ctx, banner, W, H);
-        ctx.restore();
-      }
-      if (presenting) continue;
-      const shown = list.find((g) => g.id === selected);
-      if (shown) {
-        drawSelection(ctx, shown, W, H, scene, dpr);
-        if (alphaAt(shown, local) > 0) selectedBox = bounds(shown, scene);
-      }
-      const followed = list.find((g) => g.id === tracking);
-      if (followed) drawTrackHandles(ctx, followed, W, H, scene, dpr);
     }
+    if (shownWindow) dimOutside(ctx, shownWindow, FW, H, !!latest.current.asOutput || !!presenting, dpr);
+    // What is being drawn: on a card of a vertical montage, in its window.
+    const onCard = onCutCard();
+    ctx.save();
+    if (onCard) ctx.translate(((1 - win) / 2) * FW, 0);
+    const W = onCard ? win * FW : FW;
     if (d && d.mode === "create") {
       drawGraphic(ctx, { ...d.graphic, start: -1, duration: 1e9, fadeIn: 0, fadeOut: 0 }, 0, W, H, d.scene);
     }
     const dr = draftRef.current;
     if (dr) drawDraft(ctx, dr, hover.current, W, H, dpr);
+    ctx.restore();
     placeBar(clock.current.playing || d || dr ? null : selectedBox);
   }
 
@@ -363,7 +405,15 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
 
   const toPoint = (e: { clientX: number; clientY: number }): Point => {
     const r = canvas.current!.getBoundingClientRect();
-    return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height };
+    const pt = { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height };
+    return onCutCard() ? fromCardBox(pt, latest.current.format) : pt;
+  };
+
+  /** A card of a vertical or square montage is drawn in the window: points on it are in its own frame. */
+  const onCutCard = () => {
+    const { placed: pl, total: tot, format } = latest.current;
+    const t = clock.current.t;
+    return isVertical(format) && itemAt(pl, t >= tot ? tot - 0.01 : t)?.item.kind === "card";
   };
 
   /** How near the pointer must be to a handle, in shares of the frame's width: never less than `HANDLE_GRAB_PX` on screen. */
@@ -409,7 +459,7 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
       const followed = candidatesAt().find((c) => c.g.id === trackingId);
       return followed && trackHandles(followed.g, followed.scene).some((h) => dist(h.point, pt) < grabRadius() * 1.3) ? "grab" : "crosshair";
     }
-    if (tool) return "crosshair";
+    if (tool || props.onPickPoint) return "crosshair";
     const candidates = candidatesAt();
     const selected = candidates.find((c) => c.g.id === selectedGraphicId);
     const grip = selected ? gripAt(rebase(selected.g, selected.scene), selected.scene, pt) : null;
@@ -417,7 +467,7 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
     if ([...candidates].reverse().some((c) => hitTest(c.g, pt, 0.015, c.scene))) return "move";
     const t = clock.current.t;
     const card = activeAt(placed, t >= total ? total - 0.01 : t).find((p) => p.item.kind === "card" && p.item.lineup);
-    if (card?.item.kind === "card" && card.item.lineup && lineupHit(card.item.lineup, pt)) return "grab";
+    if (card?.item.kind === "card" && card.item.lineup && lineupHit(card.item.lineup, toLineup(pt, latest.current.format))) return "grab";
     return "";
   };
   const showCursor = (pt: Point | null) => {
@@ -508,6 +558,10 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
 
   const onPointerDown = (e: React.PointerEvent) => {
     if (e.button !== 0) return;
+    if (props.onPickPoint) {
+      props.onPickPoint(toPoint(e));
+      return;
+    }
     setPlayingState(false);
     const pt = toPoint(e);
     const capture = () => (e.target as HTMLElement).setPointerCapture(e.pointerId);
@@ -572,10 +626,10 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
       const card = [...here].reverse().find((p) => p.item.kind === "card" && p.item.lineup);
       if (card && card.item.kind === "card" && card.item.lineup) {
         props.onPickItem?.(card.item.id);
-        const id = lineupHit(card.item.lineup, pt);
+        const id = lineupHit(card.item.lineup, toLineup(pt, latest.current.format));
         const spot = card.item.lineup.starters.find((x) => x.id === id);
         if (spot && props.onLineupMove) {
-          const at = lineupPlace(card.item.lineup, pt);
+          const at = lineupPlace(card.item.lineup, toLineup(pt, latest.current.format));
           lineupDrag.current = { itemId: card.item.id, playerId: spot.id, grab: { x: spot.x - at.x, y: spot.y - at.y }, x: spot.x, y: spot.y, moved: false };
           capture();
         }
@@ -605,7 +659,7 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
     if (ld) {
       const card = placed.find((p) => p.item.id === ld.itemId)?.item;
       if (card?.kind === "card" && card.lineup) {
-        const at = lineupPlace(card.lineup, pt);
+        const at = lineupPlace(card.lineup, toLineup(pt, latest.current.format));
         const [x, y] = [at.x + ld.grab.x, at.y + ld.grab.y];
         // A click that trembles is not a move.
         if (ld.moved || Math.hypot((x - ld.x) * 16, (y - ld.y) * 9) > 0.06) Object.assign(ld, { x, y, moved: true });
@@ -772,6 +826,7 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
         )}
         {placed.length === 0 && <div className="viewer-empty muted">Aggiungi clip dal pannello a sinistra per iniziare il montaggio.</div>}
         {tool && !props.presenting && <div className="viewer-hint">{toolHint(tool)}</div>}
+        {props.onPickPoint && !tool && !props.presenting && <div className="viewer-hint">Clicca il giocatore da seguire</div>}
       </div>
     </div>
   );
@@ -913,6 +968,43 @@ function drawDraft(ctx: CanvasRenderingContext2D, d: Draft, hover: Point | null,
 
 /** Keep each <video> on the item it shows, at the right frame. */
 /** The video's current frame, letterboxed in the 16:9 canvas; false when there is none yet. */
+/** A point of the whole frame in the frame of a card drawn in the window of a vertical or square montage. */
+function fromCardBox(pt: Point, format: VideoFormat | undefined): Point {
+  const win = windowWidth(format);
+  return { x: (pt.x - (1 - win) / 2) / win, y: pt.y };
+}
+
+/** A box on such a card, back in the whole frame (for the bar of quick edits). */
+function toCardBox(b: { x0: number; y0: number; x1: number; y1: number }, format: VideoFormat | undefined) {
+  const win = windowWidth(format);
+  const x = (v: number) => (1 - win) / 2 + v * win;
+  return { ...b, x0: x(b.x0), x1: x(b.x1) };
+}
+
+/** On a vertical or square card the line-up is the 16:9 card in the middle (`drawLineupCard`): its own frame. */
+function toLineup(pt: Point, format: VideoFormat | undefined): Point {
+  if (!isVertical(format)) return pt;
+  const win = windowWidth(format);
+  // In the card's frame the 16:9 band is `win` high (its width is the window's), in the middle.
+  return { x: pt.x, y: (pt.y - (1 - win) / 2) / win };
+}
+
+/** What stays out of the cut: dimmed while editing, black in «Come uscirà» and while presenting. */
+function dimOutside(ctx: CanvasRenderingContext2D, w: { left: number; width: number }, W: number, H: number, hide: boolean, dpr: number) {
+  const [a, b] = [Math.round(w.left * W), Math.round((w.left + w.width) * W)];
+  ctx.save();
+  ctx.fillStyle = hide ? "#000000" : cssToken("--scrim", "rgba(5, 7, 9, 0.66)");
+  ctx.fillRect(0, 0, a, H);
+  ctx.fillRect(b, 0, W - b, H);
+  if (!hide) {
+    ctx.strokeStyle = cssToken("--focus", "#ffffff");
+    ctx.lineWidth = Math.max(1, dpr);
+    ctx.setLineDash([6 * dpr, 4 * dpr]);
+    ctx.strokeRect(a + 0.5, 0.5, b - a - 1, H - 1);
+  }
+  ctx.restore();
+}
+
 function drawPicture(ctx: CanvasRenderingContext2D, video: HTMLVideoElement, W: number, H: number): boolean {
   if (video.readyState < 2 || !video.videoWidth) return false;
   const k = Math.min(W / video.videoWidth, H / video.videoHeight);

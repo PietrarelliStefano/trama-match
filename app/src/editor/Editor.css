@@ -117,6 +117,9 @@
 .ei-section { display: grid; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
 .ei-section h4 { margin: 0; font-size: var(--fs-sm); color: var(--muted); font-weight: 600; }
 .ei-chips { display: flex; gap: 4px; flex-wrap: wrap; }
+.ei-crop-range { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px; }
+.ei-crop-range input { width: 100%; accent-color: var(--focus); }
+.ei-crop-note { font-size: var(--fs-xs); }
 .ei-listrow { display: flex; align-items: center; gap: 4px; font-size: var(--fs-sm); }
 .ei-listrow > span { flex: 1; min-width: 0; }
 .ei-note { font-size: var(--fs-xs); margin: 0; }

@@ -317,10 +317,23 @@ Annullamento (⌘Z) e salvataggio automatico continuo.
 - **mini-campo 2D** in sovrimpressione (picture-in-picture)
 - **heat map** e posizioni medie come grafica in sovrimpressione
 
+#### 3.3bis Export verticale 9:16 e 1:1 (F6, dicembre 2026)
+
+- **Obiettivo**: clip per reel, storie e post senza passare da un altro programma.
+- **Formato del montaggio**: `SequenceDoc.format` (`16:9` predefinito e non scritto, `9:16`, `1:1`), scelto nella barra dell'Editor accanto a «Banner». Torna a 16:9 senza perdere nulla: le finestre restano sulle clip e non si usano.
+- **Ordine di disegno** (invariato rispetto al piano): grafiche, maschere e lente sul fotogramma 16:9 intero come prima → ritaglio della finestra → ciò che è disegnato per il formato (banner). Coordinate, tracciamento e «sotto ai giocatori» non cambiano.
+- **Finestra per clip e fermo immagine** (`ItemBase.crop`, logica pura in `editor/crop.ts`): alta quanto il fotogramma, larga 81/256 (9:16) o 9/16 (1:1) del 16:9. Tre modi nel riquadro della clip («Inquadratura»): **Ferma** (cursore Posizione), **Segui un giocatore** (clic sul giocatore nell'anteprima → `track-points` con un punto, da quell'istante; come le grafiche: pre-analisi se c'è, altrimenti tracker sull'immagine), **Segui il pallone** (`GET /videos/{id}/ball-path`: centro del pallone visto nella pre-analisi, con gli stacchi di regia). Il percorso è in **tempo del video**, così tagli e rallenty non lo staccano; levigato con una media su ±0,5 s, mai attraverso uno stacco.
+- **Casi limite**: la finestra si ferma al bordo del fotogramma; a uno stacco di regia salta, non scivola (stacchi della pre-analisi; per il giocatore anche un salto di oltre il 12% del fotogramma in 0,4 s); prima e dopo il percorso resta ferma dove comincia e finisce; nelle dissolvenze ogni clip è ritagliata con la sua finestra prima della dissolvenza; il fermo immagine ha una finestra sola; i video non 16:9 hanno le bande come oggi, la finestra si misura sul 16:9.
+- **Cartelli e banner per il formato** (`graphics.ts`, unico per anteprima ed export): il banner misura sul lato corto, il numero resta a destra, e sul verticale sale sopra la parte che le app coprono coi loro pulsanti (`BANNER_SAFE_BOTTOM`, 230 px su 1080); il cartello titolo verticale o quadrato mette lo stemma sopra e le scritte una sotto l'altra; il cartello formazione è, in questa prima versione, il cartello 16:9 al centro sullo sfondo del tema; il cartello semplice prende la misura del lato corto. Su 16:9 tutto resta identico a prima.
+- **Anteprima**: la finestra è il riquadro tratteggiato, il resto scurito; «Come uscirà» (e «Presenta») mostra solo la finestra. I cartelli sono disegnati nella finestra, con clic e trascinamenti nelle loro coordinate. Il banner è disegnato nella finestra come nell'export.
+- **Export**: `plan.ts` manda `output.crop_width/crop_height` (1080×1920 o 720×1280; 1080×1080 o 720×720) e per ogni clip `crop` (centro della finestra a ogni fotogramma, o un valore solo) e `post` (il banner disegnato alla misura del video ritagliato). `render.py` compone a 1920×1080 come oggi, poi `sendcmd` + `crop` sposta la finestra fotogramma per fotogramma (fotogramma n a n/fps), poi `scale` alla misura finale e il livello `post`; i cartelli nascono direttamente alla misura finale. Unione dei segmenti invariata. La pagina Export mostra la misura dal formato del montaggio; le «Clip dai tag» restano 16:9.
+- **Caso d'oro comune**: `tests/golden-crop/cases.json` (scritto da `app/src/editor/crop.test.ts`, letto da `engine/tests/test_vertical_export.py`): stesse finestre e stessi pixel di bordo in anteprima ed export, con rallenty, stacco e bordo. Un montaggio 16:9 manda la stessa richiesta e lo stesso comando ffmpeg di prima (test).
+- **Limiti della prima versione**: la lente non viene spostata dentro la finestra (va messa dove esce); il cartello formazione verticale è quello orizzontale al centro.
+
 ### 3.4 Pagina **Export**
 
 - **Cosa**: (a) la sequenza completa; (b) le singole clip della sequenza, ognuna con le grafiche messe nell'Editor; (c) clip "grezze" dal bin per codice, con nomi automatici (es. `23m15s_TransizioneNegativa.mp4`).
-- **Formato**: MP4 H.264 (compatibilità massima) o HEVC; risoluzione 1080p o originale; qualità/bitrate; audio sì/no.
+- **Formato**: MP4 H.264 (compatibilità massima) o HEVC; risoluzione 1080p o originale; qualità/bitrate; audio sì/no. Verticale 9:16 e quadrato 1:1 dal formato del montaggio (§3.3bis).
 - **Accelerazione hardware** sul Mac (VideoToolbox).
 - **Coda di export** con avanzamento; più export in serie.
 - Export dei **dati**: XML compatibile con Sportscode, CSV, JSON del progetto, dati di tracking.

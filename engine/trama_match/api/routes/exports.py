@@ -155,7 +155,7 @@ def register(app: FastAPI, ctx: Context) -> None:
                 raise HTTPException(422, "Una clip ha la fine prima dell'inizio")
             if item.kind == "freeze" and item.duration <= 0:
                 raise HTTPException(422, "Un fermo immagine ha durata zero")
-            for overlay in [*item.overlays, *item.under]:
+            for overlay in [*item.overlays, *item.under, *item.post]:
                 if overlay.file not in body.files and not (layers and (layers / overlay.file).is_file()):
                     raise HTTPException(422, f"Grafica mancante: {overlay.file}")
         default_folder = default_export_folder(settings, project["name"])

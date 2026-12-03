@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, StrictBool, StrictFloat, StrictInt
+from pydantic import BaseModel, Field, StrictBool, StrictFloat, StrictInt, field_validator, model_validator
 
 # Shirt colours as #rrggbb: the analysis pairs them with the shirt clusters.
 COLOR = r"^#[0-9a-fA-F]{6}$"
@@ -180,6 +180,17 @@ class ExportItemIn(BaseModel):
     overlays: list[OverlayIn] = []
     under: list[OverlayIn] = []
     lenses: list[LensIn] = []
+    # Vertical and square formats (F6): centre of the window at each frame (0..1 across the frame), or one value.
+    crop: list[float] = Field(default=[], max_length=200_000)
+    # Layers at the size of the cut video (the banner).
+    post: list[OverlayIn] = []
+
+    @field_validator("crop")
+    @classmethod
+    def _crop_inside(cls, value: list[float]) -> list[float]:
+        if any(not 0 <= c <= 1 for c in value):
+            raise ValueError("La finestra di ritaglio deve stare nel fotogramma")
+        return value
 
 
 class OutputIn(BaseModel):
@@ -189,6 +200,17 @@ class OutputIn(BaseModel):
     codec: Literal["h264", "hevc"] = "h264"
     quality: Literal["alta", "media", "leggera"] = "alta"
     audio: bool = True
+    # Vertical (1080×1920, 720×1280) and square (1080×1080, 720×720) formats; 0 = the composition as it is.
+    crop_width: int = Field(default=0, ge=0, le=2160)
+    crop_height: int = Field(default=0, ge=0, le=3840)
+
+    @model_validator(mode="after")
+    def _crop_both(self) -> "OutputIn":
+        if (self.crop_width > 0) != (self.crop_height > 0):
+            raise ValueError("Formato del video non valido")
+        if self.crop_width and self.crop_width / self.crop_height > self.width / self.height + 0.01:
+            raise ValueError("Il formato ritagliato non può essere più largo del fotogramma")
+        return self
 
 
 class TrackPointIn(BaseModel):

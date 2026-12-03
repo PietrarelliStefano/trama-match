@@ -434,6 +434,8 @@ class JobRunner:
             under=[render.Overlay(o["start"], o["end"], workdir / o["file"]) for o in raw.get("under", [])],
             lenses=[lens for lens in raw.get("lenses", []) if lens.get("frames")],
             analysis=analysis,
+            crop=[float(c) for c in raw.get("crop", [])],
+            post=[render.Overlay(o["start"], o["end"], workdir / o["file"]) for o in raw.get("post", [])],
         )
 
     def _run_analysis(self, project_id: str, video_id: str) -> None:

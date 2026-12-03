@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import math
 import re
 import shutil
 import subprocess
@@ -46,6 +47,23 @@ class Output:
     codec: Literal["h264", "hevc"] = "h264"
     quality: Literal["alta", "media", "leggera"] = "alta"
     audio: bool = True
+    # Vertical and square formats (F6): size of the video once the window is cut from the composition (0 = no cut).
+    crop_width: int = 0
+    crop_height: int = 0
+
+    @property
+    def cut(self) -> bool:
+        return self.crop_width > 0 and self.crop_height > 0
+
+    @property
+    def size(self) -> tuple[int, int]:
+        """Size of the exported video."""
+        return (self.crop_width, self.crop_height) if self.cut else (self.width, self.height)
+
+    @property
+    def window(self) -> int:
+        """Width in pixels of the window cut from the composition, at full height (even, for the encoders)."""
+        return _even(self.height * self.crop_width / self.crop_height) if self.cut else self.width
 
 
 @dataclass(frozen=True)
@@ -76,6 +94,10 @@ class Item:
     models_home: Path | None = None
     # Magnifiers: {"square": bool, "frames": [[frame, spot x, spot y, lens x, lens y, radius, zoom]]}.
     lenses: list[dict] = field(default_factory=list)
+    # Cut formats: centre of the window (0..1 across the composition) at each frame, or one value for the item.
+    crop: list[float] = field(default_factory=list)
+    # Layers at the size of the cut video, laid over it after the cut (the banner).
+    post: list[Overlay] = field(default_factory=list)
 
     @property
     def length(self) -> float:
@@ -88,6 +110,11 @@ class Item:
         """Frames of the item in the exported video: every length is a whole number of frames,
         or the dissolves' offsets drift from the segments and the sound runs ahead of the picture."""
         return max(1, _whole_frames(self.length, fps))
+
+
+def _even(value: float) -> int:
+    """Nearest even number, halves away as in the interface (Math.round of the half)."""
+    return int(math.floor(value / 2 + 0.5)) * 2
 
 
 def _whole_frames(seconds: float, fps: int) -> int:
@@ -171,28 +198,28 @@ def _blank_png(width: int, height: int) -> bytes:
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(row * height)) + chunk(b"IEND", b"")
 
 
-def _overlay_listing(item: Item, out: Output, dest: Path, workdir: Path) -> Path:
+def _overlay_listing(overlays: list[Overlay], size: tuple[int, int], dest: Path, workdir: Path, suffix: str = "layers") -> Path:
     """
     All layers of an item as one image sequence. A graphic that moves has a layer
     per frame: one ffmpeg input each would need gigabytes of memory for a few seconds.
     """
-    blank = workdir / "_blank.png"
+    blank = workdir / ("_blank.png" if size == (1920, 1080) else f"_blank_{size[0]}x{size[1]}.png")
     if not blank.exists():
-        blank.write_bytes(_blank_png(out.width, out.height))
+        blank.write_bytes(_blank_png(*size))
 
     def entry(path: Path, seconds: float | None = None) -> str:
         return f"file {_quote(path)}\n" + (f"duration {seconds:.4f}\n" if seconds is not None else "")
 
     lines = ["ffconcat version 1.0\n"]
     cursor = 0.0
-    for overlay in sorted(item.overlays, key=lambda o: o.start):
+    for overlay in sorted(overlays, key=lambda o: o.start):
         if overlay.start > cursor + 1e-4:
             lines.append(entry(blank, overlay.start - cursor))
         lines.append(entry(overlay.path, max(0.001, overlay.end - overlay.start)))
         cursor = overlay.end
     # The last entry of a listing has no length of its own: end on nothing.
     lines.append(entry(blank))
-    listing = workdir / f"{dest.stem}_layers.txt"
+    listing = workdir / f"{dest.stem}_{suffix}.txt"
     listing.write_text("".join(lines), encoding="utf-8")
     return listing
 
@@ -202,10 +229,39 @@ def _overlay_listing(item: Item, out: Output, dest: Path, workdir: Path) -> Path
 SQUARE_PIXELS = "scale='round(iw*sar/2)*2':ih,setsar=1"
 
 
-def _frame_filter(out: Output) -> str:
-    w, h = out.width, out.height
+def _frame_filter(out: Output, size: tuple[int, int] | None = None) -> str:
+    w, h = size or (out.width, out.height)
     return (f"{SQUARE_PIXELS},scale={w}:{h}:force_original_aspect_ratio=decrease,"
             f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps={out.fps},format=yuv420p")
+
+
+def crop_positions(item: Item, out: Output) -> list[int]:
+    """Left edge in pixels of the window at each frame of the item (one value if it never moves): even, inside the frame."""
+    win = out.window
+    def left(centre: float) -> int:
+        return max(0, min(out.width - win, _even(centre * out.width - win / 2)))
+    lefts = [left(c) for c in item.crop] or [left(0.5)]
+    return lefts if any(x != lefts[0] for x in lefts) else lefts[:1]
+
+
+def _crop_filter(item: Item, out: Output) -> str:
+    """
+    Cuts the window out of the composed frame, then scales it to the output size. A moving window is
+    driven frame by frame by sendcmd (frame n starts at n / fps): a jump at a change of shot stays a jump.
+    """
+    lefts = crop_positions(item, out)
+    parts = []
+    if len(lefts) > 1:
+        commands, last = [], None
+        for n, x in enumerate(lefts):
+            if x != last:
+                commands.append(f"{math.floor(n / out.fps * 1e4) / 1e4:.4f} crop@win x {x}")
+                last = x
+        # Only digits and fixed words: nothing to escape inside the quotes.
+        parts.append("sendcmd=c='" + ";".join(commands) + "'")
+    parts.append(f"crop@win=w={out.window}:h={out.height}:x={lefts[0]}:y=0")
+    parts.append(f"scale={out.crop_width}:{out.crop_height}:flags=lanczos,setsar=1,format=yuv420p")
+    return ",".join(parts)
 
 
 # -- running ffmpeg ------------------------------------------------------------
@@ -440,8 +496,10 @@ def render_segment(item: Item, out: Output, dest: Path, workdir: Path, progress:
         # The last frame is held if the source ends a little before the length rounded to frames.
         video = f"[0:v]setpts=(PTS-STARTPTS)/{item.speed:.6f},{_frame_filter(out)},tpad=stop_mode=clone:stop_duration=0.5[base]"
     elif item.kind == "card":
-        inputs += ["-f", "lavfi", "-t", f"{length:.6f}", "-i", f"color=c={CARD_COLOR}:s={out.width}x{out.height}:r={out.fps}"]
-        video = f"[0:v]{_frame_filter(out)}[base]"
+        # A card is drawn at the size of the video it goes in: a cut format has nothing to cut on it.
+        w, h = out.size
+        inputs += ["-f", "lavfi", "-t", f"{length:.6f}", "-i", f"color=c={CARD_COLOR}:s={w}x{h}:r={out.fps}"]
+        video = f"[0:v]{_frame_filter(out, out.size)}[base]"
     else:
         still = workdir / f"{dest.stem}_still.png"
         _run(["ffmpeg", "-ss", f"{_freeze_at(item):.3f}", "-i", str(item.source), "-frames:v", "1", str(still)], 0, None)
@@ -466,10 +524,21 @@ def render_segment(item: Item, out: Output, dest: Path, workdir: Path, progress:
     filters = [video]
     label = "base"
     if item.overlays:
-        inputs += ["-f", "concat", "-safe", "0", "-i", str(_overlay_listing(item, out, dest, workdir))]
+        size = out.size if item.kind == "card" else (out.width, out.height)
+        inputs += ["-f", "concat", "-safe", "0", "-i", str(_overlay_listing(item.overlays, size, dest, workdir))]
         filters.append(f"[base][{next_input}:v]overlay=0:0:eof_action=repeat[graphics]")
         label = "graphics"
         next_input += 1
+    if out.cut and item.kind != "card":
+        # Vertical and square (F6): graphics and masks are on the whole frame, then the window is cut,
+        # then what is laid out for the format (the banner) goes on top.
+        filters.append(f"[{label}]{_crop_filter(item, out)}[cut]")
+        label = "cut"
+        if item.post:
+            inputs += ["-f", "concat", "-safe", "0", "-i", str(_overlay_listing(item.post, out.size, dest, workdir, "post"))]
+            filters.append(f"[cut][{next_input}:v]overlay=0:0:eof_action=repeat[post]")
+            label = "post"
+            next_input += 1
 
     if out.audio and item.kind == "clip" and item.has_audio:
         # Padded with silence and cut by -t: the sound is as long as the picture.
