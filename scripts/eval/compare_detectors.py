@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import statistics
 import sys
 import time
@@ -34,10 +33,9 @@ ITALIAN = {"player": "giocatore", "goalkeeper": "portiere", "referee": "arbitro"
 
 
 def default_home() -> Path:
-    if os.environ.get("MATCHMIND_HOME"):
-        return Path(os.environ["MATCHMIND_HOME"])
-    sibling = ROOT.parent / "Dati"
-    return sibling if sibling.is_dir() else Path.home() / "MatchMind"
+    from trama_match.config import load_settings
+
+    return load_settings().home   # as the program: $TRAMA_MATCH_HOME, Dati next to it, ~/TramaMatch
 
 
 def detectors(home: Path, onnx: Path | None, classes: str | None) -> list[tuple[str, Any]]:

@@ -1,7 +1,7 @@
 """Misura la pre-analisi sul «set d'oro» corretto a mano (vedi golden_frames.py).
 
     engine/.venv/bin/python scripts/eval/golden_score.py <set_oro.json> [riquadri=<coco corretto.json>] [campo=<coco keypoints corretto.json>]
-        [corretto=<set_oro corretto.json>] [iou=0.5] [palla_px=10]
+        [corretto=<set_oro corretto.json>] [fotogrammi=1-100,120] [iou=0.5] [palla_px=10]
 
 Il modello è ciò che sta in `set_oro.json` (scritto da golden_frames.py). La verità può arrivare in due modi:
 - `riquadri=`: i riquadri corretti in COCO (esportati da CVAT «COCO 1.0», stesse categorie e stessi nomi dei file);
@@ -10,6 +10,9 @@ Il modello è ciò che sta in `set_oro.json` (scritto da golden_frames.py). La v
   `campo=`: i punti del campo corretti in «COCO Keypoints 1.0» (categoria `campo`, punti `p00`…`p28`);
 - `corretto=`: un file con la stessa forma di `set_oro.json` (per ogni fotogramma `objs` con `box` e `category`,
   `ball`, `pitch_points`), per chi corregge con un altro strumento.
+`fotogrammi=`: solo questi fotogrammi (il numero all'inizio del nome del file, 0001…), per misurare solo quelli già
+corretti quando l'export ne contiene anche di non corretti. Lo script avvisa se nella verità ci sono fotogrammi uguali
+in tutto a ciò che ha visto il modello: di solito sono quelli caricati e non ancora corretti.
 Si possono dare anche solo i riquadri o solo il campo (la versione ridotta: 60 fotogrammi coi riquadri, 200 con la
 sola calibrazione): si misura ciò che c'è, sui soli fotogrammi presenti nella verità.
 
@@ -101,6 +104,38 @@ def from_coco(boxes: dict[str, Any] | None, pitch: dict[str, Any] | None) -> dic
     return out
 
 
+def parse_frames(spec: str) -> set[str]:
+    """"1-100,120" → {"0001", …, "0100", "0120"} (the keys of `frame_key`)."""
+    keys: set[str] = set()
+    for part in spec.replace(" ", "").split(","):
+        if not part:
+            continue
+        lo, _, hi = part.partition("-")
+        for n in range(int(lo), int(hi or lo) + 1):
+            keys.add(f"{n:04d}")
+    return keys
+
+
+def same_as_model(model: dict[str, Any], truth: dict[str, dict[str, Any]], px: float = 2.0) -> list[str]:
+    """Truth frames whose boxes and ball are those the model saw, within `px`: most likely uploaded with the model's
+    boxes and never corrected (a frame where the model got all 20-odd people and the ball right is rare)."""
+    out = []
+    for f in model["frames"]:
+        key = frame_key(f["file"])
+        t = truth.get(key)
+        if t is None or "objs" not in t or len(t["objs"]) != len(f["objs"]) or not f["objs"]:
+            continue
+        if (t.get("ball") is None) != (f["ball"] is None):
+            continue
+        if f["ball"] is not None and np.hypot(f["ball"][0] - t["ball"][0], f["ball"][1] - t["ball"][1]) > px:
+            continue
+        mine = sorted(tuple(o["box"]) for o in f["objs"])
+        theirs = sorted(tuple(o["box"]) for o in t["objs"])
+        if all(max(abs(a - b) for a, b in zip(m, n)) <= px for m, n in zip(mine, theirs)):
+            out.append(key)
+    return out
+
+
 def score(model: dict[str, Any], truth: dict[str, dict[str, Any]], min_iou: float = 0.5, ball_px: float = 10.0) -> dict[str, Any]:
     counts = {k: {"tp": 0, "model": 0, "truth": 0} for k in ("persone", "giocatore", "portiere", "arbitro", "pallone")}
     team_pairs: list[tuple[int, int]] = []
@@ -183,6 +218,14 @@ def main() -> int:
     else:
         print("Indica la verità: riquadri=<coco.json> e/o campo=<coco keypoints.json>, oppure corretto=<set_oro corretto.json>.")
         return 1
+    if args.get("fotogrammi"):
+        keep = parse_frames(args["fotogrammi"])
+        truth = {k: v for k, v in truth.items() if k in keep}
+    untouched = same_as_model(model, truth)
+    if untouched:
+        print(f"Attenzione: {len(untouched)} fotogrammi della verità sono uguali a ciò che ha visto il modello, forse non ancora"
+              f" corretti ({', '.join(sorted(untouched)[:12])}{'…' if len(untouched) > 12 else ''}). Se è così, misura solo quelli"
+              " corretti con fotogrammi=<da-a>.")
     result = score(model, truth, float(args.get("iou", 0.5)), float(args.get("palla_px", 10)))
     print(f"Fotogrammi coi riquadri corretti: {result['fotogrammi']['riquadri']}, con il campo corretto: {result['fotogrammi']['campo']}")
     for name, c in result["classi"].items():

@@ -1,4 +1,4 @@
-"""Prepara i fotogrammi per Roboflow (etichettare = correggere) in formato COCO, con le 4 classi di MatchMind.
+"""Prepara i fotogrammi per Roboflow (etichettare = correggere) in formato COCO, con le 4 classi di Trama Match.
 
 Uso (dalla cartella del programma, con il Python del motore):
 
@@ -55,7 +55,7 @@ SPLITS = ("train", "valid", "test")
 
 def coco_doc(images: list[dict[str, Any]], boxes: list[dict[str, Any]]) -> dict[str, Any]:
     return {
-        "info": {"description": "MatchMind: fotogrammi da correggere", "date_created": _dt.date.today().isoformat()},
+        "info": {"description": "Trama Match: fotogrammi da correggere", "date_created": _dt.date.today().isoformat()},
         "licenses": [],
         "categories": [{"id": k + 1, "name": name, "supercategory": "none"} for k, name in enumerate(CLASSES)],
         "images": images,
@@ -216,8 +216,9 @@ def training(projects: list[Path], out: Path, per_match: int, valid: list[str], 
     if use_detector:
         from trama_match.vision import models as vision_models
 
-        home = Path(os.environ["MATCHMIND_HOME"]) if os.environ.get("MATCHMIND_HOME") else (
-            ROOT.parent / "Dati" if (ROOT.parent / "Dati").is_dir() else Path.home() / "MatchMind")
+        from trama_match.config import load_settings
+
+        home = load_settings().home   # as the program: $TRAMA_MATCH_HOME, Dati next to it, ~/TramaMatch
         if not vision_models.describe(home)["installed"]:
             raise SystemExit(f"Modelli AI non trovati in {home / 'models'}: senza --rileva si usano i riquadri della pre-analisi.")
         detector = vision_models.load(home).detector
@@ -339,7 +340,7 @@ def main(argv: list[str] | None = None) -> int:
         counts = training([x.resolve() for x in a.gare], a.uscita, a.per_gara, a.valid, a.test, a.escludi, a.rileva, a.altezza, a.seme)
     print(f"Scritto {a.uscita}: train {counts['train']}, valid {counts['valid']}, test {counts['test']} immagini (manifest.json).")
     if a.upload:
-        upload(a.uscita, a.workspace, a.progetto, a.lotto or ("set-oro" if a.cmd == "oro" else "matchmind-" + _dt.date.today().isoformat()))
+        upload(a.uscita, a.workspace, a.progetto, a.lotto or ("set-oro" if a.cmd == "oro" else "trama-match-" + _dt.date.today().isoformat()))
     return 0
 
 
