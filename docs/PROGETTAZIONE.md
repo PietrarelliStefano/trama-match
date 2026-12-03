@@ -105,6 +105,71 @@ All'avvio si apre una **schermata Progetti** con l'elenco delle partite e il com
 - Test del motore: anteprima creata all'aggiunta del video, al calcio d'inizio e al 10%; rifatta quando cambia il calcio d'inizio o il primo video; non rifatta se nulla cambia; video mancante → resta la vecchia; gara senza video → nessun file e 404; `poster` nell'elenco cambia con il file; le clip esterne non contano.
 - Schermata di Gare con tre gare (una con anteprima, una senza video, una con i loghi) a 1280 e 1440 px, da `scripts/schermate.mjs`.
 
+### 3.0b Esporta e importa una gara (F8, dicembre 2026)
+
+**Obiettivo.** Copia di sicurezza di una gara e invio dei casi di taratura senza Terminale: un file solo, che si
+riapre su questo Mac o su un altro.
+
+**Requisiti.**
+- **Esporta la gara…** (menu della scheda in Gare, menu File del Mac, paletta ⌘K): scrive un file
+  `Gara <Casa>–<Ospite> <gg-mm-aaaa>.zip` in una cartella scelta come nell'Export (campo con «Scegli…», di base la
+  Scrivania), poi un avviso con «Mostra nel Finder».
+- **Importa una gara…** (Gare: pulsante accanto a «Nuova gara», menu File, paletta): si sceglie il file `.zip` col
+  selettore dei file di Trama Match; nasce una **gara nuova con un id nuovo**, anche se la stessa gara c'è già (così una
+  copia di sicurezza non sovrascrive mai il lavoro in corso). Il nome resta quello della gara; se ne esiste già una con lo
+  stesso nome si aggiunge «(copia)».
+- **Cosa c'è nel file**: `manifest.json`; `project.db` (copia coerente fatta con il backup di SQLite, anche mentre la
+  gara è aperta: tag, proposte, rose, montaggi, regole della gara, video con i loro percorsi); `cache/analysis/*.json.gz`
+  (pre-analisi); i report che usano la gara (`report/<n>/report.json`, senza PDF né anteprime, che si rifanno); i loghi
+  ESPN della gara (`loghi/espn-<n>.png`).
+- **Cosa non c'è**: mai i video, né i proxy, le anteprime, le cartelle di lavoro o i file degli export (si rifanno o
+  restano dove sono).
+- **Dopo l'importazione** i video risultano «File non trovato» finché non si ricollegano (vedi sotto). Tag, proposte,
+  pre-analisi e montaggi ci sono già e si possono guardare; il video serve solo per riprodurre.
+- **Report**: ciascuno diventa un report nuovo; il riferimento a questa gara passa al nuovo id, quelli ad altre gare
+  restano com'erano (se sul Mac di arrivo quelle gare non ci sono, il report lo dice come oggi per una gara cancellata).
+- **Loghi**: copiati in `cache/loghi` solo se mancano.
+
+**Ricollegare un video (non c'è ancora: da aggiungere con F8).** Il piano dava per esistente il flusso per ricollegare
+un video spostato, ma oggi c'è solo «togli e aggiungi», che perde calcio d'inizio, tag e pre-analisi legati al video.
+Proposta: in Gara, su un video «File non trovato», il pulsante **«Trova il file…»** apre il selettore; il motore
+(`PATCH …/videos/{id}` con `path`) controlla il file con `media.probe` e lo accetta solo se la durata è uguale entro 1 s
+(altrimenti: «Questo video dura 47:12, quello della gara 92:05: è un altro file?»); l'id del video resta, quindi tutto il
+resto resta agganciato. Se dopo il primo ne mancano altri nella stessa cartella con lo stesso nome di file, si
+ricollegano da soli (le gare con 1° e 2° tempo). Serve anche fuori da F8, quando si sposta la cartella dei video.
+
+**Motore.** `engine/trama_match/transfer.py` (`export_project`, `import_project`), rotte `POST /api/projects/{id}/export`
+(corpo: cartella) e `POST /api/projects/import` (corpo: percorso del file). Lavoro breve (copia di file già compressi,
+zip senza ricompressione): nella rotta, non nel `JobRunner`. Scrittura su `.part.zip` poi rinomina; l'importazione lavora
+in una cartella temporanea e sposta la gara in `progetti/` solo alla fine: mai una gara o un file a metà.
+
+**Sicurezza all'importazione.**
+- Solo i nomi previsti (`manifest.json`, `project.db`, `cache/analysis/<id>.json.gz`, `report/<n>/report.json`,
+  `loghi/espn-<n>.png`): qualunque altro nome, un percorso assoluto, `..` o un collegamento → archivio rifiutato.
+- Limiti: 4 GB in tutto una volta decompresso, 50 file, rapporto di compressione massimo 100 (archivi «bomba»).
+- `manifest.json` con `format: "trama-match-gara"` e `version`: una versione del formato più nuova è rifiutata con
+  «Questo file viene da una versione più recente di Trama Match: aggiorna il programma». Lo stesso per uno schema del
+  database più nuovo; uno più vecchio viene portato avanti dalle migrazioni all'apertura, come sempre.
+- `project.db` controllato con `PRAGMA integrity_check` e la tabella `project`; i JSON letti e controllati prima di
+  scriverli.
+- Messaggi in italiano e risposta 422; nulla resta su disco dopo un rifiuto.
+
+**Fuori ambito (per ora).** Esportare senza i nomi dei giocatori (per mandare un caso di taratura senza cognomi);
+trascinare uno zip sulla finestra; importare sopra una gara esistente.
+
+**Casi limite.** Gara con export in corso o pre-analisi in corso: l'esportazione prende lo stato salvato (la
+pre-analisi a metà non entra). Disco pieno: errore chiaro, nessun file a metà. Archivio di una gara senza video.
+Report che usa solo gare di altri.
+
+**Accettazione.**
+- Test del motore: andata e ritorno su una gara di prova con tag, proposte, pre-analisi, montaggio, report e logo: tutto
+  uguale tranne gli id della gara e dei report; i video risultano mancanti e si ricollegano con «Trova il file…»; un file
+  di durata diversa è rifiutato.
+- Archivi manomessi rifiutati, uno per regola: nome fuori elenco, `../`, percorso assoluto, collegamento, troppo grande,
+  formato più nuovo, schema più nuovo, `project.db` rovinato. Dopo un rifiuto nessuna cartella nuova in `progetti/`.
+- Interfaccia: test della logica pura (nome del file, messaggi), schermate di Gare col menu della scheda e della
+  finestra di importazione.
+
 ### 3.1 Pagina **Gara** (generazione della partita)
 
 - **Video**: si allegano uno o più file, indicando la parte di gara di ciascuno (1T, 2T, supplementari). Il video viene **riferito**, non copiato: il progetto memorizza il percorso del file. In background vengono generati un *proxy* leggero e le miniature per lo scorrimento rapido.
