@@ -1,291 +1,253 @@
-"""F7: the night queue (night_queue.py, jobs.JobRunner, `docs/PROGETTAZIONE.md` §3.0c), with a fake pre-analysis."""
+"""F7: the night queue of several matches (night_queue.py, `docs/PROGETTAZIONE.md` §3.0ter)."""
 
 from __future__ import annotations
 
-import errno
+import base64
 import json
 import shutil
 import threading
-import time
 from pathlib import Path
 
 import pytest
 from conftest import wait_for
+from fastapi.testclient import TestClient
+from test_export import red_png
 
-from trama_match import jobs, media
-from trama_match.night_queue import Caffeinate, NightQueue
-from trama_match.store import ProjectStore
+from trama_match import night_queue
+from trama_match.api.app import create_app
+from trama_match.config import Settings
+from trama_match.jobs import JobRunner
 
-
-class FakeAnalysis:
-    """Stands for models + pipeline: records the order, can be held, can fail."""
-
-    def __init__(self, store: ProjectStore):
-        self.store = store
-        self.order: list[str] = []
-        self.hold: dict[str, threading.Event] = {}
-        self.fail: dict[str, Exception] = {}
-
-    def __call__(self, project_id, video, source, progress):
-        name = self.store.get_project(project_id, with_videos=False)["home_name"]
-        self.order.append(name)
-        self.store.set_analysis_state(project_id, video["id"], status="running", progress=0)
-        gate = self.hold.get(name)
-        while gate is not None and not gate.is_set():
-            progress(0.5)   # where a closing or a removal stops it
-            time.sleep(0.02)
-        if name in self.fail:
-            raise self.fail[name]
-        path = self.store.analysis_path(project_id, video["id"])
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(b"{}")
-        self.store.set_analysis_state(project_id, video["id"], status="done", progress=1)
+REAL_KEEPAWAKE = night_queue.Keepawake   # the autouse fixture below replaces it in every test
 
 
 @pytest.fixture()
-def store(tmp_path: Path) -> ProjectStore:
-    return ProjectStore(tmp_path / "progetti")
+def fake_analysis(monkeypatch):
+    """Pre-analyses without models: each records its turn; a video named `rotto` fails."""
+    order: list[str] = []
+    gate: dict[str, threading.Event] = {}
+
+    def run(self, project_id, video_id):
+        try:
+            video = self.store.get_video(project_id, video_id)
+            order.append(video["file_name"])
+            if video["file_name"] in gate:
+                gate[video["file_name"]].wait(10)
+            self.store.set_analysis_state(project_id, video_id, status="running", progress=0.5)
+            if video["file_name"].startswith("rotto"):
+                self.store.set_analysis_state(project_id, video_id, status="error", error="Calibrazione impossibile")
+            else:
+                self.store.set_analysis_state(project_id, video_id, status="done", progress=1, stats={}, team_map={})
+        finally:
+            with self._lock:
+                self._analyses.discard((project_id, video_id))
+
+    monkeypatch.setattr(JobRunner, "_run_analysis", run)
+    monkeypatch.setattr(JobRunner, "models_installed", lambda self: True)
+    return {"order": order, "gate": gate}
 
 
-def _match(store: ProjectStore, name: str, path: Path) -> tuple[str, str]:
-    project = store.create_project({"home_name": name, "away_name": "Ospite"})
-    video = store.add_video(project["id"], path, "1T", media.probe(path))
-    return project["id"], video["id"]
+@pytest.fixture(autouse=True)
+def no_sleep(monkeypatch):
+    """No real `caffeinate`; autouse so it is in place before the app is created."""
+    calls = []
+
+    class Fake:
+        active = False
+
+        def start(self):
+            calls.append("start")
+            Fake.active = True
+
+        def stop(self):
+            if Fake.active:
+                calls.append("stop")
+            Fake.active = False
+
+    monkeypatch.setattr(night_queue, "Keepawake", Fake)
+    return calls
 
 
-def _runner(store: ProjectStore, home: Path, fake: FakeAnalysis, caffeinate: list[str] | None = None) -> jobs.JobRunner:
-    runner = jobs.JobRunner(store, home)
-    runner._analyze = fake
-    runner.caffeinate = Caffeinate(caffeinate or [])
-    return runner
+def _match(client, media_dir: Path, tmp_path: Path, name: str, file: str = "partita.mp4") -> tuple[str, str]:
+    path = tmp_path / "video" / f"{name}{Path(file).suffix}"
+    path.parent.mkdir(exist_ok=True)
+    shutil.copy(media_dir / file, path)
+    pid = client.post("/api/projects", json={"home_name": name, "away_name": "Ospite"}).json()["id"]
+    vid = client.post(f"/api/projects/{pid}/videos", json={"path": str(path)}).json()["id"]
+    return pid, vid
 
 
-def _three(store, media_dir):
-    return [_match(store, name, media_dir / "partita.mp4") for name in ("Uno", "Due", "Tre")]
+def _add(client, pid: str, kind: str, target: str) -> dict:
+    r = client.post("/api/queue/items", json={"project_id": pid, "kind": kind, "target": target})
+    assert r.status_code == 201, r.text
+    return r.json()
 
 
-def _summary(runner) -> dict:
-    return wait_for(lambda: runner.queue.snapshot()["summary"])
+def _finished(client) -> dict:
+    return wait_for(lambda: (s := client.get("/api/queue").json())["run"]["state"] == "idle" and s, 60)
 
 
-def test_order_kept_and_reordered_while_working(store, tmp_path, media_dir):
-    fake = FakeAnalysis(store)
-    fake.hold["Uno"] = threading.Event()
-    runner = _runner(store, tmp_path, fake)
-    try:
-        matches = _three(store, media_dir)
-        for project_id, video_id in matches:
-            assert runner.enqueue_analysis(project_id, video_id)
-        assert runner.enqueue_analysis(*matches[0]) is False   # already in
-        wait_for(lambda: fake.order == ["Uno"])
-        assert [runner.queue_position(*m) for m in matches] == [1, 2, 3]
-        ids = [i["id"] for i in runner.queue.snapshot()["items"]]
-        runner.reorder_queue([ids[2], ids[1]])   # «In cima» the third while the first works
-        assert [runner.queue_position(*m) for m in matches] == [1, 3, 2]
-        fake.hold["Uno"].set()
-        summary = _summary(runner)
-        assert fake.order == ["Uno", "Tre", "Due"]
-        assert [i["project_name"].split(" ")[0] for i in summary["items"]] == ["Uno", "Tre", "Due"]
-        assert all(i["status"] == "done" and i["duration_s"] is not None for i in summary["items"])
-        assert summary["seen"] is False and summary["started_at"] <= summary["finished_at"]
-        assert runner.queue.snapshot()["items"] == []
-    finally:
-        runner.shutdown()
+def test_three_matches_in_order_one_failure_does_not_stop_the_others(client, media_dir, tmp_path, fake_analysis, no_sleep):
+    a = _match(client, media_dir, tmp_path, "uno")
+    b = _match(client, media_dir, tmp_path, "rotto")
+    c = _match(client, media_dir, tmp_path, "tre")
+    d = _match(client, media_dir, tmp_path, "sparito")
+    (tmp_path / "video" / "sparito.mp4").unlink()   # the file is gone: skipped and said
+    for pid, vid in (c, a, b, d):
+        _add(client, pid, "analysis", vid)
+    state = client.get("/api/queue").json()
+    # Ordered as the analyst wants: uno, rotto, sparito, tre.
+    ids = {i["label"]: i["id"] for i in state["items"]}
+    r = client.put("/api/queue/order", json={"ids": [ids["uno.mp4"], ids["rotto.mp4"], ids["sparito.mp4"], ids["tre.mp4"]]})
+    assert r.status_code == 200
+    assert client.post("/api/queue/start").status_code == 200
+    done = _finished(client)
+    assert fake_analysis["order"] == ["uno.mp4", "rotto.mp4", "tre.mp4"]
+    status = {i["label"]: (i["status"], i["error"]) for i in done["items"]}
+    assert status == {"uno.mp4": ("done", ""), "rotto.mp4": ("error", "Calibrazione impossibile"),
+                      "sparito.mp4": ("skipped", f"Video non trovato: {tmp_path / 'video' / 'sparito.mp4'}"),
+                      "tre.mp4": ("done", "")}
+    summary = done["summary"]
+    assert (summary["done"], summary["error"], summary["skipped"], summary["waiting"]) == (2, 1, 1, 0)
+    assert summary["started_at"] and summary["finished_at"] and summary["seconds"] is not None
+    assert all(i["seconds"] is not None for i in done["items"] if i["status"] != "skipped" or i["started_at"])
+    assert {i["project_name"] for i in done["items"]} == {"uno – Ospite", "rotto – Ospite", "tre – Ospite", "sparito – Ospite"}
+    assert client.app.state.store.get_analysis(c[0], c[1])["status"] == "done"   # the state stays in the match
+    assert no_sleep == ["start", "stop"]   # the Mac stays awake only while the queue works
+    assert done["run"]["seen"] is False
+    assert client.post("/api/queue/seen").json()["run"]["seen"] is True
+    assert client.post("/api/queue/clear").json()["items"] == []
 
 
-def test_failure_does_not_stop_the_others_and_missing_video_is_skipped(store, tmp_path, media_dir):
-    fake = FakeAnalysis(store)
-    fake.fail["Due"] = RuntimeError("Il modello si è fermato")
-    runner = _runner(store, tmp_path, fake)
-    runner.pause_queue()
-    try:
-        matches = _three(store, media_dir)
-        copy = tmp_path / "staccato.mp4"
-        shutil.copy(media_dir / "partita.mp4", copy)
-        detached = _match(store, "Quattro", copy)
-        copy.unlink()   # the disk was unplugged
-        for m in [*matches, detached]:
-            runner.enqueue_analysis(*m)
-        assert fake.order == []   # paused: nothing starts
-        runner.start_queue()
-        summary = _summary(runner)
-        assert fake.order == ["Uno", "Due", "Tre"]
-        result = {i["project_name"].split(" ")[0]: (i["status"], i["reason"]) for i in summary["items"]}
-        assert result["Uno"] == ("done", "") and result["Tre"] == ("done", "")
-        assert result["Due"] == ("failed", "Il modello si è fermato")
-        assert result["Quattro"][0] == "skipped" and "Video non trovato" in result["Quattro"][1]
-        assert store.get_analysis(*matches[1])["status"] == "error"
-        assert summary["items"][0]["part"] == "1° tempo" and summary["items"][0]["video_name"] == "partita.mp4"
-    finally:
-        runner.shutdown()
+def test_models_missing_keeps_the_analysis_in_the_queue(client, media_dir, tmp_path, fake_analysis, no_sleep, monkeypatch):
+    monkeypatch.setattr(JobRunner, "models_installed", lambda self: False)
+    a = _match(client, media_dir, tmp_path, "uno")
+    p = _match(client, media_dir, tmp_path, "vecchio", "vecchio.avi")
+    _add(client, *a[:1], "analysis", a[1])
+    _add(client, p[0], "proxy", p[1])
+    client.post("/api/queue/start")
+    done = _finished(client)
+    by_kind = {i["kind"]: i for i in done["items"]}
+    assert by_kind["analysis"]["status"] == "waiting" and "Modelli AI non installati" in by_kind["analysis"]["note"]
+    assert by_kind["proxy"]["status"] == "done"
+    assert client.app.state.store.get_video(p[0], p[1])["proxy_status"] == "done"
+    assert done["summary"]["waiting"] == 1 and done["summary"]["done"] == 1
 
 
-def test_models_missing_pause_and_keep_the_job(store, tmp_path, media_dir):
-    fake = FakeAnalysis(store)
-    fake.fail["Uno"] = jobs.ModelsMissing("Modelli AI non installati: esegui scripts/install-ai.sh")
-    runner = _runner(store, tmp_path, fake)
-    try:
-        first, second = _three(store, media_dir)[:2]
-        runner.enqueue_analysis(*first)
-        runner.enqueue_analysis(*second)
-        wait_for(lambda: runner.queue.snapshot()["paused"])
-        snap = runner.queue.snapshot()
-        assert "Modelli AI" in snap["pause_reason"] and len(snap["items"]) == 2 and snap["running"] is None
-        assert store.get_analysis(*first)["status"] == "pending"
-        del fake.fail["Uno"]   # models installed
-        runner.start_queue()
-        _summary(runner)
-        assert fake.order == ["Uno", "Uno", "Due"]
-    finally:
-        runner.shutdown()
+def test_add_twice_is_once_and_bad_requests_are_refused(client, media_dir, tmp_path, no_sleep):
+    pid, vid = _match(client, media_dir, tmp_path, "uno")
+    _add(client, pid, "analysis", vid)
+    _add(client, pid, "analysis", vid)
+    assert len(client.get("/api/queue").json()["items"]) == 1
+    assert client.post("/api/queue/items", json={"project_id": pid, "kind": "proxy", "target": vid}).status_code == 409   # plays already
+    assert client.post("/api/queue/items", json={"project_id": pid, "kind": "analysis", "target": "nessuno"}).status_code == 404
+    assert client.post("/api/queue/items", json={"project_id": "nessuna", "kind": "analysis", "target": vid}).status_code == 404
+    assert client.put("/api/queue/order", json={"ids": []}).status_code == 409
+    item = client.get("/api/queue").json()["items"][0]
+    assert client.delete(f"/api/queue/items/{item['id']}").json()["items"] == []
+    assert client.post("/api/queue/start").status_code == 409   # empty
 
 
-def test_disk_full_pauses(store, tmp_path, media_dir):
-    fake = FakeAnalysis(store)
-    fake.fail["Uno"] = OSError(errno.ENOSPC, "No space left on device")
-    runner = _runner(store, tmp_path, fake)
-    try:
-        first, second = _three(store, media_dir)[:2]
-        runner.enqueue_analysis(*first)
-        runner.enqueue_analysis(*second)
-        wait_for(lambda: runner.queue.snapshot()["paused"])
-        assert runner.queue.snapshot()["pause_reason"] == jobs.DISK_FULL
-        assert fake.order == ["Uno"]
-        assert store.get_analysis(*first)["error"] == jobs.DISK_FULL
-    finally:
-        runner.shutdown()
+def test_queued_export_waits_for_the_queue_then_runs(client, media_dir, tmp_path, no_sleep):
+    pid, vid = _match(client, media_dir, tmp_path, "uno")
+    body = {"name": "Notte", "mode": "sequence", "folder": str(tmp_path / "Export"), "queue": True,
+            "output": {"width": 320, "height": 180, "quality": "media"},
+            "items": [{"kind": "clip", "video_id": vid, "src_in": 0, "src_out": 1,
+                       "overlays": [{"start": 0, "end": 0.5, "file": "g1.png"}]}],
+            "files": {"g1.png": base64.b64encode(red_png()).decode()}}
+    job = client.post(f"/api/projects/{pid}/exports", json=body).json()
+    assert job["status"] == "queued"
+    state = client.get("/api/queue").json()
+    assert [(i["kind"], i["label"]) for i in state["items"]] == [("export", "Notte")]
+    assert not (tmp_path / "Export").exists() or not list((tmp_path / "Export").iterdir())
+    client.post("/api/queue/start")
+    _finished(client)
+    done = client.get(f"/api/projects/{pid}/exports").json()[0]
+    assert done["status"] == "done", done["error"]
+    assert Path(done["outputs"][0]).is_file()
 
 
-def test_closing_halfway_resumes_from_the_interrupted_job(store, tmp_path, media_dir):
-    fake = FakeAnalysis(store)
-    fake.hold["Due"] = threading.Event()
-    runner = _runner(store, tmp_path, fake)
-    matches = _three(store, media_dir)
-    for m in matches:
-        runner.enqueue_analysis(*m)
-    try:
-        wait_for(lambda: fake.order == ["Uno", "Due"])
-    finally:
-        runner.shutdown()   # Trama Match closes while «Due» works
-    saved = json.loads((tmp_path / "coda.json").read_text())
-    assert [i["video_id"] for i in saved["items"]] == [matches[1][1], matches[2][1]]
-    assert store.get_analysis(*matches[1])["status"] == "running"
-
-    fake2 = FakeAnalysis(store)
-    again = _runner(store, tmp_path, fake2)
-    try:
-        again.resume()
-        summary = _summary(again)
-        assert fake2.order == ["Due", "Tre"]
-        # The run that started before the closing goes on: Uno is in the same summary.
-        assert [i["project_name"].split(" ")[0] for i in summary["items"]] == ["Uno", "Due", "Tre"]
-    finally:
-        again.shutdown()
+def test_cancelling_a_queued_export_takes_it_out(client, media_dir, tmp_path, no_sleep):
+    pid, vid = _match(client, media_dir, tmp_path, "uno")
+    body = {"name": "Notte", "mode": "sequence", "folder": str(tmp_path / "Export"), "queue": True,
+            "output": {"width": 320, "height": 180}, "items": [{"kind": "clip", "video_id": vid, "src_in": 0, "src_out": 1}]}
+    job = client.post(f"/api/projects/{pid}/exports", json=body).json()
+    r = client.post(f"/api/projects/{pid}/exports/{job['id']}/cancel")
+    assert r.status_code == 200 and r.json()["status"] == "cancelled"
+    assert client.get("/api/queue").json()["items"] == []
 
 
-def test_pending_from_before_the_queue_are_added(store, tmp_path, media_dir):
-    matches = _three(store, media_dir)
-    for m in matches[:2]:
-        store.start_analysis(*m)   # an older version left them pending, no coda.json
-    fake = FakeAnalysis(store)
-    runner = _runner(store, tmp_path, fake)
-    try:
-        runner.resume()
-        _summary(runner)
-        assert sorted(fake.order) == ["Due", "Uno"]
-    finally:
-        runner.shutdown()
+def test_disk_almost_full_stops_the_queue(client, media_dir, tmp_path, fake_analysis, no_sleep):
+    pid, vid = _match(client, media_dir, tmp_path, "uno")
+    _add(client, pid, "analysis", vid)
+    client.app.state.jobs.queue._free = lambda path: 10
+    client.post("/api/queue/start")
+    done = _finished(client)
+    assert fake_analysis["order"] == []
+    assert done["items"][0]["status"] == "waiting"
+    assert "Spazio su disco" in done["summary"]["stopped"]
 
 
-def test_unreadable_file_starts_empty(tmp_path):
-    (tmp_path / "coda.json").write_text("{ non è json")
-    queue = NightQueue(tmp_path)
-    assert queue.snapshot()["items"] == []
+def test_stop_lets_the_current_job_finish_and_starts_nothing_else(client, media_dir, tmp_path, fake_analysis, no_sleep):
+    a = _match(client, media_dir, tmp_path, "uno")
+    b = _match(client, media_dir, tmp_path, "due")
+    gate = fake_analysis["gate"]["uno.mp4"] = threading.Event()
+    _add(client, a[0], "analysis", a[1])
+    _add(client, b[0], "analysis", b[1])
+    client.post("/api/queue/start")
+    wait_for(lambda: fake_analysis["order"] == ["uno.mp4"])
+    assert client.post("/api/queue/stop").json()["run"]["state"] == "stopping"
+    gate.set()
+    done = _finished(client)
+    assert fake_analysis["order"] == ["uno.mp4"]
+    assert [i["status"] for i in done["items"]] == ["done", "waiting"]
+    assert done["summary"]["stopped"] == "Fermata dall'analista."
 
 
-def test_removing_puts_the_analysis_back(store, tmp_path, media_dir):
-    fake = FakeAnalysis(store)
-    fake.hold["Uno"] = threading.Event()
-    runner = _runner(store, tmp_path, fake)
-    try:
-        first, second, third = _three(store, media_dir)
-        # «Tre» had a finished pre-analysis: redoing it and taking it out leaves it done.
-        path = store.analysis_path(*third)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(b"{}")
-        store.start_analysis(*third)
-        store.set_analysis_state(*third, status="done", progress=1)
-        for m in (first, second, third):
-            runner.enqueue_analysis(*m)
-        wait_for(lambda: fake.order == ["Uno"])
-        items = {i["video_id"]: i["id"] for i in runner.queue.snapshot()["items"]}
-        assert runner.remove_from_queue(items[second[1]])
-        assert store.get_analysis(*second) is None
-        assert runner.remove_from_queue(items[third[1]])
-        assert store.get_analysis(*third)["status"] == "done"
-        assert runner.remove_from_queue(items[first[1]])   # the running one: stopped
-        wait_for(lambda: store.get_analysis(*first) is None)
-        assert runner.remove_from_queue("niente") is False
-        wait_for(lambda: runner.queue.snapshot()["running"] is None)
-        assert runner.queue.snapshot()["summary"] is None   # nothing was done: no summary
-    finally:
-        runner.shutdown()
+def test_closing_halfway_starts_again_from_the_interrupted_job(tmp_path, media_dir, fake_analysis, no_sleep):
+    settings = Settings(home=tmp_path / "home", host="127.0.0.1", port=0, static_dir=None)
+    with TestClient(create_app(settings)) as client:
+        a = _match(client, media_dir, tmp_path, "uno")
+        b = _match(client, media_dir, tmp_path, "due")
+        _add(client, a[0], "analysis", a[1])
+        _add(client, b[0], "analysis", b[1])
+    # As if Trama Match had been closed while «uno» was running.
+    path = settings.home / night_queue.FILE
+    data = json.loads(path.read_text())
+    data["items"][0].update(status="running", started_at="2026-12-03T23:00:00+00:00")
+    data["run"] = {"state": "running", "started_at": "2026-12-03T23:00:00+00:00", "finished_at": None, "seen": False, "stopped": ""}
+    path.write_text(json.dumps(data))
+    store_path = settings.home / "progetti" / a[0] / "project.db"
+    import sqlite3
+    with sqlite3.connect(store_path) as conn:
+        conn.execute("INSERT INTO analysis(video_id, status, progress, error, created_at) VALUES(?, 'running', 0.4, '', 'x')", (a[1],))
+    with TestClient(create_app(settings)) as client:
+        done = _finished(client)
+        assert fake_analysis["order"] == ["uno.mp4", "due.mp4"]   # once each, in the queue's order
+        assert [i["status"] for i in done["items"]] == ["done", "done"]
+        assert done["items"][0]["note"] == ""
 
 
-def test_caffeinate_while_working(store, tmp_path, media_dir):
-    fake = FakeAnalysis(store)
-    fake.hold["Uno"] = threading.Event()
-    runner = _runner(store, tmp_path, fake, caffeinate=["sleep", "60"])
-    try:
-        first = _three(store, media_dir)[0]
-        runner.pause_queue()
-        runner.enqueue_analysis(*first)
-        assert not runner.caffeinate.active   # paused: the Mac may sleep
-        runner.start_queue()
-        wait_for(lambda: fake.order == ["Uno"])
-        assert runner.caffeinate.active
-        fake.hold["Uno"].set()
-        _summary(runner)
-        wait_for(lambda: not runner.caffeinate.active)
-    finally:
-        runner.shutdown()
-    assert not runner.caffeinate.active
 
+def test_keepawake_runs_caffeinate_only_on_the_mac(monkeypatch):
+    started = []
 
-def test_match_deleted_leaves_the_queue(store, tmp_path, media_dir):
-    fake = FakeAnalysis(store)
-    fake.hold["Uno"] = threading.Event()
-    runner = _runner(store, tmp_path, fake)
-    try:
-        first, second = _three(store, media_dir)[:2]
-        runner.enqueue_analysis(*first)
-        runner.enqueue_analysis(*second)
-        wait_for(lambda: fake.order == ["Uno"])
-        store.delete_project(second[0])
-        runner._prune_queue()
-        assert len(runner.queue.snapshot()["items"]) == 1
-        fake.hold["Uno"].set()
-        _summary(runner)
-        assert fake.order == ["Uno"]
-    finally:
-        runner.shutdown()
+    class Proc:
+        def terminate(self):
+            started.append("terminate")
 
+        def wait(self, timeout=None):
+            return 0
 
-# -- through the API ---------------------------------------------------------------------------------------------
-
-
-def test_api_queue(client, media_dir):
-    project = client.post("/api/projects", json={"home_name": "Casa", "away_name": "Ospite"}).json()
-    client.post(f"/api/projects/{project['id']}/videos", json={"path": str(media_dir / "partita.mp4"), "part": "1T"})
-    queue = client.get("/api/queue").json()
-    assert queue["items"] == [] and queue["paused"] is False and queue["summary"] is None
-    candidates = client.get("/api/queue/candidates").json()
-    assert [(c["project_id"], c["videos"]) for c in candidates] == [(project["id"], 1)]
-    res = client.post("/api/queue/items", json={"project_ids": [project["id"]]})
-    assert res.status_code == 409 and "Modelli AI" in res.json()["detail"]   # no models in the tests
-    assert client.post("/api/queue/pause").json()["paused"] is True
-    assert client.post("/api/queue/start").json()["paused"] is False
-    assert client.delete("/api/queue/items/niente").status_code == 404
-    assert client.put("/api/queue/order", json={"ids": []}).status_code == 200
-    assert client.post("/api/queue/summary/seen").status_code == 204
-    assert client.delete("/api/queue/summary").status_code == 204
+    monkeypatch.setattr(night_queue.shutil, "which", lambda name: "/usr/bin/caffeinate")
+    monkeypatch.setattr(night_queue.subprocess, "Popen", lambda args, **kw: started.append(args[:3]) or Proc())
+    monkeypatch.setattr(night_queue.sys, "platform", "linux")
+    awake = REAL_KEEPAWAKE()
+    awake.start()
+    assert started == [] and not awake.active
+    monkeypatch.setattr(night_queue.sys, "platform", "darwin")
+    awake.start()
+    awake.start()   # once
+    assert started == [["caffeinate", "-i", "-w"]] and awake.active
+    awake.stop()
+    assert started[-1] == "terminate" and not awake.active

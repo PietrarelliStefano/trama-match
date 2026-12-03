@@ -1168,7 +1168,7 @@ export function drawCard(ctx: CanvasRenderingContext2D, card: Pick<CardItem, "la
     ctx.fillStyle = CARD_BACKGROUND;
     ctx.fillRect(0, 0, w, h);
   }
-  const size = Math.max(16, h * 0.07);
+  const size = Math.max(16, Math.min(w, h) * 0.07);
   ctx.font = FONT.replace("600", "700").replace("{size}", String(size));
   ctx.fillStyle = "#ffffff";
   ctx.textAlign = "center";
@@ -1204,18 +1204,29 @@ function fitted(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): 
   return `${text.slice(0, end).trimEnd()}…`;
 }
 
-/** The band along the bottom: crest, title and description, number. Measures at 1080p. */
+/** Height of the part of a vertical video that the apps of reels and stories cover with their own buttons, at 1080 wide. */
+export const BANNER_SAFE_BOTTOM = 230;
+
+/**
+ * The band along the bottom: crest, title and description, number. Measures at 1080p, on the short side:
+ * on 16:9 the design is 1920 wide; on a vertical or square video the band is as wide as the video,
+ * the number stays at the right edge and the title has less room. On a vertical video it sits above
+ * the part the apps cover.
+ */
 export function drawBanner(ctx: CanvasRenderingContext2D, info: BannerInfo, w: number, h: number) {
-  const s = h / 1080;
-  const x = (px: number) => (px / 1920) * w;
+  const s = Math.min(w, h) / 1080;
+  // Design width: 1920 on 16:9; positions from the right are measured from it.
+  const W = w / s;
+  const x = (px: number) => (px < 0 ? W + px : px) * s;
   const font = (template: string, size: number) => template.replace("{size}", String(size * s));
   const look = info.look ?? NEUTRAL_LOOK;
   ctx.save();
+  if (h > w * 1.2) ctx.translate(0, -BANNER_SAFE_BOTTOM * s);
   ctx.fillStyle = look.background;
   ctx.fillRect(0, h - 120 * s, w, 120 * s);
   ctx.fillStyle = look.accent;
   ctx.fillRect(0, h - 120 * s, x(162), 120 * s);
-  ctx.fillRect(x(1758), h - 120 * s, w - x(1758), 120 * s);
+  ctx.fillRect(x(-162), h - 120 * s, w - x(-162), 120 * s);
   ctx.fillRect(0, h - 6 * s, w, 6 * s);
 
   ctx.textBaseline = "alphabetic";
@@ -1243,17 +1254,17 @@ export function drawBanner(ctx: CanvasRenderingContext2D, info: BannerInfo, w: n
   ctx.fillStyle = "#f2f5fa";
   ctx.font = font(BANNER_TITLE, 52);
   // With no description the title sits in the middle of the band.
-  ctx.fillText(fitted(ctx, info.title.toUpperCase(), x(1470)), x(210), h - (info.text ? 56 : 42) * s);
+  ctx.fillText(fitted(ctx, info.title.toUpperCase(), x(-450)), x(210), h - (info.text ? 56 : 42) * s);
   if (info.text) {
     ctx.fillStyle = "#b4bfcc";
     ctx.font = font(BANNER_TEXT, 22);
-    ctx.fillText(fitted(ctx, info.text, x(1470)), x(210), h - 24 * s);
+    ctx.fillText(fitted(ctx, info.text, x(-450)), x(210), h - 24 * s);
   }
 
   ctx.textAlign = "center";
   ctx.fillStyle = look.onAccent;
   ctx.font = font(BANNER_NUMBER, 88);
-  ctx.fillText(String(info.number).padStart(2, "0"), x(1839), h - 25 * s);
+  ctx.fillText(String(info.number).padStart(2, "0"), x(-81), h - 25 * s);
   ctx.restore();
 }
 
@@ -1338,8 +1349,15 @@ function sizeToFit(ctx: CanvasRenderingContext2D, template: string, lines: strin
   return widest > maxWidth ? (size * maxWidth) / widest : size;
 }
 
+/** A card narrower than this ratio is laid out for vertical and square videos. */
+const STACKED_BELOW = 1.2;
+
 /** The opening card, opaque so it also covers the plain background of the export. Measures at 1080p. */
 export function drawTitleCard(ctx: CanvasRenderingContext2D, t: TitleCard, w: number, h: number, look: StudioLook = NEUTRAL_LOOK) {
+  if (w / h < STACKED_BELOW) {
+    drawStackedTitleCard(ctx, t, w, h, look);
+    return;
+  }
   const s = h / 1080;
   const x = (px: number) => (px / 1920) * w;
   const COLUMN = x(860);
@@ -1395,6 +1413,69 @@ export function drawTitleCard(ctx: CanvasRenderingContext2D, t: TitleCard, w: nu
     ctx.fillStyle = look.accent;
     ctx.font = BANNER_NUMBER.replace("{size}", String(sizeToFit(ctx, BANNER_NUMBER, [team], 160 * s, x(780))));
     ctx.fillText(team, x(1428.5), 550 * s);
+  }
+  ctx.restore();
+}
+
+/** The title card of a vertical or square video: the crest above, the words stacked below. Measures at 1080 wide. */
+function drawStackedTitleCard(ctx: CanvasRenderingContext2D, t: TitleCard, w: number, h: number, look: StudioLook) {
+  const s = w / 1080;
+  const left = 90 * s;
+  const column = w - 2 * left;
+  const top = h - 780 * s;
+  ctx.save();
+  ctx.fillStyle = look.background;
+  ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = look.accent;
+  ctx.fillRect(left, top, 56 * s, 6 * s);
+  ctx.fillRect(0, h - 10 * s, w, 10 * s);
+  ctx.fillStyle = "rgba(255, 255, 255, 0.16)";
+  ctx.fillRect(left, top + 615 * s, column, Math.max(1, s));
+
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+  ctx.fillStyle = "#9fb0c2";
+  ctx.font = BANNER_TITLE.replace("{size}", String(30 * s));
+  fillSpaced(ctx, t.eyebrow.toUpperCase(), left + 76 * s, top + 15 * s, 5.2 * s);
+
+  const team = t.team.toUpperCase();
+  ctx.fillStyle = "#f2f6fa";
+  const teamSize = sizeToFit(ctx, BANNER_NUMBER, [team], 230 * s, column);
+  ctx.font = BANNER_NUMBER.replace("{size}", String(teamSize));
+  fillSpaced(ctx, team, left, top + 240 * s, -teamSize * 0.013);
+
+  const rows = t.phase.toUpperCase().split("\n").slice(0, 2);
+  ctx.fillStyle = look.accent;
+  ctx.font = BANNER_TITLE.replace("{size}", String(sizeToFit(ctx, BANNER_TITLE, rows, 92 * s, column)));
+  rows.forEach((row, i) => ctx.fillText(row, left, top + (345 + i * 86) * s));
+
+  ctx.fillStyle = "#b4bfcc";
+  ctx.font = BANNER_TEXT.replace("{size}", String(30 * s));
+  const lines = wrap(ctx, t.text, column);
+  lines.slice(0, 2).forEach((line, i) => ctx.fillText(i === 1 && lines.length > 2 ? fitted(ctx, `${line} ${lines[2]}`, column) : line, left, top + (520 + i * 43) * s));
+
+  ctx.fillStyle = "#7a8a9c";
+  ctx.font = BANNER_TEXT.replace("{size}", String(18 * s));
+  fillSpaced(ctx, t.credit_label.toUpperCase(), left, top + 660 * s, 2.7 * s);
+  ctx.fillStyle = "#ffffff";
+  ctx.font = TITLE_TEXT_BOLD.replace("{size}", String(28 * s));
+  ctx.fillText(fitted(ctx, t.credits, column), left, top + 697 * s);
+
+  // The crest fills the room above the words.
+  const crest = t.logo ?? look.logo;
+  const logo = crest ? imageOf(crest) : null;
+  const [areaTop, areaBottom] = [80 * s, top - 60 * s];
+  const areaH = Math.max(0, areaBottom - areaTop);
+  if (logo && areaH > 40 * s) {
+    const fit = Math.min((640 * s) / logo.naturalWidth, Math.min(areaH, 700 * s) / logo.naturalHeight);
+    const lw = logo.naturalWidth * fit;
+    const lh = logo.naturalHeight * fit;
+    ctx.drawImage(logo, w / 2 - lw / 2, (areaTop + areaBottom) / 2 - lh / 2, lw, lh);
+  } else if (crest && !logo && imageFailed(crest) && team && areaH > 40 * s) {
+    ctx.textAlign = "center";
+    ctx.fillStyle = look.accent;
+    ctx.font = BANNER_NUMBER.replace("{size}", String(sizeToFit(ctx, BANNER_NUMBER, [team], Math.min(160 * s, areaH * 0.6), column)));
+    ctx.fillText(team, w / 2, (areaTop + areaBottom) / 2 + 40 * s);
   }
   ctx.restore();
 }
@@ -1496,6 +1577,17 @@ function drawLineupPitch(ctx: CanvasRenderingContext2D, x0: number, y0: number, 
 
 /** The line-up card, opaque so it also covers the plain background of the export. Measures at 1080p. */
 export function drawLineupCard(ctx: CanvasRenderingContext2D, c: LineupCard, w: number, h: number, look: StudioLook = NEUTRAL_LOOK) {
+  if (w / h < STACKED_BELOW) {
+    // Vertical and square videos: the 16:9 card in the middle, on the same background (first version).
+    const band = (w * 9) / 16;
+    ctx.save();
+    ctx.fillStyle = look.background;
+    ctx.fillRect(0, 0, w, h);
+    ctx.translate(0, (h - band) / 2);
+    drawLineupCard(ctx, c, w, band, look);
+    ctx.restore();
+    return;
+  }
   const s = h / 1080;
   const x = (px: number) => (px / 1920) * w;
   const font = (template: string, size: number) => template.replace("{size}", String(size * s));

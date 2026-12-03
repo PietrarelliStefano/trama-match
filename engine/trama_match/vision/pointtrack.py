@@ -11,6 +11,7 @@ clearly worse, because players are only about 30×70 px at 1080p.
 
 from __future__ import annotations
 
+import bisect
 import gzip
 import json
 from functools import lru_cache
@@ -62,6 +63,29 @@ def _analysis_stretch(analysis: Path, start: float, end: float) -> list[dict]:
             break
         out.append(sample)
     return out
+
+
+def ball_path(analysis: Path, start: float, end: float) -> dict:
+    """
+    Where the ball is across the picture in a stretch (F6, a vertical window that follows it): the centre
+    of the ball seen, 0..1 across the frame, and the changes of shot, where a following window jumps.
+    Replays have no ball: the window holds there.
+    """
+    samples = load_samples(analysis)
+    times = [s["t"] for s in samples]
+    lo = bisect.bisect_left(times, start - 0.2)
+    keys: list[dict] = []
+    cuts: list[float] = []
+    for sample in samples[lo:]:
+        t = sample["t"]
+        if t > end + 0.2:
+            break
+        if sample.get("cut") and t > start:
+            cuts.append(round(t, 3))
+        ball = sample.get("ball")
+        if ball and sample.get("shot") != "replay":
+            keys.append({"t": round(t, 3), "x": round(min(1.0, max(0.0, float(ball[0]))), 5)})
+    return {"keys": keys, "cuts": cuts}
 
 
 def _feet(obj: list) -> tuple[float, float]:

@@ -12,11 +12,12 @@ import { alphaAt, bannerFonts, GRAPHIC_LABELS, lineupAssets, titleAssets, points
 import { GraphicBar } from "../../editor/GraphicBar";
 import { arrowAction, canNudge, offersFollow } from "../../editor/inspectorModel";
 import { studioLook } from "../../editor/theme";
+import { cropFromTrack, FORMATS, isVertical, type Crop, type VideoFormat } from "../../editor/crop";
 import { lineupFromRoster, movePlayer } from "../../editor/lineupCard";
 import { shouldLoad, useGroundViews } from "../../editor/useGroundViews";
 import {
   addGraphic, addGraphics, addItems, applyTheme, bannerInfos, cardIndex, playheadFor, newTitleCard, setBanner, clipFromEvent, clipFromVideo, connectMarkers, findGraphic, insertFreeze, isStale, layout, mergeTrack, moveGraphic, moveItem, newCard, newLineupCard, setLineup,
-  keyframeCount, itemLength, patchGraphic, removeGraphic, removeItem, removeWithGroup, setDuration, setGroupFill, splitAt, totalLength, trackClock, trimItem, updateGraphic, updateGraphics, updateItem, normalizeDoc, videoTime, type Graphic, type Item,
+  keyframeCount, itemLength, setFormat, patchGraphic, removeGraphic, removeItem, removeWithGroup, setDuration, setGroupFill, splitAt, totalLength, trackClock, trimItem, updateGraphic, updateGraphics, updateItem, normalizeDoc, videoTime, type Graphic, type Item,
 } from "../../editor/model";
 import { SequenceTimeline } from "../../editor/SequenceTimeline";
 import { useSequences, type EditOptions } from "../../editor/useSequences";
@@ -68,6 +69,11 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
   // Where the last click was: on the picture the arrow keys move the selected graphic, on the timeline the playhead.
   const [arrowsOn, setArrowsOn] = useState<"viewer" | "timeline">("timeline");
   const [presenting, setPresenting] = useState(false);
+  // Vertical and square formats (F6): «Come uscirà», and the player being chosen for the window to follow.
+  const [asOutput, setAsOutput] = useState(false);
+  const [pickingCrop, setPickingCrop] = useState(false);
+  const [cropBusy, setCropBusy] = useState(false);
+  const [cropStatus, setCropStatus] = useState("");
   const [playing, setPlaying] = useState(false);
   const docRef = useRef(seq.doc);
   docRef.current = seq.doc;
@@ -150,6 +156,11 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
   const stale = useMemo(() => new Set(seq.doc.items.filter((it) => isStale(it, eventsById)).map((it) => it.id)), [seq.doc.items, eventsById]);
 
   const selectedItem = seq.doc.items.find((it) => it.id === selectedItemId) ?? null;
+  // Choosing the player to follow belongs to the clip it was started on.
+  useEffect(() => {
+    setPickingCrop(false);
+    setCropStatus("");
+  }, [selectedItemId]);
   const found = selectedGraphicId ? findGraphic(seq.doc, selectedGraphicId) : null;
 
   const getTime = useCallback(() => viewer.current?.time() ?? 0, []);
@@ -319,6 +330,50 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
     }
   }, [seq, project.id, getTime]);
 
+  /** The window of a vertical montage follows the player clicked in the picture, from that moment of the clip. */
+  const followPlayer = useCallback(async (itemId: string, pt: { x: number; y: number }) => {
+    setPickingCrop(false);
+    const place = layout(docRef.current).find((p) => p.item.id === itemId);
+    const item = place?.item;
+    if (!place || item?.kind !== "clip") return;
+    const local = Math.min(itemLength(item) - 0.1, Math.max(0, getTime() - place.start));
+    setCropBusy(true);
+    setCropStatus("");
+    try {
+      const res = await api.trackPoints(project.id, item.video_id, { points: [{ idx: 0, x: pt.x, y: pt.y }], start: trackClock(item, local), end: item.src_out });
+      const track = res.tracks["0"] ?? [];
+      if (!track.length) throw new Error("Giocatore non trovato in quel punto: clicca sui suoi piedi.");
+      seq.edit((doc) => updateItem(doc, itemId, { crop: cropFromTrack(track, [], "player", pt.x) }), { label: "Segui il giocatore" });
+      setCropStatus([
+        res.source === "ai" ? "Seguito con la pre-analisi AI." : "Seguito sul video.",
+        res.lost.length ? "Perso a metà: da lì la finestra resta ferma." : "",
+        res.clamped ? "Limitato ai primi 30 secondi." : "",
+      ].filter(Boolean).join(" "));
+    } catch (e) {
+      setCropStatus((e as Error).message);
+    } finally {
+      setCropBusy(false);
+    }
+  }, [seq, project.id, getTime]);
+
+  /** The window of a vertical montage follows the ball of the pre-analysis. */
+  const followBall = useCallback(async (itemId: string) => {
+    const item = docRef.current.items.find((it) => it.id === itemId);
+    if (item?.kind !== "clip") return;
+    setCropBusy(true);
+    setCropStatus("");
+    try {
+      const res = await api.ballPath(project.id, item.video_id, item.src_in, item.src_out);
+      if (!res.available) throw new Error("Per seguire il pallone serve la pre-analisi AI di questo video.");
+      if (!res.keys.length) throw new Error("La pre-analisi non vede il pallone in questa clip.");
+      seq.edit((doc) => updateItem(doc, itemId, { crop: cropFromTrack(res.keys, res.cuts, "ball", item.crop?.x ?? 0.5) }), { label: "Segui il pallone" });
+    } catch (e) {
+      setCropStatus((e as Error).message);
+    } finally {
+      setCropBusy(false);
+    }
+  }, [seq, project.id]);
+
   /** Pre-analysis of the video a graphic is on, so players can stay in front of it. */
   const analyse = useCallback(async (videoId: string) => {
     setAnalysisStatus("Avvio…");
@@ -327,11 +382,9 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
       for (;;) {
         await new Promise((resolve) => window.setTimeout(resolve, 2000));
         const info = await api.getAnalysis(project.id, videoId);
-        if (!info) throw new Error("Pre-analisi tolta dalla coda");
-        if (info.status === "error") throw new Error(info.error || "Pre-analisi non riuscita");
-        if (info.status === "done") break;
-        // Behind other matches in the night queue (F7) it waits: say so instead of a 0% that never moves.
-        setAnalysisStatus(info.status === "pending" ? "Pre-analisi in coda…" : `Pre-analisi… ${Math.round(info.progress * 100)}%`);
+        if (info?.status === "error") throw new Error(info.error || "Pre-analisi non riuscita");
+        if (info?.status === "done") break;
+        setAnalysisStatus(`Pre-analisi… ${Math.round((info?.progress ?? 0) * 100)}%`);
       }
       for (const key of [...boxCache.current.keys()]) if (key.startsWith(`${videoId}:`)) boxCache.current.delete(key);
       ground.forget(videoId);
@@ -584,6 +637,21 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
                 </div>
               )}
             </div>
+            <select
+              id="editor-format"
+              className="select sm"
+              value={seq.doc.format ?? "16:9"}
+              title="Forma del video esportato: orizzontale, verticale per reel e storie, quadrato"
+              aria-label="Formato"
+              onChange={(e) => seq.edit((doc) => setFormat(doc, e.target.value as VideoFormat), { label: "Formato" })}
+            >
+              {FORMATS.map((f) => <option key={f.id} value={f.id}>{`${f.label} · ${f.hint}`}</option>)}
+            </select>
+            {isVertical(seq.doc.format) && (
+              <button id="editor-as-output" className={`btn sm${asOutput ? " on" : ""}`} aria-pressed={asOutput} onClick={() => setAsOutput((v) => !v)} title="Mostra solo la parte che esce nel video">
+                Come uscirà
+              </button>
+            )}
             <button id="editor-banner" className={`btn sm${seq.doc.banner?.on ? " on" : ""}`} aria-pressed={!!seq.doc.banner?.on} onClick={toggleBanner} title="Fascia in basso su ogni clip: numero, titolo, descrizione e squadra">Banner</button>
             <button className="btn sm" onClick={() => setPresenting(true)} disabled={!total} title="A tutta finestra, senza maniglie (P)">Presenta</button>
             <button className="btn ghost sm icon" onClick={() => setHelping(true)} title="Come si usa il montaggio" aria-label="Come si usa il montaggio">
@@ -612,6 +680,9 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
             ref={viewer}
             bannerOf={bannerOf}
             look={look}
+            format={seq.doc.format}
+            asOutput={asOutput}
+            onPickPoint={pickingCrop && selectedItem ? (pt) => void followPlayer(selectedItem.id, pt) : undefined}
             placed={placed}
             total={total}
             sources={sources}
@@ -690,6 +761,22 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
           sourceEvent={selectedItem?.kind === "clip" && selectedItem.event_id ? (eventsById.get(selectedItem.event_id) ?? null) : null}
           stale={!!selectedItem && stale.has(selectedItem.id)}
           localTime={localOf}
+          format={seq.doc.format}
+          crop={{
+            busy: cropBusy,
+            status: cropStatus,
+            picking: pickingCrop,
+            onCrop: (crop: Crop) => selectedItem && seq.edit((doc) => updateItem(doc, selectedItem.id, { crop }), coalesce(`crop:${selectedItem.id}`, { crop }, "Inquadratura")),
+            onPickPlayer: () => {
+              if (!selectedItem) return;
+              const place = placed.find((p) => p.item.id === selectedItem.id);
+              const t = getTime();
+              if (place && (t < place.start || t >= place.end - 0.1)) viewer.current?.seek(place.start);
+              setCropStatus("");
+              setPickingCrop((v) => !v);
+            },
+            onFollowBall: () => selectedItem && void followBall(selectedItem.id),
+          }}
           onItem={(patch) => selectedItem && seq.edit((doc) => updateItem(doc, selectedItem.id, patch), coalesce(`item:${selectedItem.id}`, patch, selectedItem.kind === "card" ? "Modifica cartello" : selectedItem.kind === "freeze" ? "Modifica fermo immagine" : "Modifica clip"))}
           onDuration={(seconds) => selectedItem && seq.edit((doc) => setDuration(doc, selectedItem.id, seconds), { label: "Durata" })}
           onSelectGraphic={setSelectedGraphicId}

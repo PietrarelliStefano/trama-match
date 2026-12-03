@@ -1,7 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { notify } from "../lib/notify";
-import { positionMessage } from "../lib/nightQueue";
-import { navigate } from "../lib/router";
 import { api, ApiError } from "../api/client";
 import type { AiStatus, AnalysisData, AnalysisInfo } from "../api/types";
 import { prepareAnalysis } from "./ai";
@@ -94,11 +91,8 @@ export function useVideoAnalysis(projectId: string, videoId: string, secondHalf?
   const start = useCallback(async () => {
     setError("");
     try {
-      const info = await api.startAnalysis(projectId, videoId);
-      setInfo(info);
+      setInfo(await api.startAnalysis(projectId, videoId));
       setPollKey((k) => k + 1);
-      // It goes at the end of the night queue (F7): say so when it does not start now.
-      if ((info.queue_position ?? 0) > 1) notify(positionMessage(info.queue_position), { action: { label: "Apri le gare", run: () => navigate({ screen: "projects" }) } });
     } catch (e) {
       setError(e instanceof ApiError ? e.message : String(e));
     }

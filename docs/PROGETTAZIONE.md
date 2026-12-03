@@ -174,87 +174,29 @@ Report che usa solo gare di altri.
 - Interfaccia: test della logica pura (nome del file, messaggi), schermate di Gare col menu della scheda e della
   finestra di importazione.
 
-### 3.0c Coda notturna (F7, dicembre 2026)
+### 3.0ter Coda delle gare (F7, dicembre 2026)
 
-*Fatta il 3/12/2026 (dettagli in `docs/STATO.md`). Differenze dalla specifica: nessuna nel comportamento; «Metti in pausa»
-resta attivo anche a coda vuota (così la coda si ferma prima di aggiungere gare la sera e si avvia a mano).*
-
-**Obiettivo.** «Analizza queste tre partite stanotte»: si mettono in fila le pre-analisi di più gare, si lascia il Mac
-acceso, al mattino un riepilogo dice cosa è fatto e cosa no.
-
-**Come funziona oggi (da cui si parte).** Il `JobRunner` fa già un lavoro alla volta, ma la fila sta solo in memoria
-(un `ThreadPoolExecutor`): non si vede, non si riordina, e alla riapertura le pre-analisi interrotte ripartono
-nell'ordine in cui escono le gare dall'elenco. Gli export non ripartono (le grafiche le prepara l'interfaccia).
+**Obiettivo.** «Analizza queste tre partite stanotte»: lavori lunghi di più gare uno dopo l'altro, senza restare davanti al Mac.
 
 **Requisiti.**
-- **«Coda»** in Gare: pulsante nella testata con il numero dei lavori in attesa (`Coda 3`), che apre una finestra con:
-  - il lavoro in corso, con gara, video, avanzamento e tempo trascorso;
-  - i lavori in attesa, ordinabili con «Su», «Giù» e «In cima», e «Togli» per toglierne uno;
-  - **«Aggiungi gare…»**: elenco delle gare con video non ancora analizzati, da spuntare; ogni gara aggiunge le
-    pre-analisi dei suoi video che non ne hanno una fatta (le clip esterne no). Una gara già in coda non si ripete;
-  - **«Metti in pausa» / «Avvia»**: in pausa i lavori restano in fila e non parte il successivo (quello in corso finisce).
-    Così si riempie la coda di giorno e la si avvia prima di uscire;
-  - il **riepilogo dell'ultima coda** (vedi sotto).
-- **Cosa entra nella coda**: le pre-analisi. Sono gli unici lavori lunghi (decine di minuti l'una) e gli unici che ha
-  senso ordinare. Anche «Avvia la pre-analisi» di Analisi aggiunge in fondo alla stessa coda, e l'avviso dice in che
-  posizione è. Proxy, export e importazioni restano come oggi: partono subito tra un lavoro della coda e l'altro, perché
-  l'analista li aspetta adesso. La finestra li mostra in testa, come «Prima della coda», senza poterli spostare. Il
-  piano diceva «pre-analisi, proxy, export»: i proxy si fanno da soli quando si aggiunge un video, e un export in coda
-  dovrebbe tenere su disco per ore le grafiche già preparate.
-- **Sempre uno alla volta**: la coda manda al `JobRunner` il lavoro successivo solo quando il precedente è finito,
-  quindi riordinare vale fino all'ultimo momento.
-- **Il Mac non va in stop** mentre la coda lavora: sul Mac il motore avvia `caffeinate -i -w <pid del motore>` quando
-  la coda ha lavori e non è in pausa, e lo chiude quando la coda si svuota o va in pausa. La finestra lo ricorda:
-  «Lascia il Mac collegato alla corrente: con il coperchio chiuso va in stop comunque».
-- **Riepilogo al mattino**: quando la coda si svuota dopo aver lavorato, il motore salva un riepilogo: quando è
-  iniziata e finita, poi per ogni lavoro gara, video, esito (fatto / non riuscito / saltato), motivo e durata. Alla
-  successiva apertura di Gare un avviso dice per esempio «Coda finita alle 04:12: 5 pre-analisi fatte, 1 non riuscita»,
-  con «Vedi il riepilogo». Il riepilogo resta nella finestra della coda finché non se ne fa uno nuovo o lo si chiude con
-  «Togli il riepilogo».
+- In Gare, pulsante **«Coda»** in testata (con il numero dei lavori in attesa o in corso) → finestra «Coda delle gare»: elenco numerato dei lavori (tipo, gara, video o export, stato, avanzamento, durata, motivo dell'errore), frecce su/giù per l'ordine dei lavori in attesa, «Togli», «Avvia la coda», «Ferma dopo il lavoro in corso», «Togli i finiti».
+- Lavori: **pre-analisi** di un video, **copia di lavoro** (proxy) di un video che il browser non riproduce, **export**. I primi due si aggiungono dalla finestra (si sceglie la gara, poi il video; una pre-analisi già fatta si può rifare, ed è detto); gli export con **«Metti in coda»** nella pagina Export: le grafiche si preparano subito (servono la pagina e il canvas), il lavoro lungo (ffmpeg) lo fa la coda. Un export in attesa ha lo stato `queued` («In attesa della coda»), si annulla dalla sua pagina come gli altri.
+- **Uno alla volta**: la coda non ha un esecutore suo, mette il lavoro successivo nella fila unica del `JobRunner` solo quando il precedente è finito. Un lavoro avviato a mano dalla sua pagina si mette in fila come oggi.
+- **Mac sveglio**: finché la coda lavora gira `caffeinate -i -w <pid del motore>` (solo sul Mac; finisce da solo se il motore muore). A coperchio chiuso il Mac va in stop comunque: la finestra lo dice.
+- **Riepilogo al mattino**: ogni lavoro tiene stato, inizio, fine, motivo; la corsa tiene inizio, fine e perché si è fermata. In Gare, a coda finita e non ancora vista, una riga «Coda finita: 2 fatti, 1 non riuscito, 1 saltato» con «Vedi il riepilogo»; aprendo la finestra il riepilogo risulta letto.
 
-**Modello dati.** La coda vive in `$TRAMA_MATCH_HOME/coda.json`, non dentro una gara: lavori in ordine (`id`, gara,
-video, quando è stato aggiunto), stato della pausa, ultimo riepilogo. Si scrive su un file temporaneo e poi si rinomina,
-come i report. Lo stato di ogni pre-analisi resta nel `project.db` come oggi (`pending` mentre è in coda). Togliere un
-lavoro dalla coda riporta la pre-analisi a com'era: `done` se il file c'era già, altrimenti nessuna. Motore
-`engine/trama_match/night_queue.py` (logica e file), usato dal `JobRunner`; rotte in un modulo nuovo
-`api/routes/queue.py`:
-- `GET /api/queue`: lavori con nomi e avanzamento, pausa, `caffeinate` attivo, riepilogo;
-- `POST /api/queue/items` (corpo: `project_ids`, oppure gara e video);
-- `DELETE /api/queue/items/{id}`;
-- `PUT /api/queue/order` (gli id nel nuovo ordine);
-- `POST /api/queue/pause`, `POST /api/queue/start`;
-- `DELETE /api/queue/summary`.
+**Modello dati.** File `$TRAMA_MATCH_HOME/coda.json` (scritto per intero su un file temporaneo e rinominato): `items` (id, gara, tipo, bersaglio, stato `waiting | running | done | error | skipped`, aggiunto, iniziato, finito, errore, nota) e `run` (`idle | running | stopping`, inizio, fine, letto, motivo dell'arresto). Lo stato di ogni lavoro resta nel `project.db` come oggi (analisi, proxy, export); per gli export solo il valore nuovo `queued` della colonna `status`, senza migrazione.
 
-`POST …/videos/{id}/analysis` passa dalla coda e risponde con la posizione. L'interfaccia legge la coda con
-`lib/jobs.ts` (stesso ritmo di oggi, nessun polling a parte); Workspace e `JobsIndicator` continuano a mostrare i lavori
-della gara aperta.
+**API.** `GET /api/queue`; `POST /api/queue/items {project_id, kind, target}` (lo stesso lavoro già in attesa non si duplica); `DELETE /api/queue/items/{id}`; `PUT /api/queue/order {ids}` (i soli lavori in attesa, tutti); `POST /api/queue/start | stop | clear | seen`. Richieste rifiutate → 409 col motivo. `POST /api/projects/{id}/exports` accetta `queue: true`.
 
 **Casi limite.**
-- **App chiusa a metà**: alla riapertura riparte il lavoro interrotto, poi gli altri nell'ordine salvato. Le pre-analisi
-  rimaste `pending` di versioni precedenti, che non sono in `coda.json`, si aggiungono in fondo.
-- **Video mancante** (disco staccato): quel lavoro è «saltato: video non trovato» e si passa al successivo.
-- **Modelli AI assenti**: il lavoro resta in coda e la coda va in pausa con il motivo. Un 409 alla richiesta, come oggi.
-- **Disco pieno**: il lavoro è «non riuscito: disco pieno» e la coda va in pausa, perché fallirebbero anche i successivi.
-- **Gara eliminata, o video tolto, mentre è in coda**: i suoi lavori spariscono dalla coda.
-- **Lavoro già in corso tolto dalla coda**: si annulla come un export (`CancelToken`) e la pre-analisi torna com'era.
-- **`coda.json` illeggibile**: si riparte da una coda vuota senza bloccare l'avvio, e le pre-analisi `pending` dei
-  `project.db` vengono rimesse in fila; nel registro resta una riga.
+- App chiusa a metà: il lavoro interrotto torna «in attesa» al suo posto e, se la coda stava lavorando, all'avvio riparte da lui; il `JobRunner` non lo riavvia per conto suo (niente doppioni). Se la coda era stata fermata, il lavoro interrotto resta in coda e nella gara risulta «interrotto».
+- Video mancante (e nessuna copia di lavoro) → **saltato** con il percorso; gara o video eliminati → saltato.
+- Disco: prima di ogni lavoro servono almeno 2 GB liberi nella cartella dati, altrimenti la coda si ferma con «Spazio su disco quasi esaurito» (tutto ciò che segue fallirebbe).
+- Modelli AI assenti: la pre-analisi **resta in coda** con la nota, gli altri lavori vanno avanti; riavviando la coda dopo l'installazione riparte.
+- Un fallimento non ferma gli altri. Gli avanzi degli export in attesa non vengono puliti dopo un giorno come gli altri.
 
-**Fuori ambito (per ora).** Partenza a un'ora fissata («alle 23:00»); export in coda; più lavori insieme.
-
-**Accettazione.**
-- **Test del motore con tre gare finte** (pre-analisi simulata):
-  - l'ordine è rispettato, anche dopo un riordino fatto mentre lavora;
-  - un fallimento non ferma gli altri;
-  - il video mancante viene saltato;
-  - i modelli assenti mettono in pausa;
-  - la pausa e l'avvio funzionano;
-  - riaprendo dopo una chiusura a metà si riparte dal lavoro interrotto;
-  - il riepilogo è giusto (esiti, motivi, durate);
-  - togliere un lavoro riporta la pre-analisi a com'era.
-- **`caffeinate`**: avviato e chiuso al momento giusto (comando finto nei test).
-- **Interfaccia**: test della logica pura (testi del riepilogo, posizione in coda, ordinamento); schermate della finestra
-  della coda con un lavoro in corso, tre in attesa e un riepilogo.
+**Accettazione.** `engine/tests/test_night_queue.py`: tre gare (più una con il video sparito) in un ordine scelto, un fallimento che non ferma gli altri, riepilogo con conteggi e durate, `caffeinate` acceso e spento; modelli assenti; doppioni e richieste sbagliate; export in coda eseguito e annullato; disco pieno; «Ferma» che lascia finire il lavoro in corso; chiusura a metà con ripresa dal lavoro interrotto, una volta sola.
 
 ### 3.1 Pagina **Gara** (generazione della partita)
 
@@ -375,10 +317,23 @@ Annullamento (⌘Z) e salvataggio automatico continuo.
 - **mini-campo 2D** in sovrimpressione (picture-in-picture)
 - **heat map** e posizioni medie come grafica in sovrimpressione
 
+#### 3.3bis Export verticale 9:16 e 1:1 (F6, dicembre 2026)
+
+- **Obiettivo**: clip per reel, storie e post senza passare da un altro programma.
+- **Formato del montaggio**: `SequenceDoc.format` (`16:9` predefinito e non scritto, `9:16`, `1:1`), scelto nella barra dell'Editor accanto a «Banner». Torna a 16:9 senza perdere nulla: le finestre restano sulle clip e non si usano.
+- **Ordine di disegno** (invariato rispetto al piano): grafiche, maschere e lente sul fotogramma 16:9 intero come prima → ritaglio della finestra → ciò che è disegnato per il formato (banner). Coordinate, tracciamento e «sotto ai giocatori» non cambiano.
+- **Finestra per clip e fermo immagine** (`ItemBase.crop`, logica pura in `editor/crop.ts`): alta quanto il fotogramma, larga 81/256 (9:16) o 9/16 (1:1) del 16:9. Tre modi nel riquadro della clip («Inquadratura»): **Ferma** (cursore Posizione), **Segui un giocatore** (clic sul giocatore nell'anteprima → `track-points` con un punto, da quell'istante; come le grafiche: pre-analisi se c'è, altrimenti tracker sull'immagine), **Segui il pallone** (`GET /videos/{id}/ball-path`: centro del pallone visto nella pre-analisi, con gli stacchi di regia). Il percorso è in **tempo del video**, così tagli e rallenty non lo staccano; levigato con una media su ±0,5 s, mai attraverso uno stacco.
+- **Casi limite**: la finestra si ferma al bordo del fotogramma; a uno stacco di regia salta, non scivola (stacchi della pre-analisi; per il giocatore anche un salto di oltre il 12% del fotogramma in 0,4 s); prima e dopo il percorso resta ferma dove comincia e finisce; nelle dissolvenze ogni clip è ritagliata con la sua finestra prima della dissolvenza; il fermo immagine ha una finestra sola; i video non 16:9 hanno le bande come oggi, la finestra si misura sul 16:9.
+- **Cartelli e banner per il formato** (`graphics.ts`, unico per anteprima ed export): il banner misura sul lato corto, il numero resta a destra, e sul verticale sale sopra la parte che le app coprono coi loro pulsanti (`BANNER_SAFE_BOTTOM`, 230 px su 1080); il cartello titolo verticale o quadrato mette lo stemma sopra e le scritte una sotto l'altra; il cartello formazione è, in questa prima versione, il cartello 16:9 al centro sullo sfondo del tema; il cartello semplice prende la misura del lato corto. Su 16:9 tutto resta identico a prima.
+- **Anteprima**: la finestra è il riquadro tratteggiato, il resto scurito; «Come uscirà» (e «Presenta») mostra solo la finestra. I cartelli sono disegnati nella finestra, con clic e trascinamenti nelle loro coordinate. Il banner è disegnato nella finestra come nell'export.
+- **Export**: `plan.ts` manda `output.crop_width/crop_height` (1080×1920 o 720×1280; 1080×1080 o 720×720) e per ogni clip `crop` (centro della finestra a ogni fotogramma, o un valore solo) e `post` (il banner disegnato alla misura del video ritagliato). `render.py` compone a 1920×1080 come oggi, poi `sendcmd` + `crop` sposta la finestra fotogramma per fotogramma (fotogramma n a n/fps), poi `scale` alla misura finale e il livello `post`; i cartelli nascono direttamente alla misura finale. Unione dei segmenti invariata. La pagina Export mostra la misura dal formato del montaggio; le «Clip dai tag» restano 16:9.
+- **Caso d'oro comune**: `tests/golden-crop/cases.json` (scritto da `app/src/editor/crop.test.ts`, letto da `engine/tests/test_vertical_export.py`): stesse finestre e stessi pixel di bordo in anteprima ed export, con rallenty, stacco e bordo. Un montaggio 16:9 manda la stessa richiesta e lo stesso comando ffmpeg di prima (test).
+- **Limiti della prima versione**: la lente non viene spostata dentro la finestra (va messa dove esce); il cartello formazione verticale è quello orizzontale al centro.
+
 ### 3.4 Pagina **Export**
 
 - **Cosa**: (a) la sequenza completa; (b) le singole clip della sequenza, ognuna con le grafiche messe nell'Editor; (c) clip "grezze" dal bin per codice, con nomi automatici (es. `23m15s_TransizioneNegativa.mp4`).
-- **Formato**: MP4 H.264 (compatibilità massima) o HEVC; risoluzione 1080p o originale; qualità/bitrate; audio sì/no.
+- **Formato**: MP4 H.264 (compatibilità massima) o HEVC; risoluzione 1080p o originale; qualità/bitrate; audio sì/no. Verticale 9:16 e quadrato 1:1 dal formato del montaggio (§3.3bis).
 - **Accelerazione hardware** sul Mac (VideoToolbox).
 - **Coda di export** con avanzamento; più export in serie.
 - Export dei **dati**: XML compatibile con Sportscode, CSV, JSON del progetto, dati di tracking.

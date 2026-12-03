@@ -16,18 +16,12 @@ from pathlib import Path
 from typing import Any
 
 from . import media, poster, render
-from .night_queue import Caffeinate, NightQueue
-from .store import PART_LABELS, NotFound, ProjectStore
+from .store import NotFound, ProjectStore
 
 log = logging.getLogger(__name__)
 
 # How long closing Trama Match waits for the job in progress to stop.
 SHUTDOWN_WAIT_S = 5.0
-DISK_FULL = "Disco pieno: libera spazio e riavvia la coda."
-
-
-class ModelsMissing(media.MediaError):
-    """The AI models are not installed: the pre-analysis stays in the queue and the queue pauses."""
 
 
 class JobRunner:
@@ -52,12 +46,10 @@ class JobRunner:
         # under a second and little memory, and in the main line it would wait for an hour-long analysis.
         self._poster_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="trama-match-poster")
         self._posters: set[str] = set()   # matches whose picture is queued and not started yet
-        # The night queue (F7): the pre-analyses in the analyst's order, one at a time, the Mac kept awake meanwhile.
-        self.queue = NightQueue(home)
-        self.caffeinate = Caffeinate()
-        self._queue_token: media.CancelToken | None = None   # of the pre-analysis running from the queue
-        # The analysis itself: replaced in the tests by a fake one (models + pipeline are heavy and optional).
-        self._analyze = self._analyze_video
+        # The night queue of several matches (F7), kept next to the matches: it decides what this line runs next.
+        from .night_queue import NightQueue
+
+        self.queue = NightQueue(home, self) if home is not None else None
 
     def _submit(self, fn, *args) -> None:
         if self._token.cancelled:
@@ -130,15 +122,14 @@ class JobRunner:
                 self._poster_pool.submit(self._all_posters)
             except RuntimeError:
                 pass
+        # The queue first: what it owns it starts again itself, in its order (and never twice).
+        owned = self.queue.resume() if self.queue is not None else set()
         for project_id, video_id in self.store.pending_proxies():
-            self.enqueue_proxy(project_id, video_id)
-        # The queue in the saved order, the interrupted analysis first; pending ones not in it (from before the queue,
-        # or an unreadable coda.json) go at the end.
-        self._prune_queue()
+            if ("proxy", project_id, video_id) not in owned:
+                self.enqueue_proxy(project_id, video_id)
         for project_id, video_id in self.store.interrupted_analyses():
-            if self.queue.find(project_id, video_id) is None:
-                self.queue.add(project_id, video_id, None)
-        self._pump()
+            if ("analysis", project_id, video_id) not in owned:
+                self.enqueue_analysis(project_id, video_id)
         # Imports start again: their inputs are on disk and running one twice rewrites what it wrote.
         from .external import imports
 
@@ -150,128 +141,60 @@ class JobRunner:
                                         error="Interrotto alla chiusura di Trama Match: avvialo di nuovo.")
 
     def enqueue_analysis(self, project_id: str, video_id: str) -> bool:
-        """Adds the pre-analysis at the end of the night queue unless it is already in (two quick clicks add it once).
-        Returns whether it was added; `queue_position` says where it is."""
-        current = self.store.get_analysis(project_id, video_id)
-        previous = "done" if current and current["status"] == "done" and self.store.analysis_path(project_id, video_id).is_file() else None
-        _, added = self.queue.add(project_id, video_id, previous)
-        if added:
-            try:
-                self.store.start_analysis(project_id, video_id)
-            except BaseException:
-                item = self.queue.find(project_id, video_id)
-                if item is not None:
-                    self.queue.remove(item["id"])
-                raise
-        self._pump()
-        return added
-
-    def queue_position(self, project_id: str, video_id: str) -> int:
-        item = self.queue.find(project_id, video_id)
-        return self.queue.position(item["id"]) if item else 0
-
-    def remove_from_queue(self, item_id: str) -> bool:
-        """Takes a pre-analysis out of the queue (stopping it if it runs): it goes back to what it was."""
-        with self.queue.lock:
-            item = self.queue.remove(item_id)
-            running = item is not None and self.queue.running == item_id
-            token = self._queue_token if running else None
-        if item is None:
-            return False
-        if token is not None:
-            token.cancel()   # `_run_queue_item` sees it, restores the analysis and starts the next one
-        else:
-            self._restore(item)
-            self._pump()
+        """Queues the analysis unless it is already queued or running (two quick clicks start it once)."""
+        key = (project_id, video_id)
+        with self._lock:
+            if key in self._analyses:
+                return False
+            self._analyses.add(key)
+        try:
+            self.store.start_analysis(project_id, video_id)
+        except BaseException:
+            with self._lock:
+                self._analyses.discard(key)
+            raise
+        self._submit(self._run_analysis, project_id, video_id)
         return True
 
-    def _restore(self, item: dict) -> None:
-        try:
-            self.store.restore_analysis(item["project_id"], item["video_id"], item.get("previous"))
-        except NotFound:
-            pass
+    # -- the night queue's jobs (night_queue.py): run in this line, one at a time, by the queue's own step --
+    def submit_queued(self, fn, *args) -> None:
+        self._submit(fn, *args)
 
-    def reorder_queue(self, ids: list[str]) -> None:
-        self.queue.reorder(ids)
+    def models_installed(self) -> bool:
+        from .vision import models as vision_models
 
-    def pause_queue(self) -> None:
-        self.queue.set_paused(True)
-        self._pump()
+        return self.home is not None and bool(vision_models.describe(self.home)["installed"])
 
-    def start_queue(self) -> None:
-        self.queue.set_paused(False)
-        self._pump()
-
-    def _prune_queue(self) -> None:
-        """Out of the queue: items of a match deleted or a video taken away, and those already finished elsewhere."""
-        def keep(item: dict) -> bool:
-            try:
-                state = self.store.get_analysis(item["project_id"], item["video_id"])
-                self.store.get_video(item["project_id"], item["video_id"])
-            except NotFound:
+    def run_analysis_now(self, project_id: str, video_id: str) -> bool:
+        """Runs a pre-analysis in the calling thread (already this line); False if one is queued or running."""
+        key = (project_id, video_id)
+        with self._lock:
+            if key in self._analyses:
                 return False
-            return state is not None and state["status"] in ("pending", "running")
-        self.queue.drop(keep)
-
-    def _pump(self) -> None:
-        """Starts the next pre-analysis of the queue if nothing of the queue runs; when the queue is over, the run
-        becomes the morning summary. The Mac stays awake while there is work and the queue is not paused."""
-        if self._token.cancelled:
-            return
-        with self.queue.lock:
-            if self.queue.running is None and not self.queue.items:
-                self.queue.close_run()
-            item = self.queue.next_item()
-            if item is not None:
-                self._queue_token = media.CancelToken()
-            working = self.queue.running is not None or (bool(self.queue.items) and not self.queue.paused)
-        if working:
-            self.caffeinate.start()
-        else:
-            self.caffeinate.stop()
-        if item is not None:
-            self._submit(self._run_queue_item, item)
-
-    def _names(self, item: dict) -> dict[str, str]:
+            self._analyses.add(key)
         try:
-            project = self.store.get_project(item["project_id"], with_videos=False)
-            video = self.store.get_video(item["project_id"], item["video_id"])
-            return {"project_name": project["name"], "video_name": video["file_name"],
-                    "part": PART_LABELS.get(video["part"], video["part"])}
-        except NotFound:
-            return {}
+            self.store.start_analysis(project_id, video_id)
+        except BaseException:
+            with self._lock:
+                self._analyses.discard(key)
+            raise
+        self._run_analysis(project_id, video_id)
+        return True
 
-    def _run_queue_item(self, item: dict) -> None:
-        token = self._queue_token or media.CancelToken()
-        status, reason = "failed", ""
-        names = self._names(item)
-        try:
-            status, reason = self._run_analysis(item["project_id"], item["video_id"], token)
-        finally:
-            if status == "removed":
-                self.queue.finished(item, "interrupted")   # already out of the list
-                self._restore(item)
-            elif status == "gone":
-                self.queue.remove(item["id"])
-                self.queue.finished(item, "interrupted")
-            else:
-                self.queue.finished(item, status, reason, names)
-                if status == "waiting":
-                    self.queue.set_paused(True, reason)
-                elif status == "failed" and reason == DISK_FULL:
-                    self.queue.set_paused(True, reason)
-            with self.queue.lock:
-                self._queue_token = None
-            if status != "interrupted":
-                self._pump()
-            else:
-                self.caffeinate.stop()
+    def run_proxy_now(self, project_id: str, video_id: str) -> None:
+        with self._lock:
+            self._queued.add((project_id, video_id))
+        self.store.set_proxy_state(project_id, video_id, status="pending", progress=0)
+        self._run_proxy(project_id, video_id)
+
+    def run_export_now(self, project_id: str, export_id: str) -> None:
+        with self._lock:
+            self._exports.setdefault((project_id, export_id), media.CancelToken())
+        self._run_export(project_id, export_id)
 
     def enqueue_relink(self, project_id: str, video_id: str) -> bool:
         """Queues joining the broken tracks of a saved analysis (vision/relink.py), unless an analysis of it is queued or running."""
         key = (project_id, video_id)
-        if self.queue.find(project_id, video_id) is not None:
-            return False
         with self._lock:
             if key in self._analyses:
                 return False
@@ -320,7 +243,6 @@ class JobRunner:
         """Stops the job in progress (its ffmpeg is terminated) and drops the queued ones; their state stays in
         the database, so proxies, analyses and imports start again at the next launch."""
         self._token.cancel()
-        self.caffeinate.stop()
         with self._lock:
             import_tokens = [*self._imports.values(), *self._exports.values()]
         for token in import_tokens:
@@ -512,13 +434,15 @@ class JobRunner:
             under=[render.Overlay(o["start"], o["end"], workdir / o["file"]) for o in raw.get("under", [])],
             lenses=[lens for lens in raw.get("lenses", []) if lens.get("frames")],
             analysis=analysis,
+            crop=[float(c) for c in raw.get("crop", [])],
+            post=[render.Overlay(o["start"], o["end"], workdir / o["file"]) for o in raw.get("post", [])],
         )
 
-    def _run_analysis(self, project_id: str, video_id: str, token: media.CancelToken | None = None) -> tuple[str, str]:
-        """One pre-analysis of the queue. Returns what happened, for the queue: ("done" | "failed" | "skipped" |
-        "waiting" (models missing: it stays first and the queue pauses) | "removed" (taken out of the queue) |
-        "interrupted" (Trama Match closing: resumed at the next launch) | "gone" (match or video deleted), reason)."""
-        token = token or media.CancelToken()
+    def _run_analysis(self, project_id: str, video_id: str) -> None:
+        # Imported here: the vision stack is heavy and optional.
+        from .vision import models as vision_models
+        from .vision import pipeline
+
         try:
             video = self.store.get_video(project_id, video_id)
             if not video["missing"]:
@@ -526,72 +450,50 @@ class JobRunner:
             elif video["proxy_status"] == "done":
                 source = Path(video["proxy_path"])
             else:
-                reason = f"Video non trovato: {video['path']}"
-                self.store.set_analysis_state(project_id, video_id, status="error", error=reason)
-                return "skipped", reason
+                raise media.MediaError(f"Video non trovato: {video['path']}")
+            # Read at every analysis: `Dati/visione.json` can be changed without restarting (vision/options.py).
+            from .vision import options as vision_options
+
+            opts = vision_options.load(self.home)
+            if self._models is None or self._models_detector != opts["detector"]:
+                if self.home is None or not vision_models.describe(self.home)["installed"]:
+                    raise media.MediaError("Modelli AI non installati: esegui scripts/install-ai.sh")
+                try:
+                    self._models = vision_models.load(self.home, opts["detector"])
+                except FileNotFoundError as exc:
+                    raise media.MediaError(str(exc)) from exc
+                self._models_detector = opts["detector"]
+            self.store.set_analysis_state(project_id, video_id, status="running", progress=0)
             last = 0.0
 
             def progress(value: float) -> None:
                 nonlocal last
                 self._check()
-                token.check()
                 now = time.monotonic()
                 if now - last > 1.0:
                     last = now
                     self.store.set_analysis_state(project_id, video_id, status="running", progress=value)
 
-            self._analyze(project_id, video, source, progress)
-            return "done", ""
-        except NotFound:
-            return "gone", ""
-        except ModelsMissing as exc:
-            self._restore_pending(project_id, video_id)
-            return "waiting", str(exc)
-        except Exception as exc:  # noqa: BLE001 - report any failure to the UI
-            if self.stopping:
-                return "interrupted", ""   # closing: left "running", resumed at the next launch
-            if token.cancelled:
-                return "removed", ""
-            reason = DISK_FULL if isinstance(exc, OSError) and exc.errno == 28 else str(exc)
-            log.exception("analysis failed for %s/%s", project_id, video_id)
-            try:
-                self.store.set_analysis_state(project_id, video_id, status="error", error=reason)
-            except NotFound:
-                return "gone", ""
-            return "failed", reason
-
-    def _restore_pending(self, project_id: str, video_id: str) -> None:
-        try:
-            self.store.set_analysis_state(project_id, video_id, status="pending", progress=0)
+            result = pipeline.analyze(source, self._models, fps=5.0, duration=video["duration"] or None, progress=progress,
+                                      options=opts)
+            pipeline.save(result, self.store.analysis_path(project_id, video_id))
+            project = self.store.get_project(project_id, with_videos=False)
+            team_map = guess_team_map((result.get("teams") or {}).get("colors_bgr"), project["home_color"], project["away_color"])
+            self.store.set_analysis_state(project_id, video_id, status="done", progress=1,
+                                          stats=pipeline.summary(result, diagnose=True), team_map=team_map)
         except NotFound:
             pass
-
-    def _analyze_video(self, project_id: str, video: dict, source: Path, progress) -> None:
-        """Models + pipeline: the analysis is saved and its state set to done."""
-        # Imported here: the vision stack is heavy and optional.
-        from .vision import models as vision_models
-        from .vision import options as vision_options
-        from .vision import pipeline
-
-        video_id = video["id"]
-        # Read at every analysis: `Dati/visione.json` can be changed without restarting (vision/options.py).
-        opts = vision_options.load(self.home)
-        if self._models is None or self._models_detector != opts["detector"]:
-            if self.home is None or not vision_models.describe(self.home)["installed"]:
-                raise ModelsMissing("Modelli AI non installati: esegui scripts/install-ai.sh")
+        except Exception as exc:  # noqa: BLE001 - report any failure to the UI
+            if self.stopping:
+                return  # closing: left "running", resumed at the next launch
+            log.exception("analysis failed for %s/%s", project_id, video_id)
             try:
-                self._models = vision_models.load(self.home, opts["detector"])
-            except FileNotFoundError as exc:
-                raise ModelsMissing(str(exc)) from exc
-            self._models_detector = opts["detector"]
-        self.store.set_analysis_state(project_id, video_id, status="running", progress=0)
-        result = pipeline.analyze(source, self._models, fps=5.0, duration=video["duration"] or None, progress=progress,
-                                  options=opts)
-        pipeline.save(result, self.store.analysis_path(project_id, video_id))
-        project = self.store.get_project(project_id, with_videos=False)
-        team_map = guess_team_map((result.get("teams") or {}).get("colors_bgr"), project["home_color"], project["away_color"])
-        self.store.set_analysis_state(project_id, video_id, status="done", progress=1,
-                                      stats=pipeline.summary(result, diagnose=True), team_map=team_map)
+                self.store.set_analysis_state(project_id, video_id, status="error", error=str(exc))
+            except NotFound:
+                pass
+        finally:
+            with self._lock:
+                self._analyses.discard((project_id, video_id))
 
     def _run_relink(self, project_id: str, video_id: str) -> None:
         # The analysis stays "done" meanwhile (a few seconds): marked "running", a closing would redo it whole.

@@ -1,9 +1,14 @@
-"""The night queue (F7, `docs/PROGETTAZIONE.md` §3.0c): the pre-analyses of several matches, in an order the analyst
-chooses, run one after the other while the Mac stays awake, with a summary for the morning.
+"""The night queue (F7): «analizza queste tre partite stanotte».
 
-The queue lives in `$TRAMA_MATCH_HOME/coda.json`, outside any match; the state of each pre-analysis stays in its
-`project.db` as before (`pending` while it waits). This module keeps the list and the file; `jobs.JobRunner` takes the
-first item when the previous one is over, so reordering counts until the last moment.
+An ordered list of jobs of several matches (pre-analysis, proxy, export) kept in `$TRAMA_MATCH_HOME/coda.json`,
+outside any match. The jobs themselves are the ones the `JobRunner` already runs, one at a time in its single
+line: the queue only says which comes next, and their state stays in each `project.db` as always. While the
+queue works the Mac does not go to sleep (`caffeinate`). At the end the items keep what happened (done, failed
+with the reason, skipped, how long), which is the morning summary.
+
+Cases: the app closed halfway → at the next launch the interrupted item goes back to waiting at its place and
+the queue starts again from it; a missing video → skipped and said; the disk almost full → the queue stops
+(everything after would fail too); AI models missing → the analysis stays in the queue, the rest goes on.
 """
 
 from __future__ import annotations
@@ -15,229 +20,405 @@ import shutil
 import subprocess
 import sys
 import threading
-import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, Callable
+
+from .store import NotFound
+
+if TYPE_CHECKING:
+    from .jobs import JobRunner
 
 log = logging.getLogger(__name__)
 
 FILE = "coda.json"
-VERSION = 1
+KINDS = ("analysis", "proxy", "export")
+# Below this much free space on the data disk no job starts: an analysis or an export writes hundreds of MB.
+MIN_FREE_BYTES = 2 * 1024**3
+MODELS_MISSING = "Modelli AI non installati: la pre-analisi resta in coda (esegui scripts/install-ai.sh)."
 
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-class Caffeinate:
-    """Keeps the Mac from going to sleep while the queue works: `caffeinate -i -w <engine pid>` (it ends by itself if
-    the engine dies). Elsewhere, or without the command, it does nothing."""
+def _seconds(start: str | None, end: str | None) -> float | None:
+    if not start or not end:
+        return None
+    try:
+        return max(0.0, (datetime.fromisoformat(end) - datetime.fromisoformat(start)).total_seconds())
+    except ValueError:
+        return None
 
-    def __init__(self, command: list[str] | None = None):
-        if command is None and sys.platform == "darwin" and shutil.which("caffeinate"):
-            command = ["caffeinate", "-i", "-w", str(os.getpid())]
-        self.command = command
+
+class QueueError(Exception):
+    """A request the queue refuses; the message is for the analyst."""
+
+
+class Keepawake:
+    """`caffeinate -i` while the queue works, on the Mac; nothing elsewhere."""
+
+    def __init__(self) -> None:
         self._proc: subprocess.Popen | None = None
-        self._lock = threading.Lock()
-
-    @property
-    def active(self) -> bool:
-        with self._lock:
-            return self._proc is not None and self._proc.poll() is None
 
     def start(self) -> None:
-        with self._lock:
-            if not self.command or (self._proc is not None and self._proc.poll() is None):
-                return
-            try:
-                self._proc = subprocess.Popen(self.command, stdin=subprocess.DEVNULL,
-                                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            except OSError:
-                log.warning("caffeinate not started")
-                self._proc = None
+        if self._proc is not None or sys.platform != "darwin" or not shutil.which("caffeinate"):
+            return
+        try:
+            # -i: no idle sleep; -w: ends by itself if Trama Match dies without stopping it.
+            self._proc = subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())],
+                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            log.exception("caffeinate not started")
 
     def stop(self) -> None:
-        with self._lock:
-            proc, self._proc = self._proc, None
-        if proc is not None and proc.poll() is None:
+        proc, self._proc = self._proc, None
+        if proc is not None:
             proc.terminate()
             try:
-                proc.wait(timeout=5)
+                proc.wait(timeout=2)
             except subprocess.TimeoutExpired:
                 proc.kill()
 
+    @property
+    def active(self) -> bool:
+        return self._proc is not None
+
 
 class NightQueue:
-    """The ordered list of pre-analyses waiting, the pause, the run in progress and the last summary.
+    """The queue file and the decision of what runs next; the jobs run in the `JobRunner`'s line."""
 
-    Every method is thread safe and saves the file when something changes. `home=None` keeps it in memory (tests).
-    """
+    def __init__(self, home: Path, jobs: "JobRunner", awake: Keepawake | None = None,
+                 free_bytes: Callable[[Path], int] | None = None):
+        self.path = Path(home) / FILE
+        self.home = Path(home)
+        self.jobs = jobs
+        self.awake = awake or Keepawake()
+        self._free = free_bytes or (lambda p: shutil.disk_usage(p).free)
+        self._lock = threading.RLock()
+        # Items left waiting in this run because they cannot run now (models missing): not picked again.
+        self._deferred: set[str] = set()
 
-    def __init__(self, home: Path | None):
-        self.path = home / FILE if home is not None else None
-        self.lock = threading.RLock()
-        self.items: list[dict[str, Any]] = []
-        self.paused = False
-        self.pause_reason = ""
-        self.running: str | None = None          # id of the item the job runner is working on
-        self.run: dict[str, Any] | None = None   # the run in progress: when it started, what is done so far
-        self.summary: dict[str, Any] | None = None
-        self._started: dict[str, float] = {}     # item id -> monotonic start, for the durations
-        self._load()
-
-    # -- file -----------------------------------------------------------------------------------------------------
-
-    def _load(self) -> None:
-        if self.path is None or not self.path.exists():
-            return
+    # -- the file ---------------------------------------------------------
+    def _read(self) -> dict[str, Any]:
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
-            items = [i for i in data.get("items", []) if isinstance(i, dict) and i.get("project_id") and i.get("video_id")]
-            self.items = [{**i, "id": str(i.get("id") or uuid.uuid4().hex[:12])} for i in items]
-            self.paused = bool(data.get("paused"))
-            self.pause_reason = str(data.get("pause_reason") or "")
-            self.run = data.get("run") if isinstance(data.get("run"), dict) else None
-            self.summary = data.get("summary") if isinstance(data.get("summary"), dict) else None
-        except (OSError, ValueError, AttributeError):
-            log.warning("night queue: %s unreadable, starting from an empty queue", self.path)
-            self.items, self.paused, self.pause_reason, self.run, self.summary = [], False, "", None, None
+        except (OSError, ValueError):
+            data = {}
+        if not isinstance(data, dict):
+            data = {}
+        items = [i for i in data.get("items", []) if isinstance(i, dict) and i.get("kind") in KINDS]
+        run = data.get("run") if isinstance(data.get("run"), dict) else {}
+        return {"version": 1, "items": items,
+                "run": {"state": "idle", "started_at": None, "finished_at": None, "seen": True, "stopped": "", **run}}
 
-    def _save(self) -> None:
-        if self.path is None:
-            return
-        data = {"version": VERSION, "items": self.items, "paused": self.paused, "pause_reason": self.pause_reason,
-                "run": self.run, "summary": self.summary}
+    def _write(self, data: dict[str, Any]) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(self.path)
+
+    def _update(self, item_id: str, **changes: Any) -> dict[str, Any] | None:
+        with self._lock:
+            data = self._read()
+            for item in data["items"]:
+                if item["id"] == item_id:
+                    item.update(changes)
+                    self._write(data)
+                    return dict(item)
+        return None
+
+    # -- what the interface asks -------------------------------------------
+    def state(self) -> dict[str, Any]:
+        """The items with what the interface shows (match, video or export name, progress) and the summary."""
+        with self._lock:
+            data = self._read()
+        names: dict[str, dict[str, Any] | None] = {}
+        out = []
+        for item in data["items"]:
+            pid = item["project_id"]
+            if pid not in names:
+                try:
+                    names[pid] = self.jobs.store.get_project(pid)
+                except (NotFound, Exception):  # noqa: BLE001 - a broken match only loses its name
+                    names[pid] = None
+            out.append({**item, **self._describe(item, names[pid]),
+                        "seconds": _seconds(item.get("started_at"), item.get("finished_at"))})
+        return {"items": out, "run": data["run"], "summary": self._summary(data),
+                "keepawake": self.awake.active}
+
+    def _describe(self, item: dict[str, Any], project: dict[str, Any] | None) -> dict[str, Any]:
+        if project is None:
+            return {"project_name": "Gara eliminata", "label": "", "progress": None}
+        label, progress = "", None
         try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-            tmp.replace(self.path)
-        except OSError:
-            log.exception("night queue not saved")
+            if item["kind"] in ("analysis", "proxy"):
+                video = next((v for v in project["videos"] + project["clips"] if v["id"] == item["target"]), None)
+                label = video["file_name"] if video else "Video tolto dalla gara"
+                if video and item["status"] == "running":
+                    if item["kind"] == "proxy":
+                        progress = video["proxy_progress"]
+                    else:
+                        analysis = self.jobs.store.get_analysis(project["id"], video["id"])
+                        progress = analysis["progress"] if analysis else None
+            else:
+                job = self.jobs.store.get_export(project["id"], item["target"])
+                label = job["name"]
+                if item["status"] == "running":
+                    progress = job["progress"]
+        except NotFound:
+            label = "Export tolto" if item["kind"] == "export" else "Video tolto dalla gara"
+        return {"project_name": project["name"], "label": label, "progress": progress}
 
-    # -- the list -------------------------------------------------------------------------------------------------
+    @staticmethod
+    def _summary(data: dict[str, Any]) -> dict[str, Any]:
+        """The last run: what ended since it started, and what is still waiting."""
+        run = data["run"]
+        since = run.get("started_at")
+        ended = [i for i in data["items"] if since and i.get("finished_at") and i["finished_at"] >= since]
+        count = {s: sum(1 for i in ended if i["status"] == s) for s in ("done", "error", "skipped")}
+        return {**count, "waiting": sum(1 for i in data["items"] if i["status"] == "waiting"),
+                "started_at": since, "finished_at": run.get("finished_at"),
+                "seconds": _seconds(since, run.get("finished_at")), "stopped": run.get("stopped", "")}
 
-    def find(self, project_id: str, video_id: str) -> dict[str, Any] | None:
-        with self.lock:
-            return next((i for i in self.items if i["project_id"] == project_id and i["video_id"] == video_id), None)
+    def add(self, project_id: str, kind: str, target: str) -> dict[str, Any]:
+        if kind not in KINDS:
+            raise QueueError(f"Lavoro non valido: {kind}")
+        store = self.jobs.store
+        project = store.get_project(project_id)   # NotFound → 404
+        if kind == "export":
+            job = store.get_export(project_id, target)
+            if job["status"] != "queued":
+                raise QueueError("Questo export non è in attesa della coda.")
+        else:
+            video = next((v for v in project["videos"] + project["clips"] if v["id"] == target), None)
+            if video is None:
+                raise NotFound(target)
+            if kind == "proxy" and video["playable"]:
+                raise QueueError("Questo video si riproduce già: non serve la copia di lavoro.")
+        with self._lock:
+            data = self._read()
+            for item in data["items"]:
+                if (item["project_id"], item["kind"], item["target"]) == (project_id, kind, target) \
+                        and item["status"] in ("waiting", "running"):
+                    return dict(item)   # already queued: added once
+            item = {"id": uuid.uuid4().hex[:12], "project_id": project_id, "kind": kind, "target": target,
+                    "status": "waiting", "added_at": _now(), "started_at": None, "finished_at": None,
+                    "error": "", "note": ""}
+            data["items"].append(item)
+            self._write(data)
+        return item
 
-    def position(self, item_id: str) -> int:
-        """1 = the next one to run (or the one running)."""
-        with self.lock:
-            return next((n for n, i in enumerate(self.items, 1) if i["id"] == item_id), 0)
-
-    def add(self, project_id: str, video_id: str, previous: str | None) -> tuple[dict[str, Any], bool]:
-        """At the end, unless already in. `previous` = the pre-analysis state to go back to if it is taken out
-        ("done" when a finished one is redone, None when there was none). Returns the item and whether it is new."""
-        with self.lock:
-            found = self.find(project_id, video_id)
-            if found is not None:
-                return found, False
-            item = {"id": uuid.uuid4().hex[:12], "project_id": project_id, "video_id": video_id,
-                    "added_at": _now(), "previous": previous}
-            self.items.append(item)
-            self._save()
-            return item, True
-
-    def remove(self, item_id: str) -> dict[str, Any] | None:
-        with self.lock:
-            item = next((i for i in self.items if i["id"] == item_id), None)
-            if item is not None:
-                self.items.remove(item)
-                self._started.pop(item_id, None)
-                self._save()
-            return item
-
-    def drop(self, keep) -> list[dict[str, Any]]:
-        """Takes out the items for which `keep(item)` is false (match deleted, video taken away)."""
-        with self.lock:
-            gone = [i for i in self.items if i["id"] != self.running and not keep(i)]
-            if gone:
-                self.items = [i for i in self.items if i not in gone]
-                self._save()
-            return gone
+    def remove(self, item_id: str) -> None:
+        with self._lock:
+            data = self._read()
+            item = next((i for i in data["items"] if i["id"] == item_id), None)
+            if item is None:
+                raise NotFound(item_id)
+            if item["status"] == "running":
+                raise QueueError("Il lavoro è in corso: si ferma dalla sua pagina.")
+            data["items"].remove(item)
+            self._write(data)
+        if item["kind"] == "export" and item["status"] == "waiting":
+            # The export was prepared only for the queue: out of the queue it will never run.
+            try:
+                if self.jobs.store.get_export(item["project_id"], item["target"])["status"] == "queued":
+                    self.jobs.store.set_export_state(item["project_id"], item["target"], status="cancelled", error="")
+            except NotFound:
+                pass
 
     def reorder(self, ids: list[str]) -> None:
-        """The waiting items in this order; the one running stays first, ids not given keep their place at the end."""
-        with self.lock:
-            by_id = {i["id"]: i for i in self.items}
-            head = [by_id[self.running]] if self.running in by_id else []
-            wanted = [by_id[i] for i in dict.fromkeys(ids) if i in by_id and i != self.running]
-            rest = [i for i in self.items if i not in head and i not in wanted]
-            self.items = head + wanted + rest
-            self._save()
+        """The waiting items in the given order (the others keep their place, first)."""
+        with self._lock:
+            data = self._read()
+            waiting = {i["id"]: i for i in data["items"] if i["status"] == "waiting"}
+            if set(ids) != set(waiting):
+                raise QueueError("L'ordine non corrisponde ai lavori in attesa: ricarica la coda.")
+            others = [i for i in data["items"] if i["status"] != "waiting"]
+            data["items"] = others + [waiting[i] for i in ids]
+            self._write(data)
 
-    def set_paused(self, paused: bool, reason: str = "") -> None:
-        with self.lock:
-            self.paused = paused
-            self.pause_reason = reason if paused else ""
-            self._save()
-
-    # -- the run --------------------------------------------------------------------------------------------------
-
-    def next_item(self) -> dict[str, Any] | None:
-        """The item to start now, marked as running; None when paused, empty or one is already running."""
-        with self.lock:
-            if self.running is not None or self.paused or not self.items:
-                return None
-            item = self.items[0]
-            self.running = item["id"]
-            self._started[item["id"]] = time.monotonic()
-            if self.run is None:
-                self.run = {"started_at": _now(), "items": []}
-            self._save()
-            return item
-
-    def finished(self, item: dict[str, Any], status: str, reason: str = "", names: dict[str, str] | None = None) -> None:
-        """The running item is over: "done", "failed" or "skipped" go in the run and out of the list. "waiting" keeps
-        it first (the queue pauses: models missing), "interrupted" keeps it first for the next launch."""
-        with self.lock:
-            if self.running == item["id"]:
-                self.running = None
-            started = self._started.pop(item["id"], None)
-            if status in ("waiting", "interrupted"):
-                self._save()
-                return
-            if item in self.items:
-                self.items.remove(item)
-            if self.run is None:
-                self.run = {"started_at": _now(), "items": []}
-            self.run["items"].append({
-                "project_id": item["project_id"], "video_id": item["video_id"], "status": status, "reason": reason,
-                "duration_s": round(time.monotonic() - started, 1) if started is not None else None,
-                "finished_at": _now(), **(names or {}),
-            })
-            self._save()
-
-    def close_run(self) -> dict[str, Any] | None:
-        """When the list is empty and nothing runs: the run becomes the summary for the morning."""
-        with self.lock:
-            if self.items or self.running is not None or self.run is None:
-                return None
-            if self.run["items"]:
-                self.summary = {**self.run, "finished_at": _now(), "seen": False}
-            self.run = None
-            self._save()
-            return self.summary
+    def clear_finished(self) -> None:
+        with self._lock:
+            data = self._read()
+            data["items"] = [i for i in data["items"] if i["status"] in ("waiting", "running")]
+            self._write(data)
 
     def mark_seen(self) -> None:
-        with self.lock:
-            if self.summary is not None:
-                self.summary["seen"] = True
-                self._save()
+        with self._lock:
+            data = self._read()
+            data["run"]["seen"] = True
+            self._write(data)
 
-    def clear_summary(self) -> None:
-        with self.lock:
-            self.summary = None
-            self._save()
+    def forget_export(self, project_id: str, export_id: str) -> None:
+        """An export cancelled from its page while waiting: out of the queue."""
+        with self._lock:
+            data = self._read()
+            data["items"] = [i for i in data["items"]
+                             if not (i["kind"] == "export" and i["project_id"] == project_id
+                                     and i["target"] == export_id and i["status"] == "waiting")]
+            self._write(data)
 
-    def started_at(self, item_id: str) -> float | None:
-        with self.lock:
-            return self._started.get(item_id)
+    # -- running ----------------------------------------------------------
+    def start(self) -> dict[str, Any]:
+        with self._lock:
+            data = self._read()
+            if data["run"]["state"] == "running":
+                return self.state()
+            if not any(i["status"] == "waiting" for i in data["items"]):
+                raise QueueError("La coda è vuota: aggiungi almeno un lavoro.")
+            data["run"] = {"state": "running", "started_at": _now(), "finished_at": None, "seen": False, "stopped": ""}
+            self._write(data)
+            self._deferred.clear()
+        self.awake.start()
+        self._next()
+        return self.state()
 
-    def snapshot(self) -> dict[str, Any]:
-        with self.lock:
-            return {"items": [dict(i) for i in self.items], "paused": self.paused, "pause_reason": self.pause_reason,
-                    "running": self.running, "summary": dict(self.summary) if self.summary else None}
+    def stop(self) -> dict[str, Any]:
+        """No new job starts; the one in progress goes on to its end."""
+        with self._lock:
+            data = self._read()
+            if data["run"]["state"] == "running":
+                running = any(i["status"] == "running" for i in data["items"])
+                data["run"]["state"] = "stopping" if running else "idle"
+                data["run"]["stopped"] = "Fermata dall'analista."
+                if not running:
+                    data["run"]["finished_at"] = _now()
+                self._write(data)
+                if not running:
+                    self.awake.stop()
+        return self.state()
+
+    def resume(self) -> set[tuple[str, str, str]]:
+        """At startup: the item interrupted by a closing goes back to waiting at its place, and a queue that was
+        working starts again from it. Returns the jobs that belong to the queue (kind, match, target), which
+        the runner must not restart on its own."""
+        with self._lock:
+            data = self._read()
+            owned = set()
+            for item in data["items"]:
+                if item["status"] == "running":
+                    item.update(status="waiting", started_at=None,
+                                note="Ripresa dopo la chiusura di Trama Match.")
+                if item["status"] == "waiting":
+                    owned.add((item["kind"], item["project_id"], item["target"]))
+            restart = data["run"]["state"] == "running"
+            if data["run"]["state"] == "stopping":
+                data["run"].update(state="idle", finished_at=_now())
+            self._write(data)
+        store = self.jobs.store
+        waiting = "Interrotta alla chiusura di Trama Match: è ancora nella coda."
+        for kind, project_id, target in owned:
+            # What the closing left "running" in the match waits for the queue again.
+            try:
+                if kind == "export":
+                    # Its graphics are still in the work folder.
+                    if store.get_export(project_id, target)["status"] in ("pending", "running"):
+                        store.set_export_state(project_id, target, status="queued", progress=0)
+                elif restart:
+                    continue   # the queue starts it again itself
+                elif kind == "analysis":
+                    state = store.get_analysis(project_id, target)
+                    if state and state["status"] in ("pending", "running"):
+                        store.set_analysis_state(project_id, target, status="error", error=waiting)
+                elif store.get_video(project_id, target)["proxy_status"] in ("pending", "running"):
+                    store.set_proxy_state(project_id, target, status="error", error=waiting)
+            except NotFound:
+                pass
+        if restart:
+            self.awake.start()
+            self._next()
+        return owned
+
+    def _next(self) -> None:
+        """Starts the first waiting item, or ends the run when there is none left (or it was stopped)."""
+        if self.jobs.stopping:
+            return
+        with self._lock:
+            data = self._read()
+            run = data["run"]
+            if any(i["status"] == "running" for i in data["items"]):
+                return
+            pick = None
+            if run["state"] == "running":
+                if self._free(self.home) < MIN_FREE_BYTES:
+                    run["stopped"] = "Spazio su disco quasi esaurito: la coda si è fermata. Libera spazio e riavviala."
+                else:
+                    pick = next((i for i in data["items"]
+                                 if i["status"] == "waiting" and i["id"] not in self._deferred), None)
+            if pick is None:
+                if run["state"] != "idle":
+                    run.update(state="idle", finished_at=_now())
+                    self._write(data)
+                self.awake.stop()
+                return
+            pick.update(status="running", started_at=_now(), finished_at=None, error="", note="")
+            self._write(data)
+        self.jobs.submit_queued(self._run, pick["id"])
+
+    def _run(self, item_id: str) -> None:
+        with self._lock:
+            item = next((i for i in self._read()["items"] if i["id"] == item_id), None)
+        if item is None:
+            self._next()
+            return
+        try:
+            status, message = self._execute(item)
+        except Exception as exc:  # noqa: BLE001 - one failure never stops the others
+            log.exception("queue item %s failed", item_id)
+            status, message = "error", str(exc)
+        if self.jobs.stopping:
+            return   # closing: left "running", taken up again at the next launch
+        if status == "deferred":
+            self._deferred.add(item_id)
+            self._update(item_id, status="waiting", started_at=None, note=message)
+        else:
+            self._update(item_id, status=status, finished_at=_now(), error=message if status != "done" else "",
+                         note=message if status == "done" else "")
+        self._next()
+
+    def _execute(self, item: dict[str, Any]) -> tuple[str, str]:
+        """Runs one job in this thread (already the runner's line). Returns (status, message)."""
+        store, jobs = self.jobs.store, self.jobs
+        project_id, target = item["project_id"], item["target"]
+        try:
+            project = store.get_project(project_id)
+        except NotFound:
+            return "skipped", "La gara è stata eliminata."
+        if item["kind"] == "export":
+            try:
+                job = store.get_export(project_id, target)
+            except NotFound:
+                return "skipped", "L'export è stato tolto dall'elenco."
+            if job["status"] != "queued":
+                return "skipped", "L'export non è più in attesa (annullato o già fatto)."
+            store.set_export_state(project_id, target, status="pending", progress=0)
+            jobs.run_export_now(project_id, target)
+            job = store.get_export(project_id, target)
+            if job["status"] == "done":
+                return "done", ""
+            return ("skipped", "Annullato.") if job["status"] == "cancelled" else ("error", job["error"] or "Export non riuscito.")
+        video = next((v for v in project["videos"] + project["clips"] if v["id"] == target), None)
+        if video is None:
+            return "skipped", "Il video è stato tolto dalla gara."
+        if item["kind"] == "proxy":
+            if video["playable"] or (video["proxy_status"] == "done" and Path(video["proxy_path"]).is_file()):
+                return "done", "Già pronto."
+            if video["missing"]:
+                return "skipped", f"Video non trovato: {video['path']}"
+            jobs.run_proxy_now(project_id, target)
+            video = store.get_video(project_id, target)
+            return ("done", "") if video["proxy_status"] == "done" else ("error", video["proxy_error"] or "Copia di lavoro non riuscita.")
+        # Pre-analysis.
+        if video["missing"] and video["proxy_status"] != "done":
+            return "skipped", f"Video non trovato: {video['path']}"
+        if not jobs.models_installed():
+            return "deferred", MODELS_MISSING
+        if not jobs.run_analysis_now(project_id, target):
+            return "skipped", "La pre-analisi di questo video era già in corso."
+        analysis = store.get_analysis(project_id, target) or {}
+        if analysis.get("status") == "done":
+            return "done", ""
+        return "error", analysis.get("error") or "Pre-analisi non riuscita."
+

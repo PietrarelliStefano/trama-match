@@ -170,7 +170,7 @@ def test_the_job_runner_reloads_when_the_detector_option_changes():
 
     from trama_match import jobs
 
-    source = inspect.getsource(jobs.JobRunner._analyze_video)
+    source = inspect.getsource(jobs.JobRunner._run_analysis)
     assert 'opts["detector"]' in source and "options=opts" in source
 
 

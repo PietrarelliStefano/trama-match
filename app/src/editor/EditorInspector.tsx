@@ -7,6 +7,7 @@ import { darkens, GRAPHIC_LABELS, PALETTE, resize, RING_BAND, SPOT_BAND, sizeOf,
 import { controlsFor, GROUP_TITLES, groupOrder, groupSummary, loadOpen, saveOpen, type ControlId, type GroupId, type OpenGroups } from "./inspectorModel";
 import { dominantColor, isHex, type Side, type StudioLook, type StudioTheme } from "./theme";
 import { addToBench, editPlayer, FORMATIONS, LINEUP_LABEL, removeFromBench, setFormation, swapPlayers, toBench, toEleven, type LineupCard, type LineupPlayer } from "./lineupCard";
+import { isVertical, type Crop, type CropFollow, type VideoFormat } from "./crop";
 import { ANIM_PRESETS, FREEZE_PRESETS, itemLength, keyframeCount, SPEEDS, straightenArrow, titleLabel, type BannerInfo, type BannerSettings, type CardItem, type ClipItem, type TitleCard, type Graphic, type Item } from "./model";
 
 interface Props {
@@ -59,6 +60,19 @@ interface Props {
   hasRoster: boolean;
   /** Nothing in the sequence yet: the inspector explains how to start. */
   empty?: boolean;
+  /** Vertical and square formats (F6): the window of each clip and freeze frame. */
+  format?: VideoFormat;
+  crop?: CropControls;
+}
+
+export interface CropControls {
+  busy: boolean;
+  status: string;
+  /** Waiting for a click on the player in the picture. */
+  picking: boolean;
+  onCrop: (crop: Crop) => void;
+  onPickPlayer: () => void;
+  onFollowBall: () => void;
 }
 
 const num = (v: number) => Math.round(v * 100) / 100;
@@ -379,6 +393,46 @@ function BannerFields(props: Props & { item: Item }) {
   );
 }
 
+const FOLLOW_LABELS: Record<CropFollow, string> = { fixed: "Ferma", player: "Segue un giocatore", ball: "Segue il pallone" };
+
+/** Where the window of a vertical or square video stands on this clip: still, or following a player or the ball. */
+function CropFields({ item, format, controls }: { item: Item; format: VideoFormat; controls: CropControls }) {
+  const crop: Crop = item.crop ?? { x: 0.5 };
+  const follow: CropFollow = crop.follow && crop.track?.length ? crop.follow : "fixed";
+  const isClip = item.kind === "clip";
+  return (
+    <div className="field ei-crop">
+      <span>Inquadratura {format}</span>
+      <div className="ei-chips" role="group" aria-label="Inquadratura">
+        <button className={`btn sm${follow === "fixed" && !controls.picking ? " on" : ""}`} onClick={() => controls.onCrop({ ...crop, follow: "fixed" })}>Ferma</button>
+        {isClip && (
+          <button id="ei-crop-player" className={`btn sm${follow === "player" || controls.picking ? " on" : ""}`} disabled={controls.busy} onClick={controls.onPickPlayer}
+            title="Clicca poi il giocatore nell'anteprima: la finestra lo segue da quel momento">
+            Segui un giocatore
+          </button>
+        )}
+        {isClip && (
+          <button id="ei-crop-ball" className={`btn sm${follow === "ball" ? " on" : ""}`} disabled={controls.busy} onClick={controls.onFollowBall}
+            title="Dalla pre-analisi AI: la finestra segue il pallone e salta agli stacchi di regia">
+            Segui il pallone
+          </button>
+        )}
+      </div>
+      {follow === "fixed" && (
+        <label className="ei-crop-range">
+          <span className="muted">Posizione</span>
+          <input id="ei-crop-x" type="range" min={0} max={1} step={0.005} value={crop.x} onChange={(e) => controls.onCrop({ ...crop, x: Number(e.target.value), follow: "fixed" })} />
+        </label>
+      )}
+      <span className="muted ei-crop-note">
+        {controls.busy ? "Tracciamento in corso…"
+          : controls.picking ? "Clicca il giocatore da seguire nell'anteprima."
+          : controls.status || (follow !== "fixed" ? `${FOLLOW_LABELS[follow]}; si ferma al bordo del fotogramma.` : "La parte chiara dell'anteprima è quella che esce.")}
+      </span>
+    </div>
+  );
+}
+
 function ItemPanel(props: Props & { item: Item }) {
   const { item, isFirst, sourceEvent, stale, onItem, onTrimTo, onDeleteItem, onDuration } = props;
   const clip = item.kind === "clip" ? (item as ClipItem) : null;
@@ -399,6 +453,8 @@ function ItemPanel(props: Props & { item: Item }) {
         )}
       </label>
       )}
+
+      {isVertical(props.format) && props.crop && item.kind !== "card" && <CropFields item={item} format={props.format} controls={props.crop} />}
 
       {props.banner?.on && item.kind !== "card" && <BannerFields {...props} />}
 

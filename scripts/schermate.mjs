@@ -126,35 +126,6 @@ try {
     ["06-export", `#/p/${project.id}/export`],
     ["07-report", `#/p/${project.id}/report`],
   ];
-  // F7: the night queue with one pre-analysis running, three waiting and a summary. Without AI models here the
-  // engine would only pause it: the answer of /api/queue is given by the script.
-  const fakeQueue = () => {
-    const ago = (h, m) => new Date(Date.now() - (h * 60 + m) * 60000).toISOString();
-    const row = (id, n, name, part, file, status, progress = 0) => ({
-      id, position: n, project_id: project.id, project_name: name, video_id: `v${n}`, video_name: file, part,
-      duration: 2900, added_at: ago(1, 0), status, progress, elapsed_s: status === "running" ? 1260 : null,
-    });
-    const done = (name, part, status, reason, minutes) => ({
-      project_id: project.id, video_id: name, project_name: name, video_name: "partita.mp4", part, status, reason,
-      duration_s: minutes * 60, finished_at: ago(8, 0),
-    });
-    return {
-      items: [
-        row("a", 1, "Frosinone – Sassuolo", "1° tempo", "frosinone-sassuolo-1t.mp4", "running", 0.42),
-        row("b", 2, "Frosinone – Sassuolo", "2° tempo", "frosinone-sassuolo-2t.mp4", "waiting"),
-        row("c", 3, "Lecce – Pisa", "Partita intera", "lecce-pisa.mkv", "waiting"),
-        row("d", 4, "Roma – Lazio", "1° tempo", "roma-lazio-1t.mp4", "waiting"),
-      ],
-      paused: false, pause_reason: "", awake: true,
-      others: [{ kind: "export", label: "Export", project_id: project.id, project_name: "Frosinone – Sassuolo" }],
-      summary: {
-        started_at: ago(12, 0), finished_at: ago(7, 48), seen: true,
-        items: [done("Udinese – Genoa", "1° tempo", "done", "", 41), done("Udinese – Genoa", "2° tempo", "done", "", 43),
-          done("Como – Verona", "Partita intera", "skipped", "Video non trovato: /Volumes/Partite/como-verona.mp4", 0),
-          done("Torino – Cagliari", "1° tempo", "failed", "Disco pieno: libera spazio e riavvia la coda.", 12)],
-      },
-    };
-  };
   // Gare also at 1440 px, the width where a capped page left empty bands at the sides (EM6).
   {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
@@ -182,13 +153,6 @@ try {
         await page.waitForTimeout(400);
         await page.screenshot({ path: path.join(out, `01c-nuova-gara-${suffix}.png`) });
         await page.keyboard.press("Escape");
-        // F7: the night queue window.
-        await page.route("**/api/queue", (route) => route.fulfill({ json: fakeQueue() }));
-        await page.getByRole("button", { name: /^Coda/ }).first().click();
-        await page.waitForTimeout(500);
-        await page.screenshot({ path: path.join(out, `01g-coda-${suffix}.png`) });
-        await page.keyboard.press("Escape");
-        await page.unroute("**/api/queue");
         // F8: the card's buttons, «Esporta la gara», «Importa una gara».
         await page.locator(".match-card").first().hover();
         await page.waitForTimeout(200);
