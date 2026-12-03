@@ -174,6 +174,85 @@ Report che usa solo gare di altri.
 - Interfaccia: test della logica pura (nome del file, messaggi), schermate di Gare col menu della scheda e della
   finestra di importazione.
 
+### 3.0c Coda notturna (F7, dicembre 2026)
+
+**Obiettivo.** «Analizza queste tre partite stanotte»: si mettono in fila le pre-analisi di più gare, si lascia il Mac
+acceso, al mattino un riepilogo dice cosa è fatto e cosa no.
+
+**Come funziona oggi (da cui si parte).** Il `JobRunner` fa già un lavoro alla volta, ma la fila sta solo in memoria
+(un `ThreadPoolExecutor`): non si vede, non si riordina, e alla riapertura le pre-analisi interrotte ripartono
+nell'ordine in cui escono le gare dall'elenco. Gli export non ripartono (le grafiche le prepara l'interfaccia).
+
+**Requisiti.**
+- **«Coda»** in Gare: pulsante nella testata con il numero dei lavori in attesa (`Coda 3`), che apre una finestra con:
+  - il lavoro in corso, con gara, video, avanzamento e tempo trascorso;
+  - i lavori in attesa, ordinabili con «Su», «Giù» e «In cima», e «Togli» per toglierne uno;
+  - **«Aggiungi gare…»**: elenco delle gare con video non ancora analizzati, da spuntare; ogni gara aggiunge le
+    pre-analisi dei suoi video che non ne hanno una fatta (le clip esterne no). Una gara già in coda non si ripete;
+  - **«Metti in pausa» / «Avvia»**: in pausa i lavori restano in fila e non parte il successivo (quello in corso finisce).
+    Così si riempie la coda di giorno e la si avvia prima di uscire;
+  - il **riepilogo dell'ultima coda** (vedi sotto).
+- **Cosa entra nella coda**: le pre-analisi. Sono gli unici lavori lunghi (decine di minuti l'una) e gli unici che ha
+  senso ordinare. Anche «Avvia la pre-analisi» di Analisi aggiunge in fondo alla stessa coda, e l'avviso dice in che
+  posizione è. Proxy, export e importazioni restano come oggi: partono subito tra un lavoro della coda e l'altro, perché
+  l'analista li aspetta adesso. La finestra li mostra in testa, come «Prima della coda», senza poterli spostare. Il
+  piano diceva «pre-analisi, proxy, export»: i proxy si fanno da soli quando si aggiunge un video, e un export in coda
+  dovrebbe tenere su disco per ore le grafiche già preparate.
+- **Sempre uno alla volta**: la coda manda al `JobRunner` il lavoro successivo solo quando il precedente è finito,
+  quindi riordinare vale fino all'ultimo momento.
+- **Il Mac non va in stop** mentre la coda lavora: sul Mac il motore avvia `caffeinate -i -w <pid del motore>` quando
+  la coda ha lavori e non è in pausa, e lo chiude quando la coda si svuota o va in pausa. La finestra lo ricorda:
+  «Lascia il Mac collegato alla corrente: con il coperchio chiuso va in stop comunque».
+- **Riepilogo al mattino**: quando la coda si svuota dopo aver lavorato, il motore salva un riepilogo: quando è
+  iniziata e finita, poi per ogni lavoro gara, video, esito (fatto / non riuscito / saltato), motivo e durata. Alla
+  successiva apertura di Gare un avviso dice per esempio «Coda finita alle 04:12: 5 pre-analisi fatte, 1 non riuscita»,
+  con «Vedi il riepilogo». Il riepilogo resta nella finestra della coda finché non se ne fa uno nuovo o lo si chiude con
+  «Togli il riepilogo».
+
+**Modello dati.** La coda vive in `$TRAMA_MATCH_HOME/coda.json`, non dentro una gara: lavori in ordine (`id`, gara,
+video, quando è stato aggiunto), stato della pausa, ultimo riepilogo. Si scrive su un file temporaneo e poi si rinomina,
+come i report. Lo stato di ogni pre-analisi resta nel `project.db` come oggi (`pending` mentre è in coda). Togliere un
+lavoro dalla coda riporta la pre-analisi a com'era: `done` se il file c'era già, altrimenti nessuna. Motore
+`engine/trama_match/night_queue.py` (logica e file), usato dal `JobRunner`; rotte in un modulo nuovo
+`api/routes/queue.py`:
+- `GET /api/queue`: lavori con nomi e avanzamento, pausa, `caffeinate` attivo, riepilogo;
+- `POST /api/queue/items` (corpo: `project_ids`, oppure gara e video);
+- `DELETE /api/queue/items/{id}`;
+- `PUT /api/queue/order` (gli id nel nuovo ordine);
+- `POST /api/queue/pause`, `POST /api/queue/start`;
+- `DELETE /api/queue/summary`.
+
+`POST …/videos/{id}/analysis` passa dalla coda e risponde con la posizione. L'interfaccia legge la coda con
+`lib/jobs.ts` (stesso ritmo di oggi, nessun polling a parte); Workspace e `JobsIndicator` continuano a mostrare i lavori
+della gara aperta.
+
+**Casi limite.**
+- **App chiusa a metà**: alla riapertura riparte il lavoro interrotto, poi gli altri nell'ordine salvato. Le pre-analisi
+  rimaste `pending` di versioni precedenti, che non sono in `coda.json`, si aggiungono in fondo.
+- **Video mancante** (disco staccato): quel lavoro è «saltato: video non trovato» e si passa al successivo.
+- **Modelli AI assenti**: il lavoro resta in coda e la coda va in pausa con il motivo. Un 409 alla richiesta, come oggi.
+- **Disco pieno**: il lavoro è «non riuscito: disco pieno» e la coda va in pausa, perché fallirebbero anche i successivi.
+- **Gara eliminata, o video tolto, mentre è in coda**: i suoi lavori spariscono dalla coda.
+- **Lavoro già in corso tolto dalla coda**: si annulla come un export (`CancelToken`) e la pre-analisi torna com'era.
+- **`coda.json` illeggibile**: si riparte da una coda vuota senza bloccare l'avvio, e le pre-analisi `pending` dei
+  `project.db` vengono rimesse in fila; nel registro resta una riga.
+
+**Fuori ambito (per ora).** Partenza a un'ora fissata («alle 23:00»); export in coda; più lavori insieme.
+
+**Accettazione.**
+- **Test del motore con tre gare finte** (pre-analisi simulata):
+  - l'ordine è rispettato, anche dopo un riordino fatto mentre lavora;
+  - un fallimento non ferma gli altri;
+  - il video mancante viene saltato;
+  - i modelli assenti mettono in pausa;
+  - la pausa e l'avvio funzionano;
+  - riaprendo dopo una chiusura a metà si riparte dal lavoro interrotto;
+  - il riepilogo è giusto (esiti, motivi, durate);
+  - togliere un lavoro riporta la pre-analisi a com'era.
+- **`caffeinate`**: avviato e chiuso al momento giusto (comando finto nei test).
+- **Interfaccia**: test della logica pura (testi del riepilogo, posizione in coda, ordinamento); schermate della finestra
+  della coda con un lavoro in corso, tre in attesa e un riepilogo.
+
 ### 3.1 Pagina **Gara** (generazione della partita)
 
 - **Video**: si allegano uno o più file, indicando la parte di gara di ciascuno (1T, 2T, supplementari). Il video viene **riferito**, non copiato: il progetto memorizza il percorso del file. In background vengono generati un *proxy* leggero e le miniature per lo scorrimento rapido.
