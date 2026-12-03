@@ -43,10 +43,11 @@ def register(app: FastAPI, ctx: Context) -> None:
         if not vision_models.describe(settings.home)["installed"]:
             raise HTTPException(409, "Modelli AI non installati: esegui scripts/install-ai.sh dalla cartella di Trama Match")
         current = store.get_analysis(project_id, video_id)
-        if current and current["status"] in ("pending", "running"):
-            return current
-        jobs.enqueue_analysis(project_id, video_id)
-        return store.get_analysis(project_id, video_id)
+        if not (current and current["status"] in ("pending", "running")):
+            jobs.enqueue_analysis(project_id, video_id)   # at the end of the night queue (F7)
+        state = store.get_analysis(project_id, video_id)
+        # Where it is in the queue (1 = running or next): the interface says «In coda: 3ª».
+        return {**state, "queue_position": jobs.queue_position(project_id, video_id)} if state else None
 
     @app.get("/api/projects/{project_id}/videos/{video_id}/analysis")
     def get_analysis(project_id: str, video_id: str) -> dict[str, Any] | None:

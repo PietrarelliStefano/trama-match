@@ -96,3 +96,4 @@
 @media (max-width: 640px) {
   .projects-import { display: none; }
 }
+.queue-count { color: var(--muted); }

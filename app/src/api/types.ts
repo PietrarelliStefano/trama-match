@@ -92,6 +92,65 @@ export interface ProjectSummary {
   work?: ProjectWork;
 }
 
+/** A pre-analysis in the night queue (F7). */
+export interface QueueItem {
+  id: string;
+  position: number;
+  project_id: string;
+  project_name: string;
+  video_id: string;
+  video_name: string;
+  part: string;
+  duration: number;
+  added_at: string;
+  status: "running" | "waiting";
+  progress: number;
+  elapsed_s: number | null;
+}
+
+/** One line of the morning summary. */
+export interface QueueResult {
+  project_id: string;
+  video_id: string;
+  project_name?: string;
+  video_name?: string;
+  part?: string;
+  status: "done" | "failed" | "skipped";
+  reason: string;
+  duration_s: number | null;
+  finished_at: string;
+}
+
+export interface QueueSummary {
+  started_at: string;
+  finished_at: string;
+  seen: boolean;
+  items: QueueResult[];
+}
+
+/** The night queue: what runs before it (proxies, exports, imports), its pre-analyses, the pause, the last summary. */
+export interface NightQueueState {
+  items: QueueItem[];
+  paused: boolean;
+  pause_reason: string;
+  /** The Mac is kept awake (caffeinate). */
+  awake: boolean;
+  summary: QueueSummary | null;
+  others: { kind: "proxy" | "export" | "import"; label: string; project_id: string; project_name: string }[];
+}
+
+/** A match «Aggiungi gare…» offers: videos still without a pre-analysis. */
+export interface QueueCandidate {
+  project_id: string;
+  name: string;
+  match_date: string;
+  competition: string;
+  videos: number;
+  duration: number;
+  /** Of those, how many have their file missing (they would be skipped). */
+  missing: number;
+}
+
 /** «Importa una gara…» (F8): the new match, how many reports came with it, how many videos are still to find. */
 export interface MatchImport {
   project: Project;
@@ -276,6 +335,8 @@ export interface AnalysisInfo {
   has_data: boolean;
   created_at: string;
   finished_at: string | null;
+  /** Only in the answer of «Avvia la pre-analisi»: where it is in the night queue (1 = running or next). */
+  queue_position?: number;
 }
 
 /**

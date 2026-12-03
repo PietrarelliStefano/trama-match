@@ -32,6 +32,9 @@ EVENT_COLUMNS = {
 }
 VIDEO_FIELDS = ("part", "position", "kickoff_offset", "second_half")
 PARTS = ("1T", "2T", "1TS", "2TS", "RIG", "ALTRO", "CLIP")
+# What the analyst reads for each part (as PART_LABELS of app/src/api/types.ts).
+PART_LABELS = {"1T": "1° tempo", "2T": "2° tempo", "1TS": "1° supplementare", "2TS": "2° supplementare",
+               "RIG": "Rigori", "ALTRO": "Partita intera", "CLIP": "Clip"}
 # A video that is not part of the match: only the editor's montage can use it.
 EXTERNAL_PART = "CLIP"
 # The picture on the match's card (poster.py), in the match's cache folder.
@@ -539,6 +542,16 @@ class ProjectStore:
                 "ON CONFLICT(video_id) DO UPDATE SET status='pending', progress=0, error='', finished_at=NULL",
                 (video_id, _now()),
             )
+
+    def restore_analysis(self, project_id: str, video_id: str, previous: str | None) -> None:
+        """A pre-analysis taken out of the night queue goes back to what it was: done if its file was already there
+        (a redo that did not happen), otherwise none."""
+        self.get_video(project_id, video_id)
+        with self._closing(project_id) as conn, conn:
+            if previous == "done" and self.analysis_path(project_id, video_id).is_file():
+                conn.execute("UPDATE analysis SET status='done', progress=1, error='' WHERE video_id=?", (video_id,))
+            else:
+                conn.execute("DELETE FROM analysis WHERE video_id=?", (video_id,))
 
     def set_analysis_state(self, project_id: str, video_id: str, *, status: str, progress: float | None = None,
                            error: str = "", stats: dict[str, Any] | None = None,

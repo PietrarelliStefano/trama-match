@@ -12,6 +12,8 @@ import type {
   SportscodeSettings,
   MatchFile,
   MatchImport,
+  NightQueueState,
+  QueueCandidate,
   AiStatus, AnalysisData, AnalysisInfo, ClaudeStatus, LineupMatch, OpenForm, ReportBlock, ReportDoc, ReportListItem, ReportPreviewInfo, ReportSummary, TeamForm, TeamSquad, EventOps, ExportJob, FsListing, Health, Part, Player, Project, ProjectInput, ProjectSummary, ProjectWork, Sequence, TagEvent, TeamSide, Video,
 } from "./types";
 
@@ -135,6 +137,16 @@ export const api = {
   updateProject: (id: string, patch: Partial<ProjectInput> & { analysis_team?: "" | TeamSide; rules_profile?: string; rules_overrides?: Record<string, number | boolean> }) =>
     request<Project>("PATCH", `/api/projects/${enc(id)}`, patch),
   deleteProject: (id: string) => request<void>("DELETE", `/api/projects/${enc(id)}`),
+  /** The night queue (F7). */
+  nightQueue: () => request<NightQueueState>("GET", "/api/queue"),
+  queueCandidates: () => request<QueueCandidate[]>("GET", "/api/queue/candidates"),
+  addToQueue: (projectIds: string[]) => request<NightQueueState & { added: number }>("POST", "/api/queue/items", { project_ids: projectIds }),
+  removeFromQueue: (itemId: string) => request<void>("DELETE", `/api/queue/items/${enc(itemId)}`),
+  reorderQueue: (ids: string[]) => request<NightQueueState>("PUT", "/api/queue/order", { ids }),
+  pauseQueue: () => request<NightQueueState>("POST", "/api/queue/pause"),
+  startQueue: () => request<NightQueueState>("POST", "/api/queue/start"),
+  queueSummarySeen: () => request<void>("POST", "/api/queue/summary/seen"),
+  clearQueueSummary: () => request<void>("DELETE", "/api/queue/summary"),
   /** «Esporta la gara…» (F8): one .zip in the folder (empty = the Desktop); never the videos. */
   exportProject: (id: string, folder: string) => request<MatchFile>("POST", `/api/projects/${enc(id)}/export`, { folder }),
   /** «Importa una gara…» (F8): always a new match. */

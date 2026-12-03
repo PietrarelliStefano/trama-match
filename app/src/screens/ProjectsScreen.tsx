@@ -15,6 +15,8 @@ import { formatDate, formatDuration } from "../lib/format";
 import { navigate } from "../lib/router";
 import { MatchPoster } from "./MatchPoster";
 import { ExportMatchDialog, ImportMatch } from "./MatchTransfer";
+import { NightQueueDialog } from "./NightQueue";
+import { queueCount, summaryHeadline, useNightQueue } from "../lib/nightQueue";
 import { NewMatchDialog } from "./NewMatchDialog";
 import { nextStep, workChips, workStage, type NextStep } from "./workStatus";
 import "./ProjectsScreen.css";
@@ -65,6 +67,19 @@ export function ProjectsScreen() {
   // «Importa una gara…» / «Esporta la gara…» (F8).
   const [importing, setImporting] = useState(false);
   const [exporting, setExporting] = useState<ProjectSummary | null>(null);
+  // The night queue (F7): the button with its count, its window, the morning notice.
+  const queue = useNightQueue();
+  const [queueOpen, setQueueOpenRaw] = useState(false);
+  const setQueueOpen = (open: boolean) => {
+    setQueueOpenRaw(open);
+    if (open) void queue.reload();   // what is true now, not what was read up to 6 s ago
+  };
+  const summary = queue.state?.summary;
+  useEffect(() => {
+    if (!summary || summary.seen) return;
+    notify(summaryHeadline(summary), { tone: summary.items.some((i) => i.status !== "done") ? "warn" : "ok", ms: 20000, action: { label: "Vedi il riepilogo", run: () => setQueueOpen(true) } });
+    void api.queueSummarySeen().then(queue.reload, () => undefined);
+  }, [summary?.finished_at, summary?.seen]); // eslint-disable-line react-hooks/exhaustive-deps
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<SortKey>(readSort);
 
@@ -161,6 +176,9 @@ export function ProjectsScreen() {
           </button>
           <button className="btn ghost sm projects-key" onClick={() => commands.run("help:shortcuts")} title="Scorciatoie da tastiera (?)" aria-label="Scorciatoie da tastiera">
             <Icon icon={Keyboard} />
+          </button>
+          <button className="btn" onClick={() => setQueueOpen(true)} title="Pre-analisi di più gare, una dopo l'altra (anche di notte)">
+            Coda{queueCount(queue.state) > 0 && <span className="num queue-count"> {queueCount(queue.state)}</span>}
           </button>
           <button className="btn projects-import" onClick={() => setImporting(true)} title="Apri un file .zip fatto con «Esporta la gara…»">
             Importa una gara…
@@ -311,6 +329,7 @@ export function ProjectsScreen() {
         </ul>
       </main>
 
+      {queueOpen && <NightQueueDialog state={queue.state} onState={queue.set} reload={queue.reload} onClose={() => setQueueOpen(false)} />}
       {importing && <ImportMatch onClose={() => setImporting(false)} />}
       {exporting && <ExportMatchDialog project={exporting} onClose={() => setExporting(null)} />}
       {sampling && <SampleDialog onClose={() => setSampling(false)} onCreated={open} />}

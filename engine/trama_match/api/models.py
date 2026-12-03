@@ -74,6 +74,16 @@ class PathIn(BaseModel):
     path: str = Field(min_length=1)
 
 
+class QueueAddIn(BaseModel):
+    """«Aggiungi gare…» of the night queue: the pre-analyses still to do of these matches."""
+    project_ids: list[str] = Field(min_length=1, max_length=200)
+
+
+class QueueOrderIn(BaseModel):
+    """The waiting items of the night queue in their new order."""
+    ids: list[str] = Field(max_length=2000)
+
+
 class MatchExportIn(BaseModel):
     """«Esporta la gara…»: the folder the file goes in (empty = the Desktop)."""
     folder: str = ""

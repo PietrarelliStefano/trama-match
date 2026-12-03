@@ -229,7 +229,7 @@ def test_the_job_runner_hands_the_installation_options_to_the_analysis():
 
     from trama_match import jobs
 
-    source = inspect.getsource(jobs.JobRunner._run_analysis)
+    source = inspect.getsource(jobs.JobRunner._analyze_video)
     assert "vision_options.load(self.home)" in source and "diagnose=True" in source
 
 

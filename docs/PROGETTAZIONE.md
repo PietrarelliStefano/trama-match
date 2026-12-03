@@ -176,6 +176,9 @@ Report che usa solo gare di altri.
 
 ### 3.0c Coda notturna (F7, dicembre 2026)
 
+*Fatta il 3/12/2026 (dettagli in `docs/STATO.md`). Differenze dalla specifica: nessuna nel comportamento; «Metti in pausa»
+resta attivo anche a coda vuota (così la coda si ferma prima di aggiungere gare la sera e si avvia a mano).*
+
 **Obiettivo.** «Analizza queste tre partite stanotte»: si mettono in fila le pre-analisi di più gare, si lascia il Mac
 acceso, al mattino un riepilogo dice cosa è fatto e cosa no.
 

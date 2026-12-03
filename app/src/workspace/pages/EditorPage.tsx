@@ -327,9 +327,11 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
       for (;;) {
         await new Promise((resolve) => window.setTimeout(resolve, 2000));
         const info = await api.getAnalysis(project.id, videoId);
-        if (info?.status === "error") throw new Error(info.error || "Pre-analisi non riuscita");
-        if (info?.status === "done") break;
-        setAnalysisStatus(`Pre-analisi… ${Math.round((info?.progress ?? 0) * 100)}%`);
+        if (!info) throw new Error("Pre-analisi tolta dalla coda");
+        if (info.status === "error") throw new Error(info.error || "Pre-analisi non riuscita");
+        if (info.status === "done") break;
+        // Behind other matches in the night queue (F7) it waits: say so instead of a 0% that never moves.
+        setAnalysisStatus(info.status === "pending" ? "Pre-analisi in coda…" : `Pre-analisi… ${Math.round(info.progress * 100)}%`);
       }
       for (const key of [...boxCache.current.keys()]) if (key.startsWith(`${videoId}:`)) boxCache.current.delete(key);
       ground.forget(videoId);
