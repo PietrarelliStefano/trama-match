@@ -174,6 +174,30 @@ Report che usa solo gare di altri.
 - Interfaccia: test della logica pura (nome del file, messaggi), schermate di Gare col menu della scheda e della
   finestra di importazione.
 
+### 3.0ter Coda delle gare (F7, dicembre 2026)
+
+**Obiettivo.** «Analizza queste tre partite stanotte»: lavori lunghi di più gare uno dopo l'altro, senza restare davanti al Mac.
+
+**Requisiti.**
+- In Gare, pulsante **«Coda»** in testata (con il numero dei lavori in attesa o in corso) → finestra «Coda delle gare»: elenco numerato dei lavori (tipo, gara, video o export, stato, avanzamento, durata, motivo dell'errore), frecce su/giù per l'ordine dei lavori in attesa, «Togli», «Avvia la coda», «Ferma dopo il lavoro in corso», «Togli i finiti».
+- Lavori: **pre-analisi** di un video, **copia di lavoro** (proxy) di un video che il browser non riproduce, **export**. I primi due si aggiungono dalla finestra (si sceglie la gara, poi il video; una pre-analisi già fatta si può rifare, ed è detto); gli export con **«Metti in coda»** nella pagina Export: le grafiche si preparano subito (servono la pagina e il canvas), il lavoro lungo (ffmpeg) lo fa la coda. Un export in attesa ha lo stato `queued` («In attesa della coda»), si annulla dalla sua pagina come gli altri.
+- **Uno alla volta**: la coda non ha un esecutore suo, mette il lavoro successivo nella fila unica del `JobRunner` solo quando il precedente è finito. Un lavoro avviato a mano dalla sua pagina si mette in fila come oggi.
+- **Mac sveglio**: finché la coda lavora gira `caffeinate -i -w <pid del motore>` (solo sul Mac; finisce da solo se il motore muore). A coperchio chiuso il Mac va in stop comunque: la finestra lo dice.
+- **Riepilogo al mattino**: ogni lavoro tiene stato, inizio, fine, motivo; la corsa tiene inizio, fine e perché si è fermata. In Gare, a coda finita e non ancora vista, una riga «Coda finita: 2 fatti, 1 non riuscito, 1 saltato» con «Vedi il riepilogo»; aprendo la finestra il riepilogo risulta letto.
+
+**Modello dati.** File `$TRAMA_MATCH_HOME/coda.json` (scritto per intero su un file temporaneo e rinominato): `items` (id, gara, tipo, bersaglio, stato `waiting | running | done | error | skipped`, aggiunto, iniziato, finito, errore, nota) e `run` (`idle | running | stopping`, inizio, fine, letto, motivo dell'arresto). Lo stato di ogni lavoro resta nel `project.db` come oggi (analisi, proxy, export); per gli export solo il valore nuovo `queued` della colonna `status`, senza migrazione.
+
+**API.** `GET /api/queue`; `POST /api/queue/items {project_id, kind, target}` (lo stesso lavoro già in attesa non si duplica); `DELETE /api/queue/items/{id}`; `PUT /api/queue/order {ids}` (i soli lavori in attesa, tutti); `POST /api/queue/start | stop | clear | seen`. Richieste rifiutate → 409 col motivo. `POST /api/projects/{id}/exports` accetta `queue: true`.
+
+**Casi limite.**
+- App chiusa a metà: il lavoro interrotto torna «in attesa» al suo posto e, se la coda stava lavorando, all'avvio riparte da lui; il `JobRunner` non lo riavvia per conto suo (niente doppioni). Se la coda era stata fermata, il lavoro interrotto resta in coda e nella gara risulta «interrotto».
+- Video mancante (e nessuna copia di lavoro) → **saltato** con il percorso; gara o video eliminati → saltato.
+- Disco: prima di ogni lavoro servono almeno 2 GB liberi nella cartella dati, altrimenti la coda si ferma con «Spazio su disco quasi esaurito» (tutto ciò che segue fallirebbe).
+- Modelli AI assenti: la pre-analisi **resta in coda** con la nota, gli altri lavori vanno avanti; riavviando la coda dopo l'installazione riparte.
+- Un fallimento non ferma gli altri. Gli avanzi degli export in attesa non vengono puliti dopo un giorno come gli altri.
+
+**Accettazione.** `engine/tests/test_night_queue.py`: tre gare (più una con il video sparito) in un ordine scelto, un fallimento che non ferma gli altri, riepilogo con conteggi e durate, `caffeinate` acceso e spento; modelli assenti; doppioni e richieste sbagliate; export in coda eseguito e annullato; disco pieno; «Ferma» che lascia finire il lavoro in corso; chiusura a metà con ripresa dal lavoro interrotto, una volta sola.
+
 ### 3.1 Pagina **Gara** (generazione della partita)
 
 - **Video**: si allegano uno o più file, indicando la parte di gara di ciascuno (1T, 2T, supplementari). Il video viene **riferito**, non copiato: il progetto memorizza il percorso del file. In background vengono generati un *proxy* leggero e le miniature per lo scorrimento rapido.

@@ -1,0 +1,20 @@
+/* «Coda delle gare» (F7). */
+.nq-hint { margin: 0 0 12px; font-size: var(--fs-sm); }
+.nq-summary { display: grid; gap: 4px; padding: 10px 12px; margin-bottom: 12px; border: 1px solid var(--line); background: var(--panel-2); font-size: var(--fs-sm); }
+.nq-stopped { color: var(--warn); }
+.nq-failed { margin: 4px 0 0; padding-left: 18px; color: var(--muted); }
+.nq-list { list-style: none; margin: 0 0 14px; padding: 0; display: grid; gap: 6px; }
+.nq-item { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto auto; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); background: var(--panel-2); }
+.nq-item.done, .nq-item.skipped { opacity: 0.8; }
+.nq-pos { color: var(--muted); text-align: right; }
+.nq-main { display: grid; gap: 4px; min-width: 0; }
+.nq-title { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+.nq-match { white-space: nowrap; }
+.nq-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); }
+.nq-detail { font-size: var(--fs-xs); color: var(--muted); }
+.nq-detail.error { color: var(--danger); }
+.nq-actions { display: flex; gap: 2px; }
+.nq-add { display: grid; gap: 8px; margin-top: 18px; }
+.nq-candidates { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.nq-candidates li { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: var(--fs-sm); }
+.projects-queue .num { margin-left: 6px; }

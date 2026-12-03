@@ -56,7 +56,7 @@ export function prepProgress(done: number, total: number, share: number): number
 /** The bar of a job the engine is rendering, after a preparation that took `share` of the whole. */
 export function jobProgress(job: Pick<ExportJob, "status" | "progress">, share = 0): number {
   if (job.status === "done") return 1;
-  if (job.status === "pending") return clamp(share);
+  if (job.status === "pending" || job.status === "queued") return clamp(share);
   return clamp(share + (1 - share) * clamp(job.progress));
 }
 
@@ -68,6 +68,7 @@ export function prepText(done: number, total: number): string {
 /** The step of a job in words: the engine's own («Clip 3 di 8», «Unisco») while it runs. */
 export function stepText(job: Pick<ExportJob, "status" | "step">): string {
   switch (job.status) {
+    case "queued": return "Nella coda delle gare: parte quando la avvii (Gare › Coda)";
     case "pending": return "In coda: parte appena finisce il lavoro in corso";
     case "running": return job.step || "Avvio";
     case "cancelled": return "Annullato: nessun file è stato lasciato nella cartella";
@@ -76,6 +77,7 @@ export function stepText(job: Pick<ExportJob, "status" | "step">): string {
 }
 
 export const STATUS_LABELS: Record<ExportJob["status"], string> = {
+  queued: "In attesa della coda",
   pending: "In coda",
   running: "In corso",
   done: "Pronto",
