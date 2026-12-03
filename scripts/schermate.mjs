@@ -4,10 +4,10 @@
 //
 // Serve l'interfaccia costruita (cd app && npm run build) e il motore installato (engine/.venv). Lo script avvia il
 // motore su una cartella dati temporanea, crea una gara di prova (video WebM sintetico, rose, tag, proposte, un montaggio
-// e un report) e fotografa Gare, Gara, Analisi (Taggare e Rivedere), Editor ed Export, Report. Non tocca i dati veri.
+// e un report; più una gara esportata e importata col video da ricollegare) e fotografa Gare, Gara, Analisi (Taggare e Rivedere), Editor ed Export, Report. Non tocca i dati veri.
 // Trama Match ha solo il tema scuro: le schermate sono tutte in quello.
 import { spawn, execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
+import { copyFileSync, mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -98,6 +98,16 @@ try {
   setLogos(project.id, "espn-1.png", "espn-2.png");
   setLogos(empty.id, "espn-3.png", "espn-4.png");
   await api("POST", "/api/reports", { name: "Frosinone: ultime partite" });
+  // F8: a match exported and imported again whose video is not where it was: Gara offers «Trova il file…».
+  const moved = path.join(home, "udinese-genoa.webm");
+  copyFileSync(video, moved);
+  const travelling = await api("POST", "/api/projects", { home_name: "Udinese", away_name: "Genoa", competition: "Serie A", match_date: "2026-11-23" });
+  await api("POST", `/api/projects/${travelling.id}/videos`, { path: moved, part: "1T" });
+  mkdirSync(path.join(home, "zip"));
+  const file = await api("POST", `/api/projects/${travelling.id}/export`, { folder: path.join(home, "zip") });
+  await api("DELETE", `/api/projects/${travelling.id}`);
+  rmSync(moved);
+  const imported = (await api("POST", "/api/projects/import", { path: file.path })).project;
   // The card pictures are made in the background (F9): wait for those of the two matches with a video.
   for (let i = 0; i < 100; i++) {
     const listed = await api("GET", "/api/projects");
@@ -110,6 +120,7 @@ try {
     ["01-gare", "#/"],
     ["02-gara", `#/p/${project.id}/gara`],
     ["02c-gara-senza-calcio", `#/p/${bare.id}/gara`],
+    ["02d-gara-importata", `#/p/${imported.id}/gara`],
     ["03-analisi", `#/p/${project.id}/analisi`],
     ["05-editor", `#/p/${project.id}/editor`],
     ["06-export", `#/p/${project.id}/export`],
@@ -141,6 +152,20 @@ try {
         await page.getByRole("button", { name: "Nuova gara" }).first().click();
         await page.waitForTimeout(400);
         await page.screenshot({ path: path.join(out, `01c-nuova-gara-${suffix}.png`) });
+        await page.keyboard.press("Escape");
+        // F8: the card's buttons, «Esporta la gara», «Importa una gara».
+        await page.locator(".match-card").first().hover();
+        await page.waitForTimeout(200);
+        await page.screenshot({ path: path.join(out, `01d-gare-scheda-${suffix}.png`) });
+        await page.locator(".match-card").first().getByRole("button", { name: /^Esporta / }).click();
+        await page.waitForTimeout(500);
+        await page.screenshot({ path: path.join(out, `01e-esporta-gara-${suffix}.png`) });
+        await page.keyboard.press("Escape");
+        const importButton = page.getByRole("button", { name: "Importa una gara…" }).first();
+        if (await importButton.isVisible()) await importButton.click();
+        else await page.evaluate(() => window.tramaMatch?.command("projects:import"));   // phone width: from the palette
+        await page.waitForTimeout(500);
+        await page.screenshot({ path: path.join(out, `01f-importa-gara-${suffix}.png`) });
         await page.keyboard.press("Escape");
       }
       if (name === "02-gara") {

@@ -177,6 +177,20 @@ class ProbeResult:
         return self.video_codec in {"h264", "hevc"}
 
 
+SAME_DURATION_S = 1.0
+
+
+def same_duration(a: float, b: float) -> bool:
+    """Whether two files can be the same video: «Trova il file…» accepts a moved video only if it lasts as long."""
+    return abs(float(a or 0) - float(b or 0)) <= SAME_DURATION_S
+
+
+def clock(seconds: float) -> str:
+    """Minutes and seconds as the analyst reads a match: 92:05 (the minutes go past 60)."""
+    total = max(0, int(round(seconds or 0)))
+    return f"{total // 60}:{total % 60:02d}"
+
+
 def require_tools() -> None:
     missing = [tool for tool in ("ffmpeg", "ffprobe") if shutil.which(tool) is None]
     if missing:

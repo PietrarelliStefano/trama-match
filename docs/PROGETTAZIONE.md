@@ -107,6 +107,10 @@ All'avvio si apre una **schermata Progetti** con l'elenco delle partite e il com
 
 ### 3.0b Esporta e importa una gara (F8, dicembre 2026)
 
+*Fatta il 3/12/2026 (dettagli in `docs/STATO.md`). Differenze dalla specifica: in Gare non c'era un menu della scheda,
+quindi «Esporta» è un pulsante accanto a «Elimina»; «Trova il file…» ha una rotta sua (`POST …/videos/{id}/relink`)
+invece di un `path` nel `PATCH`, così le modifiche normali di un video non fanno mai un `probe`.*
+
 **Obiettivo.** Copia di sicurezza di una gara e invio dei casi di taratura senza Terminale: un file solo, che si
 riapre su questo Mac o su un altro.
 

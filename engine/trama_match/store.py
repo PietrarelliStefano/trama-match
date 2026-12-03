@@ -277,6 +277,27 @@ class ProjectStore:
                 self.touch(conn)
         return self.get_video(project_id, video_id)
 
+    def relink_video(self, project_id: str, video_id: str, path: Path, info: ProbeResult) -> dict[str, Any]:
+        """Points a video at its file in a new place (moved folder, match imported from another computer). The id stays,
+        so tags, kickoff and pre-analysis stay attached; the technical fields come from the file found. The caller
+        checks it is the same video (`media.same_video`)."""
+        video = self.get_video(project_id, video_id)
+        proxy_ok = video["proxy_status"] == "done" and bool(video["proxy_path"]) and Path(video["proxy_path"]).is_file()
+        if info.playable:
+            proxy = (video["proxy_status"], video["proxy_path"], video["proxy_error"]) if proxy_ok else ("none", "", "")
+        else:
+            proxy = ("done", video["proxy_path"], "") if proxy_ok else ("pending", "", "")
+        with self._closing(project_id) as conn, conn:
+            conn.execute(
+                "UPDATE video SET path=?, duration=?, fps=?, width=?, height=?, video_codec=?, audio_codec=?, "
+                "container=?, size_bytes=?, playable=?, proxy_status=?, proxy_path=?, proxy_error=?, proxy_progress=0 "
+                "WHERE id=?",
+                (str(path), info.duration, info.fps, info.width, info.height, info.video_codec, info.audio_codec,
+                 info.container, info.size_bytes, int(info.playable), *proxy, video_id),
+            )
+            self.touch(conn)
+        return self.get_video(project_id, video_id)
+
     def set_proxy_state(self, project_id: str, video_id: str, *, status: str,
                         progress: float | None = None, path: str | None = None,
                         error: str = "") -> None:

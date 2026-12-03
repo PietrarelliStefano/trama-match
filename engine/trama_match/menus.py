@@ -20,7 +20,7 @@ from pathlib import Path
 log = logging.getLogger("trama_match.menus")
 
 COMMANDS = (
-    "projects:new", "projects:list",
+    "projects:new", "projects:list", "projects:import", "projects:export",
     "go:gara", "go:analisi", "go:editor", "go:export", "go:report",
     "analisi:propose", "analisi:rules", "analisi:team", "analisi:codebook", "analisi:export",
     "analisi:mode", "analisi:ai",
@@ -90,6 +90,9 @@ def build_menu(send: Callable[[str], None], home: Path, log_file: Path | None = 
         Menu("File", [
             command("Nuova gara…", "projects:new", "cmd+n"),
             command("Tutte le gare", "projects:list"),
+            MenuSeparator(),
+            command("Importa una gara…", "projects:import"),
+            command("Esporta la gara…", "projects:export"),
             MenuSeparator(),
             command("Esporta i tag…", "analisi:export"),
             command("Vai all'export del montaggio", "go:export"),

@@ -92,6 +92,20 @@ export interface ProjectSummary {
   work?: ProjectWork;
 }
 
+/** «Importa una gara…» (F8): the new match, how many reports came with it, how many videos are still to find. */
+export interface MatchImport {
+  project: Project;
+  reports: number;
+  missing_videos: number;
+}
+
+/** «Esporta la gara…» (F8): the file written. */
+export interface MatchFile {
+  path: string;
+  name: string;
+  size: number;
+}
+
 export interface Project extends ProjectSummary {
   videos: Video[];
   /** Videos that are not part of the match: only the montage uses them. */
