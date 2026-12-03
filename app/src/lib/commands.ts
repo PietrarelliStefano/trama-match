@@ -12,6 +12,8 @@ import { navigate, parseRoute, type Page, type Route } from "./router";
 export const COMMANDS = [
   "projects:new",
   "projects:list",
+  "projects:import",
+  "projects:export",
   "go:gara",
   "go:analisi",
   "go:editor",
@@ -40,6 +42,8 @@ export const isCommand = (id: string): id is CommandId => (COMMANDS as readonly 
 export const COMMAND_INFO: Record<CommandId, { label: string; group: string; keys?: string }> = {
   "projects:new": { label: "Nuova gara…", group: "Gare", keys: "⌘N" },
   "projects:list": { label: "Tutte le gare", group: "Gare" },
+  "projects:import": { label: "Importa una gara…", group: "Gare" },
+  "projects:export": { label: "Esporta la gara…", group: "Gare" },
   "go:gara": { label: "Vai a Gara", group: "Vai", keys: "⌘1" },
   "go:analisi": { label: "Vai ad Analisi", group: "Vai", keys: "⌘2" },
   "go:editor": { label: "Vai all'Editor", group: "Vai", keys: "⌘3" },
@@ -129,11 +133,16 @@ export class CommandBus {
     }
     const route = this.env.route();
     // Commands of the list of matches: from a match, go there first.
-    if (id === "projects:new" || id === "help:sample") {
+    if (id === "projects:new" || id === "projects:import" || id === "help:sample") {
       if (route.screen === "project") {
         this.wait(id, "Non riesco ad aprire l'elenco delle gare.");
         this.env.navigate({ screen: "projects" });
       }
+      return;
+    }
+    // The open match's: Workspace registers it; in the list each card has its own button.
+    if (id === "projects:export") {
+      this.env.notice("Apri prima una gara, oppure usa «Esporta» sulla sua scheda.");
       return;
     }
     const owner = OWNERS[id.split(":")[0]];

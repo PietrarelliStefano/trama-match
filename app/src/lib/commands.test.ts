@@ -78,6 +78,17 @@ describe("comandi del menu", () => {
     expect(done).toEqual(["nuova"]);
   });
 
+  it("«Importa una gara» da una gara apre l'elenco; «Esporta la gara» dall'elenco chiede quale", () => {
+    const { bus, state } = setup(inProject("analisi"));
+    const done: string[] = [];
+    bus.run("projects:import");
+    expect(state.route).toEqual({ screen: "projects" });
+    bus.register("projects:import", () => done.push("importa"));
+    expect(done).toEqual(["importa"]);
+    bus.run("projects:export");
+    expect(state.notices).toEqual(["Apri prima una gara, oppure usa «Esporta» sulla sua scheda."]);
+  });
+
   it("un errore del comando non rompe il menu", () => {
     const { bus, state } = setup(inProject());
     bus.register("go:report", () => {

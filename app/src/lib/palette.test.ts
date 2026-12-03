@@ -73,7 +73,7 @@ describe("righe della paletta", () => {
     expect(all).not.toContain("Cerca un comando o una gara…");
   });
   it("dall'elenco delle gare solo ciò che funziona senza una gara aperta", () => {
-    expect(labels("", inList)).toEqual(["Nuova gara…", "Scorciatoie da tastiera", "Partita di esempio…", "Apri Frosinone – Sassuolo", "Apri Roma – Lazio"]);
+    expect(labels("", inList)).toEqual(["Nuova gara…", "Importa una gara…", "Scorciatoie da tastiera", "Partita di esempio…", "Apri Frosinone – Sassuolo", "Apri Roma – Lazio"]);
     expect(labels("37", inList)).toEqual([]);
   });
   it("un numero propone il minuto, per primo", () => {
@@ -82,7 +82,7 @@ describe("righe della paletta", () => {
   it("filtra comandi e gare insieme", () => {
     expect(labels("roma", inMatch)).toEqual(["Apri Roma – Lazio"]);
     expect(labels("pdf", inMatch)).toEqual(["Esporta PDF"]);
-    expect(labels("esporta", inMatch)).toEqual(["Esporta i tag…", "Esporta il montaggio…", "Esporta PDF"]);
+    expect(labels("esporta", inMatch)).toEqual(["Esporta la gara…", "Esporta i tag…", "Esporta il montaggio…", "Esporta PDF"]);
     expect(labels("qqq", inMatch)).toEqual([]);
   });
 });

@@ -130,7 +130,7 @@ export function paletteItems(query: string, context: PaletteContext): PaletteIte
     // From the list of matches the page commands only answer «Apri prima una gara»: leave them out.
     .filter((id) => context.inProject || id.startsWith("projects:") || id.startsWith("help:"))
     .filter((id) => !(context.inProject && id === `go:${context.page}`))
-    .filter((id) => context.inProject || id !== "projects:list")
+    .filter((id) => context.inProject || (id !== "projects:list" && id !== "projects:export"))
     .map((id) => ({ kind: "command", id: `c:${id}`, command: id, label: COMMAND_INFO[id].label, group: COMMAND_INFO[id].group, keys: COMMAND_INFO[id].keys }));
   const matchItems: PaletteItem[] = context.matches
     .filter((m) => m.id !== context.currentProjectId)

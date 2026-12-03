@@ -105,6 +105,105 @@ All'avvio si apre una **schermata Progetti** con l'elenco delle partite e il com
 - Test del motore: anteprima creata all'aggiunta del video, al calcio d'inizio e al 10%; rifatta quando cambia il calcio d'inizio o il primo video; non rifatta se nulla cambia; video mancante → resta la vecchia; gara senza video → nessun file e 404; `poster` nell'elenco cambia con il file; le clip esterne non contano.
 - Schermata di Gare con tre gare (una con anteprima, una senza video, una con i loghi) a 1280 e 1440 px, da `scripts/schermate.mjs`.
 
+### 3.0b Esporta e importa una gara (F8, dicembre 2026)
+
+*Fatta il 3/12/2026 (dettagli in `docs/STATO.md`). Differenze dalla specifica: in Gare non c'era un menu della scheda,
+quindi «Esporta» è un pulsante accanto a «Elimina»; «Trova il file…» ha una rotta sua (`POST …/videos/{id}/relink`)
+invece di un `path` nel `PATCH`, così le modifiche normali di un video non fanno mai un `probe`.*
+
+**Obiettivo.** Copia di sicurezza di una gara e invio dei casi di taratura senza Terminale: un file solo, che si
+riapre su questo Mac o su un altro.
+
+**Requisiti.**
+- **Esporta la gara…** (menu della scheda in Gare, menu File del Mac, paletta ⌘K): scrive un file
+  `Gara <Casa>–<Ospite> <gg-mm-aaaa>.zip` in una cartella scelta come nell'Export (campo con «Scegli…», di base la
+  Scrivania), poi un avviso con «Mostra nel Finder».
+- **Importa una gara…** (Gare: pulsante accanto a «Nuova gara», menu File, paletta): si sceglie il file `.zip` col
+  selettore dei file di Trama Match; nasce una **gara nuova con un id nuovo**, anche se la stessa gara c'è già (così una
+  copia di sicurezza non sovrascrive mai il lavoro in corso). Il nome resta quello della gara; se ne esiste già una con lo
+  stesso nome si aggiunge «(copia)».
+- **Cosa c'è nel file**: `manifest.json`; `project.db` (copia coerente fatta con il backup di SQLite, anche mentre la
+  gara è aperta: tag, proposte, rose, montaggi, regole della gara, video con i loro percorsi); `cache/analysis/*.json.gz`
+  (pre-analisi); i report che usano la gara (`report/<n>/report.json`, senza PDF né anteprime, che si rifanno); i loghi
+  ESPN della gara (`loghi/espn-<n>.png`).
+- **Cosa non c'è**: mai i video, né i proxy, le anteprime, le cartelle di lavoro o i file degli export (si rifanno o
+  restano dove sono).
+- **Dopo l'importazione** i video risultano «File non trovato» finché non si ricollegano (vedi sotto). Tag, proposte,
+  pre-analisi e montaggi ci sono già e si possono guardare; il video serve solo per riprodurre.
+- **Report**: ciascuno diventa un report nuovo; il riferimento a questa gara passa al nuovo id, quelli ad altre gare
+  restano com'erano (se sul Mac di arrivo quelle gare non ci sono, il report lo dice come oggi per una gara cancellata).
+- **Loghi**: copiati in `cache/loghi` solo se mancano.
+
+**Ricollegare un video (non c'è ancora: da aggiungere con F8).** Il piano dava per esistente il flusso per ricollegare
+un video spostato, ma oggi c'è solo «togli e aggiungi», che perde calcio d'inizio, tag e pre-analisi legati al video.
+Proposta: in Gara, su un video «File non trovato», il pulsante **«Trova il file…»** apre il selettore; il motore
+(`PATCH …/videos/{id}` con `path`) controlla il file con `media.probe` e lo accetta solo se la durata è uguale entro 1 s
+(altrimenti: «Questo video dura 47:12, quello della gara 92:05: è un altro file?»); l'id del video resta, quindi tutto il
+resto resta agganciato. Se dopo il primo ne mancano altri nella stessa cartella con lo stesso nome di file, si
+ricollegano da soli (le gare con 1° e 2° tempo). Serve anche fuori da F8, quando si sposta la cartella dei video.
+
+**Motore.** `engine/trama_match/transfer.py` (`export_project`, `import_project`), rotte `POST /api/projects/{id}/export`
+(corpo: cartella) e `POST /api/projects/import` (corpo: percorso del file). Lavoro breve (copia di file già compressi,
+zip senza ricompressione): nella rotta, non nel `JobRunner`. Scrittura su `.part.zip` poi rinomina; l'importazione lavora
+in una cartella temporanea e sposta la gara in `progetti/` solo alla fine: mai una gara o un file a metà.
+
+**Sicurezza all'importazione.**
+- Solo i nomi previsti (`manifest.json`, `project.db`, `cache/analysis/<id>.json.gz`, `report/<n>/report.json`,
+  `loghi/espn-<n>.png`): qualunque altro nome, un percorso assoluto, `..` o un collegamento → archivio rifiutato.
+- Limiti: 4 GB in tutto una volta decompresso, 50 file, rapporto di compressione massimo 100 (archivi «bomba»).
+- `manifest.json` con `format: "trama-match-gara"` e `version`: una versione del formato più nuova è rifiutata con
+  «Questo file viene da una versione più recente di Trama Match: aggiorna il programma». Lo stesso per uno schema del
+  database più nuovo; uno più vecchio viene portato avanti dalle migrazioni all'apertura, come sempre.
+- `project.db` controllato con `PRAGMA integrity_check` e la tabella `project`; i JSON letti e controllati prima di
+  scriverli.
+- Messaggi in italiano e risposta 422; nulla resta su disco dopo un rifiuto.
+
+**Fuori ambito (per ora).** Esportare senza i nomi dei giocatori (per mandare un caso di taratura senza cognomi);
+trascinare uno zip sulla finestra; importare sopra una gara esistente.
+
+**Casi limite.** Gara con export in corso o pre-analisi in corso: l'esportazione prende lo stato salvato (la
+pre-analisi a metà non entra). Disco pieno: errore chiaro, nessun file a metà. Archivio di una gara senza video.
+Report che usa solo gare di altri.
+
+**Accettazione.**
+- Test del motore: andata e ritorno su una gara di prova con tag, proposte, pre-analisi, montaggio, report e logo: tutto
+  uguale tranne gli id della gara e dei report; i video risultano mancanti e si ricollegano con «Trova il file…»; un file
+  di durata diversa è rifiutato.
+- Archivi manomessi rifiutati, uno per regola: nome fuori elenco, `../`, percorso assoluto, collegamento, troppo grande,
+  formato più nuovo, schema più nuovo, `project.db` rovinato. Dopo un rifiuto nessuna cartella nuova in `progetti/`.
+- Interfaccia: test della logica pura (nome del file, messaggi), schermate di Gare col menu della scheda e della
+  finestra di importazione.
+
+### 3.0ter Coda delle gare (F7, dicembre 2026)
+
+**Obiettivo.** «Analizza queste tre partite stanotte»: lavori lunghi di più gare uno dopo l'altro, senza restare davanti al Mac.
+
+**Requisiti.**
+- In Gare, pulsante **«Coda»** in testata (con il numero dei lavori in attesa o in corso) → finestra «Coda delle gare»: elenco numerato dei lavori (tipo, gara, video o export, stato, avanzamento, durata, motivo dell'errore), frecce su/giù per l'ordine dei lavori in attesa, «Togli», «Avvia la coda», «Ferma dopo il lavoro in corso», «Togli i finiti».
+- Lavori: **pre-analisi** di un video, **copia di lavoro** (proxy) di un video che il browser non riproduce, **export**. I primi due si aggiungono dalla finestra (si sceglie la gara, poi il video; una pre-analisi già fatta si può rifare, ed è detto); gli export con **«Metti in coda»** nella pagina Export: le grafiche si preparano subito (servono la pagina e il canvas), il lavoro lungo (ffmpeg) lo fa la coda. Un export in attesa ha lo stato `queued` («In attesa della coda»), si annulla dalla sua pagina come gli altri.
+- **Uno alla volta**: la coda non ha un esecutore suo, mette il lavoro successivo nella fila unica del `JobRunner` solo quando il precedente è finito. Un lavoro avviato a mano dalla sua pagina si mette in fila come oggi.
+- **Mac sveglio**: finché la coda lavora gira `caffeinate -i -w <pid del motore>` (solo sul Mac; finisce da solo se il motore muore). A coperchio chiuso il Mac va in stop comunque: la finestra lo dice.
+- **Riepilogo al mattino**: ogni lavoro tiene stato, inizio, fine, motivo; la corsa tiene inizio, fine e perché si è fermata. In Gare, a coda finita e non ancora vista, una riga «Coda finita: 2 fatti, 1 non riuscito, 1 saltato» con «Vedi il riepilogo»; aprendo la finestra il riepilogo risulta letto.
+
+**Modello dati.** File `$TRAMA_MATCH_HOME/coda.json` (scritto per intero su un file temporaneo e rinominato): `items` (id, gara, tipo, bersaglio, stato `waiting | running | done | error | skipped`, aggiunto, iniziato, finito, errore, nota) e `run` (`idle | running | stopping`, inizio, fine, letto, motivo dell'arresto). Lo stato di ogni lavoro resta nel `project.db` come oggi (analisi, proxy, export); per gli export solo il valore nuovo `queued` della colonna `status`, senza migrazione.
+
+**API.** `GET /api/queue`; `POST /api/queue/items {project_id, kind, target}` (lo stesso lavoro già in attesa non si duplica); `DELETE /api/queue/items/{id}`; `PUT /api/queue/order {ids}` (i soli lavori in attesa, tutti); `POST /api/queue/start | stop | clear | seen`. Richieste rifiutate → 409 col motivo. `POST /api/projects/{id}/exports` accetta `queue: true`.
+
+**Casi limite.**
+- App chiusa a metà: il lavoro interrotto torna «in attesa» al suo posto e, se la coda stava lavorando, all'avvio riparte da lui; il `JobRunner` non lo riavvia per conto suo (niente doppioni). Se la coda era stata fermata, il lavoro interrotto resta in coda e nella gara risulta «interrotto».
+- Video mancante (e nessuna copia di lavoro) → **saltato** con il percorso; gara o video eliminati → saltato.
+- Disco: prima di ogni lavoro servono almeno 2 GB liberi nella cartella dati, altrimenti la coda si ferma con «Spazio su disco quasi esaurito» (tutto ciò che segue fallirebbe).
+- Modelli AI assenti: la pre-analisi **resta in coda** con la nota, gli altri lavori vanno avanti; riavviando la coda dopo l'installazione riparte.
+- Un fallimento non ferma gli altri. Gli avanzi degli export in attesa non vengono puliti dopo un giorno come gli altri.
+
+**Accettazione.** `engine/tests/test_night_queue.py`: tre gare (più una con il video sparito) in un ordine scelto, un fallimento che non ferma gli altri, riepilogo con conteggi e durate, `caffeinate` acceso e spento; modelli assenti; doppioni e richieste sbagliate; export in coda eseguito e annullato; disco pieno; «Ferma» che lascia finire il lavoro in corso; chiusura a metà con ripresa dal lavoro interrotto, una volta sola.
+
+**Aggiunta F7b: pre-analisi di più gare in un colpo** (approvata e fatta il 3/12/2026).
+- In «Coda delle gare», accanto alla scelta della gara, il pulsante **«Più gare…»** apre un elenco con una casella per ogni gara che ha video senza pre-analisi fatta («N video da analizzare · durata»); se un video manca, l'avviso col triangolo «1 video non trovato: verrà saltato».
+- **«Metti in coda»** aggiunge in fondo una pre-analisi per ogni video da fare delle gare scelte, nell'ordine dell'elenco; quelle già in coda non si raddoppiano, quelle già fatte non entrano (si rifanno una per una come prima).
+- Motore: `GET /api/queue/candidates`, `POST /api/queue/batch {project_ids}` (409 «Modelli AI non installati…» senza modelli; restituisce lo stato della coda).
+- Accettazione: test del motore con tre gare (una già in coda, una con un video fatto, una con un video mancante): ordine, niente doppioni, i fatti esclusi, 409 senza modelli; logica pura dell'elenco nell'interfaccia; schermata della finestra.
+
 ### 3.1 Pagina **Gara** (generazione della partita)
 
 - **Video**: si allegano uno o più file, indicando la parte di gara di ciascuno (1T, 2T, supplementari). Il video viene **riferito**, non copiato: il progetto memorizza il percorso del file. In background vengono generati un *proxy* leggero e le miniature per lo scorrimento rapido.
@@ -224,10 +323,23 @@ Annullamento (⌘Z) e salvataggio automatico continuo.
 - **mini-campo 2D** in sovrimpressione (picture-in-picture)
 - **heat map** e posizioni medie come grafica in sovrimpressione
 
+#### 3.3bis Export verticale 9:16 e 1:1 (F6, dicembre 2026)
+
+- **Obiettivo**: clip per reel, storie e post senza passare da un altro programma.
+- **Formato del montaggio**: `SequenceDoc.format` (`16:9` predefinito e non scritto, `9:16`, `1:1`), scelto nella barra dell'Editor accanto a «Banner». Torna a 16:9 senza perdere nulla: le finestre restano sulle clip e non si usano.
+- **Ordine di disegno** (invariato rispetto al piano): grafiche, maschere e lente sul fotogramma 16:9 intero come prima → ritaglio della finestra → ciò che è disegnato per il formato (banner). Coordinate, tracciamento e «sotto ai giocatori» non cambiano.
+- **Finestra per clip e fermo immagine** (`ItemBase.crop`, logica pura in `editor/crop.ts`): alta quanto il fotogramma, larga 81/256 (9:16) o 9/16 (1:1) del 16:9. Tre modi nel riquadro della clip («Inquadratura»): **Ferma** (cursore Posizione), **Segui un giocatore** (clic sul giocatore nell'anteprima → `track-points` con un punto, da quell'istante; come le grafiche: pre-analisi se c'è, altrimenti tracker sull'immagine), **Segui il pallone** (`GET /videos/{id}/ball-path`: centro del pallone visto nella pre-analisi, con gli stacchi di regia). Il percorso è in **tempo del video**, così tagli e rallenty non lo staccano; levigato con una media su ±0,5 s, mai attraverso uno stacco.
+- **Casi limite**: la finestra si ferma al bordo del fotogramma; a uno stacco di regia salta, non scivola (stacchi della pre-analisi; per il giocatore anche un salto di oltre il 12% del fotogramma in 0,4 s); prima e dopo il percorso resta ferma dove comincia e finisce; nelle dissolvenze ogni clip è ritagliata con la sua finestra prima della dissolvenza; il fermo immagine ha una finestra sola; i video non 16:9 hanno le bande come oggi, la finestra si misura sul 16:9.
+- **Cartelli e banner per il formato** (`graphics.ts`, unico per anteprima ed export): il banner misura sul lato corto, il numero resta a destra, e sul verticale sale sopra la parte che le app coprono coi loro pulsanti (`BANNER_SAFE_BOTTOM`, 230 px su 1080); il cartello titolo verticale o quadrato mette lo stemma sopra e le scritte una sotto l'altra; il cartello formazione è, in questa prima versione, il cartello 16:9 al centro sullo sfondo del tema; il cartello semplice prende la misura del lato corto. Su 16:9 tutto resta identico a prima.
+- **Anteprima**: la finestra è il riquadro tratteggiato, il resto scurito; «Come uscirà» (e «Presenta») mostra solo la finestra. I cartelli sono disegnati nella finestra, con clic e trascinamenti nelle loro coordinate. Il banner è disegnato nella finestra come nell'export.
+- **Export**: `plan.ts` manda `output.crop_width/crop_height` (1080×1920 o 720×1280; 1080×1080 o 720×720) e per ogni clip `crop` (centro della finestra a ogni fotogramma, o un valore solo) e `post` (il banner disegnato alla misura del video ritagliato). `render.py` compone a 1920×1080 come oggi, poi `sendcmd` + `crop` sposta la finestra fotogramma per fotogramma (fotogramma n a n/fps), poi `scale` alla misura finale e il livello `post`; i cartelli nascono direttamente alla misura finale. Unione dei segmenti invariata. La pagina Export mostra la misura dal formato del montaggio; le «Clip dai tag» restano 16:9.
+- **Caso d'oro comune**: `tests/golden-crop/cases.json` (scritto da `app/src/editor/crop.test.ts`, letto da `engine/tests/test_vertical_export.py`): stesse finestre e stessi pixel di bordo in anteprima ed export, con rallenty, stacco e bordo. Un montaggio 16:9 manda la stessa richiesta e lo stesso comando ffmpeg di prima (test).
+- **Limiti della prima versione**: la lente non viene spostata dentro la finestra (va messa dove esce); il cartello formazione verticale è quello orizzontale al centro.
+
 ### 3.4 Pagina **Export**
 
 - **Cosa**: (a) la sequenza completa; (b) le singole clip della sequenza, ognuna con le grafiche messe nell'Editor; (c) clip "grezze" dal bin per codice, con nomi automatici (es. `23m15s_TransizioneNegativa.mp4`).
-- **Formato**: MP4 H.264 (compatibilità massima) o HEVC; risoluzione 1080p o originale; qualità/bitrate; audio sì/no.
+- **Formato**: MP4 H.264 (compatibilità massima) o HEVC; risoluzione 1080p o originale; qualità/bitrate; audio sì/no. Verticale 9:16 e quadrato 1:1 dal formato del montaggio (§3.3bis).
 - **Accelerazione hardware** sul Mac (VideoToolbox).
 - **Coda di export** con avanzamento; più export in serie.
 - Export dei **dati**: XML compatibile con Sportscode, CSV, JSON del progetto, dati di tracking.

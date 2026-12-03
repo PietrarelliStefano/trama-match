@@ -2,14 +2,24 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
+from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
 
-from ... import fs, poster
+from ... import fs, poster, transfer
 from ..context import Context
-from ..models import ProjectIn, ProjectPatch, RosterIn
+from ..models import MatchExportIn, PathIn, ProjectIn, ProjectPatch, RosterIn
+from .exports import export_folder_problem
+
+
+def default_transfer_folder() -> Path:
+    """Where «Esporta la gara…» writes by default: the Desktop (the home without one)."""
+    desktop = Path.home() / "Desktop"
+    return desktop if desktop.is_dir() else Path.home()
 
 
 def register(app: FastAPI, ctx: Context) -> None:
@@ -50,6 +60,45 @@ def register(app: FastAPI, ctx: Context) -> None:
     def delete_project(project_id: str) -> None:
         store.delete_project(project_id)
 
+    # -- export and import of a whole match (F8, transfer.py) ------------------
+    @app.get("/api/match-files/folder")
+    def transfer_folder() -> dict[str, str]:
+        return {"folder": str(default_transfer_folder())}
+
+    @app.post("/api/projects/{project_id}/export")
+    def export_project(project_id: str, body: MatchExportIn) -> dict[str, Any]:
+        """«Esporta la gara…»: one .zip with the match, its pre-analyses, reports and logos (never the videos)."""
+        default = default_transfer_folder()
+        folder = Path(body.folder).expanduser() if body.folder.strip() else default
+        problem = export_folder_problem(folder, default)
+        if problem:
+            raise HTTPException(422, problem)
+        try:
+            path = transfer.export_project(store, ctx.reports, ctx.logos_dir, project_id, folder)
+        except transfer.TransferError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return {"path": str(path), "name": path.name, "size": path.stat().st_size}
+
+    @app.post("/api/projects/import", status_code=201)
+    def import_project(body: PathIn) -> dict[str, Any]:
+        """«Importa una gara…»: always a new match, with a new id."""
+        try:
+            result = transfer.import_project(store, ctx.reports, ctx.logos_dir, Path(body.path).expanduser())
+        except transfer.TransferError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        ctx.jobs.enqueue_poster(result["project"]["id"])
+        return result
+
+    @app.post("/api/match-files/reveal", status_code=204)
+    def reveal_match_file(body: PathIn) -> None:
+        """Show an exported match file in the Finder (macOS only)."""
+        path = Path(body.path)
+        if path.suffix.lower() != ".zip" or not path.is_file():
+            raise HTTPException(404, "File non trovato")
+        if sys.platform != "darwin":
+            raise HTTPException(501, f"Apri la cartella: {path.parent}")
+        subprocess.Popen(["open", "-R", str(path)])
+
     # -- rosters -----------------------------------------------------------
     @app.get("/api/projects/{project_id}/players")
     def list_players(project_id: str) -> list[dict[str, Any]]:
@@ -61,7 +110,7 @@ def register(app: FastAPI, ctx: Context) -> None:
 
     # -- local files -------------------------------------------------------
     @app.get("/api/fs")
-    def browse(path: str | None = Query(default=None), kind: Literal["video", "data"] = "video") -> dict[str, Any]:
+    def browse(path: str | None = Query(default=None), kind: Literal["video", "data", "archive"] = "video") -> dict[str, Any]:
         try:
             return fs.list_dir(path, kind, settings.home)
         except FileNotFoundError as exc:

@@ -1,6 +1,9 @@
 import type { GroundSample } from "../editor/ground";
 import type { BoxSample } from "../editor/playerMask";
 import type {
+  QueueCandidate,
+  QueueKind,
+  QueueState,
   EspnMatch,
   VideoGuess,
   MatchEvent,
@@ -10,6 +13,8 @@ import type {
   ExternalJob,
   SportscodeFile,
   SportscodeSettings,
+  MatchFile,
+  MatchImport,
   AiStatus, AnalysisData, AnalysisInfo, ClaudeStatus, LineupMatch, OpenForm, ReportBlock, ReportDoc, ReportListItem, ReportPreviewInfo, ReportSummary, TeamForm, TeamSquad, EventOps, ExportJob, FsListing, Health, Part, Player, Project, ProjectInput, ProjectSummary, ProjectWork, Sequence, TagEvent, TeamSide, Video,
 } from "./types";
 
@@ -133,6 +138,15 @@ export const api = {
   updateProject: (id: string, patch: Partial<ProjectInput> & { analysis_team?: "" | TeamSide; rules_profile?: string; rules_overrides?: Record<string, number | boolean> }) =>
     request<Project>("PATCH", `/api/projects/${enc(id)}`, patch),
   deleteProject: (id: string) => request<void>("DELETE", `/api/projects/${enc(id)}`),
+  /** «Esporta la gara…» (F8): one .zip in the folder (empty = the Desktop); never the videos. */
+  exportProject: (id: string, folder: string) => request<MatchFile>("POST", `/api/projects/${enc(id)}/export`, { folder }),
+  /** «Importa una gara…» (F8): always a new match. */
+  importProject: (path: string) => request<MatchImport>("POST", "/api/projects/import", { path }),
+  transferFolder: () => request<{ folder: string }>("GET", "/api/match-files/folder"),
+  revealMatchFile: (path: string) => request<void>("POST", "/api/match-files/reveal", { path }),
+  /** «Trova il file…»: the same video (same length) in a new place; the missing ones in the same folder follow. */
+  relinkVideo: (projectId: string, videoId: string, path: string) =>
+    request<{ video: Video; relinked: Video[] }>("POST", `/api/projects/${enc(projectId)}/videos/${enc(videoId)}/relink`, { path }),
 
   addVideo: (projectId: string, path: string, part: Part) =>
     request<Video>("POST", `/api/projects/${enc(projectId)}/videos`, { path, part }),
@@ -142,6 +156,19 @@ export const api = {
     request<Video>("PATCH", `/api/projects/${enc(projectId)}/videos/${enc(videoId)}`, patch),
   deleteVideo: (projectId: string, videoId: string) =>
     request<void>("DELETE", `/api/projects/${enc(projectId)}/videos/${enc(videoId)}`),
+  /** The night queue of several matches (F7). */
+  queue: () => request<QueueState>("GET", "/api/queue"),
+  addToQueue: (projectId: string, kind: QueueKind, target: string) =>
+    request<QueueState>("POST", "/api/queue/items", { project_id: projectId, kind, target }),
+  /** «Più gare…» (F7b): the matches with pre-analyses still to do, then all of theirs at the end of the queue. */
+  queueCandidates: () => request<QueueCandidate[]>("GET", "/api/queue/candidates"),
+  addMatchesToQueue: (projectIds: string[]) => request<QueueState>("POST", "/api/queue/batch", { project_ids: projectIds }),
+  removeFromQueue: (itemId: string) => request<QueueState>("DELETE", `/api/queue/items/${enc(itemId)}`),
+  orderQueue: (ids: string[]) => request<QueueState>("PUT", "/api/queue/order", { ids }),
+  startQueue: () => request<QueueState>("POST", "/api/queue/start"),
+  stopQueue: () => request<QueueState>("POST", "/api/queue/stop"),
+  clearQueue: () => request<QueueState>("POST", "/api/queue/clear"),
+  queueSeen: () => request<QueueState>("POST", "/api/queue/seen"),
   retryProxy: (projectId: string, videoId: string) =>
     request<Video>("POST", `/api/projects/${enc(projectId)}/videos/${enc(videoId)}/proxy`),
   streamUrl: (projectId: string, video: Video) =>
@@ -205,6 +232,9 @@ export const api = {
   trackPoints: (projectId: string, videoId: string, body: { points: { idx: number; x: number; y: number }[]; start: number; end: number }) =>
     request<{ tracks: Record<string, { t: number; x: number; y: number }[]>; lost: number[]; clamped: boolean; source: "ai" | "image" }>(
       "POST", `/api/projects/${enc(projectId)}/videos/${enc(videoId)}/track-points`, body),
+  ballPath: (projectId: string, videoId: string, start: number, end: number) =>
+    request<{ available: boolean; keys: { t: number; x: number }[]; cuts: number[] }>(
+      "GET", `/api/projects/${enc(projectId)}/videos/${enc(videoId)}/ball-path?start=${start.toFixed(3)}&end=${end.toFixed(3)}`),
   frontMaskUrl: (projectId: string, videoId: string, t: number) =>
     `/api/projects/${enc(projectId)}/videos/${enc(videoId)}/front-mask?t=${t.toFixed(3)}`,
   playerBoxes: (projectId: string, videoId: string, start: number, end: number) =>
@@ -295,6 +325,6 @@ export const api = {
   reportPreviewPageUrl: (id: string, page: number, version: string, width = 1240) => `/api/reports/${enc(id)}/preview/${page}?width=${width}&v=${enc(version)}`,
   reportSummary: (id: string, facts: unknown) => request<ReportSummary>("POST", `/api/reports/${enc(id)}/summary`, { facts }),
 
-  browse: (path?: string, kind: "video" | "data" = "video") =>
+  browse: (path?: string, kind: "video" | "data" | "archive" = "video") =>
     request<FsListing>("GET", `/api/fs?kind=${kind}${path ? `&path=${enc(path)}` : ""}`),
 };

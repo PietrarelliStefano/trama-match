@@ -96,6 +96,7 @@ export function collectJobs(sources: JobSources): Job[] {
     });
   }
   for (const j of sources.exports ?? []) {
+    if (j.status === "queued") continue;   // waiting for the night queue: followed in Gare › Coda
     jobs.push({
       id: `export:${j.id}`, kind: "export", rawId: j.id, label: j.name ? `${KIND_NAMES.export} · ${j.name}` : KIND_NAMES.export,
       status: j.status, progress: j.status === "done" ? 1 : clamp(j.progress), step: (j as { step?: string }).step ?? "", error: j.error ?? "", page: "export",

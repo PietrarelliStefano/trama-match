@@ -52,13 +52,14 @@
 .match-work { display: flex; flex-wrap: wrap; gap: 4px; }
 .work-chip.run { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .match-foot { display: flex; justify-content: space-between; gap: 8px; font-size: var(--fs-sm); flex-wrap: wrap; }
-.match-delete {
-  position: absolute; top: 10px; right: 10px; color: var(--fg); transition: opacity 0.12s;
+.match-tools { position: absolute; top: 10px; right: 10px; display: flex; gap: 6px; transition: opacity 0.12s; }
+.match-tool {
+  color: var(--fg);
   background: var(--scrim);   /* over the picture */
 }
 /* Shown only when the card is pointed at or has the keyboard focus. */
 @media (hover: hover) {
-  .match-card:not(:hover):not(:focus-within) .match-delete { opacity: 0; }
+  .match-card:not(:hover):not(:focus-within) .match-tools { opacity: 0; }
 }
 .match-delete:hover { color: var(--danger); }
 
@@ -91,3 +92,10 @@
   border: 2px dashed var(--focus); border-radius: 0; background: color-mix(in srgb, var(--bg) 82%, transparent);
   font-size: var(--fs-xl); font-weight: 600;
 }
+/* On a phone-wide window the header keeps «Nuova gara»: importing stays in the palette (⌘K) and in the File menu. */
+@media (max-width: 640px) {
+  .projects-import { display: none; }
+}
+
+/* Morning summary of the night queue (F7). */
+.queue-summary { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }

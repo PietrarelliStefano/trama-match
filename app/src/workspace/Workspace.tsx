@@ -13,6 +13,7 @@ import { navigate, PAGES, type Page } from "../lib/router";
 import { useCommands } from "../lib/useCommands";
 import { BrandMark } from "../components/BrandMark";
 import { nextStep, type NextStep } from "../screens/workStatus";
+import { ExportMatchDialog } from "../screens/MatchTransfer";
 import { AnalisiPage } from "./pages/AnalisiPage";
 import { EditorPage } from "./pages/EditorPage";
 import { ExportPage } from "./pages/ExportPage";
@@ -42,7 +43,9 @@ export function Workspace({ projectId, page }: Props) {
   const { project, setProject, error, reload } = useProject(projectId);
   const go = (p: Page) => navigate({ screen: "project", projectId, page: p });
   // The same pages from the menu bar (Vai).
-  useCommands({ "go:gara": () => go("gara"), "go:analisi": () => go("analisi"), "go:editor": () => go("editor"), "go:export": () => go("export"), "go:report": () => go("report") });
+  // «Esporta la gara…» (F8) of the open match: menu File and palette.
+  const [exportingMatch, setExportingMatch] = useState(false);
+  useCommands({ "go:gara": () => go("gara"), "go:analisi": () => go("analisi"), "go:editor": () => go("editor"), "go:export": () => go("export"), "go:report": () => go("report"), "projects:export": () => setExportingMatch(true) });
 
   // ⌘1…⌘5 switch page. (⇧ + digit is taken by opponent events in Analisi.)
   useEffect(() => {
@@ -196,6 +199,7 @@ export function Workspace({ projectId, page }: Props) {
             <div className="spinner" />
           </div>
         )}
+        {project && exportingMatch && <ExportMatchDialog project={project} onClose={() => setExportingMatch(false)} />}
         {project && page === "gara" && <GaraPage project={project} onChange={setProject} reload={reload} dataVersion={dataVersion} />}
         {project && page === "analisi" && <AnalisiPage project={project} onChange={setProject} goToGara={() => go("gara")} />}
         {project && page === "editor" && <EditorPage project={project} goTo={go} />}

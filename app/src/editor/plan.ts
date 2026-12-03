@@ -3,6 +3,7 @@ import { bannerFonts, drawAll, drawBanner, drawCard, inLayer, lensAt, lineupAsse
 import type { GroundView } from "./ground";
 import type { StudioLook } from "./theme";
 import { drawnGraphics, itemLength, trackClock, videoTime, type BannerInfo, type Graphic, type Item } from "./model";
+import { cropFrames, isVertical, outputSize, type VideoFormat } from "./crop";
 
 export interface OutputOptions {
   width: number;
@@ -11,6 +12,9 @@ export interface OutputOptions {
   codec: "h264" | "hevc";
   quality: "alta" | "media" | "leggera";
   audio: boolean;
+  /** Vertical and square formats: the size of the video after the window is cut (0 = no cut). */
+  crop_width?: number;
+  crop_height?: number;
 }
 
 export interface PlanOverlay {
@@ -35,6 +39,10 @@ export interface PlanItem {
   under: PlanOverlay[];
   /** Magnifiers: the engine works them out frame by frame on the video's own pixels. */
   lenses: PlanLens[];
+  /** Vertical and square formats: centre of the window (0..1 across the 16:9 frame) at each frame, or one value. */
+  crop?: number[];
+  /** Layers drawn at the size of the cut video, laid over it after the cut (the banner). */
+  post?: PlanOverlay[];
 }
 
 export interface PlanLens {
@@ -68,8 +76,11 @@ export interface ExportRequest {
   layers?: string;
 }
 
+/** What a layer holds: graphics under or over the players, or (cut formats) what goes on the cut video. */
+export type PlanLayer = Layer | "post";
+
 /** Draws the picture of one item at a local time; returns a base64 PNG or the PNG itself. */
-export type LayerRenderer = (item: Item, local: number, layer?: Layer) => Promise<string | Blob>;
+export type LayerRenderer = (item: Item, local: number, layer?: PlanLayer) => Promise<string | Blob>;
 
 /** Receives each layer as it is drawn, so that a long tracked clip does not sit in memory. */
 export type LayerSink = (file: string, png: string | Blob) => Promise<void>;
@@ -102,28 +113,40 @@ export function overlaySpans(
 
 export async function buildRequest(
   items: Item[],
-  options: { name: string; mode: "sequence" | "clips"; folder: string; output: OutputOptions },
+  options: { name: string; mode: "sequence" | "clips"; folder: string; output: OutputOptions; format?: VideoFormat },
   renderLayer: LayerRenderer,
   onProgress?: (done: number, total: number) => void,
   sink?: LayerSink,
   viewOf?: (item: Item) => GroundView | null,
   bannerOf?: (item: Item) => BannerInfo | null,
 ): Promise<ExportRequest> {
+  const { format, ...rest } = options;
+  const cut = isVertical(format);
+  const output: OutputOptions = cut
+    ? { ...options.output, crop_width: outputSize(format, options.output.height).width, crop_height: outputSize(format, options.output.height).height }
+    : options.output;
   const files: Record<string, string> = {};
   const planItems: PlanItem[] = [];
-  const spansOf = (it: Item, layer: Layer) => {
+  const bannerKey = (it: Item) => {
+    const banner = bannerOf?.(it);
+    return banner ? `${JSON.stringify({ ...banner, look: lookKey(banner.look) })}|` : "";
+  };
+  const spansOf = (it: Item, layer: PlanLayer) => {
+    const length = itemLength(it);
+    // The banner of a cut video is drawn on the cut video, at its size: alone in its layer.
+    if (layer === "post") return cut && it.kind !== "card" && bannerKey(it) ? overlaySpans([], length, output.fps, undefined, bannerKey(it)) : [];
     const graphics = drawnGraphics(it);
     const list = graphics.filter((g) => inLayer(g, layer));
-    const banner = layer === "over" ? bannerOf?.(it) : null;
-    const always = it.kind === "card" && layer === "over" ? `${it.label || "card"}|` : banner ? `${JSON.stringify({ ...banner, look: lookKey(banner.look) })}|` : "";
-    return overlaySpans(list, itemLength(it), options.output.fps, (t) => trackClock(it, t), always, graphics, viewOf?.(it), (t) => videoTime(it, t));
+    const always = it.kind === "card" && layer === "over" ? `${it.label || "card"}|` : layer === "over" && !cut ? bannerKey(it) : "";
+    return overlaySpans(list, length, output.fps, (t) => trackClock(it, t), always, graphics, viewOf?.(it), (t) => videoTime(it, t));
   };
   const overs = items.map((it) => spansOf(it, "over"));
   const unders = items.map((it) => spansOf(it, "under"));
-  const total = [...overs, ...unders].reduce((n, s) => n + s.length, 0);
+  const posts = items.map((it) => spansOf(it, "post"));
+  const total = [...overs, ...unders, ...posts].reduce((n, s) => n + s.length, 0);
   let done = 0;
   for (const [index, item] of items.entries()) {
-    const layerFiles = async (spans: { start: number; end: number; at: number }[], layer: Layer, prefix: string) => {
+    const layerFiles = async (spans: { start: number; end: number; at: number }[], layer: PlanLayer, prefix: string) => {
       const out: PlanOverlay[] = [];
       for (const span of spans) {
         const file = `i${index}${prefix}_${out.length}.png`;
@@ -138,6 +161,7 @@ export async function buildRequest(
     };
     const under = await layerFiles(unders[index], "under", "u");
     const overlays = await layerFiles(overs[index], "over", "");
+    const post = await layerFiles(posts[index], "post", "p");
     planItems.push({
       kind: item.kind,
       video_id: item.video_id,
@@ -152,11 +176,12 @@ export async function buildRequest(
       transition_duration: item.transition_duration,
       overlays,
       under,
-      lenses: item.kind === "card" ? [] : item.graphics.filter((g) => g.type === "lens").map((g) => lensFrames(g, itemLength(item), options.output.fps,
+      lenses: item.kind === "card" ? [] : item.graphics.filter((g) => g.type === "lens").map((g) => lensFrames(g, itemLength(item), output.fps,
         (t) => sceneOf(item.graphics, trackClock(item, t), viewOf?.(item), videoTime(item, t)))),
+      ...(cut && item.kind !== "card" ? { crop: cropFrames(item.crop, itemLength(item), output.fps, format, (t) => videoTime(item, t)), post } : {}),
     });
   }
-  return { ...options, items: planItems, files };
+  return { ...rest, output, items: planItems, files };
 }
 
 const round = (t: number) => Math.round(t * 1000) / 1000;
@@ -164,25 +189,37 @@ const round = (t: number) => Math.round(t * 1000) / 1000;
 /** A crest can be a long data URL, and this is compared for every frame. */
 const lookKey = (look: StudioLook | undefined) => look && { ...look, logo: look.logo?.slice(-48) };
 
-/** Browser renderer: draws on an offscreen canvas at the export size. */
+/**
+ * Browser renderer: draws on an offscreen canvas at the export size. With a vertical or square format,
+ * cards and the banner are drawn at the size of the cut video (they are laid out for it).
+ */
 export function canvasRenderer(
   width: number, height: number, viewOf?: (item: Item) => GroundView | null, bannerOf?: (item: Item) => BannerInfo | null, look?: StudioLook,
+  format?: VideoFormat,
 ): LayerRenderer {
-  const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext("2d")!;
+  const make = (w: number, h: number) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    return canvas;
+  };
+  const full = make(width, height);
+  const cut = isVertical(format) ? make(outputSize(format, height).width, outputSize(format, height).height) : full;
   return async (item, local, layer) => {
     if (item.kind === "card" && item.lineup && layer !== "under") await lineupAssets(item.lineup, look);
     else if (item.kind === "card" && item.title && layer !== "under") await titleAssets(item.title, look);
-    ctx.clearRect(0, 0, width, height);
+    const canvas = item.kind === "card" || layer === "post" ? cut : full;
+    const [w, h] = [canvas.width, canvas.height];
+    const ctx = canvas.getContext("2d")!;
+    ctx.clearRect(0, 0, w, h);
     // The background of a card is made by the engine.
-    if (item.kind === "card" && layer !== "under") drawCard(ctx, item, width, height, false, look);
-    drawAll(ctx, drawnGraphics(item), local, width, height, trackClock(item, local), layer, viewOf?.(item), videoTime(item, local));
-    const banner = layer !== "under" ? bannerOf?.(item) : null;
-    if (banner) {
+    if (item.kind === "card" && layer !== "under") drawCard(ctx, item, w, h, false, look);
+    if (layer !== "post") drawAll(ctx, drawnGraphics(item), local, w, h, trackClock(item, local), layer, viewOf?.(item), videoTime(item, local));
+    // The banner goes with the graphics over the players, or alone on the cut video.
+    const banner = layer === "post" || (layer !== "under" && canvas === full) ? bannerOf?.(item) : null;
+    if (banner && item.kind !== "card") {
       await bannerFonts(banner);
-      drawBanner(ctx, banner, width, height);
+      drawBanner(ctx, banner, w, h);
     }
     return new Promise<Blob>((resolve, reject) =>
       canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Grafica non disegnata"))), "image/png"),
