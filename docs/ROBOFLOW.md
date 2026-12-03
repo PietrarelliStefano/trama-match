@@ -28,11 +28,14 @@ cd ~/Desktop/TramaMatch/Programma
 
 **1. Il rilevatore di oggi sul set d'oro.** Su Roboflow, progetto del set d'oro → *Generate → New Version* (nessun
 ridimensionamento, nessuna augmentation) → *Export* → **COCO** → scarica lo zip e decomprimilo in
-`~/roboflow/set_oro_export`. Poi:
+`~/roboflow/set_oro_export` (oppure lascialo in Download, decompresso). Si dà allo script la **cartella** dell'export:
+Roboflow divide le immagini in `train/`, `valid/`, `test/`, ognuna col suo `_annotations.coco.json`, e vanno lette tutte.
 
 ```bash
-engine/.venv/bin/python scripts/eval/golden_score.py ../Dati/progetti/set_oro_9a9bec27277a/set_oro.json riquadri="$(find ~/roboflow/set_oro_export -name _annotations.coco.json | head -1)"
+engine/.venv/bin/python scripts/eval/golden_score.py ../Dati/progetti/set_oro_9a9bec27277a/set_oro.json riquadri="$(dirname "$(dirname "$(find ~/roboflow ~/Downloads -name _annotations.coco.json 2>/dev/null | head -1)")")"
 ```
+
+Lo script scrive quanti fotogrammi ha trovato in ogni parte: la somma deve essere il numero dei corretti.
 
 Se lo script avvisa che alcuni fotogrammi sono «uguali a ciò che ha visto il modello», sono quelli caricati e non
 ancora corretti: ripeti il comando aggiungendo in fondo `fotogrammi=` con i numeri di quelli corretti (il numero

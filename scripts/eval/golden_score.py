@@ -4,7 +4,8 @@
         [corretto=<set_oro corretto.json>] [fotogrammi=1-100,120] [iou=0.5] [palla_px=10]
 
 Il modello è ciò che sta in `set_oro.json` (scritto da golden_frames.py). La verità può arrivare in due modi:
-- `riquadri=`: i riquadri corretti in COCO (esportati da CVAT «COCO 1.0», stesse categorie e stessi nomi dei file);
+- `riquadri=`: i riquadri corretti in COCO (un file, oppure la cartella dell'export di Roboflow decompresso: si leggono
+  tutti i suoi `_annotations.coco.json`, uno per parte) (esportati da CVAT «COCO 1.0», stesse categorie e stessi nomi dei file);
   oppure l'export «COCO» di Roboflow con le 4 classi ball / goalkeeper / player / referee (docs/ROBOFLOW.md: nomi dei
   file e immagini ridimensionate vanno bene, senza squadra);
   `campo=`: i punti del campo corretti in «COCO Keypoints 1.0» (categoria `campo`, punti `p00`…`p28`);
@@ -213,6 +214,20 @@ def main() -> int:
     load = lambda key: json.loads(Path(args[key]).read_text(encoding="utf-8")) if args.get(key) else None  # noqa: E731
     if args.get("corretto"):
         truth = {frame_key(f["file"]): f for f in load("corretto")["frames"]}
+    elif args.get("riquadri") and Path(args["riquadri"]).is_dir():
+        # A Roboflow export unzipped: one _annotations.coco.json per part (train / valid / test), all of them count.
+        files = sorted(Path(args["riquadri"]).rglob("_annotations.coco.json"))
+        if not files:
+            print(f"Nessun _annotations.coco.json in {args['riquadri']}: è la cartella dell'export COCO di Roboflow?")
+            return 1
+        truth = {}
+        for file in files:
+            part = from_coco(json.loads(file.read_text(encoding="utf-8")), None)
+            print(f"  {file.relative_to(args['riquadri'])}: {len(part)} fotogrammi")
+            truth.update(part)
+        if args.get("campo"):
+            for key, value in from_coco(None, load("campo")).items():
+                truth.setdefault(key, {}).update(value)
     elif args.get("riquadri") or args.get("campo"):
         truth = from_coco(load("riquadri"), load("campo"))
     else:
