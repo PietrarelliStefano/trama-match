@@ -7,6 +7,7 @@ import { newId } from "../analysis/tagging";
 import { translate } from "./graphics";
 import { lineupLabel, normalizeLineup, type LineupCard } from "./lineupCard";
 import type { StudioLook, StudioTheme } from "./theme";
+import { normalizeFormat, type Crop, type VideoFormat } from "./crop";
 
 export interface Point {
   /** 0..1 across the 16:9 frame */
@@ -100,6 +101,8 @@ interface ItemBase {
   banner_title?: string;
   banner_text?: string;
   banner_hidden?: boolean;
+  /** Vertical and square formats: the window cut from the 16:9 frame (cards have none). */
+  crop?: Crop;
 }
 
 export interface ClipItem extends ItemBase {
@@ -155,6 +158,8 @@ export interface SequenceDoc {
   banner?: BannerSettings;
   /** Crest and colours chosen for this sequence. */
   theme?: StudioTheme;
+  /** Shape of the exported video; 16:9 when missing. */
+  format?: VideoFormat;
 }
 
 /** What one item's banner says. */
@@ -333,6 +338,13 @@ export function moveItem(doc: SequenceDoc, from: number, to: number): SequenceDo
 
 export function updateItem(doc: SequenceDoc, id: string, patch: Partial<ClipItem> | Partial<FreezeItem> | Partial<CardItem>): SequenceDoc {
   return withItems(doc, doc.items.map((it) => (it.id === id ? ({ ...it, ...patch } as Item) : it)));
+}
+
+/** Shape of the exported video. Windows already placed stay: back to 16:9 they are simply not used. */
+export function setFormat(doc: SequenceDoc, format: VideoFormat): SequenceDoc {
+  const { format: _old, ...rest } = doc;
+  void _old;
+  return format === "16:9" ? rest : { ...rest, format };
 }
 
 export function removeItem(doc: SequenceDoc, id: string): SequenceDoc {
@@ -624,6 +636,7 @@ export function normalizeDoc(raw: unknown): SequenceDoc {
     version: 1,
     ...(doc?.banner ? { banner: doc.banner } : {}),
     ...(doc?.theme ? { theme: doc.theme } : {}),
+    ...(normalizeFormat(doc?.format) ? { format: normalizeFormat(doc?.format) } : {}),
     items: items.map((it) => {
       const base: Partial<Item> = it;
       const lineup = (base as Partial<CardItem>).lineup;

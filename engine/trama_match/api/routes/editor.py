@@ -54,6 +54,19 @@ def register(app: FastAPI, ctx: Context) -> None:
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
 
+    @app.get("/api/projects/{project_id}/videos/{video_id}/ball-path")
+    def ball_path(project_id: str, video_id: str, start: float = Query(ge=0), end: float = Query(ge=0)) -> dict[str, Any]:
+        """Where the ball is across the picture, for a vertical window that follows it (F6)."""
+        from ...vision import pointtrack
+
+        store.get_video(project_id, video_id)
+        if end - start < 0.05:
+            raise HTTPException(422, "L'intervallo è troppo corto")
+        analysis = store.analysis_path(project_id, video_id)
+        if not analysis.is_file():
+            return {"available": False, "keys": [], "cuts": []}
+        return {"available": True, **pointtrack.ball_path(analysis, start, end)}
+
     @app.get("/api/projects/{project_id}/videos/{video_id}/player-boxes")
     def player_boxes(project_id: str, video_id: str, start: float = Query(ge=0), end: float = Query(ge=0)) -> dict[str, Any]:
         """Where people are in a stretch of video, for keeping them in front of the graphics."""

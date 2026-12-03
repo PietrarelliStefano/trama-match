@@ -227,6 +227,9 @@ export const api = {
   trackPoints: (projectId: string, videoId: string, body: { points: { idx: number; x: number; y: number }[]; start: number; end: number }) =>
     request<{ tracks: Record<string, { t: number; x: number; y: number }[]>; lost: number[]; clamped: boolean; source: "ai" | "image" }>(
       "POST", `/api/projects/${enc(projectId)}/videos/${enc(videoId)}/track-points`, body),
+  ballPath: (projectId: string, videoId: string, start: number, end: number) =>
+    request<{ available: boolean; keys: { t: number; x: number }[]; cuts: number[] }>(
+      "GET", `/api/projects/${enc(projectId)}/videos/${enc(videoId)}/ball-path?start=${start.toFixed(3)}&end=${end.toFixed(3)}`),
   frontMaskUrl: (projectId: string, videoId: string, t: number) =>
     `/api/projects/${enc(projectId)}/videos/${enc(videoId)}/front-mask?t=${t.toFixed(3)}`,
   playerBoxes: (projectId: string, videoId: string, start: number, end: number) =>
