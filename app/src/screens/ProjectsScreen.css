@@ -89,3 +89,6 @@
   border: 2px dashed var(--focus); border-radius: 0; background: color-mix(in srgb, var(--bg) 82%, transparent);
   font-size: var(--fs-xl); font-weight: 600;
 }
+
+/* Morning summary of the night queue (F7). */
+.queue-summary { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }

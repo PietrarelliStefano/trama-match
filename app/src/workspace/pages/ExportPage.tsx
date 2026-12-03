@@ -92,7 +92,8 @@ export function ExportPage({ project }: { project: Project }) {
   const length = source === "sequence" ? sequenceLengthOf(items) : items.reduce((t, it) => t + itemLength(it), 0);
   const graphicsCount = items.reduce((n, it) => n + it.graphics.length, 0);
 
-  const start = async () => {
+  /** Prepares the graphics now; the engine renders at once, or — `queued` — when the night queue gets to it (F7). */
+  const start = async (queued = false) => {
     setError("");
     // The light preset is meant for WhatsApp or email: 720p whatever else is chosen.
     const [width, height] = quality === "leggera" ? RESOLUTIONS["720"] : RESOLUTIONS[resolution];
@@ -135,8 +136,9 @@ export function ExportPage({ project }: { project: Project }) {
       if (prepStopped.current) throw new PrepCancelled();
       setBusy("Avvio l'export…");
       const layers = request.items.reduce((n, it) => n + it.overlays.length + it.under.length, 0);
-      const job = await api.createExport(project.id, { ...request, layers: batch });
+      const job = await api.createExport(project.id, { ...request, layers: batch, queue: queued });
       rememberShare(job.id, prepShare(layers, cost));
+      if (queued) notify(`«${label}» è nella coda delle gare: parte quando la avvii da Gare › Coda.`);
       await refreshJobs();
       void refreshAll(project.id);
     } catch (e) {
@@ -257,9 +259,19 @@ export function ExportPage({ project }: { project: Project }) {
             </div>
           </div>
           {error && <div className="notice error">{error}</div>}
-          <button className="btn primary export-go" disabled={!items.length || !!busy || !folder} onClick={start}>
-            {busy || "Esporta"}
-          </button>
+          <div className="export-go-row">
+            <button className="btn primary export-go" disabled={!items.length || !!busy || !folder} onClick={() => void start()}>
+              {busy || "Esporta"}
+            </button>
+            <button
+              className="btn ghost bordered"
+              disabled={!items.length || !!busy || !folder}
+              onClick={() => void start(true)}
+              title="Prepara le grafiche adesso e lascia il lavoro lungo alla coda delle gare (Gare › Coda), per esempio di notte"
+            >
+              Metti in coda
+            </button>
+          </div>
         </div>
       </section>
 
@@ -283,6 +295,7 @@ export function ExportPage({ project }: { project: Project }) {
             )}
             {jobs.map((j) => {
               const going = j.status === "running" || j.status === "pending";
+              const waiting = j.status === "queued";
               const share = jobProgress(j, shareOf(j.id));
               return (
               <li key={j.id} className={`job ${j.status}`}>
@@ -295,6 +308,12 @@ export function ExportPage({ project }: { project: Project }) {
                   <div className="job-actions">
                     <span className="job-step tabular" role="status">{stepText(j)}</span>
                     <button className="btn sm job-cancel" onClick={() => void cancel(j)} title="Ferma l'export: nella cartella non resta nessun file">Annulla</button>
+                  </div>
+                )}
+                {waiting && (
+                  <div className="job-actions">
+                    <span className="job-step" role="status">{stepText(j)}</span>
+                    <button className="btn sm job-cancel" onClick={() => void cancel(j)} title="Toglie l'export dalla coda delle gare">Annulla</button>
                   </div>
                 )}
                 {j.status === "error" && <div className="job-error">{j.error}</div>}
@@ -317,7 +336,7 @@ export function ExportPage({ project }: { project: Project }) {
                       Mostra nel Finder
                     </button>
                   )}
-                  {!going && (
+                  {!going && !waiting && (
                     <button className="btn ghost sm" onClick={async () => { await api.deleteExport(project.id, j.id); void refreshJobs(); }} title="Toglie dall'elenco; i file restano">
                       Togli
                     </button>
@@ -352,5 +371,6 @@ function JobStatus({ job, percent }: { job: ExportJob; percent: number }) {
   if (job.status === "error") return <span className="badge danger">{STATUS_LABELS.error}</span>;
   if (job.status === "cancelled") return <span className="badge">{STATUS_LABELS.cancelled}</span>;
   if (job.status === "pending") return <span className="badge">{STATUS_LABELS.pending}</span>;
+  if (job.status === "queued") return <span className="badge">{STATUS_LABELS.queued}</span>;
   return <span className="badge tabular">{percent}%</span>;
 }

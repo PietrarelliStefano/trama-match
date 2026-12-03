@@ -17,7 +17,7 @@ from ..reports import ReportStore
 from ..store import NotFound, ProjectStore
 from .context import Context
 from .models import *  # noqa: F401,F403  (the bodies stay importable from here)
-from .routes import analysis, editor, exports, external, match_data, projects, reports, user_settings, videos
+from .routes import analysis, editor, exports, external, match_data, night_queue, projects, reports, user_settings, videos
 from .routes.exports import default_export_folder, export_folder_problem  # noqa: F401  (used by the tests)
 
 
@@ -115,7 +115,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.fotmob_retry_after = ctx.fotmob_retry_after
 
-    for area in (projects, videos, analysis, editor, exports, user_settings):
+    for area in (projects, videos, analysis, editor, exports, night_queue, user_settings):
         area.register(app, ctx)
 
     # The rules of the AI's phase proposals: named profiles in one file per installation (Dati/fasi.json),

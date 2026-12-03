@@ -110,6 +110,47 @@ export interface FsEntry {
   size: number;
 }
 
+/** The night queue of several matches (F7, engine `night_queue.py`). */
+export type QueueKind = "analysis" | "proxy" | "export";
+
+export interface QueueItem {
+  id: string;
+  project_id: string;
+  kind: QueueKind;
+  /** Video id (analysis, proxy) or export id. */
+  target: string;
+  status: "waiting" | "running" | "done" | "error" | "skipped";
+  added_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  error: string;
+  note: string;
+  project_name: string;
+  /** The video's file name or the export's name. */
+  label: string;
+  progress: number | null;
+  seconds: number | null;
+}
+
+export interface QueueSummary {
+  done: number;
+  error: number;
+  skipped: number;
+  waiting: number;
+  started_at: string | null;
+  finished_at: string | null;
+  seconds: number | null;
+  /** Why the run stopped early (the analyst, the disk): empty when it went to the end. */
+  stopped: string;
+}
+
+export interface QueueState {
+  items: QueueItem[];
+  run: { state: "idle" | "running" | "stopping"; started_at: string | null; finished_at: string | null; seen: boolean; stopped: string };
+  summary: QueueSummary;
+  keepawake: boolean;
+}
+
 /** What «Esporta gara» wrote (F8). */
 export interface ArchiveExport {
   path: string;
@@ -217,7 +258,8 @@ export interface ExportJob {
   id: string;
   name: string;
   mode: "sequence" | "clips";
-  status: "pending" | "running" | "done" | "error" | "cancelled";
+  /** `queued`: prepared with «Metti in coda», waiting for the night queue (F7). */
+  status: "queued" | "pending" | "running" | "done" | "error" | "cancelled";
   progress: number;
   /** The step a running export is at, as the engine says it («Clip 3 di 8», «Unisco»); empty otherwise. */
   step?: string;

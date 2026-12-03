@@ -59,12 +59,15 @@ def register(app: FastAPI, ctx: Context) -> None:
     jobs = ctx.jobs
 
     # -- exports -----------------------------------------------------------
-    def _prune(root: Path, age: float = 86400) -> None:
-        """Removes the work folders older than a day (a crash or ⌘Q during an export leaves them behind)."""
+    def _prune(root: Path, age: float = 86400, keep: frozenset[str] = frozenset()) -> None:
+        """Removes the work folders older than a day (a crash or ⌘Q during an export leaves them behind),
+        except those in `keep` (exports waiting for the night queue)."""
         if not root.is_dir():
             return
         now = time.time()
         for old in root.iterdir():
+            if old.name in keep:
+                continue
             try:
                 stale = now - old.stat().st_mtime > age
             except OSError:
@@ -121,6 +124,13 @@ def register(app: FastAPI, ctx: Context) -> None:
     def cancel_export(project_id: str, export_id: str) -> dict[str, Any]:
         """«Annulla»: stops the export queued or running. Nothing of it stays in the destination folder."""
         job = store.get_export(project_id, export_id)
+        if job["status"] == "queued":
+            # Still waiting for the night queue: out of it, and its graphics go.
+            store.set_export_state(project_id, export_id, status="cancelled", error="")
+            if jobs.queue is not None:
+                jobs.queue.forget_export(project_id, export_id)
+            shutil.rmtree(store.cache_dir(project_id) / "export" / export_id, ignore_errors=True)
+            return {**store.get_export(project_id, export_id), "step": ""}
         if job["status"] not in ("pending", "running"):
             raise HTTPException(409, "Questo export è già finito.")
         # Not known to the runner (left behind by a crash) or still waiting for its turn: marked here, at once.
@@ -163,8 +173,8 @@ def register(app: FastAPI, ctx: Context) -> None:
             except (binascii.Error, ValueError) as exc:
                 raise HTTPException(422, "Grafica non leggibile") from exc
         exports_root = store.cache_dir(project_id) / "export"
-        _prune(exports_root)
-        plan = body.model_dump(exclude={"files", "folder", "layers"})
+        _prune(exports_root, keep=frozenset(j["id"] for j in store.list_exports(project_id) if j["status"] == "queued"))
+        plan = body.model_dump(exclude={"files", "folder", "layers", "queue"})
         job = store.create_export(project_id, body.name, body.mode, str(folder), plan)
         workdir = exports_root / job["id"]
         try:
@@ -178,6 +188,11 @@ def register(app: FastAPI, ctx: Context) -> None:
             shutil.rmtree(workdir, ignore_errors=True)
             store.delete_export(project_id, job["id"])
             raise HTTPException(500, f"Grafiche non salvate: {exc}") from exc
+        if body.queue and jobs.queue is not None:
+            # Waits for the night queue: its graphics stay in the work folder meanwhile.
+            store.set_export_state(project_id, job["id"], status="queued", progress=0)
+            jobs.queue.add(project_id, "export", job["id"])
+            return {**store.get_export(project_id, job["id"]), "step": ""}
         jobs.enqueue_export(project_id, job["id"])
         return {**job, "step": ""}
 

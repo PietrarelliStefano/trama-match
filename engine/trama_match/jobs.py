@@ -46,6 +46,10 @@ class JobRunner:
         # under a second and little memory, and in the main line it would wait for an hour-long analysis.
         self._poster_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="trama-match-poster")
         self._posters: set[str] = set()   # matches whose picture is queued and not started yet
+        # The night queue of several matches (F7), kept next to the matches: it decides what this line runs next.
+        from .night_queue import NightQueue
+
+        self.queue = NightQueue(home, self) if home is not None else None
 
     def _submit(self, fn, *args) -> None:
         if self._token.cancelled:
@@ -118,10 +122,14 @@ class JobRunner:
                 self._poster_pool.submit(self._all_posters)
             except RuntimeError:
                 pass
+        # The queue first: what it owns it starts again itself, in its order (and never twice).
+        owned = self.queue.resume() if self.queue is not None else set()
         for project_id, video_id in self.store.pending_proxies():
-            self.enqueue_proxy(project_id, video_id)
+            if ("proxy", project_id, video_id) not in owned:
+                self.enqueue_proxy(project_id, video_id)
         for project_id, video_id in self.store.interrupted_analyses():
-            self.enqueue_analysis(project_id, video_id)
+            if ("analysis", project_id, video_id) not in owned:
+                self.enqueue_analysis(project_id, video_id)
         # Imports start again: their inputs are on disk and running one twice rewrites what it wrote.
         from .external import imports
 
@@ -147,6 +155,42 @@ class JobRunner:
             raise
         self._submit(self._run_analysis, project_id, video_id)
         return True
+
+    # -- the night queue's jobs (night_queue.py): run in this line, one at a time, by the queue's own step --
+    def submit_queued(self, fn, *args) -> None:
+        self._submit(fn, *args)
+
+    def models_installed(self) -> bool:
+        from .vision import models as vision_models
+
+        return self.home is not None and bool(vision_models.describe(self.home)["installed"])
+
+    def run_analysis_now(self, project_id: str, video_id: str) -> bool:
+        """Runs a pre-analysis in the calling thread (already this line); False if one is queued or running."""
+        key = (project_id, video_id)
+        with self._lock:
+            if key in self._analyses:
+                return False
+            self._analyses.add(key)
+        try:
+            self.store.start_analysis(project_id, video_id)
+        except BaseException:
+            with self._lock:
+                self._analyses.discard(key)
+            raise
+        self._run_analysis(project_id, video_id)
+        return True
+
+    def run_proxy_now(self, project_id: str, video_id: str) -> None:
+        with self._lock:
+            self._queued.add((project_id, video_id))
+        self.store.set_proxy_state(project_id, video_id, status="pending", progress=0)
+        self._run_proxy(project_id, video_id)
+
+    def run_export_now(self, project_id: str, export_id: str) -> None:
+        with self._lock:
+            self._exports.setdefault((project_id, export_id), media.CancelToken())
+        self._run_export(project_id, export_id)
 
     def enqueue_relink(self, project_id: str, video_id: str) -> bool:
         """Queues joining the broken tracks of a saved analysis (vision/relink.py), unless an analysis of it is queued or running."""
