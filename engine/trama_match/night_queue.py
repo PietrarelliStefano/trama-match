@@ -210,6 +210,48 @@ class NightQueue:
             self._write(data)
         return item
 
+    # -- several matches at once (F7b) ------------------------------------
+    def candidates(self) -> list[dict[str, Any]]:
+        """The matches with pre-analyses still to do: videos (no external clips) whose pre-analysis is not done
+        and not already waiting or running in the queue. Most recent matches first, as in Gare."""
+        store = self.jobs.store
+        with self._lock:
+            queued = {(i["project_id"], i["target"]) for i in self._read()["items"]
+                      if i["kind"] == "analysis" and i["status"] in ("waiting", "running")}
+        out = []
+        for summary in store.list_projects():
+            try:
+                project = store.get_project(summary["id"])
+            except NotFound:
+                continue
+            todo = [v for v in project["videos"] if self._to_do(project["id"], v, queued)]
+            if todo:
+                out.append({"project_id": project["id"], "name": project["name"], "videos": len(todo),
+                            "seconds": round(sum(v["duration"] or 0 for v in todo), 1),
+                            "missing": sum(1 for v in todo if v["missing"] and v["proxy_status"] != "done")})
+        return out
+
+    def _to_do(self, project_id: str, video: dict[str, Any], queued: set[tuple[str, str]]) -> bool:
+        if (project_id, video["id"]) in queued:
+            return False
+        analysis = self.jobs.store.get_analysis(project_id, video["id"])
+        return analysis is None or analysis["status"] not in ("done", "pending", "running")
+
+    def add_analyses(self, project_ids: list[str]) -> int:
+        """Every pre-analysis still to do of these matches, at the end in the given order (videos in match
+        order). Already queued or done ones stay out. Returns how many were added."""
+        store, added = self.jobs.store, 0
+        for project_id in dict.fromkeys(project_ids):
+            project = store.get_project(project_id)   # NotFound → 404
+            with self._lock:
+                queued = {(i["project_id"], i["target"]) for i in self._read()["items"]
+                          if i["kind"] == "analysis" and i["status"] in ("waiting", "running")}
+            for video in project["videos"]:
+                if self._to_do(project_id, video, queued):
+                    self.add(project_id, "analysis", video["id"])
+                    added += 1
+        return added
+
     def remove(self, item_id: str) -> None:
         with self._lock:
             data = self._read()

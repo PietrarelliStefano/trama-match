@@ -158,6 +158,17 @@ export interface QueueSummary {
   stopped: string;
 }
 
+/** «Più gare…» (F7b): a match with pre-analyses still to do. */
+export interface QueueCandidate {
+  project_id: string;
+  name: string;
+  /** Videos whose pre-analysis is not done nor queued. */
+  videos: number;
+  seconds: number;
+  /** Of those, how many have no file (and no working copy): the queue will skip them. */
+  missing: number;
+}
+
 export interface QueueState {
   items: QueueItem[];
   run: { state: "idle" | "running" | "stopping"; started_at: string | null; finished_at: string | null; seen: boolean; stopped: string };

@@ -251,3 +251,44 @@ def test_keepawake_runs_caffeinate_only_on_the_mac(monkeypatch):
     assert started == [["caffeinate", "-i", "-w"]] and awake.active
     awake.stop()
     assert started[-1] == "terminate" and not awake.active
+
+
+def test_several_matches_at_once(client, media_dir, tmp_path, fake_analysis, no_sleep):
+    """F7b, «Più gare…»: every pre-analysis still to do, in the chosen order; done and queued ones stay out."""
+    uno = _match(client, media_dir, tmp_path, "uno")
+    due = _match(client, media_dir, tmp_path, "due")
+    tre = _match(client, media_dir, tmp_path, "tre")
+    # «due» has a second video already analysed; «tre» has one whose file is gone.
+    copy = tmp_path / "video" / "fatto.mp4"
+    shutil.copy(media_dir / "partita.mp4", copy)
+    done_vid = client.post(f"/api/projects/{due[0]}/videos", json={"path": str(copy), "part": "2T"}).json()["id"]
+    store = client.app.state.store
+    store.start_analysis(due[0], done_vid)
+    store.set_analysis_state(due[0], done_vid, status="done", progress=1)
+    gone = tmp_path / "video" / "sparito.mp4"
+    shutil.copy(media_dir / "partita.mp4", gone)
+    client.post(f"/api/projects/{tre[0]}/videos", json={"path": str(gone), "part": "2T"})
+    gone.unlink()
+    _add(client, uno[0], "analysis", uno[1])   # already in the queue from the single choice
+
+    candidates = {c["project_id"]: c for c in client.get("/api/queue/candidates").json()}
+    assert uno[0] not in candidates
+    assert candidates[due[0]]["videos"] == 1 and candidates[due[0]]["missing"] == 0
+    assert candidates[tre[0]]["videos"] == 2 and candidates[tre[0]]["missing"] == 1
+    assert candidates[tre[0]]["seconds"] > 0
+
+    state = client.post("/api/queue/batch", json={"project_ids": [tre[0], uno[0], due[0], tre[0]]})
+    assert state.status_code == 201, state.text
+    items = [(i["project_id"], i["target"]) for i in state.json()["items"]]
+    assert items[0] == uno
+    assert [p for p, _ in items[1:]] == [tre[0], tre[0], due[0]]   # the chosen order, uno not twice
+    assert (due[0], done_vid) not in items
+    assert client.get("/api/queue/candidates").json() == []
+    assert client.post("/api/queue/batch", json={"project_ids": ["nessuna"]}).status_code == 404
+    assert client.post("/api/queue/batch", json={"project_ids": []}).status_code == 422
+
+
+def test_several_matches_need_the_models(client, media_dir, tmp_path, no_sleep):
+    pid, _ = _match(client, media_dir, tmp_path, "uno")
+    res = client.post("/api/queue/batch", json={"project_ids": [pid]})
+    assert res.status_code == 409 and "Modelli AI" in res.json()["detail"]

@@ -198,6 +198,12 @@ Report che usa solo gare di altri.
 
 **Accettazione.** `engine/tests/test_night_queue.py`: tre gare (più una con il video sparito) in un ordine scelto, un fallimento che non ferma gli altri, riepilogo con conteggi e durate, `caffeinate` acceso e spento; modelli assenti; doppioni e richieste sbagliate; export in coda eseguito e annullato; disco pieno; «Ferma» che lascia finire il lavoro in corso; chiusura a metà con ripresa dal lavoro interrotto, una volta sola.
 
+**Aggiunta F7b: pre-analisi di più gare in un colpo** (approvata e fatta il 3/12/2026).
+- In «Coda delle gare», accanto alla scelta della gara, il pulsante **«Più gare…»** apre un elenco con una casella per ogni gara che ha video senza pre-analisi fatta («N video da analizzare · durata»); se un video manca, l'avviso col triangolo «1 video non trovato: verrà saltato».
+- **«Metti in coda»** aggiunge in fondo una pre-analisi per ogni video da fare delle gare scelte, nell'ordine dell'elenco; quelle già in coda non si raddoppiano, quelle già fatte non entrano (si rifanno una per una come prima).
+- Motore: `GET /api/queue/candidates`, `POST /api/queue/batch {project_ids}` (409 «Modelli AI non installati…» senza modelli; restituisce lo stato della coda).
+- Accettazione: test del motore con tre gare (una già in coda, una con un video fatto, una con un video mancante): ordine, niente doppioni, i fatti esclusi, 409 senza modelli; logica pura dell'elenco nell'interfaccia; schermata della finestra.
+
 ### 3.1 Pagina **Gara** (generazione della partita)
 
 - **Video**: si allegano uno o più file, indicando la parte di gara di ciascuno (1T, 2T, supplementari). Il video viene **riferito**, non copiato: il progetto memorizza il percorso del file. In background vengono generati un *proxy* leggero e le miniature per lo scorrimento rapido.

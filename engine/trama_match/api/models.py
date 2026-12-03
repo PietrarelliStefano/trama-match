@@ -80,6 +80,11 @@ class QueueItemIn(BaseModel):
     target: str = Field(min_length=1, max_length=64)
 
 
+class QueueBatchIn(BaseModel):
+    """«Più gare…»: the pre-analyses still to do of these matches."""
+    project_ids: list[str] = Field(min_length=1, max_length=200)
+
+
 class QueueOrderIn(BaseModel):
     ids: list[str] = Field(max_length=1000)
 

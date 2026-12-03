@@ -1,6 +1,7 @@
 import type { GroundSample } from "../editor/ground";
 import type { BoxSample } from "../editor/playerMask";
 import type {
+  QueueCandidate,
   QueueKind,
   QueueState,
   EspnMatch,
@@ -159,6 +160,9 @@ export const api = {
   queue: () => request<QueueState>("GET", "/api/queue"),
   addToQueue: (projectId: string, kind: QueueKind, target: string) =>
     request<QueueState>("POST", "/api/queue/items", { project_id: projectId, kind, target }),
+  /** «Più gare…» (F7b): the matches with pre-analyses still to do, then all of theirs at the end of the queue. */
+  queueCandidates: () => request<QueueCandidate[]>("GET", "/api/queue/candidates"),
+  addMatchesToQueue: (projectIds: string[]) => request<QueueState>("POST", "/api/queue/batch", { project_ids: projectIds }),
   removeFromQueue: (itemId: string) => request<QueueState>("DELETE", `/api/queue/items/${enc(itemId)}`),
   orderQueue: (ids: string[]) => request<QueueState>("PUT", "/api/queue/order", { ids }),
   startQueue: () => request<QueueState>("POST", "/api/queue/start"),
