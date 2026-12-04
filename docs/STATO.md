@@ -289,6 +289,8 @@ l'uso personale); chiave AI dal server di Trama; `.app` autonoma firmata e notar
 
 ## Prove da fare sul Mac (elenco unico, 3/12/2026)
 
+Guida passo passo per farle in una sessione: `docs/PROVA_MAC.md` (4/12/2026; file, passi, risultato atteso e cosa mandare se va storto). Se cambia una prova qui, aggiorna anche la guida.
+
 Raccolte dalle sezioni sopra: ciò che qui è provato solo con i test e nel browser di prova (Chromium), mai nella finestra WKWebView né con file e servizi veri. Quando una prova è fatta, toglila da qui e scrivi l'esito nella sua sezione; se fallisce, apri un lavoro in «Lavori aperti».
 
 **Funzioni nuove (dicembre 2026)**
