@@ -149,6 +149,11 @@ export function windowAt(center: number, format: VideoFormat | undefined): { lef
   return { left: clampCenter(center, format) - width / 2, width };
 }
 
+/** The window at a moment of the video in a vertical or square montage; undefined on 16:9. */
+export function windowFor(crop: Crop | undefined, videoT: number, format: VideoFormat | undefined): { left: number; width: number } | undefined {
+  return isVertical(format) ? windowAt(cropCenterAt(crop, videoT, format), format) : undefined;
+}
+
 /** The window's path from the engine's samples, in video time (player tracking or ball). */
 export function cropFromTrack(keys: { t: number; x: number }[], cuts: number[], follow: CropFollow, x: number): Crop {
   return { x, follow, track: keys.map((k) => ({ t: Math.round(k.t * 1000) / 1000, x: Math.round(k.x * 1e5) / 1e5 })), ...(cuts.length ? { cuts } : {}) };

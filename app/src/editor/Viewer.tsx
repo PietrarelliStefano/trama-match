@@ -2,7 +2,7 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffec
 import {
   alphaAt, barPlace, basePoint, bounds, canGoUnder, LENS_RADIUS, lensAt, tracePlate, canLabel, defaultFade, defaults, drawCard, drawGraphic, hitTest, markerNear, MARKER_RX, MARKER_RY, newTiming, pointsAt, rebase,
   reshapePoints, sceneOf, trackHandles, translate, type Scene,
-  drawBanner, lineupHit, lineupPlace, lineupPoint,
+  drawBanner, glassInWindow, lineupDiscShare, lineupHit, lineupPlace, lineupPoint, shapeOfFormat,
 } from "./graphics";
 import { movePlayer } from "./lineupCard";
 import type { GroundView } from "./ground";
@@ -11,7 +11,7 @@ import { PlayerMasker, type BoxSample } from "./playerMask";
 import { clockFromVideo, holdClock, presentedTimeOf } from "./videoFrames";
 import type { StudioLook } from "./theme";
 import type { Tool } from "./shortcuts";
-import { cropCenterAt, isVertical, windowAt, windowWidth, type VideoFormat } from "./crop";
+import { cropCenterAt, isVertical, windowAt, windowFor, windowWidth, type VideoFormat } from "./crop";
 import { newId } from "../analysis/tagging";
 import { cssToken } from "../ai/pitchCanvas";
 import { pitchObjects } from "../../../vendor/trama/tokens";
@@ -290,16 +290,15 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
           ctx.restore();
           const spot = held?.starters.find((x) => x.id === ld!.playerId);
           if (held && spot) {
-            // The disc in hand.
-            const c = lineupPoint(held, spot);
+            // The disc in hand, on the card laid out for the format.
+            const shape = shapeOfFormat(format);
+            const c = lineupPoint(held, spot, shape);
             ctx.save();
             ctx.strokeStyle = "#ffffff";
             ctx.lineWidth = 2 * dpr;
             ctx.setLineDash([5 * dpr, 4 * dpr]);
             ctx.beginPath();
-            // On a vertical card the line-up is a band `win` high in the middle (`drawLineupCard`).
-            const [band, top] = cutCard ? [win, (1 - win) / 2] : [1, 0];
-            ctx.arc(c.x * W, (top + c.y * band) * H, (46 / 1080) * H * band, 0, Math.PI * 2);
+            ctx.arc(c.x * W, c.y * H, lineupDiscShare(held, shape) * 1.25 * H, 0, Math.PI * 2);
             ctx.stroke();
             ctx.restore();
           }
@@ -313,7 +312,9 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
           ctx.restore();
         }
         const list = drawnGraphics(p.item).map((g) => (d && d.graphic.id === g.id ? d.graphic : g));
-        const scene = sceneOf(list, trackClock(p.item, local), latest.current.viewOf(p.item.id), videoTime(p.item, local));
+        // In a vertical or square montage a lens keeps inside the window of its clip.
+        const scene = sceneOf(list, trackClock(p.item, local), latest.current.viewOf(p.item.id), videoTime(p.item, local),
+          p.item.kind === "card" ? undefined : windowFor(p.item.crop, videoTime(p.item, local), format));
         let pitchLayer: HTMLCanvasElement | null = null;
         // What lies on the pitch is drawn apart, with the players cut out of it.
         if (p.item.kind !== "card" && list.some((g) => g.under && alphaAt(g, local) > 0)) {
@@ -400,7 +401,8 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
 
   const sceneAt = (p: Placed, list: Graphic[]) => {
     const local = Math.max(0, clock.current.t - p.start);
-    return sceneOf(list, trackClock(p.item, local), props.viewOf(p.item.id), videoTime(p.item, local));
+    return sceneOf(list, trackClock(p.item, local), props.viewOf(p.item.id), videoTime(p.item, local),
+      p.item.kind === "card" ? undefined : windowFor(p.item.crop, videoTime(p.item, local), latest.current.format));
   };
 
   const toPoint = (e: { clientX: number; clientY: number }): Point => {
@@ -467,7 +469,7 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
     if ([...candidates].reverse().some((c) => hitTest(c.g, pt, 0.015, c.scene))) return "move";
     const t = clock.current.t;
     const card = activeAt(placed, t >= total ? total - 0.01 : t).find((p) => p.item.kind === "card" && p.item.lineup);
-    if (card?.item.kind === "card" && card.item.lineup && lineupHit(card.item.lineup, toLineup(pt, latest.current.format))) return "grab";
+    if (card?.item.kind === "card" && card.item.lineup && lineupHit(card.item.lineup, pt, shapeOfFormat(latest.current.format))) return "grab";
     return "";
   };
   const showCursor = (pt: Point | null) => {
@@ -626,17 +628,18 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
       const card = [...here].reverse().find((p) => p.item.kind === "card" && p.item.lineup);
       if (card && card.item.kind === "card" && card.item.lineup) {
         props.onPickItem?.(card.item.id);
-        const id = lineupHit(card.item.lineup, toLineup(pt, latest.current.format));
+        const id = lineupHit(card.item.lineup, pt, shapeOfFormat(latest.current.format));
         const spot = card.item.lineup.starters.find((x) => x.id === id);
         if (spot && props.onLineupMove) {
-          const at = lineupPlace(card.item.lineup, toLineup(pt, latest.current.format));
+          const at = lineupPlace(card.item.lineup, pt, shapeOfFormat(latest.current.format));
           lineupDrag.current = { itemId: card.item.id, playerId: spot.id, grab: { x: spot.x - at.x, y: spot.y - at.y }, x: spot.x, y: spot.y, moved: false };
           capture();
         }
       }
     }
     if (hit) {
-      const start = rebase(hit.g, hit.scene);
+      // A lens pushed into the window by a vertical montage is picked up where it is drawn.
+      const start = glassInWindow(rebase(hit.g, hit.scene), hit.scene);
       drag.current = { graphic: start, itemId: hit.itemId, mode: start.type === "lens" ? "lensMove" : "move", pointIndex: -1, origin: pt, original: start, scene: hit.scene };
       capture();
     }
@@ -659,7 +662,7 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, ref
     if (ld) {
       const card = placed.find((p) => p.item.id === ld.itemId)?.item;
       if (card?.kind === "card" && card.lineup) {
-        const at = lineupPlace(card.lineup, toLineup(pt, latest.current.format));
+        const at = lineupPlace(card.lineup, pt, shapeOfFormat(latest.current.format));
         const [x, y] = [at.x + ld.grab.x, at.y + ld.grab.y];
         // A click that trembles is not a move.
         if (ld.moved || Math.hypot((x - ld.x) * 16, (y - ld.y) * 9) > 0.06) Object.assign(ld, { x, y, moved: true });
@@ -982,13 +985,6 @@ function toCardBox(b: { x0: number; y0: number; x1: number; y1: number }, format
 }
 
 /** On a vertical or square card the line-up is the 16:9 card in the middle (`drawLineupCard`): its own frame. */
-function toLineup(pt: Point, format: VideoFormat | undefined): Point {
-  if (!isVertical(format)) return pt;
-  const win = windowWidth(format);
-  // In the card's frame the 16:9 band is `win` high (its width is the window's), in the middle.
-  return { x: pt.x, y: (pt.y - (1 - win) / 2) / win };
-}
-
 /** What stays out of the cut: dimmed while editing, black in «Come uscirà» and while presenting. */
 function dimOutside(ctx: CanvasRenderingContext2D, w: { left: number; width: number }, W: number, H: number, hide: boolean, dpr: number) {
   const [a, b] = [Math.round(w.left * W), Math.round((w.left + w.width) * W)];

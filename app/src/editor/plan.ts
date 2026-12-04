@@ -1,9 +1,13 @@
 /** Turns a sequence into the render plan the engine executes. */
-import { bannerFonts, drawAll, drawBanner, drawCard, inLayer, lensAt, lineupAssets, sceneOf, stateKey, titleAssets, type Layer, type Scene } from "./graphics";
+import { bannerFonts, drawAll, drawBanner, drawCard, inLayer, lensAt, lineupAssets, sceneOf, stateKey, titleAssets, type CutWindow, type Layer, type Scene } from "./graphics";
 import type { GroundView } from "./ground";
 import type { StudioLook } from "./theme";
 import { drawnGraphics, itemLength, trackClock, videoTime, type BannerInfo, type Graphic, type Item } from "./model";
-import { cropFrames, isVertical, outputSize, type VideoFormat } from "./crop";
+import { cropFrames, isVertical, outputSize, windowFor, type VideoFormat } from "./crop";
+
+/** The window of a clip or freeze at a moment of it, in a vertical or square montage (cards have none). */
+export const itemWindow = (item: Item, local: number, format: VideoFormat | undefined): CutWindow | undefined =>
+  item.kind === "card" ? undefined : windowFor(item.crop, videoTime(item, local), format);
 
 export interface OutputOptions {
   width: number;
@@ -91,7 +95,7 @@ export type LayerSink = (file: string, png: string | Blob) => Promise<void>;
  */
 export function overlaySpans(
   graphics: Graphic[], length: number, fps: number, clock: (local: number) => number = (t) => t, always = "", all: Graphic[] = graphics,
-  view?: GroundView | null, time: (local: number) => number = clock,
+  view?: GroundView | null, time: (local: number) => number = clock, window?: (local: number) => CutWindow | undefined,
 ): { start: number; end: number; at: number }[] {
   if (!graphics.length && !always) return [];
   const spans: { start: number; end: number; at: number }[] = [];
@@ -100,7 +104,7 @@ export function overlaySpans(
   let startFrame = 0;
   for (let f = 0; f <= frames; f++) {
     const t = Math.min(length, (f + 0.5) / fps);
-    const scene = sceneOf(all, clock(t), view, time(t));
+    const scene = sceneOf(all, clock(t), view, time(t), window?.(t));
     const key = f === frames ? "__end__" : always + graphics.map((g) => stateKey(g, t, scene)).filter(Boolean).join("|") || null;
     if (key !== currentKey) {
       if (currentKey) spans.push({ start: startFrame / fps, end: Math.min(length, f / fps), at: (startFrame + 0.5) / fps });
@@ -138,7 +142,7 @@ export async function buildRequest(
     const graphics = drawnGraphics(it);
     const list = graphics.filter((g) => inLayer(g, layer));
     const always = it.kind === "card" && layer === "over" ? `${it.label || "card"}|` : layer === "over" && !cut ? bannerKey(it) : "";
-    return overlaySpans(list, length, output.fps, (t) => trackClock(it, t), always, graphics, viewOf?.(it), (t) => videoTime(it, t));
+    return overlaySpans(list, length, output.fps, (t) => trackClock(it, t), always, graphics, viewOf?.(it), (t) => videoTime(it, t), (t) => itemWindow(it, t, format));
   };
   const overs = items.map((it) => spansOf(it, "over"));
   const unders = items.map((it) => spansOf(it, "under"));
@@ -177,7 +181,7 @@ export async function buildRequest(
       overlays,
       under,
       lenses: item.kind === "card" ? [] : item.graphics.filter((g) => g.type === "lens").map((g) => lensFrames(g, itemLength(item), output.fps,
-        (t) => sceneOf(item.graphics, trackClock(item, t), viewOf?.(item), videoTime(item, t)))),
+        (t) => sceneOf(item.graphics, trackClock(item, t), viewOf?.(item), videoTime(item, t), itemWindow(item, t, format)))),
       ...(cut && item.kind !== "card" ? { crop: cropFrames(item.crop, itemLength(item), output.fps, format, (t) => videoTime(item, t)), post } : {}),
     });
   }
@@ -214,7 +218,7 @@ export function canvasRenderer(
     ctx.clearRect(0, 0, w, h);
     // The background of a card is made by the engine.
     if (item.kind === "card" && layer !== "under") drawCard(ctx, item, w, h, false, look);
-    if (layer !== "post") drawAll(ctx, drawnGraphics(item), local, w, h, trackClock(item, local), layer, viewOf?.(item), videoTime(item, local));
+    if (layer !== "post") drawAll(ctx, drawnGraphics(item), local, w, h, trackClock(item, local), layer, viewOf?.(item), videoTime(item, local), itemWindow(item, local, format));
     // The banner goes with the graphics over the players, or alone on the cut video.
     const banner = layer === "post" || (layer !== "under" && canvas === full) ? bannerOf?.(item) : null;
     if (banner && item.kind !== "card") {
