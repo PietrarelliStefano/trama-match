@@ -16,13 +16,9 @@ cd ~/Desktop/TramaMatch/Programma && git pull --ff-only
 
 Se compare un errore con «not possible to fast-forward», fermati e mandami il testo.
 
-Rifai l'app, così prende anche le novità del motore:
+Non serve rifare l'app: usa questa cartella, quindi le novità di interfaccia e motore arrivano col `git pull`. Apri **Trama Match.app**: al primo avvio ricostruisce l'interfaccia da sola (circa un minuto). Se non si apre, manda l'ultima parte di `~/Desktop/TramaMatch/Dati/log/avvio.log`. `./scripts/make-mac-app.sh` serve solo se l'app nella cartella Applicazioni manca o non parte più.
 
-```bash
-./scripts/make-mac-app.sh
-```
-
-Poi apri **Trama Match.app**. Usa sempre la finestra del Mac, non il browser: molte prove servono proprio a vedere la finestra WKWebView.
+Usa sempre la finestra del Mac, non il browser: molte prove servono proprio a vedere la finestra WKWebView.
 
 **Cosa tenere pronto**
 - Una gara vera con video, pre-analisi, qualche tag, un montaggio e un report. La chiamo «gara A».
@@ -134,19 +130,32 @@ Per queste prove apri un montaggio della gara A (o creane uno nuovo con tre o qu
 - **Se va storto**: il minuto del montaggio, una registrazione dello schermo del telefono e il file esportato se pesa poco.
 
 ### 8. Lente e cartello formazione in verticale (F6c)
-- **File**: il montaggio 9:16 della prova 7.
-- **Passi**:
-  1. Sulla clip che segue il pallone, aggiungi una «Lente» (tasto E) su un giocatore vicino al bordo dell'inquadratura.
-  2. Riproduci in anteprima, poi esporta.
-  3. Aggiungi un cartello «Formazione». Guardalo in 9:16, poi passa il formato a 1:1.
-  4. Nell'anteprima trascina un giocatore su un altro posto e scambiane due.
-- **Deve succedere**:
-  - Il vetro della lente resta sempre intero dentro l'inquadratura e scivola con lei; l'ingrandimento mostra sempre il punto giusto.
-  - L'anteprima e l'export sono uguali.
-  - Il cartello formazione in 9:16 ha il campo in verticale, con la panchina sotto e niente sotto il banner. In 1:1 è tutto dentro il quadrato.
-  - Il giocatore trascinato finisce dove lo lasci, e l'export lo mostra lì.
-  - Rimettendo 16:9 il cartello torna come prima.
-- **Se va storto**: schermata dell'anteprima e lo stesso fotogramma dell'export, con il minuto.
+- **File**: il montaggio 9:16 della prova 7, con una clip che segue il pallone e possibilmente uno stacco di regia.
+- **Passi, lente**:
+  1. Sulla clip che segue il pallone aggiungi una «Lente» (tasto E) su un giocatore vicino al bordo dell'inquadratura.
+  2. Accendi «Come uscirà» e riproduci la clip, compreso lo stacco di regia.
+  3. Porta «Grandezza» al massimo.
+  4. Sposta il punto ingrandito su un giocatore appena fuori dall'inquadratura.
+  5. Trascina il vetro fuori dall'inquadratura e lascialo.
+  6. Esporta in 9:16, poi rifai l'export in 1:1. Infine rimetti 16:9 ed esporta ancora.
+- **Deve succedere, lente**:
+  - Il vetro resta sempre intero dentro l'inquadratura e scivola con lei senza scatti. Allo stacco di regia salta insieme all'inquadratura.
+  - Con «Grandezza» al massimo il vetro si rimpicciolisce fino a starci; lo zoom resta quello scelto.
+  - Con il punto fuori dall'inquadratura la lente lo mostra comunque; il segno sul punto e la linea escono tagliati.
+  - Il vetro lasciato fuori torna al bordo dell'inquadratura.
+  - Negli export il vetro sta dove era nell'anteprima, fotogramma per fotogramma, in 9:16 e in 1:1. Il 16:9 esce come prima di F6c.
+- **Passi, cartello formazione**:
+  1. Aggiungi un cartello «Formazione» e guardalo in 9:16, poi in 1:1, poi togli la panchina e guardali di nuovo.
+  2. Nell'anteprima 9:16 trascina un giocatore su un altro posto e scambiane due («Scambia di posto con…»).
+  3. Rimetti 16:9.
+  4. Esporta il cartello in 9:16 e in 1:1 e guarda il 9:16 sul telefono.
+  5. Se puoi, prova i casi limite: un nome lungo, una panchina di 12 o più, una squadra senza stemma, un tema con lo sfondo chiaro.
+- **Deve succedere, cartello formazione**:
+  - 9:16: intestazione in alto, campo in verticale con la squadra che attacca verso l'alto, panchina su due colonne, allenatore sopra la fascia dei pulsanti delle app. Senza panchina il campo si allunga e l'allenatore va sotto il campo.
+  - 1:1: campo in verticale a sinistra, panchina e allenatore in colonna a destra. Senza panchina il campo è al centro con l'allenatore sotto.
+  - Il giocatore trascinato finisce dove lo lasci e l'export lo mostra lì. Rimettendo 16:9 lo spostamento c'è ancora e il cartello è quello di prima.
+  - Casi limite: i nomi lunghi vanno su due righe e si rimpiccioliscono, la panchina lunga si stringe fino a starci, senza stemma le scritte partono da sinistra, su sfondo chiaro i testi si leggono.
+- **Se va storto**: schermata dell'anteprima e lo stesso fotogramma dell'export, con il minuto e il formato.
 
 ### 9. Dissolvenze
 - **File**: un montaggio 16:9 con almeno tre clip e un cartello «Titolo».
