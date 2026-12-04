@@ -163,3 +163,101 @@ export function benchmarkEspn(found: TagEvent[], espn: { kind: string; side: str
   }).length;
   return { code: "tiro_espn", name: "Tiri (cronaca ESPN, ±25 s)", real: real.length, found: mine.length, right: pairs, caught: pairs };
 }
+
+// -- the analyst's decisions in detail (scripts/eval/decisions.ts) ------------------------------------------------
+
+/** Of the proposals the analyst confirmed or would find, the share the AI got: accepted / (accepted + not proposed). */
+export function coverage(r: Pick<QualityRow, "giusta" | "tempi" | "mancata">): number | null {
+  const all = r.giusta + r.tempi + r.mancata;
+  return all ? (r.giusta + r.tempi) / all : null;
+}
+
+const typeName = (e: Pick<TagEvent, "kind" | "moment" | "owner" | "attack_phase" | "defense_phase" | "code">, team: TeamSide, book: Codebook) =>
+  readEvent({ ...(e as TagEvent), id: "", video_id: "", start: 0, end: 0, at: null, labels: {}, players: [], note: "", origin: "ai", status: "confirmed" } as TagEvent, team, book).name;
+
+export interface ChangedTo {
+  from: string;
+  to: string;
+  n: number;
+}
+
+/** What the analyst turned the proposals into when the type was wrong ("Blocco medio → Blocco basso: 6"), most first. */
+export function changedTo(events: TagEvent[], team: TeamSide, book: Codebook): ChangedTo[] {
+  const counts = new Map<string, ChangedTo>();
+  for (const e of events) {
+    if (e.origin !== "ai" || verdict(e) !== "corretta") continue;
+    const from = typeName(original(e), team, book);
+    const to = typeName(e, team, book);
+    const key = `${from}\u0000${to}`;
+    const c = counts.get(key) ?? { from, to, n: 0 };
+    c.n++;
+    counts.set(key, c);
+  }
+  return [...counts.values()].sort((a, b) => b.n - a.n || a.from.localeCompare(b.from));
+}
+
+export interface TimeShift {
+  name: string;
+  /** Accepted proposals of this type (same type, any times). */
+  n: number;
+  /** Median of (analyst − AI) in seconds: > 0 = the analyst moved it later, so the AI was early. */
+  start: number;
+  end: number;
+}
+
+const median = (xs: number[]) => {
+  const s = [...xs].sort((a, b) => a - b);
+  const m = s.length >> 1;
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+};
+
+/** How far the analyst moved start and end of the proposals kept as their type, per type. */
+export function timeShifts(events: TagEvent[], team: TeamSide, book: Codebook): TimeShift[] {
+  const by = new Map<string, { start: number[]; end: number[] }>();
+  for (const e of events) {
+    if (e.origin !== "ai") continue;
+    const v = verdict(e);
+    if (v !== "giusta" && v !== "tempi") continue;
+    const o = original(e);
+    const name = typeName(o, team, book);
+    const d = by.get(name) ?? { start: [], end: [] };
+    d.start.push(e.start - o.start);
+    d.end.push(e.end - o.end);
+    by.set(name, d);
+  }
+  return [...by.entries()]
+    .map(([name, d]) => ({ name, n: d.start.length, start: median(d.start), end: median(d.end) }))
+    .sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
+}
+
+export interface Reviewed {
+  video_id: string;
+  /** Proposals decided (accepted in any way or rejected) and still waiting. */
+  decided: number;
+  waiting: number;
+  /** Minutes of video from the first to the last decided proposal: how much of the match has been gone through. */
+  minutes: number;
+}
+
+/** Per video, how much the analyst has already reviewed: enough for the figures to mean something (15–20 minutes). */
+export function reviewedMinutes(events: TagEvent[]): Reviewed[] {
+  const by = new Map<string, { decided: number; waiting: number; from: number; to: number }>();
+  for (const e of events) {
+    if (e.origin !== "ai") continue;
+    const r = by.get(e.video_id) ?? { decided: 0, waiting: 0, from: Infinity, to: -Infinity };
+    if (e.status === "proposed") r.waiting++;
+    else {
+      r.decided++;
+      const o = original(e);
+      r.from = Math.min(r.from, o.start, e.start);
+      r.to = Math.max(r.to, o.end, e.end);
+    }
+    by.set(e.video_id, r);
+  }
+  return [...by.entries()].map(([video_id, r]) => ({
+    video_id,
+    decided: r.decided,
+    waiting: r.waiting,
+    minutes: r.decided ? Math.max(0, r.to - r.from) / 60 : 0,
+  }));
+}
