@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { TagEvent } from "../api/types";
 import { apply, groundView, invert, type Mat } from "./ground";
-import { defaults, drawGraphic, canGoUnder, lensAt, basePoint, reshapePoints, sizeOf, withSize, timingAt, alphaAt, darkens, flashColor, hitTest, inLayer, interpolate, pointsAt, rebase, resize, sceneOf, settledAt, stateKey, trackHandles, translate } from "./graphics";
+import { defaults, drawGraphic, canGoUnder, glassInWindow, LENS_MARGIN, lensAt, basePoint, reshapePoints, sizeOf, withSize, timingAt, alphaAt, darkens, flashColor, hitTest, inLayer, interpolate, pointsAt, rebase, resize, sceneOf, settledAt, stateKey, trackHandles, translate } from "./graphics";
 import {
   activeAt, applyTheme, bannerInfos, newTitleCard, seasonOf, setBanner, titleLabel, normalizeDoc, addGraphic, addGraphics, addItems, bendArrow, clipFromEvent, clipFromVideo, connectMarkers, emptyDoc, findGraphic, itemLength, mergeTrack, moveGraphic, newCard, patchGraphic, removeWithGroup, setDuration, setGroupFill, setKeyframe, straightenArrow, trackClock, insertFreeze, isStale, itemAt, layout, moveItem, removeGraphic,
-  sourceTime, splitAt, totalLength, trimItem, updateItem, type CardItem, type ClipItem, type Graphic, type SequenceDoc,
+  sourceTime, splitAt, totalLength, trimItem, updateItem, setFormat, type CardItem, type ClipItem, type Graphic, type SequenceDoc,
 } from "./model";
 import { updateGraphics } from "./model";
 import { buildRequest, overlaySpans } from "./plan";
+import { clampCenter, windowWidth } from "./crop";
 import { darkFrom, dominantColor, lookFrom, luminance, studioLook, visibleAccent } from "./theme";
 import { boxesAt, markPlayer, steadyMask, tracksAt, type Box, type BoxSample } from "./playerMask";
 
@@ -636,6 +637,62 @@ describe("magnifying lens", () => {
     expect(req.items[0].overlays.length).toBeGreaterThan(0); // the rim
     const card = await buildRequest([newCard("Titolo")], { name: "x", mode: "sequence", folder: "/x", output: { width: 320, height: 180, fps: 25, codec: "h264", quality: "alta", audio: true } }, async () => "AA");
     expect(card.items[0].lenses).toEqual([]);
+  });
+
+  it("keeps its glass inside the window of a vertical montage", () => {
+    const win = { left: 0.1, width: 0.3164 };
+    const at = (g: Graphic) => lensAt(g, 2, { ...sceneOf([g], 2), window: win })!;
+    // Inside: as on 16:9.
+    const inside = lens({ points: [{ x: 0.2, y: 0.4 }, { x: 0.25, y: 0.2 }] });
+    expect(at(inside)).toEqual(lensAt(inside, 2));
+    // Out on the right: slides back to the side, with the margin; the spot stays.
+    const out = at(lens());
+    expect(out.center.x).toBeCloseTo(0.1 + 0.3164 - LENS_MARGIN - 0.1, 9);
+    expect(out.center.y).toBeCloseTo(0.2, 9);
+    expect(out.target).toEqual({ x: 0.3, y: 0.4 });
+    expect(out.radius).toBe(0.1);
+    // Out on the left, square: same rule.
+    expect(at(lens({ square: true, points: [{ x: 0.3, y: 0.4 }, { x: 0, y: 0.2 }] })).center.x).toBeCloseTo(0.1 + LENS_MARGIN + 0.1);
+    // Wider than the window: shrinks to fit, the zoom stays.
+    const big = at(lens({ radius: 0.4 }));
+    expect(big.radius).toBeCloseTo(0.3164 / 2 - LENS_MARGIN);
+    expect(big.center.x).toBeCloseTo(0.1 + 0.3164 / 2);
+    expect(big.zoom).toBe(2);
+  });
+
+  it("is picked and dragged where the window put it", () => {
+    const scene = { ...sceneOf([], 2), window: { left: 0.1, width: 0.3164 } };
+    const g = lens();
+    const shown = 0.1 + 0.3164 - LENS_MARGIN - 0.1;
+    expect(hitTest(g, { x: shown, y: 0.2 }, 0.015, scene)).toBe(true);
+    expect(hitTest(g, { x: 0.6, y: 0.2 }, 0.015, scene)).toBe(false);
+    const [spot, glass] = glassInWindow(g, scene).points;
+    expect(spot).toEqual({ x: 0.3, y: 0.4 });
+    expect(glass.x).toBeCloseTo(shown, 9);
+    expect(glass.y).toBe(0.2);
+    expect(glassInWindow(g, sceneOf([], 2))).toBe(g);
+  });
+
+  it("follows the window frame by frame in the export, and redraws the rim only when it moves", async () => {
+    let doc = setFormat(seq(), "9:16");
+    const clip = doc.items[0] as ClipItem;
+    // The window pans from the left to the right of the picture while the lens shows.
+    doc = updateItem(doc, clip.id, { crop: { x: 0.2, follow: "ball", track: [{ t: clip.src_in, x: 0.2 }, { t: clip.src_in + 4, x: 0.8 }] } });
+    const item = { ...doc.items[0], graphics: [lens({ start: 0, duration: 4 })] };
+    const req = await buildRequest([item], { name: "x", mode: "sequence", folder: "/x", output: { width: 320, height: 180, fps: 25, codec: "h264", quality: "alta", audio: true }, format: "9:16" }, async () => "AA");
+    const frames = req.items[0].lenses[0].frames;
+    const crops = req.items[0].crop!;
+    frames.forEach(([n, , , x, , r]) => {
+      const left = clampCenter(crops[n], "9:16") - windowWidth("9:16") / 2;
+      expect(x - r).toBeGreaterThanOrEqual(left + LENS_MARGIN - 1e-4);
+      expect(x + r).toBeLessThanOrEqual(left + windowWidth("9:16") - LENS_MARGIN + 1e-4);
+    });
+    // The glass moves with the window part of the time: more rims than one, fewer than the frames.
+    expect(req.items[0].overlays.length).toBeGreaterThan(1);
+    // On 16:9 the same lens asks exactly as before.
+    const flat = await buildRequest([{ ...seq().items[0], graphics: [lens({ start: 0, duration: 4 })] }], { name: "x", mode: "sequence", folder: "/x", output: { width: 320, height: 180, fps: 25, codec: "h264", quality: "alta", audio: true } }, async () => "AA");
+    expect(flat.items[0].lenses[0].frames.every(([, , , x]) => x === 0.6)).toBe(true);
+    expect(flat.items[0].overlays).toHaveLength(1);
   });
 
   it("does not lie under the players", () => {

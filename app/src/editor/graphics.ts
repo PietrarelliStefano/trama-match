@@ -142,10 +142,17 @@ export interface Scene {
   time: number;
   /** The pitch as seen right now. */
   now: Mat | null;
+  /** The window cut out of the frame in a vertical or square montage, as shares of the 16:9 frame. */
+  window?: CutWindow;
 }
 
-export function sceneOf(graphics: Graphic[], clock: number, view?: GroundView | null, time = clock): Scene {
-  return { clock, byId: new Map(graphics.map((g) => [g.id, g])), view, time, now: view ? view(time) : null };
+export interface CutWindow {
+  left: number;
+  width: number;
+}
+
+export function sceneOf(graphics: Graphic[], clock: number, view?: GroundView | null, time = clock, window?: CutWindow): Scene {
+  return { clock, byId: new Map(graphics.map((g) => [g.id, g])), view, time, now: view ? view(time) : null, ...(window ? { window } : {}) };
 }
 
 /** The old spotlights had no choice: without a cone they darken the picture. */
@@ -185,13 +192,44 @@ export interface LensView {
   square: boolean;
 }
 
-/** A lens at this moment, or null when not shown: on the way in it opens and the zoom rises. */
+/** Room kept between the glass of a lens and the side of the window, as a share of the frame's width. */
+export const LENS_MARGIN = 0.02;
+
+/**
+ * A lens at this moment, or null when not shown: on the way in it opens and the zoom rises.
+ * In a vertical or square montage the glass slides sideways into the window, and shrinks when wider than it;
+ * the spot it magnifies stays where it is.
+ */
 export function lensAt(g: Graphic, local: number, scene?: Scene): LensView | null {
   const alpha = alphaAt(g, local);
   if (g.type !== "lens" || alpha <= 0) return null;
   const k = easeOutCubic(alpha);
   const [target, center] = pointsAt(g, scene);
-  return { target, center, radius: (g.radius ?? LENS_RADIUS) * k, zoom: 1 + ((g.zoom ?? LENS_ZOOM) - 1) * k, square: !!g.square };
+  const view = { target, center, radius: (g.radius ?? LENS_RADIUS) * k, zoom: 1 + ((g.zoom ?? LENS_ZOOM) - 1) * k, square: !!g.square };
+  return scene?.window ? insideWindow(view, scene.window) : view;
+}
+
+/** The glass inside the window: both outlines are `radius` wide on each side, as shares of the frame's width. */
+export function insideWindow(view: LensView, win: CutWindow): LensView {
+  const radius = Math.max(0, Math.min(view.radius, win.width / 2 - LENS_MARGIN));
+  const [lo, hi] = [win.left + LENS_MARGIN + radius, win.left + win.width - LENS_MARGIN - radius];
+  const x = Math.min(hi, Math.max(lo, view.center.x));
+  return radius === view.radius && x === view.center.x ? view : { ...view, radius, center: { x, y: view.center.y } };
+}
+
+/** Where the glass of a lens is drawn when fully open (for picking): inside the window, if there is one. */
+function glassOf(g: Graphic, pts: Point[], scene?: Scene): { center: Point; radius: number } {
+  const view = { target: pts[0], center: pts[1] ?? pts[0], radius: g.radius ?? LENS_RADIUS, zoom: 1, square: !!g.square };
+  return scene?.window ? insideWindow(view, scene.window) : view;
+}
+
+/** The lens with its glass written where it is drawn: a drag starts from what is on screen, not from outside the window. */
+export function glassInWindow(g: Graphic, scene?: Scene): Graphic {
+  if (g.type !== "lens" || !scene?.window || g.points.length < 2) return g;
+  // The glass is kept as an offset from the spot (`shifted`): the same offset, measured where it is drawn.
+  const pts = pointsAt(g, scene);
+  const dx = glassOf(g, pts, scene).center.x - pts[1].x;
+  return dx === 0 ? g : { ...g, points: [g.points[0], { x: g.points[1].x + dx, y: g.points[1].y }] };
 }
 
 /** Same graphic, with its points written in the picture on screen: edits happen in this picture. */
@@ -326,6 +364,11 @@ export function stateKey(g: Graphic, local: number, scene?: Scene): string | nul
   if (g.type === "timer") key += `:${timerText(g, local)}`;
   if (g.glow) key += `:${Math.floor(local * 25)}`;
   if (g.tracks || g.anchors?.some(Boolean) || (g.ground !== undefined && scene?.now)) key += `:${pointsAt(g, scene).map((p) => `${p.x.toFixed(4)},${p.y.toFixed(4)}`).join(" ")}`;
+  if (g.type === "lens" && scene?.window) {
+    // The window may move the glass: the rim is drawn again only when it really moves.
+    const v = lensAt(g, local, scene);
+    if (v) key += `:w${v.center.x.toFixed(4)},${v.radius.toFixed(4)}`;
+  }
   return key;
 }
 
@@ -1144,9 +1187,9 @@ export function drawGraphic(ctx: CanvasRenderingContext2D, g: Graphic, local: nu
 
 export function drawAll(
   ctx: CanvasRenderingContext2D, graphics: Graphic[], local: number, w: number, h: number, clock = local, layer?: Layer,
-  view?: GroundView | null, time = clock,
+  view?: GroundView | null, time = clock, window?: CutWindow,
 ) {
-  const scene = sceneOf(graphics, clock, view, time);
+  const scene = sceneOf(graphics, clock, view, time, window);
   for (const g of graphics) drawGraphic(ctx, g, local, w, h, scene, layer);
 }
 
@@ -1488,28 +1531,80 @@ const LINEUP_NAME = 31;
 /** Whether the bench stands beside the pitch: not when it is hidden, nor when nobody is on it. */
 export const lineupBench = (card: Pick<LineupCard, "showBench" | "bench">) => card.showBench && card.bench.length > 0;
 
-/** The pitch of a line-up card in the 1920×1080 frame: narrower when the bench stands beside it. */
-export function lineupPitch(card: Pick<LineupCard, "showBench" | "bench">): { x: number; y: number; w: number; h: number } {
-  return { x: 120, y: 236, w: lineupBench(card) ? 1250 : 1680, h: 764 };
+/** How a line-up card is laid out: for 16:9, for 9:16 (pitch upright, bench below) or for 1:1 (pitch upright, bench beside). */
+export type LineupShape = "16:9" | "9:16" | "1:1";
+
+/** The layout of a card drawn w×h. */
+export function lineupShape(w: number, h: number): LineupShape {
+  const ratio = w / h;
+  return ratio >= STACKED_BELOW ? "16:9" : ratio < 0.8 ? "9:16" : "1:1";
 }
 
-/** Where a starter's disc is, as shares of the frame. */
-export function lineupPoint(card: LineupCard, spot: { x: number; y: number }): Point {
-  const p = lineupPitch(card);
-  return { x: (p.x + spot.x * p.w) / 1920, y: (p.y + spot.y * p.h) / 1080 };
+/** The layout of the cards of a montage in this format. */
+export const shapeOfFormat = (format?: string): LineupShape => (format === "9:16" || format === "1:1" ? format : "16:9");
+
+interface LineupGeometry {
+  /** The card's size in reference pixels: 1920×1080, 1080×1920 or 1080×1080. */
+  w: number;
+  h: number;
+  pitch: { x: number; y: number; w: number; h: number };
+  /** Upright: the team attacks upwards, its left on the left. */
+  upright: boolean;
+  /** Size of discs and names against the 16:9 card. */
+  disc: number;
 }
 
-/** The place on the pitch under a point of the frame (it may fall outside 0..1). */
-export function lineupPlace(card: LineupCard, at: Point): { x: number; y: number } {
-  const p = lineupPitch(card);
-  return { x: (at.x * 1920 - p.x) / p.w, y: (at.y * 1080 - p.y) / p.h };
+/** Where the pitch is in each layout, in reference pixels: smaller when the bench takes room. */
+function lineupGeometry(card: Pick<LineupCard, "showBench" | "bench" | "coach">, shape: LineupShape = "16:9"): LineupGeometry {
+  const bench = lineupBench(card);
+  if (shape === "9:16") {
+    // Nothing under 1920 − BANNER_SAFE_BOTTOM, where the apps put their buttons.
+    return { w: 1080, h: 1920, upright: true, disc: 1, pitch: { x: 60, y: 390, w: 960, h: bench ? 840 : card.coach.trim() ? 1230 : 1300 } };
+  }
+  if (shape === "1:1") {
+    return { w: 1080, h: 1080, upright: true, disc: 0.82, pitch: bench ? { x: 60, y: 250, w: 620, h: 770 } : { x: 190, y: 250, w: 700, h: 700 } };
+  }
+  return { w: 1920, h: 1080, upright: false, disc: 1, pitch: { x: 120, y: 236, w: bench ? 1250 : 1680, h: 764 } };
 }
 
-/** The starter whose disc is under a point of the frame. */
-export function lineupHit(card: LineupCard, at: Point): string | null {
+/** The pitch of a line-up card in reference pixels (1920×1080 for 16:9): narrower when the bench stands beside it. */
+export function lineupPitch(card: Pick<LineupCard, "showBench" | "bench"> & { coach?: string }, shape: LineupShape = "16:9"): { x: number; y: number; w: number; h: number } {
+  return lineupGeometry({ coach: "", ...card }, shape).pitch;
+}
+
+/** Where a place on the pitch is, in reference pixels. */
+function pitchToCard(g: LineupGeometry, spot: { x: number; y: number }): Point {
+  const p = g.pitch;
+  return g.upright ? { x: p.x + spot.y * p.w, y: p.y + (1 - spot.x) * p.h } : { x: p.x + spot.x * p.w, y: p.y + spot.y * p.h };
+}
+
+/** Where a starter's disc is, as shares of the card. */
+export function lineupPoint(card: LineupCard, spot: { x: number; y: number }, shape: LineupShape = "16:9"): Point {
+  const g = lineupGeometry(card, shape);
+  const at = pitchToCard(g, spot);
+  return { x: at.x / g.w, y: at.y / g.h };
+}
+
+/** The place on the pitch under a point of the card (it may fall outside 0..1). */
+export function lineupPlace(card: LineupCard, at: Point, shape: LineupShape = "16:9"): { x: number; y: number } {
+  const g = lineupGeometry(card, shape);
+  const [px, py] = [at.x * g.w, at.y * g.h];
+  const p = g.pitch;
+  return g.upright ? { x: 1 - (py - p.y) / p.h, y: (px - p.x) / p.w } : { x: (px - p.x) / p.w, y: (py - p.y) / p.h };
+}
+
+/** Radius of a disc as a share of the card's height, for the ring drawn around the one being dragged. */
+export function lineupDiscShare(card: LineupCard, shape: LineupShape = "16:9"): number {
+  const g = lineupGeometry(card, shape);
+  return (LINEUP_DISC * g.disc) / g.h;
+}
+
+/** The starter whose disc is under a point of the card. */
+export function lineupHit(card: LineupCard, at: Point, shape: LineupShape = "16:9"): string | null {
+  const g = lineupGeometry(card, shape);
   for (let i = card.starters.length - 1; i >= 0; i--) {
-    const c = lineupPoint(card, card.starters[i]);
-    if (Math.hypot((at.x - c.x) * 1920, (at.y - c.y) * 1080) <= LINEUP_DISC * 1.25) return card.starters[i].id;
+    const c = lineupPoint(card, card.starters[i], shape);
+    if (Math.hypot((at.x - c.x) * g.w, (at.y - c.y) * g.h) <= LINEUP_DISC * g.disc * 1.25) return card.starters[i].id;
   }
   return null;
 }
@@ -1569,35 +1664,188 @@ function drawLineupPitch(ctx: CanvasRenderingContext2D, x0: number, y0: number, 
   ctx.restore();
 }
 
-/** The line-up card, opaque so it also covers the plain background of the export. Measures at 1080p. */
-export function drawLineupCard(ctx: CanvasRenderingContext2D, c: LineupCard, w: number, h: number, look: StudioLook = NEUTRAL_LOOK) {
-  if (w / h < STACKED_BELOW) {
-    // Vertical and square videos: the 16:9 card in the middle, on the same background (first version).
-    const band = (w * 9) / 16;
-    ctx.save();
-    ctx.fillStyle = look.background;
-    ctx.fillRect(0, 0, w, h);
-    ctx.translate(0, (h - band) / 2);
-    drawLineupCard(ctx, c, w, band, look);
-    ctx.restore();
+/** The colours of the words of a line-up card: they follow the background, as a sequence can be given a light one. */
+function lineupInks(look: StudioLook) {
+  const onLight = luminance(look.background) > 0.4;
+  // Written on the background, a team's colour too close to it is lifted (or darkened) until it reads.
+  const accentLight = luminance(look.accent);
+  return {
+    onLight,
+    strong: onLight ? "#10151a" : "#f2f6fa",
+    soft: onLight ? "#4c5a69" : "#9fb0c2",
+    faint: onLight ? "#5d6b7a" : "#7a8a9c",
+    rule: (alpha: number) => (onLight ? `rgba(0, 0, 0, ${alpha})` : `rgba(255, 255, 255, ${alpha})`),
+    accentText: onLight
+      ? (accentLight > 0.35 ? mix(look.accent, "#10151a", 0.6) : look.accent)
+      : (accentLight < 0.2 ? mix(look.accent, "#ffffff", 0.45) : look.accent),
+  };
+}
+type LineupInks = ReturnType<typeof lineupInks>;
+
+/** Width of a text at size 1. Leaves the context on that font: whoever measures sets its own before writing. */
+const widthAtOneOn = (ctx: CanvasRenderingContext2D) => (template: string) => (text: string) => {
+  ctx.font = template.replace("{size}", "100");
+  return ctx.measureText(text).width / 100;
+};
+
+/** The pitch, upright when the team attacks upwards: the same drawing, turned. */
+function drawCardPitch(ctx: CanvasRenderingContext2D, x0: number, y0: number, pw: number, ph: number, s: number, upright: boolean) {
+  if (!upright) {
+    drawLineupPitch(ctx, x0, y0, pw, ph, s);
     return;
   }
+  ctx.save();
+  // Along the pitch is upwards: the own goal at the bottom, the team's left on the left.
+  ctx.translate(x0, y0 + ph);
+  ctx.rotate(-Math.PI / 2);
+  drawLineupPitch(ctx, 0, 0, ph, pw, s);
+  ctx.restore();
+}
+
+/** The eleven on the pitch: discs with the numbers, the surname under each (over it when the pitch ends). */
+function drawEleven(
+  ctx: CanvasRenderingContext2D, c: LineupCard, px0: number, py0: number, pw: number, ph: number, s: number, look: StudioLook,
+  upright: boolean, disc: number,
+) {
+  const r = LINEUP_DISC * s * disc;
+  const ink = inkOn(look.accent);
+  // The chalk ring of the Trama discs: on the dark grass it frames light and dark colours alike.
+  const rim = field.trama.ring;
+  const at = c.starters.map((p) => ({ p, cx: upright ? px0 + p.y * pw : px0 + p.x * pw, cy: upright ? py0 + (1 - p.x) * ph : py0 + p.y * ph }));
+  const nameWidth = widthAtOneOn(ctx)(BANNER_TITLE);
+  const nameSize = LINEUP_NAME * s * disc;
+  for (const { p, cx, cy } of at) {
+    ctx.save();
+    ctx.shadowColor = "rgba(0, 0, 0, 0.5)";
+    ctx.shadowBlur = 10 * s;
+    ctx.shadowOffsetY = 3 * s;
+    ctx.fillStyle = look.accent;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    ctx.strokeStyle = rim;
+    ctx.lineWidth = 3 * s;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+    if (p.number != null) {
+      const digits = String(p.number);
+      ctx.textAlign = "center";
+      ctx.fillStyle = ink;
+      ctx.font = BANNER_NUMBER.replace("{size}", String((digits.length > 2 ? 34 : 44) * disc * s));
+      ctx.fillText(digits, cx, cy + (digits.length > 2 ? 12 : 15.5) * disc * s);
+    }
+    if (!p.name.trim()) continue;
+    // As wide as the gap to whoever stands beside at the same height, and never over the edge of the pitch.
+    let room = Math.min(260 * s, 2 * Math.min(cx - px0, px0 + pw - cx) - 12 * s);
+    for (const o of at) if (o.p !== p && Math.abs(o.cy - cy) < r + nameSize) room = Math.min(room, Math.abs(o.cx - cx) - 14 * s);
+    let fit = fitName(p.name.toUpperCase(), nameWidth, nameSize, Math.max(60 * s, room));
+    let lineH = fit.size * 1.02;
+    // Under the disc; above it when there is no pitch left below.
+    const below = cy + r + 12 * s + lineH * fit.lines.length <= py0 + ph;
+    let first = below ? cy + r + 8 * s + fit.size * 0.86 : cy - r - 12 * s - lineH * (fit.lines.length - 1);
+    let [nameX, align]: [number, CanvasTextAlign] = [cx, "center"];
+    if (upright && !below) {
+      // On an upright pitch the keeper stands by the bottom line: above him are the defenders' names, so beside him.
+      const left = cx + r + 12 * s;
+      fit = fitName(p.name.toUpperCase(), nameWidth, nameSize, Math.max(60 * s, px0 + pw - 16 * s - left));
+      lineH = fit.size * 1.02;
+      first = cy + fit.size * 0.32 - (lineH * (fit.lines.length - 1)) / 2;
+      [nameX, align] = [left, "left"];
+    }
+    ctx.save();
+    ctx.textAlign = align;
+    ctx.font = BANNER_TITLE.replace("{size}", String(fit.size));
+    ctx.shadowColor = "rgba(0, 0, 0, 0.75)";
+    ctx.shadowBlur = 6 * s;
+    ctx.shadowOffsetY = 1 * s;
+    ctx.fillStyle = field.trama.ink;
+    fit.lines.forEach((line, i) => ctx.fillText(line, nameX, first + i * lineH));
+    ctx.restore();
+  }
+}
+
+/** «ALLENATORE» and the name: on one line, or the name under the word. */
+function drawCoach(
+  ctx: CanvasRenderingContext2D, coach: string, inks: LineupInks, s: number, left: number, labelY: number, nameY: number, room: number, inline: boolean,
+) {
+  ctx.textAlign = "left";
+  ctx.fillStyle = inks.faint;
+  ctx.font = BANNER_TEXT.replace("{size}", String(18 * s));
+  const end = fillSpaced(ctx, "ALLENATORE", left, labelY, 2.7 * s);
+  const lead = inline ? end - left + 16 * s : 0;
+  ctx.fillStyle = inks.onLight ? inks.strong : "#ffffff";
+  ctx.font = TITLE_TEXT_BOLD.replace("{size}", String(sizeToFit(ctx, TITLE_TEXT_BOLD, [coach], 28 * s, room - lead)));
+  ctx.fillText(coach, left + lead, nameY);
+}
+
+/** Rows of the bench from `top`: number, then the surname on one line. */
+function drawBenchRows(
+  ctx: CanvasRenderingContext2D, players: LineupCard["bench"], bx: number, top: number, bw: number, rowH: number, s: number, inks: LineupInks,
+) {
+  const size = rowH * 0.66;
+  const benchName = widthAtOneOn(ctx)(BANNER_TITLE);
+  players.forEach((p, i) => {
+    const base = top + i * rowH + rowH * 0.5 + size * 0.36;
+    if (i > 0) {
+      ctx.fillStyle = inks.rule(0.07);
+      ctx.fillRect(bx, top + i * rowH, bw, Math.max(1, s));
+    }
+    ctx.textAlign = "right";
+    ctx.fillStyle = inks.accentText;
+    ctx.font = BANNER_NUMBER.replace("{size}", String(size));
+    if (p.number != null) ctx.fillText(String(p.number), bx + size * 1.15, base);
+    const name = p.name.trim().toUpperCase();
+    if (!name) return;
+    const left = bx + size * 1.15 + 20 * s;
+    ctx.textAlign = "left";
+    ctx.fillStyle = inks.strong;
+    // On one line: a row of the bench has no second one.
+    ctx.font = BANNER_TITLE.replace("{size}", String(Math.min(size, (bx + bw - left) / Math.max(1e-6, benchName(name)))));
+    ctx.fillText(name, left, base);
+  });
+}
+
+/** «PANCHINA» and its line. */
+function drawBenchHeading(ctx: CanvasRenderingContext2D, bx: number, y: number, bw: number, s: number, inks: LineupInks) {
+  ctx.textAlign = "left";
+  ctx.fillStyle = inks.soft;
+  ctx.font = BANNER_TITLE.replace("{size}", String(30 * s));
+  fillSpaced(ctx, "PANCHINA", bx, y + 24 * s, 5.2 * s);
+  ctx.fillStyle = inks.rule(0.16);
+  ctx.fillRect(bx, y + 44 * s, bw, Math.max(1, s));
+}
+
+/** The crest centred in a box `size` wide; returns whether its room is kept (a crest still loading keeps it, so the words do not jump). */
+function drawCardCrest(ctx: CanvasRenderingContext2D, look: StudioLook, cx: number, cy: number, bw: number, bh: number): boolean {
+  const logo = look.logo ? imageOf(look.logo) : null;
+  if (logo) {
+    const fit = Math.min(bw / logo.naturalWidth, bh / logo.naturalHeight);
+    const [lw, lh] = [logo.naturalWidth * fit, logo.naturalHeight * fit];
+    ctx.drawImage(logo, cx - lw / 2, cy - lh / 2, lw, lh);
+  }
+  return !!look.logo && !imageFailed(look.logo);
+}
+
+/**
+ * The line-up card, opaque so it also covers the plain background of the export. Laid out for its shape:
+ * 16:9 measures at 1080p, the vertical and the square ones on their short side (1080).
+ */
+export function drawLineupCard(ctx: CanvasRenderingContext2D, c: LineupCard, w: number, h: number, look: StudioLook = NEUTRAL_LOOK) {
+  const shape = lineupShape(w, h);
+  if (shape === "16:9") drawWideLineup(ctx, c, w, h, look);
+  else drawTallLineup(ctx, c, w, h, look, shape);
+}
+
+function drawWideLineup(ctx: CanvasRenderingContext2D, c: LineupCard, w: number, h: number, look: StudioLook) {
   const s = h / 1080;
   const x = (px: number) => (px / 1920) * w;
   const font = (template: string, size: number) => template.replace("{size}", String(size * s));
-  // Leaves the context on that font: whoever measures sets its own before writing.
-  const widthAtOne = (template: string) => (text: string) => {
-    ctx.font = template.replace("{size}", "100");
-    return ctx.measureText(text).width / 100;
-  };
   const pitch = lineupPitch(c);
   const [px0, py0, pw, ph] = [x(pitch.x), pitch.y * s, x(pitch.w), pitch.h * s];
-  // The words outside the pitch follow the background: a sequence can be given a light one.
-  const onLight = luminance(look.background) > 0.4;
-  const strong = onLight ? "#10151a" : "#f2f6fa";
-  const soft = onLight ? "#4c5a69" : "#9fb0c2";
-  const faint = onLight ? "#5d6b7a" : "#7a8a9c";
-  const rule = (alpha: number) => (onLight ? `rgba(0, 0, 0, ${alpha})` : `rgba(255, 255, 255, ${alpha})`);
+  const inks = lineupInks(look);
+  const { soft, strong, rule, accentText } = inks;
   ctx.save();
   ctx.fillStyle = look.background;
   ctx.fillRect(0, 0, w, h);
@@ -1606,20 +1854,8 @@ export function drawLineupCard(ctx: CanvasRenderingContext2D, c: LineupCard, w: 
 
   // Header: crest, heading, team; the formation on the right, over the end of the pitch.
   ctx.textBaseline = "alphabetic";
-  const logo = look.logo ? imageOf(look.logo) : null;
-  // The room of a crest still loading stays, so the words do not jump when it arrives.
-  const crest = !!look.logo && !imageFailed(look.logo);
-  if (logo) {
-    const fit = Math.min(x(124) / logo.naturalWidth, (124 * s) / logo.naturalHeight);
-    const [lw, lh] = [logo.naturalWidth * fit, logo.naturalHeight * fit];
-    ctx.drawImage(logo, x(182) - lw / 2, 130 * s - lh / 2, lw, lh);
-  }
+  const crest = drawCardCrest(ctx, look, x(182), 130 * s, x(124), 124 * s);
   const textX = crest ? 276 : 120;
-  // Written on the background, a team's colour too close to it is lifted (or darkened) until it reads.
-  const accentLight = luminance(look.accent);
-  const accentText = onLight
-    ? (accentLight > 0.35 ? mix(look.accent, "#10151a", 0.6) : look.accent)
-    : (accentLight < 0.2 ? mix(look.accent, "#ffffff", 0.45) : look.accent);
   ctx.fillStyle = accentText;
   ctx.fillRect(x(textX), 86 * s, x(56), 6 * s);
   ctx.textAlign = "left";
@@ -1641,112 +1877,118 @@ export function drawLineupCard(ctx: CanvasRenderingContext2D, c: LineupCard, w: 
   ctx.font = BANNER_NUMBER.replace("{size}", String(teamSize));
   ctx.fillText(team, x(textX), 196 * s);
 
-  drawLineupPitch(ctx, px0, py0, pw, ph, s);
-
-  // The eleven.
-  const r = LINEUP_DISC * s;
-  const ink = inkOn(look.accent);
-  // The chalk ring of the Trama discs: on the dark grass it frames light and dark colours alike.
-  const rim = field.trama.ring;
-  const at = c.starters.map((p) => ({ p, cx: px0 + p.x * pw, cy: py0 + p.y * ph }));
-  const nameWidth = widthAtOne(BANNER_TITLE);
-  for (const { p, cx, cy } of at) {
-    ctx.save();
-    ctx.shadowColor = "rgba(0, 0, 0, 0.5)";
-    ctx.shadowBlur = 10 * s;
-    ctx.shadowOffsetY = 3 * s;
-    ctx.fillStyle = look.accent;
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-    ctx.strokeStyle = rim;
-    ctx.lineWidth = 3 * s;
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.stroke();
-    if (p.number != null) {
-      const digits = String(p.number);
-      ctx.textAlign = "center";
-      ctx.fillStyle = ink;
-      ctx.font = font(BANNER_NUMBER, digits.length > 2 ? 34 : 44);
-      ctx.fillText(digits, cx, cy + (digits.length > 2 ? 12 : 15.5) * s);
-    }
-    if (!p.name.trim()) continue;
-    // As wide as the gap to whoever stands beside at the same height, and never over the edge of the pitch.
-    let room = Math.min(260 * s, 2 * Math.min(cx - px0, px0 + pw - cx) - 12 * s);
-    for (const o of at) if (o.p !== p && Math.abs(o.cy - cy) < r + LINEUP_NAME * s) room = Math.min(room, Math.abs(o.cx - cx) - 14 * s);
-    const fit = fitName(p.name.toUpperCase(), nameWidth, LINEUP_NAME * s, Math.max(60 * s, room));
-    const lineH = fit.size * 1.02;
-    // Under the disc; above it when there is no pitch left below.
-    const below = cy + r + 12 * s + lineH * fit.lines.length <= py0 + ph;
-    const first = below ? cy + r + 8 * s + fit.size * 0.86 : cy - r - 12 * s - lineH * (fit.lines.length - 1);
-    ctx.save();
-    ctx.textAlign = "center";
-    ctx.font = BANNER_TITLE.replace("{size}", String(fit.size));
-    ctx.shadowColor = "rgba(0, 0, 0, 0.75)";
-    ctx.shadowBlur = 6 * s;
-    ctx.shadowOffsetY = 1 * s;
-    ctx.fillStyle = field.trama.ink;
-    fit.lines.forEach((line, i) => ctx.fillText(line, cx, first + i * lineH));
-    ctx.restore();
-  }
+  drawCardPitch(ctx, px0, py0, pw, ph, s, false);
+  drawEleven(ctx, c, px0, py0, pw, ph, s, look, false, 1);
 
   const coach = c.coach.trim();
-  const coachLine = (left: number, labelY: number, nameY: number, room: number, inline: boolean) => {
-    ctx.textAlign = "left";
-    ctx.fillStyle = faint;
-    ctx.font = font(BANNER_TEXT, 18);
-    const end = fillSpaced(ctx, "ALLENATORE", left, labelY, 2.7 * s);
-    const lead = inline ? end - left + 16 * s : 0;
-    ctx.fillStyle = onLight ? strong : "#ffffff";
-    ctx.font = TITLE_TEXT_BOLD.replace("{size}", String(sizeToFit(ctx, TITLE_TEXT_BOLD, [coach], 28 * s, room - lead)));
-    ctx.fillText(coach, left + lead, nameY);
-  };
-
   if (!lineupBench(c)) {
     // No column: the coach goes under the pitch.
-    if (coach) coachLine(px0, 1044 * s, 1045 * s, pw, true);
+    if (coach) drawCoach(ctx, coach, inks, s, px0, 1044 * s, 1045 * s, pw, true);
     ctx.restore();
     return;
   }
 
   // The bench, beside the pitch.
   const [bx, bw] = [x(1430), x(370)];
-  ctx.textAlign = "left";
-  ctx.fillStyle = soft;
-  ctx.font = font(BANNER_TITLE, 30);
-  fillSpaced(ctx, "PANCHINA", bx, py0 + 24 * s, 5.2 * s);
-  ctx.fillStyle = rule(0.16);
-  ctx.fillRect(bx, py0 + 44 * s, bw, Math.max(1, s));
+  drawBenchHeading(ctx, bx, py0, bw, s, inks);
   const top = py0 + 56 * s;
   const bottom = py0 + ph - (coach ? 96 * s : 0);
-  const rowH = Math.min(56 * s, (bottom - top) / Math.max(1, c.bench.length));
-  const size = rowH * 0.66;
-  const benchName = widthAtOne(BANNER_TITLE);
-  c.bench.forEach((p, i) => {
-    const base = top + i * rowH + rowH * 0.5 + size * 0.36;
-    if (i > 0) {
-      ctx.fillStyle = rule(0.07);
-      ctx.fillRect(bx, top + i * rowH, bw, Math.max(1, s));
-    }
-    ctx.textAlign = "right";
-    ctx.fillStyle = accentText;
-    ctx.font = BANNER_NUMBER.replace("{size}", String(size));
-    if (p.number != null) ctx.fillText(String(p.number), bx + size * 1.15, base);
-    const name = p.name.trim().toUpperCase();
-    if (!name) return;
-    const left = bx + size * 1.15 + 20 * s;
-    ctx.textAlign = "left";
-    ctx.fillStyle = strong;
-    // On one line: a row of the bench has no second one.
-    ctx.font = BANNER_TITLE.replace("{size}", String(Math.min(size, (bx + bw - left) / Math.max(1e-6, benchName(name)))));
-    ctx.fillText(name, left, base);
-  });
+  drawBenchRows(ctx, c.bench, bx, top, bw, Math.min(56 * s, (bottom - top) / Math.max(1, c.bench.length)), s, inks);
   if (coach) {
     ctx.fillStyle = rule(0.16);
     ctx.fillRect(bx, py0 + ph - 82 * s, bw, Math.max(1, s));
-    coachLine(bx, py0 + ph - 46 * s, py0 + ph - 9 * s, bw, false);
+    drawCoach(ctx, coach, inks, s, bx, py0 + ph - 46 * s, py0 + ph - 9 * s, bw, false);
+  }
+  ctx.restore();
+}
+
+/**
+ * Vertical (9:16) and square (1:1) cards, measured on the short side: header on top, the pitch upright with the team
+ * attacking upwards; the bench in two columns under it (9:16) or in a column beside it (1:1).
+ */
+function drawTallLineup(ctx: CanvasRenderingContext2D, c: LineupCard, w: number, h: number, look: StudioLook, shape: "9:16" | "1:1") {
+  const g = lineupGeometry(c, shape);
+  const s = w / g.w;
+  const font = (template: string, size: number) => template.replace("{size}", String(size * s));
+  const [px0, py0, pw, ph] = [g.pitch.x * s, g.pitch.y * s, g.pitch.w * s, g.pitch.h * s];
+  const inks = lineupInks(look);
+  const tall = shape === "9:16";
+  const margin = 60 * s;
+  ctx.save();
+  ctx.fillStyle = look.background;
+  ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = look.accent;
+  ctx.fillRect(0, h - 10 * s, w, 10 * s);
+
+  // Header: crest, heading and team; the formation on its own line (9:16) or on the right of the team (1:1).
+  ctx.textBaseline = "alphabetic";
+  const top = tall ? 100 * s : 0;
+  const crest = drawCardCrest(ctx, look, 122 * s, top + 130 * s, 124 * s, 124 * s);
+  const textX = (crest ? 216 : 60) * s;
+  ctx.fillStyle = inks.accentText;
+  ctx.fillRect(textX, top + 86 * s, 56 * s, 6 * s);
+  ctx.textAlign = "left";
+  ctx.fillStyle = inks.soft;
+  ctx.font = font(BANNER_TITLE, 30);
+  fillSpaced(ctx, (c.label.trim() || "Formazione").toUpperCase(), textX + 76 * s, top + 100 * s, 5.2 * s);
+
+  const team = c.team.toUpperCase();
+  const right = w - margin;
+  let formationWidth = 0;
+  if (c.formation) {
+    ctx.fillStyle = inks.accentText;
+    if (tall) {
+      ctx.textAlign = "left";
+      ctx.font = font(BANNER_NUMBER, 72);
+      ctx.fillText(c.formation, textX, top + 268 * s);
+    } else {
+      ctx.textAlign = "right";
+      ctx.font = font(BANNER_NUMBER, 90);
+      formationWidth = ctx.measureText(c.formation).width;
+      ctx.fillText(c.formation, right, top + 196 * s);
+    }
+  }
+  ctx.textAlign = "left";
+  ctx.fillStyle = inks.strong;
+  ctx.font = BANNER_NUMBER.replace("{size}", String(sizeToFit(ctx, BANNER_NUMBER, [team], (tall ? 92 : 80) * s, right - textX - (formationWidth ? formationWidth + 40 * s : 0))));
+  ctx.fillText(team, textX, top + 196 * s);
+
+  drawCardPitch(ctx, px0, py0, pw, ph, s, true);
+  drawEleven(ctx, c, px0, py0, pw, ph, s, look, true, g.disc);
+
+  const coach = c.coach.trim();
+  if (!lineupBench(c)) {
+    if (coach) drawCoach(ctx, coach, inks, s, px0, py0 + ph + 60 * s, py0 + ph + 61 * s, pw, true);
+    ctx.restore();
+    return;
+  }
+
+  if (tall) {
+    // The bench under the pitch, in two columns filled top to bottom; the coach at the bottom, above the apps' buttons.
+    const safe = h - BANNER_SAFE_BOTTOM * s;
+    const headY = py0 + ph + 40 * s;
+    drawBenchHeading(ctx, margin, headY, w - 2 * margin, s, inks);
+    const rowsTop = headY + 56 * s;
+    const rowsBottom = safe - (coach ? 70 * s : 0);
+    const half = Math.ceil(c.bench.length / 2);
+    const colW = (w - 2 * margin - 40 * s) / 2;
+    const rowH = Math.min(52 * s, (rowsBottom - rowsTop) / Math.max(1, half));
+    drawBenchRows(ctx, c.bench.slice(0, half), margin, rowsTop, colW, rowH, s, inks);
+    drawBenchRows(ctx, c.bench.slice(half), margin + colW + 40 * s, rowsTop, colW, rowH, s, inks);
+    if (coach) drawCoach(ctx, coach, inks, s, margin, safe - 10 * s, safe - 9 * s, w - 2 * margin, true);
+  } else {
+    // The bench in a column beside the pitch, the coach at its foot, as on 16:9.
+    const bx = px0 + pw + 40 * s;
+    const bw = w - margin - bx;
+    drawBenchHeading(ctx, bx, py0, bw, s, inks);
+    const rowsTop = py0 + 56 * s;
+    const rowsBottom = py0 + ph - (coach ? 96 * s : 0);
+    drawBenchRows(ctx, c.bench, bx, rowsTop, bw, Math.min(48 * s, (rowsBottom - rowsTop) / Math.max(1, c.bench.length)), s, inks);
+    if (coach) {
+      ctx.fillStyle = inks.rule(0.16);
+      ctx.fillRect(bx, py0 + ph - 82 * s, bw, Math.max(1, s));
+      drawCoach(ctx, coach, inks, s, bx, py0 + ph - 46 * s, py0 + ph - 9 * s, bw, false);
+    }
   }
   ctx.restore();
 }
@@ -1786,8 +2028,7 @@ export function bounds(g: Graphic, scene?: Scene): { x0: number; y0: number; x1:
   let x1 = Math.max(...xs);
   let y1 = Math.max(...ys);
   if (g.type === "lens") {
-    const r = g.radius ?? LENS_RADIUS;
-    const c = pts[1];
+    const { center: c, radius: r } = glassOf(g, pts, scene);
     return { x0: c.x - r, y0: c.y - r * ASPECT, x1: c.x + r, y1: c.y + r * ASPECT };
   }
   if (g.type === "circle" || g.type === "spotlight") {
@@ -1871,8 +2112,9 @@ export function hitTest(g: Graphic, p: Point, tolerance = 0.015, scene?: Scene):
   const pts = pointsAt(g, scene);
   if (!pts.length) return false;
   if (g.type === "lens") {
-    const r = (g.radius ?? LENS_RADIUS) + tolerance / 2;
-    const [dx, dy] = [p.x - pts[1].x, (p.y - pts[1].y) / ASPECT];
+    const glass = glassOf(g, pts, scene);
+    const r = glass.radius + tolerance / 2;
+    const [dx, dy] = [p.x - glass.center.x, (p.y - glass.center.y) / ASPECT];
     return g.square ? Math.abs(dx) <= r && Math.abs(dy) <= r : Math.hypot(dx, dy) <= r;
   }
   const outline = groundOutline(g, scene);

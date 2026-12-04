@@ -334,7 +334,46 @@ Annullamento (⌘Z) e salvataggio automatico continuo.
 - **Anteprima**: la finestra è il riquadro tratteggiato, il resto scurito; «Come uscirà» (e «Presenta») mostra solo la finestra. I cartelli sono disegnati nella finestra, con clic e trascinamenti nelle loro coordinate. Il banner è disegnato nella finestra come nell'export.
 - **Export**: `plan.ts` manda `output.crop_width/crop_height` (1080×1920 o 720×1280; 1080×1080 o 720×720) e per ogni clip `crop` (centro della finestra a ogni fotogramma, o un valore solo) e `post` (il banner disegnato alla misura del video ritagliato). `render.py` compone a 1920×1080 come oggi, poi `sendcmd` + `crop` sposta la finestra fotogramma per fotogramma (fotogramma n a n/fps), poi `scale` alla misura finale e il livello `post`; i cartelli nascono direttamente alla misura finale. Unione dei segmenti invariata. La pagina Export mostra la misura dal formato del montaggio; le «Clip dai tag» restano 16:9.
 - **Caso d'oro comune**: `tests/golden-crop/cases.json` (scritto da `app/src/editor/crop.test.ts`, letto da `engine/tests/test_vertical_export.py`): stesse finestre e stessi pixel di bordo in anteprima ed export, con rallenty, stacco e bordo. Un montaggio 16:9 manda la stessa richiesta e lo stesso comando ffmpeg di prima (test).
-- **Limiti della prima versione**: la lente non viene spostata dentro la finestra (va messa dove esce); il cartello formazione verticale è quello orizzontale al centro.
+- **Limiti della prima versione**: la lente non viene spostata dentro la finestra (va messa dove esce); il cartello formazione verticale è quello orizzontale al centro. Tolti dal completamento qui sotto (F6c).
+
+#### 3.3ter Completamento dell'export verticale (F6c, dicembre 2026)
+
+- **Obiettivo**: togliere i due limiti di F6. Su un montaggio 9:16 o 1:1 la lente esce sempre intera nella finestra, e il cartello formazione è disegnato per il formato invece di essere il 16:9 rimpicciolito al centro.
+- **Lente dentro la finestra**:
+  - Vale solo per i montaggi 9:16 e 1:1, su clip e fermi immagine; su 16:9 nulla cambia.
+  - A ogni fotogramma la lente parte da dove la metterebbe il 16:9 (distanza dal punto, tracciamento, campo). Se il vetro sborda dalla finestra, scivola **in orizzontale** fino a stare dentro, con un margine del 2% della larghezza del fotogramma. In verticale non serve: la finestra è alta quanto il fotogramma.
+  - Se il vetro è più largo della finestra (la «Grandezza» arriva a 0,4, la finestra 9:16 è 0,32), si rimpicciolisce fino a starci dentro. Lo zoom resta quello scelto.
+  - Il punto ingrandito non cambia: se sta fuori dalla finestra, la lente mostra comunque quel punto, e il segno sul punto e la linea che lo unisce al vetro escono tagliati. Serve per ingrandire chi è appena fuori dall'inquadratura.
+  - Con una finestra che segue un giocatore o il pallone, il vetro si muove con la finestra, che è già levigata. A uno stacco di regia salta con lei.
+- **Lente, dove si calcola**:
+  - Un solo punto per anteprima ed export: `Scene` riceve la finestra in quell'istante (`window: { left, width }`, in quote del fotogramma, da `crop.windowAt`). `lensAt` la applica, quindi bordo e segno (`drawGraphic`), immagine ingrandita in anteprima (`Viewer.drawLensPicture`) ed export (`plan.lensFrames`) danno la stessa posizione.
+  - `stateKey` aggiunge la posizione del vetro solo quando la finestra lo ha spostato: il bordo diventa un PNG per fotogramma solo mentre il vetro si muove davvero.
+  - `render.apply_lens` non cambia: riceve già le posizioni sul 16:9, prima del ritaglio.
+- **Lente, nell'editor**: il vetro si vede dove uscirà, sia nella vista intera sia in «Come uscirà». Trascinandolo si cambia la sua distanza dal punto come oggi; se lo si lascia fuori dalla finestra, torna al bordo della finestra.
+- **Cartello formazione 9:16** (1080×1920):
+  - In alto l'intestazione: stemma, occhiello, squadra e modulo, con il modulo su una riga sua sotto la squadra.
+  - Al centro il campo **in verticale**, con la squadra che attacca verso l'alto: largo quanto il cartello meno i margini, alto in proporzione.
+  - Sotto la panchina su due colonne, poi l'allenatore. Senza panchina il campo si allunga e l'allenatore va sotto il campo.
+  - Niente nella fascia in basso che le app coprono coi loro pulsanti (`BANNER_SAFE_BOTTOM`), come il banner.
+- **Cartello formazione 1:1** (1080×1080):
+  - Intestazione in alto, campo in verticale a sinistra (circa il 62% della larghezza), panchina e allenatore in una colonna a destra.
+  - Senza panchina, il campo è al centro con l'allenatore sotto.
+- **Posti dei giocatori**: i dati non cambiano (`LineupSpot.x` dalla propria porta a quella avversaria, `y` dalla sinistra della squadra). Sul campo verticale si leggono così: `x` diventa l'altezza, con la propria porta in basso; `y` diventa la larghezza, con la sinistra della squadra a sinistra. Cambiando formato la formazione resta quella, compresi i giocatori spostati a mano.
+- **Nomi**: stessa regola del 16:9, sotto il pallino e larghi fino al compagno sulla stessa linea. Le misure (pallino, nomi, panchina) sono in proporzione al lato corto, come nel banner.
+- **Trascinamento nell'anteprima**: `lineupPitch`, `lineupPoint`, `lineupPlace` e `lineupHit` ricevono il formato e danno la geometria di quel formato. In `Viewer` sparisce il calcolo a parte della fascia centrale. I giocatori si spostano sul cartello verticale come su quello orizzontale.
+- **Export del cartello**: i cartelli nascono già alla misura finale (F6), quindi basta il disegno nuovo e il motore non cambia. `lineupAssets` resta uguale.
+- **Casi limite**:
+  - Nomi lunghi su un campo stretto: vanno su due righe e si rimpiccioliscono, come oggi.
+  - Panchina lunga (12 o più): le righe si abbassano fino a starci, come oggi.
+  - Stemma che non c'è: le scritte partono da sinistra.
+  - Sfondo chiaro del tema: stessi colori del testo del 16:9.
+  - Un montaggio che torna a 16:9 ridà il cartello di prima.
+- **Accettazione**:
+  - Test di `graphics` per `lensAt` con la finestra: dentro resta uguale, fuori scivola nel bordo, troppo grande si rimpicciolisce.
+  - Test di `plan.lensFrames` su un montaggio 9:16 con la finestra che segue un percorso: il vetro sta dentro in ogni fotogramma. Un montaggio 16:9 dà la stessa richiesta di prima.
+  - Test della geometria del cartello per i tre formati: `lineupPoint` e `lineupPlace` sono l'una l'inverso dell'altra, `lineupHit` trova il pallino, i pallini stanno dentro il campo e fuori dalla fascia in basso.
+  - Disegno del cartello 16:9 identico a prima, confrontato sulle chiamate al canvas registrate.
+  - Schermate del cartello in 16:9, 9:16 e 1:1, con e senza panchina, in `docs/screenshots/f6`.
 
 ### 3.4 Pagina **Export**
 

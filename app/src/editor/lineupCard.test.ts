@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Player, TagEvent } from "../api/types";
-import { drawCard, lineupHit, lineupPitch, lineupPlace, lineupPoint } from "./graphics";
+import { BANNER_SAFE_BOTTOM, drawCard, lineupHit, lineupPitch, lineupPlace, lineupPoint, lineupShape, shapeOfFormat, type LineupShape } from "./graphics";
 import {
   addToBench, editPlayer, emptyLineup, fitName, lineupFromRoster, lineupLabel, movePlayer, normalizeLineup, removeFromBench, setFormation, swapPlayers, toBench, toEleven,
   type LineupCard,
@@ -407,6 +407,117 @@ describe("line-up card in the export", () => {
     expect(lineupPitch({ ...c, bench: [] }).w).toBe(lineupPitch({ ...c, showBench: false }).w);
     expect(lineupPoint({ ...c, showBench: false }, dia).x).toBeGreaterThan(at.x);
   });
+  describe("laid out for vertical and square montages (F6c)", () => {
+    const sizes: [LineupShape, number, number][] = [["9:16", 1080, 1920], ["1:1", 1080, 1080]];
+
+    it("knows the layout from the size and from the montage's format", () => {
+      expect(lineupShape(1920, 1080)).toBe("16:9");
+      expect(lineupShape(1080, 1920)).toBe("9:16");
+      expect(lineupShape(720, 1280)).toBe("9:16");
+      expect(lineupShape(1080, 1080)).toBe("1:1");
+      expect(shapeOfFormat(undefined)).toBe("16:9");
+      expect(shapeOfFormat("9:16")).toBe("9:16");
+      expect(shapeOfFormat("1:1")).toBe("1:1");
+    });
+
+    for (const [shape, w, h] of sizes) {
+      it(`${shape}: the pitch stands upright, with the team attacking upwards`, () => {
+        const c = made();
+        const keeper = c.starters.reduce((a, b) => (b.x < a.x ? b : a));
+        const striker = c.starters.reduce((a, b) => (b.x > a.x ? b : a));
+        expect(lineupPoint(c, striker, shape).y).toBeLessThan(lineupPoint(c, keeper, shape).y);
+        // The team's left is on the left.
+        const left = c.starters.reduce((a, b) => (b.y < a.y ? b : a));
+        const right = c.starters.reduce((a, b) => (b.y > a.y ? b : a));
+        expect(lineupPoint(c, left, shape).x).toBeLessThan(lineupPoint(c, right, shape).x);
+      });
+
+      it(`${shape}: finds a disc and the place under a point, in the card's own frame`, () => {
+        const c = made();
+        for (const p of c.starters) {
+          const at = lineupPoint(c, p, shape);
+          expect(lineupHit(c, at, shape)).toBe(p.id);
+          const back = lineupPlace(c, at, shape);
+          expect(back.x).toBeCloseTo(p.x, 6);
+          expect(back.y).toBeCloseTo(p.y, 6);
+        }
+        expect(lineupHit(c, { x: 0.02, y: 0.02 }, shape)).toBeNull();
+        // The same data on another layout: the eleven are kept, only drawn elsewhere.
+        expect(lineupPoint(c, c.starters[3], shape)).not.toEqual(lineupPoint(c, c.starters[3]));
+      });
+
+      it(`${shape}: draws the whole card for its size, nothing where the apps put their buttons`, () => {
+        const c = { ...made(), label: "Probabile formazione", coach: "Marco Baroni" };
+        const look = lookFrom("home", "#87d8f7", undefined, null);
+        const { ctx, fills, texts, arcs } = recorder();
+        drawCard(ctx, newLineupCard(c), w, h, false, look);
+        expect(fills[0]).toEqual({ style: look.background, x: 0, y: 0, w, h });
+        const words = texts.map((t) => t.text);
+        for (const word of ["LAZIO", "4-2-3-1", "CASTELLANOS", "94", "BASIC", "26", "Marco Baroni"]) expect(words).toContain(word);
+        expect(words.join("")).toContain("PANCHINA");
+        for (const p of c.starters) {
+          const at = lineupPoint(c, p, shape);
+          expect(arcs.some((a) => Math.abs(a.x - at.x * w) < 0.5 && Math.abs(a.y - at.y * h) < 0.5)).toBe(true);
+        }
+        // Discs inside the pitch, words inside the card.
+        const pitch = lineupPitch(c, shape);
+        for (const p of c.starters) {
+          const at = lineupPoint(c, p, shape);
+          expect(at.x * w).toBeGreaterThan(pitch.x);
+          expect(at.x * w).toBeLessThan(pitch.x + pitch.w);
+          expect(at.y * h).toBeGreaterThan(pitch.y);
+          expect(at.y * h).toBeLessThan(pitch.y + pitch.h);
+        }
+        for (const t of texts) {
+          expect(t.x).toBeGreaterThanOrEqual(0);
+          expect(t.x).toBeLessThanOrEqual(w);
+          expect(t.y).toBeGreaterThan(0);
+        }
+        if (shape === "9:16") {
+          for (const t of texts) expect(t.y).toBeLessThanOrEqual(h - BANNER_SAFE_BOTTOM);
+          expect(pitch.y + pitch.h).toBeLessThan(h - BANNER_SAFE_BOTTOM);
+        } else {
+          for (const t of texts) expect(t.y).toBeLessThanOrEqual(h - 10);
+        }
+      });
+
+      it(`${shape}: writes the keeper's name beside him, away from the defenders' names`, () => {
+        const c = made();
+        const keeper = c.starters.reduce((a, b) => (b.x < a.x ? b : a));
+        const { ctx, texts } = recorder();
+        drawCard(ctx, newLineupCard(c), w, h, false);
+        const at = lineupPoint(c, keeper, shape);
+        const name = texts.find((t) => t.text === keeper.name.toUpperCase())!;
+        expect(name.x).toBeGreaterThan(at.x * w);
+        expect(Math.abs(name.y - at.y * h)).toBeLessThan(40);
+      });
+
+      it(`${shape}: without the bench the pitch takes its room and the coach stays`, () => {
+        const c = { ...made(), coach: "Marco Baroni", showBench: false };
+        const { ctx, texts } = recorder();
+        drawCard(ctx, newLineupCard(c), w, h, false);
+        const words = texts.map((t) => t.text);
+        expect(words).not.toContain("BASIC");
+        expect(words.join("")).not.toContain("PANCHINA");
+        expect(words).toContain("Marco Baroni");
+        const area = (p: { w: number; h: number }) => p.w * p.h;
+        expect(area(lineupPitch(c, shape))).toBeGreaterThan(area(lineupPitch(made(), shape)));
+        for (const t of texts) expect(t.y).toBeLessThanOrEqual(shape === "9:16" ? h - BANNER_SAFE_BOTTOM : h - 10);
+      });
+
+      it(`${shape}: a long bench and an empty card still fit`, () => {
+        let c = made();
+        for (let i = 0; i < 9; i++) c = { ...c, bench: [...c.bench, { id: `b${i}`, number: 40 + i, name: `Riserva ${i}` }] };
+        const { ctx, texts } = recorder();
+        drawCard(ctx, newLineupCard({ ...c, coach: "Marco Baroni" }), w, h, false);
+        expect(c.bench.length).toBeGreaterThanOrEqual(12);
+        for (const t of texts) expect(t.y).toBeLessThanOrEqual(shape === "9:16" ? h - BANNER_SAFE_BOTTOM : h - 10);
+        const empty = recorder();
+        drawCard(empty.ctx, newLineupCard(emptyLineup({ side: "home", team: "" })), w, h, false);
+        expect(empty.fills[0]).toMatchObject({ x: 0, y: 0, w, h });
+      });
+    }
+  });
 });
 
 describe("a name in the room it has", () => {
@@ -436,4 +547,45 @@ describe("a name in the room it has", () => {
     expect(fit.size).toBeCloseTo(10, 6);
     expect(widthOf(fit.lines[0]) * fit.size).toBeLessThanOrEqual(80 + 1e-9);
   });
+});
+
+/**
+ * Every call the card makes on the canvas, in order, with numbers rounded: a 16:9 card must keep drawing exactly
+ * what it drew before the vertical and square ones were added (F6c). After a wanted change of the 16:9 card:
+ * `npx vitest run src/editor/lineupCard.test.ts -u`.
+ */
+describe("16:9 line-up card, call by call", () => {
+  function callLog() {
+    const log: string[] = [];
+    const state: Record<string, unknown> = { font: "10px x" };
+    const sizeOf = () => Number(/([\d.]+)px/.exec(String(state.font))?.[1] ?? 10);
+    const show = (v: unknown) => (typeof v === "number" ? String(Math.round(v * 1000) / 1000) : JSON.stringify(v));
+    const ctx = new Proxy({} as Record<string | symbol, unknown>, {
+      get: (_t, key) => {
+        if (key === "measureText") return (text: string) => ({ width: text.length * sizeOf() * 0.5 });
+        if (typeof key === "string" && key in state) return state[key];
+        return (...args: unknown[]) => void log.push(`${String(key)}(${args.map(show).join(", ")})`);
+      },
+      set: (_t, key, value) => {
+        state[String(key)] = value;
+        log.push(`${String(key)} = ${show(value)}`);
+        return true;
+      },
+    }) as unknown as CanvasRenderingContext2D;
+    return { ctx, log };
+  }
+
+  const cases: [string, LineupCard, ReturnType<typeof lookFrom> | undefined][] = [
+    ["panchina e allenatore", { ...made(), label: "Probabile formazione", coach: "Marco Baroni" }, lookFrom("home", "#87d8f7", undefined, null)],
+    ["senza panchina", { ...made(), coach: "Marco Baroni", showBench: false }, undefined],
+    ["sfondo chiaro", made(), lookFrom("home", "#ffffff", "#e8ecf0", null, true)],
+    ["vuoto", emptyLineup({ side: "home", team: "" }), undefined],
+  ];
+  for (const [name, card, look] of cases) {
+    it(`draws as before: ${name}`, () => {
+      const { ctx, log } = callLog();
+      drawCard(ctx, newLineupCard(card), 1920, 1080, false, look);
+      expect(log).toMatchSnapshot();
+    });
+  }
 });
