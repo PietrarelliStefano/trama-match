@@ -6,7 +6,7 @@ import { FileBrowser } from "../components/FileBrowser";
 import { formatBytes } from "../lib/format";
 import { notify } from "../lib/notify";
 import { navigate } from "../lib/router";
-import { archiveName, importedMessage } from "./matchTransfer";
+import { archiveName, importedMessage } from "./transferMessages";
 import "./MatchTransfer.css";
 
 const FOLDER_KEY = "trama-match.matchFiles.folder";
