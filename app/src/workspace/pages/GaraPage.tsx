@@ -8,7 +8,7 @@ import { VideoPlayer, type PlayerHandle } from "../../components/VideoPlayer";
 import { formatBytes, formatDuration, formatTime, resolutionLabel } from "../../lib/format";
 import { onFileDrop } from "../../lib/commands";
 import { notify } from "../../lib/notify";
-import { relinkedMessage } from "../../screens/matchTransfer";
+import { relinkedMessage } from "../../screens/transferMessages";
 import "./GaraPage.css";
 import { ExternalDataPanel } from "./ExternalDataPanel";
 import { GARA_TABS, setGaraTab, useGaraTab } from "./garaTabs";
