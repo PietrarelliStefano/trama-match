@@ -5,7 +5,8 @@
 Goes through every match in $TRAMA_MATCH_HOME/progetti with a whole-match video (part ALTRO) and a finished
 pre-analysis, and writes for each one $TRAMA_MATCH_HOME/banco/<progetto>/:
 - gara.json: name, video, path of the pre-analysis, kickoff, start of the 2nd half, team map, analysed team;
-- espn.json: ESPN's shots and stoppages on the video's clock, when the match is linked to ESPN (without texts);
+- espn.json: ESPN's shots and stoppages on the video's clock, when the match is linked to ESPN (without texts; shots
+  with their outcome and type read from the commentary, see espn_reference.shot_class);
 - decisioni.json: the analyst's tags on that video, with only what the figures need (type, times, origin,
   status, what the AI proposed): notes, players and free labels never leave the project.
 Then banco.json lists the matches with their role: "taratura" (rules are tuned on it) or "verifica" (a rule
@@ -99,7 +100,8 @@ def main(argv: list[str]) -> int:
         folder = out / match["project"]
         folder.mkdir(exist_ok=True)
         try:
-            espn = [{k: r[k] for k in ("kind", "side", "t")} for r in reference(str(project_dir / "project.db"))]
+            # Never the commentary's text (players' names): only what the figures need.
+            espn = [{k: r[k] for k in ("kind", "side", "t", "outcome", "how") if k in r} for r in reference(str(project_dir / "project.db"))]
         except (NoReference, OSError, ValueError) as exc:
             espn = None
             why = str(exc)

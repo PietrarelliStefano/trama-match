@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AnalysisData, AnalysisObject, AnalysisSample, TagEvent } from "../api/types";
-import { ballEvents, passes, phaseEdges, playerSpeeds, possessionConfidence, possessions, propose, scoreInputs, stoppages } from "./proposals";
+import { ballEvents, passes, penalties, phaseEdges, playerSpeeds, possessionConfidence, possessions, propose, scoreInputs, stoppages } from "./proposals";
 
 const names = { home: "Casa", away: "Ospiti" };
 const map = { "0": "home", "1": "away", home_attacks: "right" } as const;
@@ -613,5 +613,67 @@ describe("passaggi dai cambi di velocità del pallone (non ancora usati per le p
     const [p] = passes(ctxOf(passing(15, 0, 2.6)));
     expect(p.side).toBe("home");
     expect([p.to, p.endT, p.receiver, p.complete]).toEqual([null, null, null, null]);
+  });
+});
+
+/**
+ * A penalty for home (cluster 0, attacking right: the spot is at x 94). From 0 to 12 s play is stopped: the ball lies on
+ * the spot, the keeper (kind 1, away) stands on his line, the taker by the ball, the others still outside the box. At
+ * 12 s the kick: the ball is next seen in the goal, and the players run into the box. With `playOn` nobody stops and the
+ * spot's sightings alternate with the real ball's.
+ */
+function penaltyMatch(opts: { crowd?: boolean; keeperOff?: boolean; playOn?: boolean } = {}): AnalysisData {
+  const samples: AnalysisSample[] = [];
+  for (let i = 0; i <= 100; i++) {
+    const t = i * 0.2;
+    const after = t > 12;
+    // Play going on elsewhere (the painted spot read as the ball): everybody running.
+    const run = opts.playOn ? 4 * Math.sin(t * 1.3) : 0;
+    const objs: AnalysisObject[] = [
+      [1, 1, 1, 0, 0, 0, 0, [opts.keeperOff ? 96 : 104.5, 34]], // the keeper
+      [2, 0, 0, 0, 0, 0, 0, [after ? 97 : 92.5, 35]], // the taker
+    ];
+    // Eight others on the edge of the box (x under 88.5), or inside it.
+    for (let k = 0; k < 8; k++) {
+      const x = after ? 95 : opts.crowd ? 92 + (k % 3) : 84 + run;
+      objs.push([10 + k, 0, k % 2, 0, 0, 0, 0, [x, 20 + 4 * k]]);
+    }
+    // With play going on, the painted spot is read as the ball only now and then: the real ball is seen in midfield.
+    const ball: [number, number] = after ? [104, 35] : opts.playOn && i % 2 ? [50 + 6 * t, 30] : [94 + 0.05 * Math.sin(t), 34];
+    samples.push({ t, shot: "campo_largo", cut: i === 0, q: 0.9, H: [1, 0, 0, 0, 1, 0, 0, 0, 1], objs, ball: [0.9, 0.5, 0.8, ball] });
+  }
+  return { version: 1, fps: 5, pitch: [105, 68], teams: { colors_bgr: null }, samples };
+}
+
+describe("Penalties", () => {
+  const dir = { home: "right", away: "left" } as const;
+  const ctxOf = (data: AnalysisData) => ({ data, map, videoId: "v1", names });
+
+  it("proposes the codebook's «Rigore» for the team that takes it, around the kick", () => {
+    const [p, ...rest] = penalties(ctxOf(penaltyMatch()), dir);
+    expect(rest).toEqual([]);
+    expect([p.kind, p.moment, p.owner, p.attack_phase, p.defense_phase]).toEqual(["moment", "palla_inattiva", "home", "rigore", ""]);
+    // Kick at the last sighting on the spot (12 s); the clip is the button's 3 s before and 8 after.
+    expect(p.start).toBeCloseTo(9, 0);
+    expect(p.end).toBeCloseTo(20, 0);
+    expect(p.ai_original).toMatchObject({ moment: "palla_inattiva", attack_phase: "rigore" });
+    expect(p.ai_reason).toContain("dischetto");
+  });
+
+  it("is among the proposals of the match", () => {
+    const all = propose(ctxOf(penaltyMatch()));
+    expect(all.filter((e) => e.attack_phase === "rigore").length).toBe(1);
+  });
+
+  it("is not a penalty with the box full of players (a corner, play in the box)", () => {
+    expect(penalties(ctxOf(penaltyMatch({ crowd: true })), dir)).toEqual([]);
+  });
+
+  it("is not a penalty without the keeper on his line", () => {
+    expect(penalties(ctxOf(penaltyMatch({ keeperOff: true })), dir)).toEqual([]);
+  });
+
+  it("is not a penalty while play goes on (the painted spot read as the ball)", () => {
+    expect(penalties(ctxOf(penaltyMatch({ playOn: true })), dir)).toEqual([]);
   });
 });

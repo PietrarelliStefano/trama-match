@@ -24,6 +24,29 @@ STOPS = (("Foul by", "fallo"), ("wins a free kick", "punizione"), ("Offside", "f
          ("Delay in match", "ritardo"), ("Goal!", "gol"), ("Corner", "corner"), ("card", "cartellino"), ("VAR", "var"))
 
 
+def shot_class(text: str, kind: str) -> dict[str, str]:
+    """How ESPN's commentary describes a shot: outcome (porta, fuori, alto, respinto) and type (piede, testa, rigore,
+    punizione). Only the English words ESPN uses for every match; names are never kept."""
+    t = text.lower()
+    if kind == "tiro_respinto" or "is blocked" in t:
+        outcome = "respinto"
+    elif kind in ("gol", "tiro_porta"):
+        outcome = "porta"
+    elif "too high" in t or "high and wide" in t or "over the bar" in t:
+        outcome = "alto"
+    else:
+        outcome = "fuori"
+    if "penalty" in t:
+        how = "rigore"
+    elif "free kick" in t:
+        how = "punizione"
+    elif "header" in t:
+        how = "testa"
+    else:
+        how = "piede"
+    return {"outcome": outcome, "how": how}
+
+
 class NoReference(Exception):
     """The match cannot give an ESPN reference; the message is for the analyst."""
 
@@ -48,7 +71,8 @@ def reference(db: str) -> list[dict]:
     rows = []
     for e in espn.match_events(doc, espn.home_team(doc)):
         if e["period"] in starts and e["kind"] in ("gol", "tiro_porta", "tiro_fuori", "tiro_respinto"):
-            rows.append({"kind": e["kind"], "side": e["side"], "t": round(starts[e["period"]] + e["seconds"], 1), "text": e["text"]})
+            rows.append({"kind": e["kind"], "side": e["side"], "t": round(starts[e["period"]] + e["seconds"], 1), "text": e["text"],
+                         **shot_class(e["text"], e["kind"])})
     home = espn.home_team(doc)
     for c in doc.get("commentary", []):
         play = c.get("play") or {}
