@@ -22,13 +22,15 @@ if [ ! -x engine/.venv/bin/python ]; then
   echo "Preparo il motore…"
   "$PY" -m venv engine/.venv
 fi
-if [ ! -f engine/.venv/.installed ] || [ engine/pyproject.toml -nt engine/.venv/.installed ]; then
+if [ ! -f engine/.venv/.installed ] || [ engine/pyproject.toml -nt engine/.venv/.installed ] \
+   || [ engine/constraints.txt -nt engine/.venv/.installed ]; then
   echo "Aggiorno le librerie del motore…"
   # Sul Mac anche la finestra nativa dell'app (pywebview).
   EXTRA=""
   [ "$(uname)" = "Darwin" ] && EXTRA="[desktop]"
   # «python -m pip» e non «bin/pip»: se la cartella si sposta, gli script del venv puntano ancora al percorso vecchio.
-  engine/.venv/bin/python -m pip install -q -e "engine${EXTRA}" && touch engine/.venv/.installed
+  # Versioni esatte da engine/constraints.txt: le stesse della CI.
+  engine/.venv/bin/python -m pip install -q -c engine/constraints.txt -e "engine${EXTRA}" && touch engine/.venv/.installed
 fi
 if [ ! -f "${TRAMA_MATCH_HOME:-$HOME/TramaMatch}/models/models.json" ]; then
   echo "Nota: i modelli AI non sono installati. Per la pre-analisi esegui una volta ./scripts/install-ai.sh"
@@ -37,7 +39,9 @@ fi
 if [ ! -f app/dist/index.html ] || [ -n "$(find app/src app/index.html -newer app/dist/index.html -print -quit)" ]; then
   command -v npm >/dev/null || { echo "Serve Node.js 20 o successivo ('brew install node')."; exit 1; }
   echo "Preparo l'interfaccia…"
-  (cd app && npm install --silent && npm run build --silent)
+  # npm ci installa esattamente package-lock.json (npm install può cambiarlo); solo quando il lock è cambiato.
+  (cd app && { [ -f node_modules/.package-lock.json ] && [ ! package-lock.json -nt node_modules/.package-lock.json ] \
+     || npm ci --silent; } && npm run build --silent)
 fi
 
 [ "$PREPARE_ONLY" = 1 ] && exit 0
