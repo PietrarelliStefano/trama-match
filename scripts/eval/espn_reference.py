@@ -24,15 +24,20 @@ STOPS = (("Foul by", "fallo"), ("wins a free kick", "punizione"), ("Offside", "f
          ("Delay in match", "ritardo"), ("Goal!", "gol"), ("Corner", "corner"), ("card", "cartellino"), ("VAR", "var"))
 
 
-def main(db: str, out: str) -> None:
-    con = sqlite3.connect(db)
+class NoReference(Exception):
+    """The match cannot give an ESPN reference; the message is for the analyst."""
+
+
+def reference(db: str) -> list[dict]:
+    """ESPN's shots and stoppages of the project's match, in seconds of its whole-match video."""
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
     con.row_factory = sqlite3.Row
     project = con.execute("select espn_league, espn_event from project").fetchone()
     if not project or not project["espn_event"]:
-        sys.exit("La gara non è collegata a una partita ESPN (Gara → ESPN).")
+        raise NoReference("La gara non è collegata a una partita ESPN (Gara → ESPN).")
     videos = con.execute("select id, part, kickoff_offset, second_half from video where part = 'ALTRO'").fetchall()
     if len(videos) != 1 or videos[0]["kickoff_offset"] is None or videos[0]["second_half"] is None:
-        sys.exit("Serve un solo video della partita intera (parte Altro) con calcio d'inizio e inizio del 2° tempo.")
+        raise NoReference("Serve un solo video della partita intera (parte Altro) con calcio d'inizio e inizio del 2° tempo.")
     starts = {1: videos[0]["kickoff_offset"], 2: videos[0]["second_half"]}
     from trama_match.config import load_settings
 
@@ -58,6 +63,14 @@ def main(db: str, out: str) -> None:
         rows.append({"kind": "stop:" + kind, "side": "" if not team else ("home" if team == home["name"] else "away"),
                      "t": round(starts[period] + clock - (2700 if period == 2 else 0), 1), "text": text})
     rows.sort(key=lambda r: r["t"])
+    return rows
+
+
+def main(db: str, out: str) -> None:
+    try:
+        rows = reference(db)
+    except NoReference as exc:
+        sys.exit(str(exc))
     Path(out).write_text(json.dumps(rows, ensure_ascii=False, indent=0), encoding="utf-8")
     print(f"{sum(1 for r in rows if not r['kind'].startswith('stop:'))} tiri e gol, "
           f"{sum(1 for r in rows if r['kind'].startswith('stop:'))} interruzioni → {out}")

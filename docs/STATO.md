@@ -34,6 +34,25 @@ Editor ed Export, Report (squadra analizzata, ultime 5 partite da ESPN + Underst
 
 ## Taratura delle proposte AI
 
+**Banco di riferimento (6/12/2026)**: le regole si misurano su più gare insieme, non più su una sola.
+
+```bash
+engine/.venv/bin/python scripts/eval/banco_prepara.py          # legge le gare di Dati/progetti → Dati/banco/ (fuori dal repo)
+cd app && npx vite-node ../scripts/eval/banco.ts -- [--salva]    # rifà le proposte su tutte e confronta con l'ultima misura salvata
+```
+
+`banco_prepara.py` prende ogni gara con video intero (parte Altro) e pre-analisi finita: cronaca ESPN senza testi (se collegata) e decisioni dell'analista senza note, giocatori né etichette libere; ruoli in `Dati/banco/banco.json` (`taratura` / `verifica`, si cambiano con `--ruolo <progetto>=…`). `banco.ts` rifà le proposte con le regole predefinite **senza** passare i tag dell'analista (altrimenti eviterebbe proprio quei punti) e misura: tiri contro ESPN; «tag trovati» = tag confermati coperti da una proposta dello stesso tipo; «giuste» solo sui tipi rivisti (≥ 5 decise, in attesa ≤ 20%) nel tratto delle decisioni; avviso se una gara non ha nessuna proposta scartata (accettate in blocco: «giuste» non misura). **Regola**: un predefinito cambia solo se migliora la gara di taratura senza peggiorare il totale delle gare di verifica.
+
+Prima misura (6/12/2026, `2bc793b`), regole predefinite:
+
+| Gara | Ruolo | Proposte | Tiri giusti | Tiri trovati | Pause ESPN prese | Tag trovati |
+|---|---|---|---|---|---|---|
+| Frosinone–Sassuolo | taratura | 381 | 13/19 (68%) | 13/35 (37%) | 79/84 | 4/7 |
+| Napoli–Frosinone | verifica | 373 | 1/6 (17%) | **1/35 (3%)** | 49/67 | 2/2 |
+| Muggiò–Zingonia | verifica | 156 | – (senza ESPN) | – | – | 100/100 (accettate in blocco) |
+
+**Da capire**: su Napoli–Frosinone i tiri proposti sono 6 in tutta la gara (19 su Frosinone–Sassuolo), in entrambi i tempi; meno anche ingressi in area (45 contro 64) e cross (16 contro 21). Non è la pre-analisi (palla vista 86%, calibrati 96%, meglio della gara di taratura) né la direzione d'attacco (stesso risultato con le due direzioni); ESPN dà i secondi in tutte e due. Differenze da guardare: più inquadrature a campo medio (4.207 campioni contro 1.407) e più palloni di riserva (11.950 contro 6.455). Le regole dei tiri, tarate su una gara sola, non reggono sulla seconda. Per avere «giuste» vere serve una gara rivista anche scartando, non accettando in blocco.
+
 **Partita di riferimento**: Frosinone–Sassuolo 4-2, Serie A, 16/10/2026 (ESPN `serie_a` / `401874959`), video intero
 dalla telecamera tattica (parte Altro, calcio d'inizio 2,838 s, 2° tempo da 2784,061 s), cluster maglie
 `0 = Sassuolo (ospiti)`, `1 = Frosinone (casa)`; nel 1° tempo il Frosinone attacca a **sinistra**. Analisi AI: 28.850
