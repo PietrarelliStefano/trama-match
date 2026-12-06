@@ -59,6 +59,48 @@ rispetto a «com'è ora», persone per campione non meno di oggi, tempo per camp
 
 ---
 
+## 0b. Addestramento mirato: il pallone nei tiri (dicembre 2026)
+
+Perché: sul banco l'AI trova pochi tiri su Napoli–Frosinone (3 su 35) anche se il pallone in generale è visto quasi
+sempre (89%): manca **il volo del tiro**. Un RF-DETR preaddestrato su COCO non basta (`docs/STATO.md`). Invece dei
+1.000–3.000 fotogrammi qualunque del passo 5, pochi fotogrammi **attorno ai tiri**, dove si corregge **solo il pallone**.
+
+**1. Fotogrammi già pronti** (6/12/2026) in `~/roboflow/tiri_1`, scritti così:
+
+```bash
+engine/.venv/bin/python scripts/roboflow/prepare_dataset.py gare ../Dati/progetti/8450a0824977 ../Dati/progetti/f76037df05e2 \
+    --tiri --per-gara 600 --test f76037df05e2 --escludi ../Dati/progetti/set_oro_9a9bec27277a/set_oro.json \
+    --rileva --altezza 1080 --uscita ~/roboflow/tiri_1
+```
+
+- 35 tiri ESPN per gara, da 2 s prima a 3 s dopo, uno ogni 0,4 s: 455 fotogrammi per gara, a 1080p;
+- **train** = Frosinone–Sassuolo, **test** = Napoli–Frosinone (gara mai vista dal modello: lì si misura);
+  Muggiò–Zingonia resta fuori perché è la gara del set d'oro;
+- riquadri di partenza dal rilevatore di oggi: pallone proposto in 267 fotogrammi su 455 (train) e 394 su 455 (test).
+- Per dimezzare il lavoro: `--tiri-passo 0.8` (un fotogramma ogni 0,8 s, 7 per tiro).
+
+**2. Caricare.** Su Roboflow crea un progetto privato *Object Detection* `trama-tiri` e trascina la cartella
+`tiri_1` in *Upload*: Roboflow riconosce il formato COCO e tiene train e test separati. (Oppure da Terminale, con la
+chiave come al passo 2 e `engine/.venv/bin/pip install roboflow`, rifacendo il comando sopra in una cartella nuova
+con `--upload --workspace <workspace> --progetto trama-tiri`.)
+
+**3. Correggere solo il pallone.** Regole del passo 6 per `ball`: riquadro anche se il pallone è sfocato, allungato o
+piccolissimo; tutti i palloni, anche quelli di riserva; cancella i palloni sbagliati (teste, scarpe, il dischetto); se
+non si vede, niente. Giocatori e arbitri si lasciano come sono, salvo errori evidenti. Circa 15–30 s a fotogramma:
+4–7 ore per i 910 fotogrammi, divisibili in più giorni. **Prima il test (Napoli)**: serve comunque, anche per misurare.
+
+**4. Versione.** Per scegliere il punto migliore dell'addestramento serve una parte *Valid*: con una sola gara di
+train, metti in Valid circa il 15% dei fotogrammi di Frosinone **a tiri interi** (tutti i fotogrammi di un tiro
+dalla stessa parte). Non è una gara diversa, quindi Valid sarà ottimista: la misura vera è il test su Napoli.
+Se aggiungi un dataset pubblico (passo 4, licenza chiara), va in Train. Poi passi 8–10 (export COCO, addestramento
+con la strada B, meglio su Colab, `--risoluzione 768` o più per il pallone).
+
+**5. Misurare.** Prima il rilevatore da solo sui fotogrammi di test corretti (palloni trovati, vecchio contro nuovo),
+poi la pre-analisi di Napoli–Frosinone col nuovo rilevatore e il banco (`scripts/eval/banco.ts`): i tiri trovati
+devono salire senza peggiorare Frosinone–Sassuolo. Lo script della prima misura si scrive quando il test è corretto.
+
+---
+
 ## Prima di iniziare: gli agenti e i Workflows online di Roboflow
 
 Roboflow offre anche «agenti» e Workflows che analizzano una partita nel cloud a partire da un video caricato. Vanno

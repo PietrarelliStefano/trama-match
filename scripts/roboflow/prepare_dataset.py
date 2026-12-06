@@ -8,6 +8,12 @@ Uso (dalla cartella del programma, con il Python del motore):
   2) Fotogrammi per ADDESTRARE, da più gare già pre-analizzate (una gara = una partita):
      engine/.venv/bin/python scripts/roboflow/prepare_dataset.py gare <Dati/progetti/A> <Dati/progetti/B> ... \\
          --uscita <cartella> [--per-gara 300] [--valid <A>] [--test <B>] [--escludi <set_oro.json>] [--rileva] [--altezza 720]
+         [--tiri [--tiri-passo 0.4]]
+
+  Con --tiri, invece dei fotogrammi sparsi su tutta la gara, quelli attorno a ogni tiro (da SHOT_BEFORE_S prima a
+  SHOT_AFTER_S dopo, uno ogni --tiri-passo secondi): il pallone in volo, che il rilevatore di oggi vede poco. I tiri
+  sono quelli della cronaca ESPN (se la gara è collegata) e i tag «Tiro» confermati dall'analista; --per-gara resta
+  il massimo per gara. Le finestre sono larghe perché gli orari ESPN possono essere spostati di qualche secondo.
 
   In tutti e due i casi, aggiungendo --upload --workspace <ws> --progetto <progetto> i fotogrammi vanno nel progetto
   Roboflow indicato (chiave nella variabile d'ambiente ROBOFLOW_API_KEY, pacchetto `roboflow` installato).
@@ -29,6 +35,7 @@ Regole:
 from __future__ import annotations
 
 import argparse
+import bisect
 import datetime as _dt
 import gzip
 import hashlib
@@ -51,6 +58,9 @@ ANALYSABLE = ("campo_largo", "campo_medio")
 MIN_GAP_S = 2.0
 BALL_BOX_PX = 9.0    # side of the pre-annotated ball box when only its centre is known (1280×720)
 SPLITS = ("train", "valid", "test")
+SHOT_BEFORE_S = 2.0
+SHOT_AFTER_S = 3.0
+SHOT_KINDS = ("gol", "tiro_porta", "tiro_fuori", "tiro_respinto")
 
 
 def coco_doc(images: list[dict[str, Any]], boxes: list[dict[str, Any]]) -> dict[str, Any]:
@@ -155,6 +165,57 @@ def choose_samples(doc: dict[str, Any], n: int, seed: int) -> list[tuple[int, st
     return sorted(chosen.items())
 
 
+def shot_times(project: Path, video_id: str) -> list[float]:
+    """Seconds of the video where a shot is: ESPN's shots (on the whole-match video of a match linked to ESPN) and
+    the analyst's confirmed «Tiro» tags. Without either, an empty list."""
+    db = project / "project.db"
+    conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    try:
+        whole = conn.execute("SELECT id FROM video WHERE part = 'ALTRO'").fetchall()
+        rows = conn.execute("SELECT t_at, t_start FROM event WHERE video_id = ? AND code = 'tiro' AND status = 'confirmed'",
+                            (video_id,)).fetchall()
+    finally:
+        conn.close()
+    times = [at if at is not None else start for at, start in rows]
+    if len(whole) == 1 and whole[0][0] == video_id:
+        sys.path.insert(0, str(ROOT / "scripts" / "eval"))
+        try:
+            from espn_reference import NoReference, reference
+
+            times += [r["t"] for r in reference(str(db)) if r["kind"] in SHOT_KINDS]
+        except (NoReference, OSError, ValueError) as exc:
+            print(f"  {project.name}: tiri ESPN non disponibili ({exc})")
+        finally:
+            sys.path.pop(0)
+    return sorted(times)
+
+
+def choose_shot_samples(doc: dict[str, Any], times: list[float], n: int, step: float) -> list[tuple[int, str]]:
+    """Analysable samples from SHOT_BEFORE_S before to SHOT_AFTER_S after each shot, one every `step` s, at most n.
+    Taken shot by shot in turn, so that the cap keeps every shot rather than the first ones whole."""
+    samples = doc["samples"]
+    ts = [s["t"] for s in samples]
+    per_shot: list[list[int]] = []
+    for t in times:
+        picks = []
+        for k in range(round((SHOT_BEFORE_S + SHOT_AFTER_S) / step) + 1):
+            want = t - SHOT_BEFORE_S + k * step
+            j = bisect.bisect_left(ts, want)
+            near = [i for i in (j - 1, j) if 0 <= i < len(samples)]
+            if not near:
+                continue
+            i = min(near, key=lambda i: abs(ts[i] - want))
+            if abs(ts[i] - want) <= step / 2 and samples[i].get("shot") in ANALYSABLE:
+                picks.append(i)
+        per_shot.append(picks)
+    chosen: dict[int, str] = {}
+    for depth in range(max((len(p) for p in per_shot), default=0)):
+        for p in per_shot:
+            if depth < len(p) and len(chosen) < n:
+                chosen.setdefault(p[depth], "tiro")
+    return sorted(chosen.items())
+
+
 def objects_from_sample(sample: dict[str, Any], width: int, height: int) -> list[tuple[str, list[float]]]:
     out = []
     for o in sample["objs"]:
@@ -203,7 +264,7 @@ def project_video(project: Path) -> tuple[sqlite3.Row | None, list[sqlite3.Row],
 
 
 def training(projects: list[Path], out: Path, per_match: int, valid: list[str], test: list[str], exclude: Path | None,
-             use_detector: bool, height: int, seed: int) -> dict[str, int]:
+             use_detector: bool, height: int, seed: int, shots: bool = False, shot_step: float = 0.4) -> dict[str, int]:
     from trama_match.vision.frames import read_frames
 
     import cv2
@@ -255,7 +316,12 @@ def training(projects: list[Path], out: Path, per_match: int, valid: list[str], 
                 continue
             with gzip.open(project / "cache" / "analysis" / f"{v['id']}.json.gz", "rt", encoding="utf-8") as fh:
                 doc = json.load(fh)
-            picks = choose_samples(doc, per_video, seed)
+            if shots:
+                times = shot_times(project, v["id"])
+                picks = choose_shot_samples(doc, times, per_video, shot_step)
+                print(f"  {name}: {len(times)} tiri, {len(picks)} fotogrammi attorno ai tiri")
+            else:
+                picks = choose_samples(doc, per_video, seed)
             if not picks:
                 continue
             fps = float(doc["fps"])
@@ -281,7 +347,7 @@ def training(projects: list[Path], out: Path, per_match: int, valid: list[str], 
                     break
         print(f"  {name}: {got} fotogrammi in {split}")
     return writer.finish({"set_oro": False, "divisione_per_gara": splits, "preannotazioni": "rilevatore" if detector else "pre-analisi",
-                          "altezza": height})
+                          "altezza": height, "scelta": "attorno ai tiri" if shots else "sparsi sulla gara"})
 
 
 # ---------------------------------------------------------------- upload
@@ -315,6 +381,8 @@ def main(argv: list[str] | None = None) -> int:
     t.add_argument("--rileva", action="store_true", help="pre-annotazioni dal rilevatore installato invece che dalla pre-analisi")
     t.add_argument("--altezza", type=int, choices=(720, 1080), default=720)
     t.add_argument("--seme", type=int, default=1)
+    t.add_argument("--tiri", action="store_true", help="fotogrammi attorno ai tiri (ESPN e tag «Tiro» confermati) invece che sparsi")
+    t.add_argument("--tiri-passo", type=float, default=0.4, help="secondi tra due fotogrammi dello stesso tiro")
     for s in (g, t):
         s.add_argument("--uscita", type=Path, required=True)
         s.add_argument("--upload", action="store_true", help="carica su Roboflow (ROBOFLOW_API_KEY)")
@@ -337,7 +405,8 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         counts = golden(a.cartella, a.uscita)
     else:
-        counts = training([x.resolve() for x in a.gare], a.uscita, a.per_gara, a.valid, a.test, a.escludi, a.rileva, a.altezza, a.seme)
+        counts = training([x.resolve() for x in a.gare], a.uscita, a.per_gara, a.valid, a.test, a.escludi, a.rileva, a.altezza, a.seme,
+                          a.tiri, a.tiri_passo)
     print(f"Scritto {a.uscita}: train {counts['train']}, valid {counts['valid']}, test {counts['test']} immagini (manifest.json).")
     if a.upload:
         upload(a.uscita, a.workspace, a.progetto, a.lotto or ("set-oro" if a.cmd == "oro" else "trama-match-" + _dt.date.today().isoformat()))
