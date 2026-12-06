@@ -68,6 +68,8 @@ export const COUNTERPRESS_M = DEFAULT_RULES.counterpressM;
 export const HIGH_PRESS_PLAYERS = DEFAULT_RULES.pressPlayers;
 
 const PLAY = new Set(["campo_largo", "campo_medio"]);
+/** Object kind of a goalkeeper in the pre-analysis (vision/pipeline: 0 player, 1 goalkeeper, 2 referee). */
+const GOALKEEPER_KIND = 1;
 const NAMES = ["terzo difensivo", "terzo centrale", "terzo offensivo"];
 
 interface Touch {
@@ -1105,7 +1107,9 @@ export function propose(ctx: ProposalContext): TagEvent[] {
   const events = ballEvents(ctx, dir, list, R).filter(
     (e) => shownScore(e) >= R.minScore && !existing.some((x) => x.video_id === ctx.videoId && x.kind === "event" && x.code === e.code && x.status !== "proposed" && Math.abs((x.at ?? x.start) - (e.at ?? e.start)) <= EVENT_SAME_S),
   );
-  return [...moments, ...events];
+  // Penalties: not where the analyst already tagged a moment (as for the other moments).
+  const pens = penalties(ctx, dir).filter((e) => !covered(existing, ctx.videoId, e.start, e.end));
+  return [...moments, ...events, ...pens];
 }
 
 // ---------------------------------------------------------------------------
@@ -1217,6 +1221,108 @@ function ballEvent(ctx: ProposalContext, code: "tiro" | "cross" | "ingresso_area
     at: Math.round(t * 1000) / 1000, start: Math.round(Math.max(0, t - lead) * 1000) / 1000, end: Math.round((t + lag) * 1000) / 1000,
     labels: {}, players: [], note: "", origin: "ai", status: "proposed", ai_score: null, ai_reason: reason,
   }), code, visibility, x);
+}
+
+// Penalties: the ball still on the spot, the goalkeeper on his line, then the kick.
+
+/** The penalty spot is this far (m) from the goal line, in the middle of the pitch's width. */
+const PENALTY_SPOT_M = 11;
+/** How far from the spot (m) the ball may be read: calibration is good to a metre or so near the box. */
+const PENALTY_SPOT_TOLERANCE_M = 1.5;
+/** Still on the spot for at least this long (s): the referee's whistle, the run-up. A free kick there is rare and quicker. */
+const PENALTY_STILL_S = 2;
+/** Sightings on the spot this far apart (s) at most are one wait: in between there may be a spare ball or nothing. */
+const PENALTY_GAP_S = 1.5;
+/** The goalkeeper on his line: within this far (m) of it, and of the middle of the goal. */
+const PENALTY_KEEPER_LINE_M = 2.5;
+const PENALTY_KEEPER_MID_M = 4;
+/** After the kick the ball is looked for this long (s), in front of goal (m from the line, from the middle). */
+const PENALTY_AFTER_S = 3;
+const PENALTY_GOAL_M = 5;
+const PENALTY_GOAL_MID_M = 9;
+const PENALTY_CLIP: [number, number] = [3, 8];
+/**
+ * A penalty is kicked after a long stoppage (whistle, protests, the ball placed, players lined up): a pause that began
+ * at least this long (s) before the kick and lasts until this close to it. Without it, the painted spot read as the ball
+ * while play goes on, keeper on his line, looks the same.
+ */
+const PENALTY_PAUSE_BEFORE_S = 6;
+const PENALTY_PAUSE_END_S = 5;
+/** While waiting only the taker is in the box (the others line up outside it): outfield players there at most. */
+const PENALTY_BOX_PLAYERS = 4;
+
+/**
+ * Penalties as the codebook's «Rigore» (palla inattiva, one touch, 3 s before and 8 after the kick), for the team that
+ * takes it. A penalty is a set piece in a stoppage, kicked from a still ball: the shot rules on the ball's path never see
+ * it. Read from the raw sightings in play, not the plausible path: spare balls seen in between would make the spot look
+ * like a jump and drop it. The kick is when the ball was last seen on the spot. Checked on the reference set (banco.ts):
+ * the spot, the keeper and «towards goal» alone gave 7 penalties for 1 real one, the stoppage and the empty box remove
+ * the others (December 2026).
+ */
+export function penalties(ctx: ProposalContext, dir: Record<TeamSide, "left" | "right">): TagEvent[] {
+  const out: TagEvent[] = [];
+  const pauses = stoppages(ctx.data, ctx.rules);
+  for (const side of ["home", "away"] as const) {
+    const d = dir[side];
+    const inBox = (p: [number, number]) => toGoal(p[0], d) <= BOX_DEPTH && Math.abs(p[1] - MID_Y) <= BOX_HALF;
+    const spotX = d === "right" ? PITCH_LENGTH - PENALTY_SPOT_M : PENALTY_SPOT_M;
+    const lineX = d === "right" ? PITCH_LENGTH : 0;
+    const onSpot = (p: [number, number]) => Math.hypot(p[0] - spotX, p[1] - MID_Y) <= PENALTY_SPOT_TOLERANCE_M;
+    const samples = ctx.data.samples;
+    let i = 0;
+    while (i < samples.length) {
+      const s = samples[i];
+      const b = s.ball?.[3];
+      if (!b || !PLAY.has(s.shot) || !onSpot(b)) {
+        i++;
+        continue;
+      }
+      // One wait on the spot: sightings there no more than PENALTY_GAP_S apart, whatever is seen in between.
+      const first = i;
+      let last = i;
+      let keeper = false;
+      for (let j = i; j < samples.length && samples[j].t - samples[last].t <= PENALTY_GAP_S; j++) {
+        const q = samples[j];
+        const qb = q.ball?.[3];
+        if (qb && PLAY.has(q.shot) && onSpot(qb)) last = j;
+        for (const o of q.objs) {
+          if (o[1] === GOALKEEPER_KIND && o[7] && Math.abs(o[7][0] - lineX) <= PENALTY_KEEPER_LINE_M && Math.abs(o[7][1] - MID_Y) <= PENALTY_KEEPER_MID_M) keeper = true;
+        }
+      }
+      i = last + 1;
+      const kick = samples[last].t;
+      if (kick - samples[first].t < PENALTY_STILL_S || !keeper) continue;
+      if (!pauses.some(([a, b]) => a <= kick - PENALTY_PAUSE_BEFORE_S && b >= kick - PENALTY_PAUSE_END_S)) continue;
+      // Outfield players in the box while waiting (not the last second: at the kick they run in).
+      const crowd: number[] = [];
+      for (let j = first; j <= last && samples[j].t <= kick - 1; j++) {
+        crowd.push(samples[j].objs.filter((o) => o[1] !== GOALKEEPER_KIND && (o[2] === 0 || o[2] === 1) && o[7] && inBox(o[7])).length);
+      }
+      crowd.sort((a, b) => a - b);
+      if (crowd.length && crowd[crowd.length >> 1] > PENALTY_BOX_PLAYERS) continue;
+      // After the kick: the ball in front of goal, or not seen at all (in the net, behind the goal, a cut to a close-up).
+      let toGoalSeen = false;
+      let seenElsewhere = false;
+      for (let j = last + 1; j < samples.length && samples[j].t - kick <= PENALTY_AFTER_S; j++) {
+        const qb = samples[j].ball?.[3];
+        if (!qb || !PLAY.has(samples[j].shot)) continue;
+        if (Math.abs(qb[0] - lineX) <= PENALTY_GOAL_M && Math.abs(qb[1] - MID_Y) <= PENALTY_GOAL_MID_M) toGoalSeen = true;
+        else if (!onSpot(qb)) seenElsewhere = true;
+      }
+      if (!toGoalSeen && seenElsewhere) continue;
+      const wait = Math.round(kick - samples[first].t);
+      const [lead, lag] = PENALTY_CLIP;
+      out.push(withOriginal({
+        id: newId(), video_id: ctx.videoId, kind: "moment", moment: "palla_inattiva", owner: side, attack_phase: "rigore",
+        defense_phase: "", code: "", at: null,
+        start: Math.round(Math.max(0, kick - lead) * 1000) / 1000, end: Math.round((kick + lag) * 1000) / 1000,
+        labels: {}, players: [], note: "", origin: "ai", status: "proposed",
+        ai_score: toGoalSeen ? 0.9 : 0.75,
+        ai_reason: `Palla ferma sul dischetto per ${wait} s col portiere sulla linea, poi ${toGoalSeen ? "verso la porta" : "non più vista"}`,
+      }));
+    }
+  }
+  return out.sort((a, b) => a.start - b.start);
 }
 
 /** After path[i], before a.t + SHOT_FLIGHT_S, the ball gets within GOAL_LINE_M of the goal line. */

@@ -35,11 +35,15 @@ interface Match {
   second_half: number;
   team_map: AnalysisInfo["team_map"];
 }
-interface Espn { kind: string; side: string; t: number }
+interface Espn { kind: string; side: string; t: number; outcome?: string; how?: string }
 interface Figures {
   proposals: number;
   clipMinutes: number;
+  /** Proposed «Rigore». */
+  penalties?: number;
   shots?: { real: number; proposed: number; right: number; found: number };
+  /** Shots found per outcome and type of the commentary ("esito:alto", "tipo:testa"…): [found, real]. */
+  shotClasses?: Record<string, [number, number]>;
   stops?: { real: number; caught: number; shotsInPause: number };
   analyst?: { tags: number; found: number; rejected: number; inStretch: number; right: number };
   /** ESPN gave the shots only to the minute. */
@@ -63,13 +67,18 @@ const MIN_DECIDED = 5;
 const MAX_WAITING = 0.2;
 const typeKey = (e: Pick<TagEvent, "kind" | "moment" | "owner" | "attack_phase" | "defense_phase" | "code">) =>
   `${e.kind}|${e.moment}|${e.owner}|${e.attack_phase}|${e.defense_phase}|${e.code}`;
-const sameType = (a: TagEvent, b: TagEvent) =>
-  a.kind === b.kind && a.moment === b.moment && a.owner === b.owner && a.attack_phase === b.attack_phase &&
-  a.defense_phase === b.defense_phase && a.code === b.code;
+/**
+ * The tag says the same as the proposal: AI proposals are neutral (a transition carries both the attacking and the
+ * defending phase), a tag by hand fills only the analysed team's side. Same kind, moment, owner and code, and every
+ * phase the tag names is the proposal's.
+ */
+const compatible = (p: Pick<TagEvent, "kind" | "moment" | "owner" | "attack_phase" | "defense_phase" | "code">, t: typeof p) =>
+  p.kind === t.kind && p.moment === t.moment && p.owner === t.owner && p.code === t.code &&
+  (!t.attack_phase || t.attack_phase === p.attack_phase) && (!t.defense_phase || t.defense_phase === p.defense_phase);
 const overlap = (a: TagEvent, b: TagEvent) => Math.max(0, Math.min(a.end, b.end) - Math.max(a.start, b.start));
 /** A proposal and a tag are the same thing: same type, and the same instant (events) or mostly the same stretch (clips). */
 const same = (p: TagEvent, t: TagEvent) => {
-  if (!sameType(p, t)) return false;
+  if (!compatible(p, t)) return false;
   if (p.kind === "event") return Math.abs((p.at ?? p.start) - (t.at ?? t.start)) <= MATCH_S;
   return overlap(p, t) > 0.5 * Math.min(p.end - p.start, t.end - t.start);
 };
@@ -82,10 +91,13 @@ function measure(match: Match, espn: Espn[] | null, events: TagEvent[]): Figures
   const f: Figures = {
     proposals: all.length,
     clipMinutes: Math.round(all.filter((e) => e.kind === "moment").reduce((s, e) => s + e.end - e.start, 0) / 60),
+    penalties: all.filter((e) => e.moment === "palla_inattiva" && e.attack_phase === "rigore").length,
   };
   if (espn) {
     const real = espn.filter((r) => PROPOSED_SHOT.includes(r.kind));
-    const mine = all.filter((e) => e.code === "tiro");
+    // A proposed «Rigore» is a shot too (ESPN counts the penalty as one), at the kick: lead of the clip after its start.
+    const mine = all.flatMap((e) =>
+      e.code === "tiro" ? [e] : e.moment === "palla_inattiva" && e.attack_phase === "rigore" ? [{ ...e, at: e.start + 3 }] : []);
     // ESPN without seconds: every shot on a whole minute from the start of its half.
     const halfStart = (t: number) => (t >= match.second_half ? match.second_half : match.kickoff);
     const minuteClock = real.length > 3 && real.every((r) => {
@@ -102,6 +114,17 @@ function measure(match: Match, espn: Espn[] | null, events: TagEvent[]): Figures
       right: mine.filter((m) => real.some((r) => hit(m, r))).length,
       found: real.filter((r) => mine.some((m) => hit(m, r))).length,
     };
+    const classes: Record<string, [number, number]> = {};
+    for (const r of real) {
+      const ok = mine.some((m) => hit(m, r)) ? 1 : 0;
+      for (const key of [r.outcome && `esito:${r.outcome}`, r.how && `tipo:${r.how}`]) {
+        if (!key) continue;
+        const c = (classes[key] ??= [0, 0]);
+        c[0] += ok;
+        c[1]++;
+      }
+    }
+    f.shotClasses = classes;
     const pauses = stoppages(data);
     const stops = espn.filter((r) => r.kind.startsWith("stop:"));
     f.stops = {
@@ -111,8 +134,7 @@ function measure(match: Match, espn: Espn[] | null, events: TagEvent[]): Figures
     };
   }
   // The analyst's truth: confirmed tags of the types the AI proposes, with the analyst's own type and times.
-  const kinds = new Set(all.map(typeKey));
-  const tags = events.filter((e) => e.status === "confirmed" && e.end >= e.start && kinds.has(typeKey(e)));
+  const tags = events.filter((e) => e.status === "confirmed" && e.end >= e.start && all.some((p) => compatible(p, e)));
   if (tags.length) {
     // Reviewed types: what the AI first proposed (ai_original), decided enough and with little still waiting.
     const ai = events.filter((e) => e.origin === "ai");
@@ -206,6 +228,27 @@ for (const role of ["taratura", "verifica"] as const) {
 console.log("");
 print(rows);
 console.log("\nTiri: ±25 s dalla cronaca ESPN, stessa squadra (* = ESPN solo al minuto: da −5 a +65 s). Giuste: tipi già rivisti, nel tratto delle decisioni.");
+// Shots found per kind of shot, as the commentary describes them.
+const withClasses = listing.matches.filter((m) => results[m.project]?.shotClasses && Object.keys(results[m.project].shotClasses!).length);
+if (withClasses.length) {
+  const KEYS = ["esito:porta", "esito:fuori", "esito:alto", "esito:respinto", "tipo:piede", "tipo:testa", "tipo:punizione", "tipo:rigore"];
+  const LABEL: Record<string, string> = {
+    "esito:porta": "in porta (gol e parate)", "esito:fuori": "fuori", "esito:alto": "alti", "esito:respinto": "respinti",
+    "tipo:piede": "di piede", "tipo:testa": "di testa", "tipo:punizione": "su punizione", "tipo:rigore": "rigori",
+  };
+  console.log("\nTiri ESPN trovati, per come li descrive la cronaca:");
+  const width = Math.max(...withClasses.map((m) => m.name.length));
+  console.log(`  ${"".padEnd(26)}${withClasses.map((m) => m.name.padStart(width + 2)).join("")}`);
+  for (const k of KEYS) {
+    if (!withClasses.some((m) => results[m.project].shotClasses![k])) continue;
+    const cells = withClasses.map((m) => {
+      const c = results[m.project].shotClasses![k];
+      return (c ? `${c[0]}/${c[1]}` : "–").padStart(width + 2);
+    });
+    console.log(`  ${LABEL[k].padEnd(26)}${cells.join("")}`);
+  }
+}
+console.log(`\nRigori proposti: ${listing.matches.filter((m) => results[m.project]).map((m) => `${m.name} ${results[m.project].penalties ?? 0}`).join(" · ")}`);
 for (const m of listing.matches) {
   const f = results[m.project];
   if (f?.analyst?.inStretch && !f.analyst.rejected)
