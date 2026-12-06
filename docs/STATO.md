@@ -53,6 +53,20 @@ Prima misura (6/12/2026, `2bc793b`), regole predefinite:
 
 **Da capire**: su Napoli–Frosinone i tiri proposti sono 6 in tutta la gara (19 su Frosinone–Sassuolo), in entrambi i tempi; meno anche ingressi in area (45 contro 64) e cross (16 contro 21). Non è la pre-analisi (palla vista 86%, calibrati 96%, meglio della gara di taratura) né la direzione d'attacco (stesso risultato con le due direzioni); ESPN dà i secondi in tutte e due. Differenze da guardare: più inquadrature a campo medio (4.207 campioni contro 1.407) e più palloni di riserva (11.950 contro 6.455). Le regole dei tiri, tarate su una gara sola, non reggono sulla seconda. Per avere «giuste» vere serve una gara rivista anche scartando, non accettando in blocco.
 
+**Indagine sui tiri di Napoli–Frosinone (6/12/2026)**. Ogni tiro ESPN seguito lungo le condizioni di `ballEvents` (zona → velocità → bordo → calcio → atterra → arriva → possesso → direzione), prendendo il passo della palla che arriva più avanti nella catena (±15/10 s):
+
+| Si ferma a | Frosinone–Sassuolo | Napoli–Frosinone |
+|---|---|---|
+| tiro riconosciuto | 11 | 0 |
+| **arriva** (palla mai vista entro `GOAL_LINE_M` = 8 m dalla linea entro `SHOT_FLIGHT_S` = 1,5 s) | 8 | **19** |
+| calcio (nessun giocatore entro 3 m) | 4 | 6 |
+| altre | 12 | 10 |
+
+Già prima della soglia dell'affidabilità `ballEvents` dà 6 tiri su Napoli (21 su Frosinone): il problema non è `minScore` né `eventScore`. Attorno ai tiri persi il «passo migliore» è un passaggio (la palla resta a 20–30 m, vicina ai giocatori): **il volo del tiro non compare**. In tutta la gara la palla davanti alle porte (≤ 6 m dalla linea, ±15 m dal centro) è vista 410 volte contro 892.
+**Escluse** (misurate): qualità della pre-analisi; direzione d'attacco; sfasamento degli orari ESPN (nessuno spostamento da −60 a +60 s migliora, su Frosinone l'allineamento è giusto a 0 s); palla di riserva ferma presa per quella vera (tratti fermi ≥ 3 s: 5% dei punti contro 10%); calibrazione accorciata su un lato (portieri simmetrici, mediane 6,1 e 98,3 m); una porta sola (0/17 e 1/18).
+**Soglie allentate** (prova sul banco, codice poi ripristinato): 8 m / 1,5 s → Frosinone 68% giusti, 13/35 trovati; Napoli 1/35. 12 m / 1,5 s → 61%, 14/35; Napoli 3/35. 16 m / 2,5 s → 58%, 14/35; Napoli 6/35. Non risolve e costa precisione: **predefiniti non cambiati**.
+**Prossimi passi**: (1) guardare nel video 2–3 tiri persi (2:16, 4:47, 28:30 del video) con la pre-analisi sopra: inquadratura, palla piccola o mossa in volo, porte al bordo dell'immagine; (2) se è la palla non vista, provare il rilevatore RF-DETR (`docs/ROBOFLOW.md`, spento) sul set d'oro e poi sul banco.
+
 **Partita di riferimento**: Frosinone–Sassuolo 4-2, Serie A, 16/10/2026 (ESPN `serie_a` / `401874959`), video intero
 dalla telecamera tattica (parte Altro, calcio d'inizio 2,838 s, 2° tempo da 2784,061 s), cluster maglie
 `0 = Sassuolo (ospiti)`, `1 = Frosinone (casa)`; nel 1° tempo il Frosinone attacca a **sinistra**. Analisi AI: 28.850
