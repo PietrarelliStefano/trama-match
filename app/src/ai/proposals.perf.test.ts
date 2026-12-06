@@ -32,8 +32,10 @@ describe("proposte su una partita intera sintetica (28k campioni)", () => {
     // (possessionReachM; here 2 proposals fewer), and the score of shots, crosses, entries, long balls and
     // transitions is the chance of being right (eventScore.ts) instead of how well the ball was seen.
     // Before: 322 proposals, 59aea3f8.
-    expect(out).toHaveLength(320);
-    expect(fnv(JSON.stringify(out))).toBe("b85f4f14");
+    // 6 December 2026, changed on purpose (measured on the reference set, scripts/eval/banco.ts): shots wide or over
+    // read from the ball then lying in front of goal (goalKickShots), 13 more here. Before: 320 proposals, b85f4f14.
+    expect(out).toHaveLength(333);
+    expect(fnv(JSON.stringify(out))).toBe("81a6b2b7");
     // About half a second on a developer's machine (0.3 s before the fitted speeds): far slower than this,
     // something went quadratic again.
     expect(ms).toBeLessThan(5000);

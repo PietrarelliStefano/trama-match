@@ -340,6 +340,49 @@ describe("events from the ball's path", () => {
     expect(found(shot, "tiro", { shotOutS: 0 })).toHaveLength(0);
   });
 
+  /**
+   * Home attacks right: dribbles to x 80, shoots at t 3 wide of the post (heading 18 m off the middle), the ball seen
+   * by the goal line until 8 s, then lying for the goal kick at the edge of the goal area from 11 s to 17 s, an away
+   * player by it. `elsewhere`: the ball seen at midfield in that time instead, play going on.
+   */
+  function wide(elsewhere = false): AnalysisData {
+    const samples: AnalysisSample[] = [];
+    for (let i = 0; i <= 85; i++) {
+      const t = i * 0.2;
+      let ball: [number, number] | null;
+      if (t <= 3) ball = [65 + t * 5, 34];
+      else if (t < 3.8) ball = [80 + (t - 3) * 25, 34 + (t - 3) * 18];
+      else if (t < 8) ball = [102, 49];
+      else if (t < 11) ball = elsewhere ? [50, 34] : null;
+      else ball = [99.5, 30];
+      const home: [number, number] = t <= 3 && ball ? [ball[0] - 0.5, ball[1]] : [80, 34];
+      const away: [number, number] = t >= 11 ? [99, 30] : [95, 34];
+      samples.push({
+        t, shot: "campo_largo", cut: i === 0, q: 1, H: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+        objs: [[1, 0, 0, 0, 0, 0, 0, home], [2, 0, 1, 0, 0, 0, 0, away]], ball: ball ? [0.5, 0.5, 0.9, ball] : null,
+      });
+    }
+    return { version: 1, fps: 5, pitch: [105, 68], teams: { colors_bgr: null }, samples };
+  }
+
+  it("finds a shot wide or over from the goal kick after it, the ball seen meanwhile", () => {
+    const shots = found(wide(), "tiro");
+    expect(shots.map((e) => [e.owner, Math.round(e.at!)])).toEqual([["home", 3]]);
+    expect(shots[0].ai_reason).toContain("ferma davanti alla porta dopo 8 s");
+    expect(found(wide(), "tiro", { shotOutS: 0 })).toHaveLength(0);
+  });
+
+  it("finds no shot from a goal kick when play went on elsewhere since the kick", () => {
+    expect(found(wide(true), "tiro")).toHaveLength(0);
+  });
+
+  it("proposes one shot, not two, when the same shot is also seen flying into the goal mouth", () => {
+    // The shot seen flying into the goal mouth, then the goal kick: one shot.
+    const data = wide();
+    data.samples = data.samples.map((s) => (s.t > 3 && s.t < 3.8 ? { ...s, ball: [0.5, 0.5, 0.9, [80 + (s.t - 3) * 25, 34]] } : s));
+    expect(found(data, "tiro").map((e) => Math.round(e.at!))).toEqual([3]);
+  });
+
   it("finds the ball entering the box across a stretch where it is not seen", () => {
     // Carried towards the box at 3 m/s; lost from sight 0.7 m outside it and seen again, at the player's feet, 3 m inside.
     const carry = play((t) => [80 + t * 3, 40]);
