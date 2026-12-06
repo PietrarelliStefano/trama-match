@@ -31,10 +31,11 @@ from trama_match.vision import pitchkey, playermask  # noqa: E402
 OUT = ROOT / "tests" / "golden-masks"
 
 # Metres on the pitch → frame 0..1: a wide shot from the main stand, the far touchline a fifth of the way down.
-PITCH = cv2.getPerspectiveTransform(
+# Rounded: OpenCV and numpy versions differ in the last bits, and the golden files must not depend on them.
+PITCH = np.round(cv2.getPerspectiveTransform(
     np.float32([[28, 0], [77, 0], [84, 68], [21, 68]]),
     np.float32([[0.04, 0.22], [0.96, 0.22], [1.25, 1.12], [-0.25, 1.12]]),
-).astype(np.float64)
+).astype(np.float64), 12) + 0.0
 
 # (x m, y m, shirt BGR, shorts BGR, socks BGR, in the analysis's boxes, pose)
 PLAYERS = [
@@ -176,7 +177,7 @@ def build(out: Path) -> None:
     # Player masks: 1280×720 is the preview's working size; 1920×1080 is the export's (other radii for lines and gaps).
     for w, h in ((1280, 720), (1920, 1080)):
         rng = np.random.default_rng(w)
-        lines_px = _project(playermask.PITCH_LINES, w, h)
+        lines_px = np.round(_project(playermask.PITCH_LINES, w, h), 6) + 0.0
         before = _grass(w, h, rng)
         _lines(before)
         boxes_before = _people(before, (0.0, 0.0))

@@ -52,7 +52,8 @@ def test_export_gives_the_golden_masks(case):
             # The pitch lines handed to the preview are the export's own, projected the same way.
             lines = json.loads(gzip.decompress((FOLDER / case["lines"]).read_bytes()))
             v = (pitch @ np.c_[playermask.PITCH_LINES, np.ones(len(playermask.PITCH_LINES))].T).T
-            assert np.array_equal(np.array(lines), v[:, :2] / v[:, 2:] * [w, h])
+            # Same projection; the file holds it rounded to 1e-6 px, as numpy/OpenCV versions differ in the last bits.
+            assert np.allclose(np.array(lines), v[:, :2] / v[:, 2:] * [w, h], rtol=0, atol=1e-5)
     else:
         found = pitchkey.key(frame, pitch)
         if expected.get("none"):
