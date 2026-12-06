@@ -1170,6 +1170,19 @@ const KICK_BACK_S = 0.6;
 /** Shots off target are wide: how far (m) beyond the posts the ball may be heading, from within WIDE_RANGE_M. */
 const WIDE_M = 6;
 const WIDE_RANGE_M = 20;
+/**
+ * A shot that went wide or over, seen by the goal kick that follows: the ball lying still in front of goal (this deep,
+ * this far either side of the middle) for GOAL_KICK_STILL_S at least, within GOAL_KICK_STILL_M of where it stopped, and an
+ * attacker's kick from shooting range towards that goal no longer than GOAL_KICK_BACK_S before. Unlike the branch
+ * of shotOutS, the ball may be seen meanwhile (players chasing it, the camera on the goal line). A keeper holding
+ * the ball after a save looks the same, and is a shot too.
+ */
+const GOAL_KICK_DEPTH_M = 7;
+const GOAL_KICK_STILL_S = 3;
+const GOAL_KICK_STILL_M = 3;
+const GOAL_KICK_GAP_S = 2.5;
+const GOAL_KICK_BACK_S = 20;
+const GOAL_KICK_FAR_N = 5;
 /** A shot reaches the last GOAL_LINE_M before the goal line within SHOT_FLIGHT_S. */
 const GOAL_LINE_M = 8;
 const SHOT_FLIGHT_S = 1.5;
@@ -1603,7 +1616,57 @@ export function ballEvents(ctx: ProposalContext, dir: Record<TeamSide, "left" | 
       }
     }
   }
+  if (R.shotOutS > 0) for (const e of goalKickShots(ctx, path, dir, R, out, shotInputs, holder)) add(e);
   return out.sort((x, y) => x.at! - y.at!);
+}
+
+/** Shots wide or over read from the goal kick after them (see GOAL_KICK_DEPTH_M). Not those already proposed in `found`. */
+function goalKickShots(
+  ctx: ProposalContext, path: BallPoint[], dir: Record<TeamSide, "left" | "right">, R: PhaseRules, found: TagEvent[],
+  shotInputs: (a: BallPoint, side: TeamSide, ga: number) => Record<string, number>, holder: (t: number) => TeamSide | null,
+): TagEvent[] {
+  const out: TagEvent[] = [];
+  for (const side of ["home", "away"] as const) {
+    const d = dir[side];
+    const front = (p: BallPoint) => toGoal(p.x, d) <= GOAL_KICK_DEPTH_M && Math.abs(p.y - MID_Y) <= GOAL_MOUTH_HALF;
+    let used = -Infinity;
+    for (let i = 0; i < path.length; i++) {
+      if (!front(path[i])) continue;
+      // The run of sightings lying where path[i] is.
+      let k = i;
+      while (k + 1 < path.length && path[k + 1].t - path[k].t <= GOAL_KICK_GAP_S && front(path[k + 1]) &&
+        Math.hypot(path[k + 1].x - path[i].x, path[k + 1].y - path[i].y) <= GOAL_KICK_STILL_M) k++;
+      const still = path[k].t - path[i].t;
+      const start = path[i].t;
+      if (still < GOAL_KICK_STILL_S) continue;
+      i = k;
+      // The last kick of an attacker from shooting range, the ball then heading for goal (or lost from sight), and
+      // the ball not seen out of shooting range since: play did not go on elsewhere.
+      let kick = -1;
+      let far = 0;
+      for (let j = lowerBound(path, start - 1, false) - 1; j >= 1 && path[j].t >= start - GOAL_KICK_BACK_S && path[j].t > used; j--) {
+        const a = path[j];
+        const ga = toGoal(a.x, d);
+        // A single sighting far away is often a wrong detection (a spare ball, a shirt): play goes on only if seen there a while.
+        if (ga > R.shotRangeM + 5 && ++far >= GOAL_KICK_FAR_N) break;
+        if (ga > R.shotRangeM + 5) continue;
+        if (a.side !== side || !kicked(path, j) || ga > R.shotRangeM || ga <= GOAL_LINE_M || Math.abs(a.y - MID_Y) > SHOT_GAP_WIDE_M) continue;
+        const next = path[j + 1];
+        if (next && next.t - a.t <= 0.6 && toGoal(next.x, d) >= ga) continue;
+        kick = j;
+        break;
+      }
+      if (kick < 0) continue;
+      const a = path[kick];
+      used = start;
+      if (found.some((e) => e.code === "tiro" && e.owner === side && e.at! >= a.t - EVENT_GAP_S && e.at! <= start)) continue;
+      const ga = toGoal(a.x, d);
+      out.push(ballEvent(ctx, "tiro", side, a.t, 0.45 + 0.2 * seenAround(ctx, path, a.t) + (holder(a.t) === side ? 0.2 : 0),
+        `Palla dai piedi di ${ctx.names[side]} a ${Math.round(ga)} m dalla porta, poi ferma davanti alla porta dopo ${Math.round(start - a.t)} s (rimessa dal fondo o palla al portiere)`,
+        { ...shotInputs(a, side, ga), out: 1, wait: cap(start - a.t, 0, 40) }));
+    }
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------

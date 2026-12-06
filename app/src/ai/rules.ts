@@ -243,7 +243,7 @@ export const RULE_GROUPS: RuleGroup[] = [
       { key: "shotMs", level: "advanced", label: "Tiro: palla verso la porta più veloce di", unit: "m/s", min: 6, max: 25, step: 1 },
       { key: "shotRangeM", level: "advanced", label: "da non più di", unit: "m dalla porta", min: 15, max: 50, step: 1 },
       { key: "shotGapS", level: "advanced", label: "Tiro col volo non visto: in porta entro", unit: "s", min: 0, max: 5, step: 0.5, hint: "Palla dai piedi di chi attacca, non vista, poi davanti alla porta. 0 = non usare." },
-      { key: "shotOutS", level: "advanced", label: "Tiro non visto, poi rimessa dal fondo entro", unit: "s", min: 0, max: 90, step: 5, hint: "Palla dai piedi di chi attacca, sparita, e ritrovata ferma davanti alla porta. 0 = non usare." },
+      { key: "shotOutS", level: "advanced", label: "Tiro non visto, poi rimessa dal fondo entro", unit: "s", min: 0, max: 90, step: 5, hint: "Palla dai piedi di chi attacca, poi ferma davanti alla porta per la rimessa dal fondo (anche se vista nel frattempo). 0 = non usare." },
       { key: "shotCloseM", level: "advanced", label: "Tiro di prima o di testa: da non più di", unit: "m dalla porta", min: 0, max: 20, step: 1, hint: "Palla che arriva in volo a chi attacca e riparte verso la porta, anche piano. 0 = non usare." },
       { key: "shotHolderS", level: "advanced", label: "Niente tiro se chi difende ha la palla da", unit: "s", min: 0, max: 10, step: 0.5, hint: "Una palla veloce verso la propria porta da chi è in possesso da un po' è un retropassaggio o un rinvio. 0 = non usare." },
       { key: "crossDepthM", level: "advanced", label: "Cross: dagli ultimi", unit: "m di campo", min: 15, max: 50, step: 1 },
