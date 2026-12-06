@@ -218,6 +218,22 @@ def test_training_frames_are_spread_and_skip_replays_and_close_ups():
     assert times[0] < 60 and times[-1] > 900                                    # the whole match
 
 
+def test_shot_frames_cover_every_shot_and_skip_replays():
+    prep = load_script("roboflow", "prepare_dataset")
+    samples = [{"t": k * 0.2, "shot": "replay" if 500 <= k < 520 else "campo_largo", "objs": [], "ball": None} for k in range(2000)]
+    doc = {"samples": samples}
+    picks = prep.choose_shot_samples(doc, [20.0, 101.0, 300.0], 1000, 0.4)
+    times = [samples[i]["t"] for i, _ in picks]
+    assert {why for _, why in picks} == {"tiro"}
+    # 13 frames from 2 s before to 3 s after each shot, but none in the replay (100–104 s).
+    assert sum(18 <= t <= 23 for t in times) == 13 and sum(298 <= t <= 303 for t in times) == 13
+    assert 0 < sum(99 <= t <= 104 for t in times) < 13 and not any(100 <= t < 104 for t in times)
+    # With a cap every shot keeps some frames, not the first ones whole.
+    capped = [samples[i]["t"] for i, _ in prep.choose_shot_samples(doc, [20.0, 101.0, 300.0], 9, 0.4)]
+    assert len(capped) == 9 and all(any(abs(t - s) <= 3 for t in capped) for s in (20.0, 101.0, 300.0))
+    assert prep.choose_shot_samples(doc, [], 50, 0.4) == []
+
+
 def test_golden_set_becomes_a_test_only_coco_with_the_four_classes(tmp_path):
     import cv2
 
