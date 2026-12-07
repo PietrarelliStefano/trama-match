@@ -180,6 +180,7 @@ def analyze(path: Path, models: Models, fps: float = 5.0, duration: float | None
     opts, _ = vision_options.resolve(options)
     started = time.monotonic()
     low_conf = opts["detect_low_conf"]
+    low_sun = bool(opts["grass_low_sun"])
     conf = float(getattr(models.detector, "conf", 0.3))
     if hasattr(models.detector, "low_conf"):
         models.detector.low_conf = low_conf   # the detector is shared between analyses: set every time
@@ -235,13 +236,15 @@ def analyze(path: Path, models: Models, fps: float = 5.0, duration: float | None
         strong = is_ball | (found.scores >= conf)
         det = found if strong.all() else Detections(found.boxes[strong], found.scores[strong], found.kinds[strong])
         camera = motion.update(frame, det.boxes)
+        # The calibration keeps the strict grass: with a low sun the hedges behind the fence are the colour of the lit
+        # grass, and a region running over them cost two thirds of the calibrations (compare_options, Correggese–Oltrepò).
         region = lines.pitch_region(frame, hsv)
         cal = calibrator(t, frame, camera, region, hsv)
         grass = teams.grass_reference(frame, region)
 
         people = np.isin(det.kinds, list(PERSON | {REFEREE}))
         heights = det.boxes[people, 3] - det.boxes[people, 1]
-        shot = shots.classify(shots.grass_ratio(frame, hsv), heights, WORK_H, cal is not None)
+        shot = shots.classify(shots.grass_ratio(frame, hsv, low_sun), heights, WORK_H, cal is not None)
         analysable = shot in ANALYSABLE
         last_cal, last_analysable = cal, analysable
 

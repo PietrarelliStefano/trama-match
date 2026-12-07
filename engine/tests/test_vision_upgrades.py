@@ -718,3 +718,32 @@ def test_golden_set_is_extracted_and_scored_on_a_synthetic_clip(tmp_path, monkey
     assert result["classi"]["pallone"]["veri"] >= result["classi"]["pallone"]["del_modello"] > 0
     assert result["calibrazione"]["fotogrammi"]["mediana_m"] < 1.0 and result["calibrazione"]["punti"]["oltre_3_m"] < 0.2
     assert "calibrazione, per fotogramma" in scored.stdout
+
+
+# ---------------------------------------------------------------- grass with a low sun (option grass_low_sun)
+
+def _hsv_frame(*patches: tuple[int, int, int]) -> np.ndarray:
+    """A 720p frame made of horizontal bands of the given HSV colours (the lower two thirds are what grass_ratio reads)."""
+    frame = np.zeros((720, 1280, 3), np.uint8)
+    rows = np.array_split(np.arange(720), len(patches))
+    for band, (h, s, v) in zip(rows, patches):
+        frame[band] = (h, s, v)
+    return cv2.cvtColor(frame, cv2.COLOR_HSV2BGR)
+
+
+def test_low_sun_grass_counts_deep_shadows_and_yellow_lit_grass_but_not_bright_yellow_boards():
+    # Colours measured on a Veo match at sunset: grass in the shadow (33, 180, 41), grass in the sun (25, 228, 70).
+    sunset = _hsv_frame((100, 20, 200), (33, 180, 25), (25, 228, 70))
+    assert shots.grass_ratio(sunset) < 0.15                    # thrown away as «altro» before
+    assert shots.grass_ratio(sunset, low_sun=True) > 0.9
+    # A bright yellow ad board stays out; normal green grass is grass either way.
+    boards = _hsv_frame((25, 228, 230))
+    assert shots.grass_ratio(boards, low_sun=True) == 0
+    normal = _hsv_frame((45, 150, 120))
+    assert shots.grass_ratio(normal) == shots.grass_ratio(normal, low_sun=True) == 1
+
+
+def test_grass_low_sun_is_on_after_the_trial_on_the_video_and_can_be_switched_off():
+    assert vision_options.DEFAULTS["grass_low_sun"] is True
+    assert vision_options.resolve({"grass_low_sun": False})[0]["grass_low_sun"] is False
+    assert vision_options.resolve({"grass_low_sun": "sì"})[1] == ["grass_low_sun"]

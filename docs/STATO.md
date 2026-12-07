@@ -43,6 +43,13 @@ Editor ed Export, Report (squadra analizzata, ultime 5 partite da ESPN + Underst
 **Misure**: gara sintetica dei test: stesse clip agli stessi tempi di prima (333). Gare vere, per tipo (Frosinone–Sassuolo / Napoli–Frosinone / Muggiò–Zingonia): costruzione bassa 23 / 19 / 26, sviluppo medio 44 / 59 / 39, sviluppo alto 29 / 51 / 16, rinvio 8 / 2 / 1, gioco diretto 24 / 10 / 17, contropiede 23 / 25 / 3, consolidamento 126 / 140 / 39. Banco (`banco.ts`, sottofasi esatte): tiri e pause uguali; tag trovati Frosinone 4/7, Napoli 2/12; Muggiò–Zingonia giuste 28/28 e tag trovati 52/52 (erano 66/66 e 100/100: il banco conta solo i tag di un tipo che l'AI propone, e 48 dei 100 hanno un blocco letto dalla linea o «ripiegamento» / «riaggressione», che ora non si propongono). Quelle 100 decisioni sono accettazioni in blocco del vecchio algoritmo, quindi non sono un riferimento. Serve una gara rivista davvero (accettando **e** correggendo la sottofase nella clip) per misurare le sottofasi.
 **Da provare sul Mac**: «Rifai le proposte» su una gara, in «Rivedere» filtro FNP (le FP dell'avversario con il blocco opposto), nel riquadro della clip il gruppo «Sottofase», nelle Regole l'anteprima per zona.
 
+## Prato col sole basso (7 dicembre 2026)
+
+**Caso**: Correggese–Oltrepò (ripresa Veo) dava sempre 72 proposte. Dal 25' al 70' del video la pre-analisi scartava come «altro» fino al 91% dei campioni (calibrati 4%): col sole basso il prato in ombra è scurissimo (luminosità 10–40) e quello al sole giallo (tinta 20–29), fuori dalle soglie fisse di `shots.grass_ratio` (erba vista 11% su un campo largo pulito).
+**Correzione**: opzione `grass_low_sun` (`vision/options.py`, **accesa**), `shots.grass_mask` conta anche ombra profonda e prato giallo non brillante, **solo** per distinguere il campo da «altro». Provata anche sulla zona del campo della calibrazione e scartata: siepi e recinzione hanno il colore del prato al sole, e con luce buona i calibrati scendevano da 61% a 28%.
+**Misure** (`compare_options.py`, 5 minuti ciascuna): Correggese–Oltrepò al tramonto (50'): campioni analizzati 202 → 1500, con palla vista circa 103 → 1040, calibrati circa 90 → 420; luce buona (10'): invariato (calibrati 61,0 → 61,7%); Frosinone–Sassuolo (10'): identico.
+**Resta**: anche con la correzione al tramonto solo il 28% dei campioni è calibrato (poche linee visibili in campo medio): per le fasi in metri è il limite di questo video. Dopo l'aggiornamento: rifare la pre-analisi della gara, poi «Rifai le proposte».
+
 ## Taratura delle proposte AI
 
 **Banco di riferimento (6/12/2026)**: le regole si misurano su più gare insieme, non più su una sola.
