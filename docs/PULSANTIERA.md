@@ -1,6 +1,6 @@
 # MatchMind: pulsantiera predefinita
 
-> Stato: **v1 approvata**, da rivedere con l'uso. Fa parte della progettazione ([PROGETTAZIONE.md](PROGETTAZIONE.md)).
+> Stato: **v2 (7 dicembre 2026)**: tasti solo per i quattro momenti, sottofasi proposte dall'AI solo quando si ricavano dalla palla, le altre scelte nella clip. La v1 aveva 17 fasi con un tasto ciascuna. Fa parte della progettazione ([PROGETTAZIONE.md](PROGETTAZIONE.md)).
 
 ## 1. Da dove nasce
 
@@ -25,8 +25,8 @@ La struttura segue i modelli di riferimento usati da federazioni e fornitori di 
    - **Codici a un tocco** (segnati con ● nella pulsantiera): una sola pressione crea una clip fissa attorno all'istante, *Prima* secondi prima e *Dopo* secondi dopo, e chiude il momento in corso all'inizio della clip. Dopo la clip non resta nessun momento aperto: la catena riparte con il prossimo tasto di fase.
    - Predefiniti a un tocco: transizioni 2 / 8 s; corner 2 / 12, punizione 3 / 10, rimessa laterale 1 / 6, rigore 3 / 8, calcio d'inizio 1 / 8. Le fasi di possesso e non possesso restano continue. Si cambia per ogni codice in **Personalizza** (colonne *Un tocco*, *Prima (s)*, *Dopo (s)*).
 2. **Tastiera "a specchio".**
-   - La riga delle lettere in alto (Q-T) è la **fase di possesso**; quella sotto (A-G) è la **fase di non possesso**, con lo stesso ordine dal basso verso l'alto del campo: Q↔A, W↔S, E↔D, R↔F, T↔G.
-   - La riga inferiore (Z-B) contiene le **transizioni**.
+   - **Q** fase di possesso, **A** fase di non possesso (uno sopra l'altro), **Z** transizione positiva, **X** transizione negativa.
+   - Le sottofasi non hanno un tasto: si scelgono nella clip (sezione 3.0). In «Personalizza» si può dare un tasto anche a una sottofase.
    - La mano sinistra gestisce le fasi, la destra player ed eventi.
 3. **Gli eventi sono separati dalle fasi.** Tiro, gol, ingresso in area e simili sono **istantanei**, sui tasti numerici, e si sovrappongono ai momenti senza interromperli.
 4. **Descrittori contestuali.** Il tag non apre nessun pannello: si dettaglia dopo, selezionandolo dall'elenco Eventi o dalla timeline. Il pannello dell'evento selezionato mostra solo i gruppi di descrittori pertinenti a quel codice, uno alla volta. **⌥1…⌥8** scelgono un valore del gruppo attivo e **Tab** passa al gruppo successivo. Il primo gruppo è sempre l'**esito**, quindi i suoi numeri restano fissi e si memorizzano in fretta. **⌥9** e **⌥0** sono riservati ai segnali comuni (sezione 5).
@@ -46,6 +46,23 @@ Riepilogo dei tasti:
 | Spazio, frecce, J/K/L, `,` `.` `[` `]` | player |
 
 ## 3. Momenti di gioco (codici a durata, esclusivi tra loro)
+
+### 3.0 Momenti con tasto, sottofasi dalla palla (decisione dell'analista, 7 dicembre 2026)
+
+Il riconoscimento delle fasi dal video sbagliava soprattutto dove si leggeva dai giocatori: blocchi e pressing dall'altezza della linea difensiva (con la calibrazione della telecamera sbaglia di metri), riaggressione e ripiegamento da quanti giocatori stanno attorno alla palla. Quindi:
+
+- **Quattro momenti con un tasto**: FP *Fase di possesso* (`fase_possesso`, Q), FNP *Fase di non possesso* (`fase_non_possesso`, A), TP *Transizione positiva* (`transizione_pos`, Z), TN *Transizione negativa* (`transizione_neg`, X). Le sottofasi non hanno tasto (in «Personalizza» si può dargliene uno).
+- **L'AI propone la sottofase solo quando si ricava dalla palla**:
+  - possesso, dalla zona della palla (soglie *buildUpEndM* e *finalThirdStartM* delle Regole; il possesso è diviso dove la palla cambia zona per almeno *minPhaseS*): zona bassa = costruzione bassa, media = sviluppo medio, alta = sviluppo alto;
+  - **regola degli opposti** per chi difende: la stessa clip, letta dall'altra squadra, è la sua FNP con il blocco al contrario: zona bassa = pressing alto, media = blocco medio, alta = blocco basso. Per studiare la FNP della squadra analizzata si guardano le FP dell'avversario (filtro FNP in «Rivedere»);
+  - rinvio del portiere / pressione sul rinvio: possesso che riparte dopo il gioco fermo con la palla nella propria area;
+  - gioco diretto / difesa palla lunga: palla lunga in un solo volo (regole *direct…*), con duello e seconda palla letti dai tocchi;
+  - transizione positiva: contropiede se la palla arriva nell'ultimo terzo entro *counterS* avanzando di *counterM*, altrimenti consolidamento.
+- **Restano al momento, da scegliere a mano**: la transizione negativa (riaggressione, temporeggiamento, ripiegamento dipendono dai giocatori, non dalla palla) e ciò che l'AI non vede. Ogni proposta di possesso porta anche il descrittore *Zona della palla* (`zona_palla`: bassa / media / alta; per chi difende si legge blocco alto / medio / basso).
+- **Nella clip, gruppo «Sottofase»**: si cambia la sottofase o la si sceglie dove manca (per esempio Transizione negativa → Riaggressione); un secondo clic sulla sottofase scelta torna al momento. La sottofase porta i suoi descrittori più quelli del momento.
+- Qualità AI e banco confrontano sottofase per sottofase: una sottofase cambiata nella clip è un errore dell'AI. L'importazione da Sportscode invece riconosce come «stessa clip del file» anche un tag di cui l'analista ha cambiato la sottofase.
+
+Le tabelle che seguono descrivono le sottofasi (nella v1 erano i tasti).
 
 Colori per momento: FP blu · FNP rosso · TP verde · TN arancio · Palle inattive viola · Gioco fermo grigio.
 
@@ -92,9 +109,9 @@ Esito TP (⌥): ⌥1 Tiro · ⌥2 Ingresso in area · ⌥3 Palla inattiva conqui
 
 Esito TN (⌥): ⌥1 Tiro subito · ⌥2 Ingresso in area subito · ⌥3 Fallo tattico · ⌥4 Recupero immediato · ⌥5 Loro consolidano. Gruppo successivo (Tab), causa della perdita: passaggio sbagliato / contrasto subito / conduzione.
 
-**Transizioni senza sottofase (tag importati).** Chi tagga in Sportscode solo «Transizione+» / «Transizione-» non dice la sottofase. Per questi tag la pulsantiera ha due codici generici, **senza tasto e senza pulsante**: *Transizione positiva* (`transizione_pos`, TP; vista dall'altra squadra «Loro transizione positiva») e *Transizione negativa* (`transizione_neg`, TN; «Loro transizione negativa»). Compaiono come gli altri momenti in timeline, elenco eventi, filtri, export (in XML «TP · Transizione positiva» / «TN · Transizione negativa», riletti uguali), report e montaggio; hanno gli stessi descrittori di TP e TN. In «Personalizza» si può dare loro un tasto: solo allora entrano nella pulsantiera. Quando il video ha la pre-analisi, la coda Proposte suggerisce la sottofase dal tracking, con le regole della gara: TP → Contropiede (palla avanti di almeno *counterM* e nell'ultimo terzo entro *counterS* dal recupero) oppure Consolidamento; TN → Riaggressione (almeno *counterpressPlayers* giocatori entro *counterpressM* dalla palla nei primi 2 s), Ripiegamento (nessuna pressione e baricentro arretrato di almeno 5 m in 5 s) oppure Temporeggiamento (né l'una né l'altro). Accettando la proposta la sottofase suggerita prende il posto del codice generico («Tieni generica» la lascia com'è); «Applica le sottofasi suggerite» lo fa per tutte, con Annulla. Senza pre-analisi, o se nella clip non si vedono palla o almeno 6 giocatori, il tag resta generico.
+**Transizioni importate.** «Transizione+» / «Transizione-» di Sportscode entrano come *Transizione positiva* / *Transizione negativa* (in XML «TP · Transizione positiva» / «TN · Transizione negativa», riletti uguali). Fino al 7 dicembre 2026 il tracking suggeriva la sottofase dei tag importati (contropiede, riaggressione…): tolto, ora la sceglie l'analista nella clip.
 
-**Sviluppo senza sottofase (tag importati).** Decisione dell'analista (20 novembre 2026): l'etichetta Sportscode «Sviluppo» non dice se lo sviluppo è medio o alto, quindi entra come codice generico *Sviluppo* (`sviluppo`, FP, possesso, lato attacco; vista dall'altra squadra «Loro sviluppo»), **senza tasto e senza pulsante** come le transizioni generiche, con i descrittori di Sviluppo medio. Si comporta come gli altri momenti (timeline, filtri di «Rivedere», export: in XML «FP · Sviluppo», riletto uguale; report, montaggio). Con la pre-analisi il tracking suggerisce solo tra **Sviluppo medio** e **Sviluppo alto**, mai Costruzione bassa: conta il tempo della clip in cui la squadra ha la palla (possesso del tracking, con le regole della gara; esclusi replay e gioco fermo) e quanto di quel tempo la palla sta nella zona alta (dalla soglia «Sviluppo alto da», *finalThirdStartM*, 70 m di base). Almeno metà → Sviluppo alto, altrimenti Sviluppo medio; il motivo dice la quota («palla nella zona alta (oltre 70 m) per il 64% della clip») e, se la palla è stata soprattutto sotto «Costruzione bassa fino a» (*buildUpEndM*), lo segnala. Resta generico se la clip è per lo più un replay, se si vedono meno di 6 giocatori della squadra, se secondo il tracking la squadra non ha la palla o se la palla si vede per meno del 30% del possesso. Accetta come…, «Tieni generica» e «Applica le sottofasi suggerite» funzionano come per le transizioni. Nell'importazione per etichetta «Sviluppo» → *Sviluppo* (proposto); «Costruzione alta» resta Sviluppo medio, «Rifinitura» e «AttaccoPorta» restano Sviluppo alto da confermare; un abbinamento già salvato (per esempio «Sviluppo» → Sviluppo medio, il predefinito di prima) resta salvato e si può cambiare.
+**Sviluppo importato.** L'etichetta Sportscode «Sviluppo» (decisione del 20 novembre 2026) entra come sottofase *Sviluppo* di FP, senza dire se medio o alto (in XML «FP · Sviluppo», riletto uguale). «Costruzione alta» resta Sviluppo medio, «Rifinitura» e «AttaccoPorta» restano Sviluppo alto da confermare; un abbinamento già salvato resta salvato. Le righe «Possesso» / «NonPossesso» senza etichetta di fase entrano come *Fase di possesso* / *Fase di non possesso*.
 
 La transizione è a un tocco per default: la clip va da 2 s prima a 8 s dopo la pressione. Se nell'editor si toglie *Un tocco*, si chiude quando si preme il momento successivo, per esempio FP o FNP.
 
@@ -156,8 +173,8 @@ Ogni segmento è salvato in forma neutra: **chi ha la palla**, più due "slot" i
 
 | Slot | Cosa descrive | Chi lo compila |
 |---|---|---|
-| Sottofase di possesso | come attacca chi ha la palla (Q-T, Z-X) | tagging FP/TP, oppure l'AI dalla zona della palla |
-| Sottofase di non possesso | come difende l'altra squadra (A-G, C-B) | tagging FNP/TN, oppure l'AI dal tracking |
+| Fase di possesso | come attacca chi ha la palla (Q, Z; sottofase facoltativa nella clip) | tagging FP/TP, oppure l'AI dalla zona della palla |
+| Fase di non possesso | come difende l'altra squadra (A, X; sottofase facoltativa nella clip) | tagging FNP/TN, oppure l'AI: blocco opposto alla zona della palla dell'altra squadra |
 
 Esempi:
 - Analizziamo Casa e premiamo **W (Costruzione bassa)**. Salviamo "possesso Casa, sottofase di possesso = costruzione bassa". Quando analizzeremo l'Ospite, quel segmento comparirà come **FNP** dell'Ospite nel terzo offensivo. Come difendeva l'Ospite (pressing alto o no) resta "da definire", finché non lo indichi tu o l'AI.

@@ -282,7 +282,7 @@ describe("label-level Sportscode files", () => {
 
   it("reads who has the ball from the row", () => {
     expect(sideRows(file, std, {}).map((s) => [s.xml, s.count, s.ball, s.fallback])).toEqual([
-      ["Possesso", 47, "us", "sviluppo_medio"], ["NonPossesso", 28, "them", "blocco_medio"],
+      ["Possesso", 47, "us", "fase_possesso"], ["NonPossesso", 28, "them", "fase_non_possesso"],
     ]);
     const swapped = sideRows(file, std, { sides: { possesso: { ball: "them", fallback: "" } } });
     expect(swapped[0]).toMatchObject({ ball: "them", fallback: "", source: "saved" });
@@ -307,7 +307,7 @@ describe("label-level Sportscode files", () => {
     expect(row(list, "Prima Pressione")).toMatchObject({ target: { code: "pressione_rinvio" }, source: "auto" });
     expect(row(list, "Pressione")).toMatchObject({ target: { code: "pressing_alto" }, source: "auto" });
     expect(row(list, "DifesaReparto")).toMatchObject({ target: { code: "blocco_medio" }, source: "auto" });
-    // «Sviluppo» and the transitions come in without the sub-phase: the tracking suggests it later (ai/refinePhases).
+    // «Sviluppo» comes in without medio / alto, the transitions as the moment: the analyst adds the sub-phase if needed.
     expect(row(list, "Sviluppo")).toMatchObject({ target: { code: "sviluppo" }, source: "auto" });
     expect(row(list, "Rifinitura")).toMatchObject({ target: { code: "sviluppo_alto" }, source: "guess" });
     expect(row(list, "AttaccoPorta")).toMatchObject({ target: { code: "sviluppo_alto" }, source: "guess" });
@@ -363,8 +363,8 @@ describe("label-level Sportscode files", () => {
     expect(res.tags.every((t) => file.instances.some((i) => i.start === t.start && i.end === t.end))).toBe(true);
     expect(res.byCode.reduce((n, c) => n + c.count, 0)).toBe(75);
     expect(res.byCode.map((c) => `${c.name} ${c.count}`)).toEqual([
-      "Costruzione bassa 4", "Sviluppo medio 11", "Sviluppo 11", "Pressione sul rinvio 6", "Pressing alto 3", "Blocco medio 7", "Blocco basso 2",
-      "Transizione positiva 16", "Transizione negativa 10", "Rimessa laterale a favore 5",
+      "Transizione positiva 16", "Transizione negativa 10", "Costruzione bassa 4", "Sviluppo 11", "Sviluppo medio 11", "Pressione sul rinvio 6",
+      "Pressing alto 3", "Blocco medio 7", "Blocco basso 2", "Rimessa laterale a favore 5",
     ]);
     // Possesso: the analysed team (away) on the ball. NonPossesso: the opponent on the ball, read from our defense.
     expect(tagOf(res.tags, "1")[0]).toMatchObject({ kind: "moment", moment: "possesso", owner: "away", attack_phase: "sviluppo_medio", defense_phase: "" });
@@ -432,8 +432,8 @@ describe("label-level Sportscode files", () => {
     const res = labelTags(bare, sides, list, labelOptions({}), lctx);
     expect(res).toMatchObject({ noPhaseTagged: 2, noPhaseSkipped: 0 });
     expect(res.tags).toHaveLength(22);
-    expect(res.tags.find((t) => t.start === 5000)).toMatchObject({ owner: "away", attack_phase: "sviluppo_medio", note: "Senza fase in Sportscode\nGiocatori: Belli" });
-    expect(res.tags.find((t) => t.start === 5030)).toMatchObject({ owner: "home", defense_phase: "blocco_medio" });
+    expect(res.tags.find((t) => t.start === 5000)).toMatchObject({ owner: "away", attack_phase: "fase_possesso", note: "Senza fase in Sportscode\nGiocatori: Belli" });
+    expect(res.tags.find((t) => t.start === 5030)).toMatchObject({ owner: "home", defense_phase: "fase_non_possesso" });
     const skipped = labelTags(bare, sides.map((s) => ({ ...s, fallback: "" })), list, labelOptions({}), lctx);
     expect(skipped).toMatchObject({ noPhaseTagged: 0, noPhaseSkipped: 2 });
     expect(skipped.tags).toHaveLength(20);
@@ -451,7 +451,7 @@ describe("label-level Sportscode files", () => {
     expect(saved.labels!["costruzione alta"]).toEqual({ kind: "phase", code: "sviluppo_medio" });
     expect(saved.labels!["gol subito"]).toEqual({ kind: "outcome", outcome: "gol", team: "them" });
     expect(saved.labels!["d amario"]).toEqual({ kind: "player" });
-    expect(saved.sides).toEqual({ possesso: { ball: "us", fallback: "sviluppo_medio" }, "non possesso": { ball: "them", fallback: "blocco_medio" } });
+    expect(saved.sides).toEqual({ possesso: { ball: "us", fallback: "fase_possesso" }, "non possesso": { ball: "them", fallback: "fase_non_possesso" } });
     expect(labelOptions(saved)).toEqual({ multi: "each" });
     // The values fit the settings route: flat objects of at most 4 strings.
     for (const v of Object.values(saved.labels!)) expect(Object.keys(v).length).toBeLessThanOrEqual(4);
@@ -496,7 +496,7 @@ describe("label-level Sportscode files", () => {
     const saved = savedMapping({}, codeRows(signed, std, {}, teams));
     expect(saved.codes).toEqual({ "transizione piu": { code: "transizione_pos", team: "us" }, "transizione meno": { code: "transizione_neg", team: "us" } });
     expect(codeRows(signed, std, saved, teams).map((r) => [r.target?.code, r.source])).toEqual([["transizione_pos", "saved"], ["transizione_neg", "saved"]]);
-    // Accepted and given its sub-phase by the tracking: the same file does not propose it again.
+    // Accepted, and given its sub-phase by the analyst: the same file does not propose it again.
     const refined = [{ ...tp, status: "confirmed" as const, attack_phase: "contropiede" }, { ...tn, status: "confirmed" as const, defense_phase: "ripiegamento" }];
     expect(importOps(refined, "v1", res.tags, "aurora.xml").kept).toBe(2);
     expect(importOps([{ ...tp, status: "confirmed" as const, attack_phase: "costruzione_bassa" }], "v1", res.tags, "aurora.xml").kept).toBe(0);
@@ -522,7 +522,7 @@ describe("label-level Sportscode files", () => {
     const cut = (t: TagEvent) => [t.owner, t.moment, t.attack_phase, t.defense_phase, t.start.toFixed(2), t.end.toFixed(2)];
     expect(again.tags.map(cut)).toEqual([cut(dev[0])]);
     expect(proposeTarget("Sviluppo", std, teams)).toEqual({ code: "sviluppo", team: "us" });
-    // Given its sub-phase by the tracking and accepted: the same file does not propose it again.
+    // Accepted, and given medio / alto by the analyst: the same file does not propose it again.
     expect(importOps([{ ...dev[0], status: "confirmed" as const, attack_phase: "sviluppo_alto" }], "v1", res.tags, "aurora.xml").kept).toBe(1);
   });
 

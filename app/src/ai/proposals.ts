@@ -46,7 +46,7 @@ export const SAME_ACTION_S = 15;
 /** Most advanced players of a team, followed when the ball is not seen. */
 const FRONT_PLAYERS = 3;
 export const MIN_POSSESSION_S = 3;
-/** A change of zone counts only if the ball stays there this long: no possession cut into short pieces. */
+/** A change of zone of the ball counts only if it stays there this long: no possession cut into short pieces. */
 export const MIN_PHASE_S = DEFAULT_RULES.minPhaseS;
 /** Proposals less sure than this (ball rarely seen, poor calibration, contested ball) are not shown. */
 export const MIN_SCORE = DEFAULT_RULES.minScore;
@@ -61,11 +61,8 @@ export const COUNTER_S = DEFAULT_RULES.counterS;
 const COUNTER_FRONT_M = 25;
 /** A ball "faster" than this from one sample to the next is a wrong detection, not a kick. */
 const BALL_JUMP_MS = 35;
-/** Players of the team that lost the ball, near it in the first seconds, for a counter-press. */
-export const COUNTERPRESS_PLAYERS = DEFAULT_RULES.counterpressPlayers;
-export const COUNTERPRESS_M = DEFAULT_RULES.counterpressM;
-/** Defenders in the opponent's first 40 m for a high press. */
-export const HIGH_PRESS_PLAYERS = DEFAULT_RULES.pressPlayers;
+/** Players of the team that lost the ball within this distance of it in the first 2 s: said in the reason, and part of the score. */
+const COUNTERPRESS_M = 6;
 
 const PLAY = new Set(["campo_largo", "campo_medio"]);
 /** Object kind of a goalkeeper in the pre-analysis (vision/pipeline: 0 player, 1 goalkeeper, 2 referee). */
@@ -686,12 +683,6 @@ function score(w: Window, clarity: number): number {
   return Math.round(Math.min(1, Math.max(0, 0.4 * w.seen + 0.3 * Math.min(1, w.q) + 0.3 * clarity)) * 100) / 100;
 }
 
-/** A score lowered by a doubt, never below the threshold that would hide a proposal otherwise shown. */
-function lowered(value: number, doubt: number, floor: number): number {
-  if (doubt <= 0 || value < floor) return value;
-  return Math.round(Math.max(floor, value - doubt) * 100) / 100;
-}
-
 /** Players of `side` within `radius` m of the ball, averaged over the samples of [a, b]. */
 function playersNearBall(ctx: ProposalContext, side: TeamSide, a: number, b: number, radius: number): number {
   let total = 0;
@@ -708,45 +699,6 @@ function playersNearBall(ctx: ProposalContext, side: TeamSide, a: number, b: num
     }
   }
   return n ? total / n : 0;
-}
-
-/** Average number of `side` players deeper than `limit` m into the opponent's half (from their goal line). */
-function playersHigh(ctx: ProposalContext, side: TeamSide, a: number, b: number, opponentDir: "left" | "right", limit: number): number {
-  let total = 0;
-  let n = 0;
-  const [from, to] = span(ctx.data.samples, a, b);
-  for (let i = from; i < to; i++) {
-    const s = ctx.data.samples[i];
-    if (!s.H) continue;
-    n++;
-    for (const obj of s.objs) {
-      const pos = obj[7];
-      if (pos && sideOf(obj, ctx.map) === side && depth(pos[0], opponentDir) < limit) total++;
-    }
-  }
-  return n ? total / n : 0;
-}
-
-/**
- * Height of the block of `side` in [a, b]: the mean distance from its own goal of its 4 deepest outfield players,
- * as the median of the samples. Null when too few players are seen for it to mean anything.
- */
-export function blockLine(ctx: ProposalContext, side: TeamSide, a: number, b: number, ownDir: "left" | "right"): number | null {
-  const means: number[] = [];
-  const [from, to] = span(ctx.data.samples, a, b);
-  for (let i = from; i < to; i++) {
-    const s = ctx.data.samples[i];
-    if (!PLAY.has(s.shot)) continue;
-    const depths: number[] = [];
-    for (const obj of s.objs) {
-      const pos = obj[7];
-      if (pos && obj[1] === 0 && sideOf(obj, ctx.map) === side) depths.push(depth(pos[0], ownDir));
-    }
-    if (depths.length < 6) continue;
-    depths.sort((x, y) => x - y);
-    means.push((depths[0] + depths[1] + depths[2] + depths[3]) / 4);
-  }
-  return means.length >= 3 ? median(means) : null;
 }
 
 /** Start of the stretch of play containing t. */
@@ -868,46 +820,25 @@ function zoneRuns(z: { t: number; zone: number }[], a: number, b: number, R: Pha
   return runs;
 }
 
-const ATTACK = ["costruzione_bassa", "sviluppo_medio", "sviluppo_alto"];
-const BLOCK_NAMES: Record<string, string> = { blocco_basso: "blocco basso", blocco_medio: "blocco medio", pressing_alto: "pressing alto" };
-/** A phase right on a threshold loses this much of its score, and less the further it is, down to EDGE_MIN at the margin. */
-const EDGE_PENALTY = 0.15;
-const EDGE_MIN = 0.05;
+/** The zone of the ball (0 low, 1 middle, 2 high) as the label of the possession (codebook group zona_palla). */
+const ZONA_PALLA = ["bassa", "media", "alta"];
+/** What the zone of the ball means for the team without it (the rule of opposites). */
+const BLOCK_OF_ZONE = ["blocco alto", "blocco medio", "blocco basso"];
+/** The sub-phases of the zone: for the team on the ball, and for the other one (the high block is «Pressing alto»). */
+const ATTACK_OF_ZONE = ["costruzione_bassa", "sviluppo_medio", "sviluppo_alto"];
+const DEFENSE_OF_ZONE = ["pressing_alto", "blocco_medio", "blocco_basso"];
+/** A goal kick: play starts again (after a stoppage) within this time, with the ball this close to the own goal line. */
+const RESTART_S = 2;
+const RESTART_DEPTH_M = 16.5;
 
-/** A phase that could as well be the one next to it: what was measured is within the rules' margin of a threshold. */
-export interface PhaseEdge {
-  /**
-   * What was measured: the height of the defending line. (The depth of the ball against the zone thresholds was
-   * tried too and dropped: on open tracking those phases changed hardly more often than the others.)
-   */
-  what: "linea";
-  /** The phase proposed and the one on the other side of the threshold, as written in the reason. */
-  between: [string, string];
-  measured: number;
-  threshold: number;
-}
-
-const metres = (v: number) => (Math.round(v * 10) / 10).toString().replace(".", ",");
-
-/** «al limite tra blocco medio e blocco basso: linea a 29 m, soglia 28 m»: the fixed wording phaseEdges reads back. */
-function edgeText(e: PhaseEdge): string {
-  return `al limite tra ${e.between[0]} e ${e.between[1]}: ${e.what} a ${metres(e.measured)} m, soglia ${metres(e.threshold)} m`;
-}
-
-const EDGE_RE = /al limite tra (.+?) e (.+?): (linea) a (\d+(?:,\d+)?) m, soglia (\d+(?:,\d+)?) m/g;
-
-/** The «al limite» notes of a proposal's ai_reason, as data (empty when the phase is clear of every threshold). */
-export function phaseEdges(reason: string | null | undefined): PhaseEdge[] {
-  const out: PhaseEdge[] = [];
-  for (const m of (reason ?? "").matchAll(EDGE_RE)) {
-    out.push({ what: m[3] as PhaseEdge["what"], between: [m[1], m[2]], measured: Number(m[4].replace(",", ".")), threshold: Number(m[5].replace(",", ".")) });
-  }
-  return out;
-}
-
-/** How much score a phase loses for a measure at `distance` m from a threshold (0 beyond the margin). */
-function edgePenalty(distance: number, margin: number): number {
-  return margin > 0 && distance < margin ? EDGE_MIN + (EDGE_PENALTY - EDGE_MIN) * (1 - distance / margin) : 0;
+/** The possession starting at t is a restart from the keeper: right after a stoppage, the ball in its own box. */
+function goalKick(ctx: ProposalContext, stretches: [number, number][], t: number, dir: "left" | "right"): boolean {
+  // Not the first stretch of the video: its start is where the recording begins, not a restart.
+  const i = stretches.findIndex(([a, b]) => t >= a - 0.5 && t <= b);
+  const start = i > 0 ? stretches[i][0] : undefined;
+  if (start === undefined || t - start > RESTART_S) return false;
+  const first = plausible(window(ctx.data, start, start + RESTART_S).ball)[0];
+  return !!first && depth(first.x, dir) <= RESTART_DEPTH_M;
 }
 
 function covered(existing: TagEvent[], videoId: string, a: number, b: number): boolean {
@@ -957,8 +888,7 @@ export function propose(ctx: ProposalContext): TagEvent[] {
         const counter = path.length >= 3
           ? start < R.finalThirdStartM - 10 && ballAdvance >= R.counterM && !!reach
           : frontAdvance >= COUNTER_FRONT_M;
-        const near = playersNearBall(ctx, them, p.start, p.start + 2, R.counterpressM);
-        const press = near >= R.counterpressPlayers;
+        const near = playersNearBall(ctx, them, p.start, p.start + 2, COUNTERPRESS_M);
         // Consolidation means keeping the ball: a recovery lost again at once is neither.
         if (counter || end - p.start >= CONSOLIDATE_MIN_S) {
           if (counter && reach) end = Math.min(Math.max(end, reach.t + COUNTER_TAIL_S), p.start + COUNTER_MAX_S, limit);
@@ -972,13 +902,15 @@ export function propose(ctx: ProposalContext): TagEvent[] {
           recoveries.push({ t: p.start, at: out.length });
           out.push(withScore(moment(ctx, {
             moment: "transizione", owner, start: clipStart, end,
+            // Read from the ball: a counter-attack reaches the final third quickly, otherwise the ball is kept.
+            // How the team that lost it reacts depends on its players, not on the ball: left as the moment.
             attack_phase: counter ? "contropiede" : "consolidamento",
-            defense_phase: press ? "riaggressione" : "ripiegamento",
+            defense_phase: "transizione_neg",
             ai_reason: `Recupero di ${ctx.names[owner]} a ${formatTime(p.start)} (la clip parte ${Math.round(p.start - clipStart)} s prima): in ${Math.round(quick - p.start)} s ` +
               `palla avanzata di ${Math.max(0, Math.round(ballAdvance))} m` +
               (reach ? `, nell'ultimo terzo dopo ${Math.round(reach.t - p.start)} s` : ", senza arrivare all'ultimo terzo") +
               `; giocatori più avanzati di ${Math.max(0, Math.round(frontAdvance))} m; ` +
-              `${near.toFixed(1).replace(".", ",")} giocatori di ${ctx.names[them]} entro ${R.counterpressM} m dalla palla nei primi 2 s`,
+              `${near.toFixed(1).replace(".", ",")} giocatori di ${ctx.names[them]} entro ${COUNTERPRESS_M} m dalla palla nei primi 2 s`,
           }), "transizione", score(w, 1), {
             seen: w.seen, q: Math.min(1, w.q), counter: counter ? 1 : 0, held: cap(p.end - p.start, 0, 20), press: cap(near, 0, 5),
             sure: possessionConfidence(list, owner, p.start, p.start + 3) ?? 0.75,
@@ -993,49 +925,20 @@ export function propose(ctx: ProposalContext): TagEvent[] {
 
     if (p.end - from < R.minClipS) continue;
     const w = window(ctx.data, from, p.end);
+    // Who has the ball, cut where the ball changes zone: the sub-phase is the zone of the ball for the team on it and,
+    // by the rule of opposites, the block of the other team (zona alta = blocco basso). Never the height of the line.
     for (const run of zoneRuns(zones(w, dir[owner], R), from, p.end, R)) {
       const rw = window(ctx.data, run.start, run.end);
-      // The block of the team without the ball: by the height of its line, not by where the ball is.
-      const high = playersHigh(ctx, them, run.start, run.end, dir[owner], R.pressZoneM);
-      const line = blockLine(ctx, them, run.start, run.end, dir[them]);
-      let defense: string;
-      let detail: string;
-      if (line !== null) {
-        defense = line >= R.lineHighM ? (high >= R.pressPlayers ? "pressing_alto" : "blocco_medio") : line >= R.lineLowM ? "blocco_medio" : "blocco_basso";
-        detail = `; linea di ${ctx.names[them]} a ${Math.round(line)} m dalla propria porta, ${high.toFixed(1).replace(".", ",")} giocatori nei primi ${R.pressZoneM} m avversari`;
-      } else {
-        // Too few players seen to measure the line: where the ball is says it roughly, as before.
-        defense = run.zone === 0 && high >= R.pressPlayers ? "pressing_alto" : ["blocco_medio", "blocco_medio", "blocco_basso"][run.zone];
-        detail = "; linea difensiva non misurabile (pochi giocatori visti), fase dedotta dalla zona della palla";
-      }
-      // On a threshold the phase could as well be the one next to it (a metre of calibration decides): said, and scored lower.
-      const edges: PhaseEdge[] = [];
-      if (R.edgeMarginM > 0) {
-        if (line !== null) {
-          // The high threshold only splits pressing alto from blocco medio when enough players are forward.
-          const steps: [number, string, string][] = [[R.lineLowM, "blocco_basso", "blocco_medio"]];
-          if (high >= R.pressPlayers) steps.push([R.lineHighM, "blocco_medio", "pressing_alto"]);
-          for (const [threshold, below, above] of steps) {
-            if (Math.abs(line - threshold) >= R.edgeMarginM) continue;
-            const [mine, next] = line >= threshold ? [above, below] : [below, above];
-            edges.push({ what: "linea", between: [BLOCK_NAMES[mine], BLOCK_NAMES[next]], measured: line, threshold });
-          }
-        }
-      }
-      const doubt = edges.reduce((m, e) => Math.max(m, edgePenalty(Math.abs(e.measured - e.threshold), R.edgeMarginM)), 0);
-      for (const e of edges) detail += `; ${edgeText(e)}`;
-      const labels: LabelMap = {};
-      if (R.fillLabels && run.zone < 2) {
-        const near = playersNearBall(ctx, them, run.start, run.end, R.pressureM);
-        labels.pressione_avv = near >= R.pressurePlayers ? "contrastata" : "libera";
-        detail += `; pressione sul portatore: ${near.toFixed(1).replace(".", ",")} avversari entro ${R.pressureM} m (${labels.pressione_avv})`;
-      }
+      const restart = run.zone === 0 && goalKick(ctx, stretches, run.start, dir[owner]);
       out.push(moment(ctx, {
         moment: "possesso", owner, start: run.start, end: run.end,
-        attack_phase: ATTACK[run.zone], defense_phase: defense, labels,
-        ai_score: lowered(score(rw, clarity), doubt, R.minScore),
-        ai_reason: `Palla a ${ctx.names[owner]} (${Math.round(clarity * 100)}% dei tocchi), nel ${NAMES[run.zone]} per ${Math.round(run.end - run.start)} s; ` +
-          `palla vista nel ${Math.round(rw.seen * 100)}% del tempo${detail}`,
+        attack_phase: restart ? "rinvio" : ATTACK_OF_ZONE[run.zone],
+        defense_phase: restart ? "pressione_rinvio" : DEFENSE_OF_ZONE[run.zone],
+        labels: { zona_palla: ZONA_PALLA[run.zone] },
+        ai_score: score(rw, clarity),
+        ai_reason: `Palla a ${ctx.names[owner]} (${Math.round(clarity * 100)}% dei tocchi), nel ${NAMES[run.zone]} per ${Math.round(run.end - run.start)} s ` +
+          `(per ${ctx.names[them]}: ${BLOCK_OF_ZONE[run.zone]})` + (restart ? "; ripresa dalla propria area dopo il gioco fermo" : "") +
+          `; palla vista nel ${Math.round(rw.seen * 100)}% del tempo`,
       }));
     }
   }
@@ -1072,11 +975,9 @@ export function propose(ctx: ProposalContext): TagEvent[] {
       const later = within(all, (duel ? first.t : d.land.t) + 1, d.land.t + R.directTailS);
       const mine = later.filter((x) => x.side === d.side).length;
       const second = later.length >= 3 ? (mine * 2 > later.length ? d.side : mine * 2 < later.length ? other(d.side) : null) : null;
-      if (R.fillLabels) {
-        // The same fact for the two teams: the groups of gioco diretto and of difesa palla lunga.
-        if (duel) [labels.duello, labels.duello_d] = duel === d.side ? ["vinto", "perso"] : ["perso", "vinto"];
-        if (second) [labels.seconda_palla, labels.seconda_d] = second === d.side ? ["nostra", "loro"] : ["loro", "nostra"];
-      }
+      // The same fact for the two teams: the groups of gioco diretto and of difesa palla lunga (read from the touches).
+      if (duel) [labels.duello, labels.duello_d] = duel === d.side ? ["vinto", "perso"] : ["perso", "vinto"];
+      if (second) [labels.seconda_palla, labels.seconda_d] = second === d.side ? ["nostra", "loro"] : ["loro", "nostra"];
       const flight = d.land.t - d.kick.t;
       const around = seenAround(ctx, d.path, d.kick.t);
       out.push(withScore(moment(ctx, {

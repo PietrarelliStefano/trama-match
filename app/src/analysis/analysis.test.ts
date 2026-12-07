@@ -335,8 +335,13 @@ describe("codebook", () => {
     expect([...keyConflicts(custom).keys()]).toEqual(["J"]);
   });
   it("maps keys", () => {
-    expect(keyForCode(book, "W", false)?.code.id).toBe("costruzione_bassa");
-    expect(keyForCode(book, "W", true)).toBeNull();
+    // Only the four moments have a key; sub-phases are chosen in the clip.
+    expect(keyForCode(book, "Q", false)?.code.id).toBe("fase_possesso");
+    expect(keyForCode(book, "A", false)?.code.id).toBe("fase_non_possesso");
+    expect(keyForCode(book, "Z", false)?.code.id).toBe("transizione_pos");
+    expect(keyForCode(book, "X", false)?.code.id).toBe("transizione_neg");
+    expect(keyForCode(book, "Q", true)).toBeNull();
+    expect(keyForCode(book, "W", false)).toBeNull();
     expect(keyForCode(book, "Y", true)).toEqual({ code: book.byId.get("corner"), shift: true });
     expect(keyForCode(book, "1", true)?.code.id).toBe("tiro");
     expect(keyForCode(book, "M", false)?.code.id).toBe("segnaposto");

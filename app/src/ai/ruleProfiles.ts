@@ -193,7 +193,7 @@ function shown(key: string, v: number): string {
 
 function labelOf(key: string): string {
   const f = FIELD_BY_KEY.get(key);
-  if (!f) return key === "fillLabels" ? "Compila «Pressione avversaria»" : key;
+  if (!f) return key;
   const group = RULE_GROUPS.find((g) => g.fields.includes(f));
   // Labels like "entro" only make sense under their group: say which.
   return f.label.length < 12 && group ? `${group.title} › ${f.label}` : f.label;
@@ -232,13 +232,6 @@ export function readProfileFile(text: string): ReadProfile {
     if (typeof v !== "number" || !Number.isFinite(v)) continue;
     const got = merged[f.key];
     if (v < f.min || v > f.max) notices.push(`${labelOf(key)}: ${shown(key, v)} fuori dai limiti, portato a ${shown(key, got)}.`);
-  }
-  // The two ladders (low < high, build-up < final third) put back in order by mergeRules.
-  for (const key of ["lineLowM", "buildUpEndM"] as const) {
-    const v = given[key];
-    if (typeof v === "number" && Number.isFinite(v) && merged[key] !== mergeRules({ [key]: v, lineHighM: 70, finalThirdStartM: 90 })[key]) {
-      notices.push(`${labelOf(key)}: ${shown(key, v)} non era prima della soglia successiva, portato a ${shown(key, merged[key])}.`);
-    }
   }
   const name = typeof r.name === "string" && r.name.trim() ? r.name.trim().slice(0, NAME_MAX) : "Profilo importato";
   return { ok: true, name, values: changedRules(merged), notices };

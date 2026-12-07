@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { NoteDraft } from "./Inspector";
+import type { TagEvent } from "../api/types";
+import { buildCodebook, SUB_PHASES } from "./codebook";
+import { groupsFor, NoteDraft, subPhaseOf } from "./Inspector";
+import { readEvent, valueName } from "./perspective";
 
 describe("nota dell'inspector", () => {
   it("cambiando tag dalla timeline prima del blur la nota va al tag in cui è stata scritta", () => {
@@ -27,5 +30,37 @@ describe("nota dell'inspector", () => {
     expect(d.show("A", "due")).toBe("due");
     d.type("tre");
     expect(d.show("A", "due")).toBe("tre");
+  });
+});
+
+describe("sottofase scelta nella clip", () => {
+  const book = buildCodebook();
+  const clip = (over: Partial<TagEvent>): TagEvent => ({
+    id: "c", video_id: "v", kind: "moment", moment: "possesso", owner: "home", attack_phase: "fase_possesso", defense_phase: "fase_non_possesso",
+    code: "", at: null, start: 0, end: 10, labels: { zona_palla: "alta" }, players: [], note: "", origin: "ai", status: "proposed", ...over,
+  });
+  const sub = (ev: TagEvent, team: "home" | "away") => subPhaseOf(ev, readEvent(ev, team, book), team);
+
+  it("una proposta dell'AI si legge dalle due parti: FP per chi ha palla, FNP per l'altra, con la zona al contrario", () => {
+    const ev = clip({});
+    expect(sub(ev, "home")).toEqual({ family: "fase_possesso", field: "attack_phase", chosen: null });
+    expect(sub(ev, "away")).toEqual({ family: "fase_non_possesso", field: "defense_phase", chosen: null });
+    const zone = book.groups.get("zona_palla")!;
+    expect(valueName(zone, "alta", ev, "home")).toBe("Zona alta");
+    expect(valueName(zone, "alta", ev, "away")).toBe("Blocco basso");
+  });
+
+  it("la sottofase scelta resta nella famiglia del momento e porta con sé i descrittori del momento", () => {
+    const ev = clip({ defense_phase: "blocco_basso" });
+    expect(sub(ev, "away")).toEqual({ family: "fase_non_possesso", field: "defense_phase", chosen: "blocco_basso" });
+    const ids = groupsFor(ev, readEvent(ev, "away", book), book).map((g) => g.id);
+    expect(ids).toEqual(expect.arrayContaining(["esito", "linea", "zona_palla"]));
+    expect(SUB_PHASES.fase_non_possesso).toEqual(["pressione_rinvio", "pressing_alto", "blocco_medio", "blocco_basso", "difesa_palla_lunga"]);
+  });
+
+  it("niente sottofase per palle inattive, gioco fermo ed eventi", () => {
+    expect(sub(clip({ moment: "palla_inattiva", attack_phase: "corner", defense_phase: "" }), "home")).toBeNull();
+    expect(sub(clip({ moment: "gioco_fermo", owner: "", attack_phase: "", defense_phase: "" }), "home")).toBeNull();
+    expect(sub(clip({ kind: "event", moment: "", attack_phase: "", defense_phase: "", code: "tiro" }), "home")).toBeNull();
   });
 });

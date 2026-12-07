@@ -10,35 +10,20 @@ import type { TagEvent } from "../api/types";
 import type { Level } from "./settingsLevels";
 
 export interface PhaseRules {
-  // Without the ball: the height of the block, from the 4 deepest outfield players of the team defending.
-  /** A line lower than this is a low block (blocco basso). */
-  lineLowM: number;
-  /** A line as high as this, with enough players forward, is a high press (pressing alto). */
-  lineHighM: number;
-  /** Players of the defending team needed in the zone below for a high press. */
-  pressPlayers: number;
-  /** The zone: its players are this deep in the half of the team with the ball (m from that team's goal). */
-  pressZoneM: number;
-
-  // With the ball: the zone of the pitch the ball is in.
-  /** The ball is in the build-up zone (costruzione bassa) up to here. */
+  // The zone of the ball in a possession (zona bassa / media / alta; for the team without the ball, by the rule of
+  // opposites, blocco alto / medio / basso).
+  /** The ball is in the low zone up to here. */
   buildUpEndM: number;
-  /** From here the ball is in the final third (sviluppo alto); between the two, sviluppo medio. */
+  /** From here the ball is in the high zone (the final third); between the two, the middle zone. */
   finalThirdStartM: number;
 
   // Durations and reliability.
-  /** A phase shorter than this joins the one before it. */
+  /** The ball must stay in a new zone this long for the possession to be cut there (shorter: it joins the clip before). */
   minPhaseS: number;
   /** A clip shorter than this is not proposed. */
   minClipS: number;
   /** Proposals less sure than this are not shown. */
   minScore: number;
-  /**
-   * A phase whose measure (height of the line, depth of the ball) is within this distance of a threshold could as
-   * well be the one next to it: its score is lowered and the reason says so (0 = not used).
-   */
-  edgeMarginM: number;
-
   // Who has the ball.
   /**
    * A team has the ball when one of its players is within this distance of it; who has it over time is the most
@@ -47,7 +32,7 @@ export interface PhaseRules {
   possessionReachM: number;
 
   // After a recovery.
-  /** A counter-attack: the ball advances this far... */
+  /** A counter-attack (contropiede; otherwise consolidamento): the ball advances this far... */
   counterM: number;
   /** ...within this time, reaching the final third. */
   counterS: number;
@@ -55,19 +40,6 @@ export interface PhaseRules {
   transitionS: number;
   /** And starts this long before it, to show how the ball was won. */
   transitionLeadS: number;
-  /** A counter-press: this many players of the team that lost the ball... */
-  counterpressPlayers: number;
-  /** ...within this distance of the ball in the first 2 s. */
-  counterpressM: number;
-
-  // What each proposal carries.
-  /** Fill in "Pressione avversaria" (libera / contrastata) on the build-up and middle phases. */
-  fillLabels: boolean;
-  /** Pressure on the ball carrier: this many opponents... */
-  pressurePlayers: number;
-  /** ...within this distance of the ball. */
-  pressureM: number;
-
   // Play stopped (foul, ball out, goal): nothing is proposed there.
   /** The players walk: their median speed is under this (m/s)... */
   stopPlayerMs: number;
@@ -116,26 +88,16 @@ export interface PhaseRules {
 }
 
 export const DEFAULT_RULES: PhaseRules = {
-  lineLowM: 28,
-  lineHighM: 45,
-  pressPlayers: 3,
-  pressZoneM: 40,
   buildUpEndM: 35,
   finalThirdStartM: 70,
   minPhaseS: 10,
   minClipS: 8,
   minScore: 0.5,
-  edgeMarginM: 3,
   possessionReachM: 2.5,
   counterM: 20,
   counterS: 9,
   transitionS: 10,
   transitionLeadS: 3,
-  counterpressPlayers: 2,
-  counterpressM: 6,
-  fillLabels: true,
-  pressurePlayers: 2,
-  pressureM: 10,
   stopPlayerMs: 1.5,
   stopMinS: 4,
   stopStillS: 5,
@@ -184,23 +146,12 @@ export interface RuleGroup {
 
 export const RULE_GROUPS: RuleGroup[] = [
   {
-    title: "Senza palla: altezza del blocco",
-    short: "Senza palla",
-    note: "Misurata sui 4 giocatori di movimento più arretrati di chi difende, in metri dalla propria porta.",
+    title: "Zona della palla",
+    short: "Zona della palla",
+    note: "Dove sta la palla, in metri dalla porta di chi attacca. Per chi difende vale al contrario: zona alta = blocco basso.",
     fields: [
-      { key: "lineLowM", level: "essential", label: "Blocco basso sotto", unit: "m", min: 10, max: 45, step: 1, hint: "Linea di chi difende più bassa: blocco basso." },
-      { key: "lineHighM", level: "essential", label: "Linea alta da", unit: "m", min: 30, max: 70, step: 1, hint: "Con giocatori avanti è pressing alto, senza è medio." },
-      { key: "pressPlayers", level: "essential", label: "Giocatori avanti per il pressing alto", unit: "giocatori", min: 1, max: 10, step: 1, hint: "Di chi difende, nella zona del pressing." },
-      { key: "pressZoneM", level: "essential", label: "Zona del pressing: i primi", unit: "m", min: 20, max: 60, step: 1, hint: "Metri dalla porta di chi ha palla." },
-    ],
-  },
-  {
-    title: "Con palla: zone del campo",
-    short: "Con palla",
-    note: "Dove sta la palla, in metri dalla porta di chi attacca.",
-    fields: [
-      { key: "buildUpEndM", level: "essential", label: "Costruzione bassa fino a", unit: "m", min: 20, max: 50, step: 1, hint: "Poi sviluppo medio, fino allo sviluppo alto." },
-      { key: "finalThirdStartM", level: "essential", label: "Sviluppo alto da", unit: "m", min: 55, max: 90, step: 1, hint: "L'ultimo terzo, anche per i contropiedi." },
+      { key: "buildUpEndM", level: "essential", label: "Costruzione bassa fino a", unit: "m", min: 20, max: 50, step: 1, hint: "Zona bassa. Per chi difende, al contrario: pressing alto." },
+      { key: "finalThirdStartM", level: "essential", label: "Sviluppo alto da", unit: "m", min: 55, max: 90, step: 1, hint: "Zona alta, l'ultimo terzo, anche per i contropiedi. Per chi difende: blocco basso." },
     ],
   },
   {
@@ -208,22 +159,19 @@ export const RULE_GROUPS: RuleGroup[] = [
     short: "Contropiede",
     fields: [
       { key: "possessionReachM", level: "advanced", label: "Possesso: palla entro", unit: "m da un giocatore", min: 0, max: 6, step: 0.5, hint: "Chi ha la palla si decide da quanto è vicino il giocatore più vicino di ogni squadra, campione per campione. 0 = regola di prima (due tocchi di fila dell'altra squadra)." },
-      { key: "counterM", level: "essential", label: "Contropiede: palla avanti di", unit: "m", min: 10, max: 50, step: 1, hint: "Dal recupero, arrivando nell'ultimo terzo." },
+      { key: "counterM", level: "essential", label: "Contropiede: palla avanti di", unit: "m", min: 10, max: 50, step: 1, hint: "Dal recupero, arrivando nell'ultimo terzo; altrimenti è consolidamento." },
       { key: "counterS", level: "essential", label: "Contropiede: entro", unit: "s", min: 3, max: 20, step: 1, hint: "Secondi dal recupero." },
       { key: "transitionLeadS", level: "advanced", label: "La clip parte prima del recupero di", unit: "s", min: 0, max: 10, step: 1 },
       { key: "transitionS", level: "advanced", label: "e dura dopo il recupero", unit: "s", min: 4, max: 30, step: 1 },
-      { key: "counterpressPlayers", level: "advanced", label: "Riaggressione: giocatori", unit: "", min: 1, max: 6, step: 1 },
-      { key: "counterpressM", level: "advanced", label: "entro", unit: "m dalla palla", min: 2, max: 15, step: 1 },
     ],
   },
   {
     title: "Durate e affidabilità",
     short: "Durata delle clip",
     fields: [
-      { key: "minPhaseS", level: "advanced", label: "Una fase più corta di", unit: "s", min: 3, max: 60, step: 1, hint: "Si unisce alla precedente." },
+      { key: "minPhaseS", level: "advanced", label: "Cambio di zona più breve di", unit: "s", min: 3, max: 60, step: 1, hint: "Non spezza il possesso: resta nella clip di prima." },
       { key: "minClipS", level: "essential", label: "Clip più corta di", unit: "s", min: 3, max: 30, step: 1, hint: "Più corta non viene proposta." },
       { key: "minScore", level: "advanced", label: "Affidabilità minima", unit: "%", min: 0.1, max: 0.95, step: 0.05, scale: 100, hint: "Palla vista poco, calibrazione scarsa o palla contesa abbassano l'affidabilità." },
-      { key: "edgeMarginM", level: "advanced", label: "Fase «al limite» entro", unit: "m da una soglia", min: 0, max: 8, step: 0.5, hint: "Linea difensiva o palla così vicine a una soglia: la fase potrebbe essere quella accanto. L'affidabilità scende e la motivazione lo dice. 0 = non usare." },
     ],
   },
   {
@@ -264,18 +212,11 @@ export const RULE_GROUPS: RuleGroup[] = [
       { key: "directTailS", level: "advanced", label: "La clip continua dopo l'arrivo per", unit: "s", min: 2, max: 15, step: 1, hint: "Per vedere il duello e la seconda palla." },
     ],
   },
-  {
-    title: "Informazioni di ogni proposta",
-    fields: [
-      { key: "pressurePlayers", level: "advanced", label: "Pressione sul portatore: avversari", unit: "", min: 1, max: 5, step: 1, hint: "«Contrastata» se in media ce ne sono almeno così." },
-      { key: "pressureM", level: "advanced", label: "entro", unit: "m dalla palla", min: 4, max: 20, step: 1 },
-    ],
-  },
 ];
 
 const FIELDS = RULE_GROUPS.flatMap((g) => g.fields);
 
-/** Rules from whatever was saved: unknown or out-of-range values fall back to the defaults, the two ladders stay in order. */
+/** Rules from whatever was saved: unknown or out-of-range values fall back to the defaults, the zones stay in order. */
 export function mergeRules(raw?: unknown): PhaseRules {
   const out: PhaseRules = { ...DEFAULT_RULES };
   const given = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
@@ -286,8 +227,6 @@ export function mergeRules(raw?: unknown): PhaseRules {
       out[f.key] = Number((Math.round(clamped / f.step) * f.step).toFixed(4));
     }
   }
-  if (typeof given.fillLabels === "boolean") out.fillLabels = given.fillLabels;
-  if (out.lineLowM >= out.lineHighM) out.lineLowM = out.lineHighM - 1;
   if (out.buildUpEndM >= out.finalThirdStartM) out.buildUpEndM = out.finalThirdStartM - 1;
   return out;
 }
@@ -295,8 +234,7 @@ export function mergeRules(raw?: unknown): PhaseRules {
 /** What is wrong with a draft, in the analyst's words (empty = fine). */
 export function ruleProblems(rules: PhaseRules): string[] {
   const out: string[] = [];
-  if (rules.lineLowM >= rules.lineHighM) out.push("Il blocco basso deve finire prima dell'alto.");
-  if (rules.buildUpEndM >= rules.finalThirdStartM) out.push("La costruzione bassa deve finire prima dello sviluppo alto.");
+  if (rules.buildUpEndM >= rules.finalThirdStartM) out.push("La zona bassa deve finire prima della zona alta.");
   return out;
 }
 
@@ -306,7 +244,7 @@ export function isDefault(rules: PhaseRules): boolean {
 
 /** Only what the club changed: saved like this, a later change of the defaults still reaches what it never touched. */
 export function changedRules(rules: PhaseRules): Partial<PhaseRules> {
-  const out: Record<string, number | boolean> = {};
+  const out: Record<string, number> = {};
   for (const k of Object.keys(DEFAULT_RULES) as (keyof PhaseRules)[]) if (rules[k] !== DEFAULT_RULES[k]) out[k] = rules[k];
   return out as Partial<PhaseRules>;
 }
@@ -318,35 +256,36 @@ export interface PhaseCount {
 
 export interface PhaseSummary {
   total: number;
-  /** Phases of possession by where the ball is, and of the team without it by block, plus transitions. */
-  attack: Record<string, PhaseCount>;
-  defense: Record<string, PhaseCount>;
-  transitions: Record<string, PhaseCount>;
-  pressure: Record<string, number>;
+  /** Possessions by the zone of the ball (bassa / media / alta), long balls, and the transitions (of which counter-attacks). */
+  zones: Record<string, PhaseCount>;
+  direct: PhaseCount;
+  transitions: number;
+  transitionSeconds: number;
+  counters: number;
   /** Events read on the ball's path (tiro, cross, ingresso_area): how many of each. */
   events: Record<string, number>;
 }
 
 /** What a set of proposals looks like, to see the effect of the rules before applying them. */
 export function phaseSummary(tags: TagEvent[]): PhaseSummary {
-  const out: PhaseSummary = { total: 0, attack: {}, defense: {}, transitions: {}, pressure: {}, events: {} };
-  const add = (map: Record<string, PhaseCount>, key: string, seconds: number) => {
-    const c = (map[key] ??= { n: 0, seconds: 0 });
-    c.n++;
-    c.seconds += seconds;
-  };
+  const out: PhaseSummary = { total: 0, zones: {}, direct: { n: 0, seconds: 0 }, transitions: 0, transitionSeconds: 0, counters: 0, events: {} };
   for (const e of tags) {
     if (e.kind === "event" && e.code) out.events[e.code] = (out.events[e.code] ?? 0) + 1;
     if (e.kind !== "moment") continue;
     out.total++;
     const s = e.end - e.start;
-    if (e.moment === "possesso") {
-      add(out.attack, e.attack_phase, s);
-      add(out.defense, e.defense_phase, s);
-      const p = e.labels?.pressione_avv;
-      if (typeof p === "string") out.pressure[p] = (out.pressure[p] ?? 0) + 1;
+    if (e.moment === "possesso" && e.attack_phase === "gioco_diretto") {
+      out.direct.n++;
+      out.direct.seconds += s;
+    } else if (e.moment === "possesso") {
+      const z = typeof e.labels?.zona_palla === "string" ? e.labels.zona_palla : "";
+      const c = (out.zones[z] ??= { n: 0, seconds: 0 });
+      c.n++;
+      c.seconds += s;
     } else if (e.moment === "transizione") {
-      add(out.transitions, e.attack_phase, s);
+      out.transitions++;
+      out.transitionSeconds += s;
+      if (e.attack_phase === "contropiede") out.counters++;
     }
   }
   return out;

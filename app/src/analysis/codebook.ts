@@ -48,10 +48,10 @@ export interface MomentCode {
   lead?: number;
   lag?: number;
   /**
-   * A moment without its sub-phase (a transition imported as just "Transizione+", a development as just "Sviluppo"): no key and no button in the
-   * code window unless the analyst gives it a key; everywhere else it is a moment like the others.
+   * A sub-phase (blocco basso, contropiede…): the detail of one of the four moments (`parent`), chosen by hand in the clip.
+   * No key and no button in the code window unless the analyst gives it a key; everywhere else it is a moment like the others.
    */
-  generic?: boolean;
+  parent?: string;
 }
 
 export interface EventCode {
@@ -109,6 +109,13 @@ export const GROUPS: LabelGroup[] = [
     v("seconda_loro", "Seconda palla loro", "Seconda palla nostra"),
     v("nessun_pericolo", "Nessun pericolo", "Nessun pericolo"),
   ]),
+  // Where the ball was, read from the possession (computed by the pre-analysis, never guessed): for the team on the
+  // ball the zone, for the team without it the block it implies (the rule of opposites: possession high = low block).
+  g("zona_palla", "Zona della palla", "attack", [
+    v("bassa", "Zona bassa", "Blocco alto"),
+    v("media", "Zona media", "Blocco medio"),
+    v("alta", "Zona alta", "Blocco basso"),
+  ], "Blocco"),
   g("rinvio_tipo", "Tipo", "attack", [v("rimessa_fondo", "Rimessa dal fondo"), v("da_presa", "Rinvio da presa")]),
   g("rinvio_modo", "Modalità", "attack", [v("corto", "Corto"), v("medio", "Medio"), v("lungo", "Lungo")]),
   g("lato", "Lato", "attack", [v("sx", "Sinistra", "Destra"), v("centro", "Centro"), v("dx", "Destra", "Sinistra")]),
@@ -170,31 +177,34 @@ const m = (
 // One-touch defaults: short, sudden moments; the phases stay continuous.
 const TRANSITION: [number, number] = [2, 8];
 
+/** A sub-phase of `parent`: no key of its own, chosen in the clip (docs/PULSANTIERA.md §3). */
+const sub = (parent: string, c: MomentCode): MomentCode => ({ ...c, key: "", parent });
+
 export const MOMENT_CODES: MomentCode[] = [
-  // FP: the analysed team on the ball (attack slot)
-  m("rinvio", "possesso", "attack", "Q", "Rinvio del portiere", "Loro rinvio del portiere", ["esito", "rinvio_tipo", "rinvio_modo", "lato"]),
-  m("costruzione_bassa", "possesso", "attack", "W", "Costruzione bassa", "Loro costruzione bassa", ["esito", "pressione_avv"]),
-  m("sviluppo_medio", "possesso", "attack", "E", "Sviluppo medio", "Loro sviluppo medio", ["esito", "pressione_avv"]),
-  m("sviluppo_alto", "possesso", "attack", "R", "Sviluppo alto", "Loro sviluppo alto", ["esito", "struttura"]),
-  // Development without the sub-phase (an imported «Sviluppo»; the tracking says medio or alto: ai/refinePhases.ts). No key.
-  { ...m("sviluppo", "possesso", "attack", "", "Sviluppo", "Loro sviluppo", ["esito", "pressione_avv"]), generic: true },
-  m("gioco_diretto", "possesso", "attack", "T", "Gioco diretto", "Loro gioco diretto", ["esito", "duello", "seconda_palla"]),
-  // FNP: the opponent on the ball, how we defend (defense slot)
-  m("pressione_rinvio", "possesso", "defense", "A", "Pressione sul rinvio", "Contro pressione sul rinvio", ["esito", "atteggiamento"]),
-  m("pressing_alto", "possesso", "defense", "S", "Pressing alto", "Contro pressing alto", ["esito", "innesco"]),
-  m("blocco_medio", "possesso", "defense", "D", "Blocco medio", "Contro blocco medio", ["esito", "orientamento"]),
-  m("blocco_basso", "possesso", "defense", "F", "Blocco basso", "Contro blocco basso", ["esito", "linea"]),
-  m("difesa_palla_lunga", "possesso", "defense", "G", "Difesa palla lunga", "Palla lunga contro la loro difesa", ["esito", "duello_d", "seconda_d"]),
-  // TP: we have just won the ball
-  m("contropiede", "transizione", "attack", "Z", "Contropiede", "Contropiede subito", ["esito_tr", "recupero"], false, TRANSITION),
-  m("consolidamento", "transizione", "attack", "X", "Consolidamento", "Loro consolidamento", ["esito_tr", "recupero"], false, TRANSITION),
-  // TN: we have just lost it, how we react
-  m("riaggressione", "transizione", "defense", "C", "Riaggressione", "Riaggressione subita", ["esito_tr", "recupero"], false, TRANSITION),
-  m("temporeggiamento", "transizione", "defense", "V", "Temporeggiamento", "Loro temporeggiamento", ["esito_tr", "recupero"], false, TRANSITION),
-  m("ripiegamento", "transizione", "defense", "B", "Ripiegamento", "Loro ripiegamento", ["esito_tr", "recupero"], false, TRANSITION),
-  // Transitions without the sub-phase (imported tags; the tracking suggests it: ai/refinePhases.ts). No key.
-  { ...m("transizione_pos", "transizione", "attack", "", "Transizione positiva", "Loro transizione positiva", ["esito_tr", "recupero"], false, TRANSITION), generic: true },
-  { ...m("transizione_neg", "transizione", "defense", "", "Transizione negativa", "Loro transizione negativa", ["esito_tr", "recupero"], false, TRANSITION), generic: true },
+  // The four moments: the only phases with a key, and the only ones the AI proposes.
+  m("fase_possesso", "possesso", "attack", "Q", "Fase di possesso", "Loro fase di possesso", ["esito", "zona_palla", "pressione_avv"]),
+  m("fase_non_possesso", "possesso", "defense", "A", "Fase di non possesso", "Loro fase di non possesso", ["esito", "zona_palla"]),
+  m("transizione_pos", "transizione", "attack", "Z", "Transizione positiva", "Loro transizione positiva", ["esito_tr", "recupero"], false, TRANSITION),
+  m("transizione_neg", "transizione", "defense", "X", "Transizione negativa", "Loro transizione negativa", ["esito_tr", "recupero"], false, TRANSITION),
+  // Sub-phases of FP (the analysed team on the ball, attack slot)
+  sub("fase_possesso", m("rinvio", "possesso", "attack", "", "Rinvio del portiere", "Loro rinvio del portiere", ["esito", "rinvio_tipo", "rinvio_modo", "lato"])),
+  sub("fase_possesso", m("costruzione_bassa", "possesso", "attack", "", "Costruzione bassa", "Loro costruzione bassa", ["esito", "pressione_avv"])),
+  sub("fase_possesso", m("sviluppo", "possesso", "attack", "", "Sviluppo", "Loro sviluppo", ["esito", "pressione_avv"])),
+  sub("fase_possesso", m("sviluppo_medio", "possesso", "attack", "", "Sviluppo medio", "Loro sviluppo medio", ["esito", "pressione_avv"])),
+  sub("fase_possesso", m("sviluppo_alto", "possesso", "attack", "", "Sviluppo alto", "Loro sviluppo alto", ["esito", "struttura"])),
+  sub("fase_possesso", m("gioco_diretto", "possesso", "attack", "", "Gioco diretto", "Loro gioco diretto", ["esito", "duello", "seconda_palla"])),
+  // Sub-phases of FNP (the opponent on the ball, how we defend: defense slot)
+  sub("fase_non_possesso", m("pressione_rinvio", "possesso", "defense", "", "Pressione sul rinvio", "Contro pressione sul rinvio", ["esito", "atteggiamento"])),
+  sub("fase_non_possesso", m("pressing_alto", "possesso", "defense", "", "Pressing alto", "Contro pressing alto", ["esito", "innesco"])),
+  sub("fase_non_possesso", m("blocco_medio", "possesso", "defense", "", "Blocco medio", "Contro blocco medio", ["esito", "orientamento"])),
+  sub("fase_non_possesso", m("blocco_basso", "possesso", "defense", "", "Blocco basso", "Contro blocco basso", ["esito", "linea"])),
+  sub("fase_non_possesso", m("difesa_palla_lunga", "possesso", "defense", "", "Difesa palla lunga", "Palla lunga contro la loro difesa", ["esito", "duello_d", "seconda_d"])),
+  // Sub-phases of TP (we have just won the ball) and TN (we have just lost it)
+  sub("transizione_pos", m("contropiede", "transizione", "attack", "", "Contropiede", "Contropiede subito", ["esito_tr", "recupero"], false, TRANSITION)),
+  sub("transizione_pos", m("consolidamento", "transizione", "attack", "", "Consolidamento", "Loro consolidamento", ["esito_tr", "recupero"], false, TRANSITION)),
+  sub("transizione_neg", m("riaggressione", "transizione", "defense", "", "Riaggressione", "Riaggressione subita", ["esito_tr", "recupero"], false, TRANSITION)),
+  sub("transizione_neg", m("temporeggiamento", "transizione", "defense", "", "Temporeggiamento", "Loro temporeggiamento", ["esito_tr", "recupero"], false, TRANSITION)),
+  sub("transizione_neg", m("ripiegamento", "transizione", "defense", "", "Ripiegamento", "Loro ripiegamento", ["esito_tr", "recupero"], false, TRANSITION)),
   // Set pieces: key = for us, ⇧ + key = against
   m("corner", "palla_inattiva", "attack", "Y", "Corner a favore", "Corner contro", ["esito_pi", "battuta", "traiettoria", "marcatura"], true, [2, 12]),
   m("punizione", "palla_inattiva", "attack", "U", "Punizione a favore", "Punizione contro", ["esito_pi", "punizione_tipo"], true, [3, 10]),
@@ -222,17 +232,16 @@ export const EVENT_CODES: EventCode[] = [
   { kind: "marker", id: "segnaposto", key: "M", name: "Segnaposto", nameOpp: "Segnaposto", lead: 3, lag: 3, color: "#d0d4da", groups: [] },
 ];
 
-/** The generic phases (codes with `generic`) and the sub-phases each can become (ai/refinePhases.ts). */
-export const GENERIC_PHASES: Record<string, string[]> = {
-  transizione_pos: ["contropiede", "consolidamento"],
-  transizione_neg: ["riaggressione", "temporeggiamento", "ripiegamento"],
-  sviluppo: ["sviluppo_medio", "sviluppo_alto"],
-};
-/** Old name of GENERIC_PHASES (it now holds the generic development too). */
-export const GENERIC_TRANSITIONS = GENERIC_PHASES;
+/** The four moments and their sub-phases, in the order of the code window. */
+export const SUB_PHASES: Record<string, string[]> = {};
+for (const c of MOMENT_CODES) if (c.parent) (SUB_PHASES[c.parent] ??= []).push(c.id);
 
-/** Moments with a button in the code window: a generic one only once it has a key. */
-export const inCodeWindow = (c: MomentCode): boolean => !c.disabled && (!c.generic || !!c.key);
+/** The moment a phase belongs to: the phase itself for the four moments and for set pieces. */
+const PARENT = new Map(MOMENT_CODES.filter((c) => c.parent).map((c) => [c.id, c.parent!]));
+export const parentPhase = (id: string): string => PARENT.get(id) ?? id;
+
+/** Moments with a button in the code window: a sub-phase only once the analyst gave it a key. */
+export const inCodeWindow = (c: MomentCode): boolean => !c.disabled && (!c.parent || !!c.key);
 
 /** Keys the code window must never use (player and app shortcuts). */
 export const RESERVED_KEYS = new Set(["J", "K", "L"]);
