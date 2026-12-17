@@ -229,6 +229,15 @@ Per queste prove apri un montaggio della gara A (o creane uno nuovo con tre o qu
 - **Deve succedere**: l'export continua anche fuori dal Montaggio e il centro dei lavori lo mostra con la percentuale; il Finder si apre sulla cartella del file.
 - **Se va storto**: schermata del menu o del centro dei lavori e il `tail` del log.
 
+### 14c. Prepara (A2)
+- **File**: una gara nuova con il video della partita a portata nel Finder.
+- **Passi**:
+  1. Apri Prepara: a sinistra c'è la lista «Preparazione» con un solo pulsante ambra.
+  2. Trascina il file del video dal Finder sulla finestra.
+  3. Porta il video al fischio d'inizio e premi «Imposta qui».
+- **Deve succedere**: il video si aggiunge e si apre la voce Video; dopo il calcio d'inizio (e il 2° tempo, se il video è la partita intera) la lista diventa il riquadro «Pronta» e in testata il prossimo passo porta ad Analisi.
+- **Se va storto**: schermata della pagina.
+
 ---
 
 ## La notte
@@ -306,5 +315,6 @@ Copiala in un messaggio e riempila; per ogni ❌ aggiungi quello che chiede la p
 | 13 | Collegamento a Trama | | |
 | 14 | Chiusura durante un'analisi | | |
 | 14b | I quattro passi e l'export | | |
+| 14c | Prepara | | |
 | 15 | Coda della notte | | |
 | 16–20 | Script (facoltativi) | | |

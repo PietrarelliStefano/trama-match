@@ -11,7 +11,7 @@ describe("prossimo passo della gara", () => {
   it("segue l'ordine del lavoro", () => {
     expect(step({ videos: 0 })).toMatchObject({ key: "video", page: "gara", tab: "video" });
     expect(step({ kickoffs: 0 })).toMatchObject({ key: "kickoff", label: "Imposta il calcio d'inizio", page: "gara", tab: "video" });
-    expect(step({ players: 0 })).toMatchObject({ key: "roster", label: "Importa le rose", page: "gara", tab: "rose" });
+    expect(step({ players: 0 })).toMatchObject({ key: "analysis", page: "analisi" });
     expect(step({})).toMatchObject({ key: "analysis", label: "Avvia la pre-analisi", page: "analisi" });
     expect(step({ analysis: "done", proposals: 397 })).toMatchObject({ key: "proposals", label: "397 proposte da rivedere", page: "analisi", view: "review" });
     expect(step({ analysis: "none" })).toMatchObject({ key: "analysis", view: "ai" });
@@ -20,9 +20,9 @@ describe("prossimo passo della gara", () => {
     expect(step({ analysis: "done", tags: 120, sequences: 1, exports: 2 })).toMatchObject({ key: "report", page: "report" });
     expect(step({ analysis: "done", tags: 120, sequences: 1, exports: 2, reports: 1 })).toBeNull();
   });
-  it("il calcio d'inizio viene prima delle rose, le rose prima della pre-analisi", () => {
+  it("le rose non bloccano (A2): restano un avviso in Prepara, il passo dopo il calcio d'inizio è Analisi", () => {
     expect(step({ kickoffs: 0, players: 0 })?.key).toBe("kickoff");
-    expect(step({ players: 0, analysis: "done", proposals: 3 })?.key).toBe("roster");
+    expect(step({ players: 0, analysis: "done", proposals: 3 })?.key).toBe("proposals");
   });
   it("una proposta sola è al singolare, le migliaia col punto", () => {
     expect(step({ proposals: 1 })?.label).toBe("1 proposta da rivedere");

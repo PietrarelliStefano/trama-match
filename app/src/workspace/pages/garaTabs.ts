@@ -1,10 +1,14 @@
-/** The sections of the Gara page («Video · Rose · Dati esterni · Trama»): the last one opened is remembered between launches. */
+/**
+ * The panels of Prepara («Video · Rose · Colori · Dati esterni · Trama»): the last one opened is remembered between
+ * launches. A2: the items of the preparation list open them, and the summary of a ready match links to them.
+ */
 import { useSyncExternalStore } from "react";
 import type { GaraTab } from "../../screens/workStatus";
 
 export const GARA_TABS: { id: GaraTab; label: string }[] = [
   { id: "video", label: "Video" },
   { id: "rose", label: "Rose" },
+  { id: "aspetto", label: "Colori" },
   { id: "dati", label: "Dati esterni" },
   { id: "trama", label: "Trama" },
 ];
@@ -26,7 +30,22 @@ const listeners = new Set<() => void>();
 
 export const garaTab = (): GaraTab => (current ??= read());
 
-/** Opens a section of Gara, from the page itself or from outside (the «next step» of the match). */
+let requested = false;
+
+/** A panel asked for from outside the page (the «next step», a finished job): Prepara opens on it, not on the list. */
+export function requestGaraTab(tab: GaraTab): void {
+  requested = true;
+  setGaraTab(tab);
+}
+
+/** Whether a panel was asked for since the last call: read once by Prepara when it opens. */
+export function takeGaraRequest(): boolean {
+  const was = requested;
+  requested = false;
+  return was;
+}
+
+/** Opens a panel of Prepara. */
 export function setGaraTab(tab: GaraTab): void {
   if (garaTab() === tab) return;
   current = tab;

@@ -85,3 +85,63 @@
 .roster:not(:has(td.roster-min:not(:empty))) :is(th, td):nth-child(5) { display: none; }
 .roster-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .gara-rosters .panel-head { min-height: 52px; }
+
+/* A2: Prepara as a preparation list (left) and the panel of the chosen item (right). */
+.prep { grid-template-columns: 300px minmax(0, 1fr); align-items: start; gap: 14px; }
+.prep-side { position: sticky; top: 0; display: grid; gap: 12px; min-width: 0; }
+.prep-main { min-width: 0; display: grid; gap: 12px; }
+.prep-items { list-style: none; margin: 0; padding: 0; display: grid; }
+.prep-item { display: grid; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--line); }
+.prep-item.open { background: var(--panel-2); box-shadow: inset 2px 0 0 var(--fg); }
+.prep-item-main {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: start; width: 100%;
+  padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.prep-item-text { display: grid; gap: 2px; min-width: 0; }
+.prep-item-title { font-weight: 600; }
+.prep-optional { font-weight: 400; font-size: var(--fs-xs); }
+.prep-item-line { font-size: var(--fs-sm); color: var(--muted); overflow-wrap: anywhere; }
+.prep-item-line.warn-icon { color: var(--warn); }
+.prep-item-action { justify-self: start; margin-left: 28px; }
+.prep-mark { display: inline-flex; color: var(--faint); padding-top: 1px; }
+.prep-mark.done { color: var(--ok); }
+.prep-mark.todo { color: var(--fg); }
+.prep-mark.running { color: var(--accent); }
+.prep-mark.warn { color: var(--warn); }
+.prep-summary { display: grid; gap: 8px; padding: 12px 14px; }
+.prep-summary-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.prep-summary-text { margin: 0; font-size: var(--fs-sm); }
+.prep-summary-warn { margin: 0; font-size: var(--fs-sm); color: var(--warn); }
+.prep-links { display: flex; flex-wrap: wrap; gap: 4px; }
+
+.prep-video { display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 12px; align-items: start; }
+.prep-video .gara-player { height: min(calc(100vh - 250px), 640px); }
+.kick-marks { display: grid; }
+.kick-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; gap: 10px; align-items: center; padding: 8px 12px; }
+.kick-row + .kick-row { border-top: 1px solid var(--line); }
+.kick-row:not(:has(.icon)) { grid-template-columns: minmax(0, 1fr) auto auto; }
+.kick-row .kickoff-value { font-size: var(--fs-lg); }
+.kick-row .kickoff-unset { font-size: var(--fs-md); line-height: 1.4; }
+.kick-row.missing { box-shadow: inset 2px 0 0 var(--warn); }
+.kick-actions { display: flex; gap: 6px; }
+.prep-help { margin: 0; padding-left: 18px; display: grid; gap: 8px; }
+
+.prep-match { display: grid; gap: 12px; }
+.prep-match-body { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+.prep-look { max-width: 640px; }
+.prep-look-body { display: grid; gap: 10px; }
+.prep-team { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: center; gap: 10px; }
+.prep-logo { width: 40px; height: 40px; object-fit: contain; }
+.prep-logo.none { display: inline-flex; align-items: center; justify-content: center; border: 1px dashed var(--line); }
+.prep-note { margin: 0; font-size: var(--fs-sm); }
+.prep-extra { display: grid; gap: 12px; }
+
+@media (max-width: 1100px) {
+  .prep-video { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 900px) {
+  .prep { grid-template-columns: minmax(0, 1fr); }
+  .prep-side { position: static; }
+  .prep-video .gara-player { height: auto; aspect-ratio: 16 / 9; }
+}
+.prep-videos .video-row-top { flex-wrap: wrap; }
