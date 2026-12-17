@@ -840,6 +840,88 @@ Le specifiche estese dei blocchi del piano, una per blocco, scritte prima del co
 | Solo `01-gare-1440.png` a 1440 px | Tutte le pagine anche a 1440 px (`<nome>-1440.png`); il vecchio `01-gare-1440.png` resta con lo stesso nome |
 | Lo script finisce sempre bene | Fallisce con errori di pagina o schermate di un colore solo |
 
+Fatto il 17/12/2026 (PR #65). In fase di implementazione la soglia è passata dal 98% al 99,5%: vedi i casi limite qui sopra.
+
+### 14.A1 Quattro passi: Prepara · Analisi · Montaggio · Report (corsia 1, 17/12/2026)
+
+**Obiettivo.** La barra in alto segue il lavoro dell'analista (preparo la gara, la analizzo, monto le clip, scrivo il report), non l'elenco dei moduli. Export smette di essere una pagina: è un passo del Montaggio, e ciò che esporta si segue nel centro lavori come la pre-analisi e le importazioni.
+
+**Requisiti.**
+
+1. *Barra delle pagine*: quattro schede **Prepara · Analisi · Montaggio · Report**, con ⌘1…⌘4. Cambiano solo le etichette e le icone: gli id interni e gli indirizzi restano `gara`, `analisi`, `editor`, `report` (`#/p/<id>/gara`…), così non cambiano i salvataggi locali (`garaTabs`, `analisiView`, montaggio aperto) né i test del motore. ⌘5 non fa più nulla. Il pallino «export in corso» passa dalla scheda Export a quella Montaggio.
+2. *Finestra di export* (`editor/ExportDialog.tsx`, finestra da 880 px come le altre `Dialog`): contiene tutto ciò che oggi sta in «Cosa esportare» e «Formato e destinazione» della pagina Export, con gli stessi valori predefiniti e gli stessi testi: montaggio completo, una clip per elemento, clip dai tag (codice, «Solo segnalati»); nome del file, qualità, risoluzione (con il formato 9:16 / 1:1 del montaggio), formato H.264/HEVC, audio, cartella con «Scegli…»; «Esporta» (ambra) e «Metti in coda». Si apre da:
+   - «Esporta…» nella barra del Montaggio (oggi porta alla pagina Export);
+   - il comando `editor:export` (menu Montaggio › «Esporta il montaggio…», ⇧⌘E, paletta);
+   - l'indirizzo `#/p/<id>/export` (vecchi segnalibri, «prossimo passo» «Esporta il montaggio» delle schede in Gare): apre il Montaggio con la finestra aperta e riscrive l'indirizzo in `#/p/<id>/editor`;
+   - Analisi › Rivedere (punto 5), già impostata su «Clip dai tag».
+
+   Il montaggio scelto è quello aperto nel Montaggio (oggi: l'ultimo aperto), e il salvataggio in corso si aspetta prima di leggerlo (`whenSaved`, come oggi). Con «Esporta» o «Metti in coda» la finestra si chiude subito e il lavoro si segue nel centro lavori; un errore che arriva prima dell'avvio (cartella non scrivibile) lascia la finestra aperta con l'avviso.
+3. *Preparazione delle grafiche fuori dalla pagina* (`editor/exportRunner.ts`): oggi le grafiche si disegnano nella pagina Export prima di mandare il lavoro al motore, e si perdono se si cambia pagina. Il disegno passa in un modulo che non dipende da nessuna finestra o pagina: continua se si chiude la finestra, si cambia pagina o si cambia gara (non se si chiude l'app). Mentre disegna compare nel centro lavori come «Export · <nome> · Preparo le grafiche 40%», con «Annulla» (stesso esito di oggi: nessun file scritto). È la stessa logica di `ExportPage.start`, spostata senza cambiarla.
+4. *Centro lavori* (`JobsIndicator`, `lib/jobs.ts`):
+   - gli export della gara aperta: in preparazione (punto 3), in coda della notte (F7: «In coda per la notte», «Annulla» lo toglie dalla coda come oggi), in attesa, in corso con avanzamento e passo («Clip 3 di 8»), finiti, non riusciti con il motivo, annullati;
+   - su un export finito: «Mostra nel Finder» e i file scaricabili (fino a 4, poi «e altri N file», come oggi nella pagina Export); «Togli» lo leva dall'elenco (i file restano);
+   - **export delle altre gare**: in un gruppo «Altre gare», con il nome della gara, quelli in preparazione, in coda, in attesa o in corso, e quelli finiti da meno di un'ora; «Apri la gara» al posto di «Apri Montaggio»;
+   - «Tutti gli export…» in fondo apre la finestra **Export fatti** della gara: l'elenco completo che oggi sta nella terza colonna della pagina Export (il centro lavori ne tiene solo gli ultimi 3, come per gli altri lavori). Stesse righe e stessi pulsanti.
+   - Il pulsante «Apri …» di un export porta al Montaggio (non più alla pagina Export).
+5. *Clip dai tag da Analisi › Rivedere*: pulsante «Clip dai tag…» nella barra dei filtri di Rivedere. Apre la finestra di export su «Clip dai tag» con l'elenco già scelto: i **tag confermati** visibili col filtro attivo (momento, evento, codice, segnalati, ricerca; le proposte non contano mai, `isConfirmed`), con il numero («14 tag dal filtro di Rivedere»). Se è selezionato un tag confermato, la finestra offre anche «Solo il tag selezionato». Dalla finestra si può tornare a scegliere per codice come da Montaggio. Senza nessun tag confermato nel filtro il pulsante è disattivato con il motivo nel suggerimento.
+6. *Comandi, menu e paletta* (`lib/commands.ts`, `menus.py`, un test li confronta):
+   - `go:export` esce da `COMMANDS` dei due lati; `go:gara` diventa «Vai a Prepara» (⌘1), `go:editor` «Vai al Montaggio» (⌘3), `go:report` passa a ⌘4;
+   - menu Vai: Prepara ⌘1, Analisi ⌘2, Montaggio ⌘3, Report ⌘4; menu File: «Vai all'export del montaggio» diventa «Esporta il montaggio…» (`editor:export`, lo stesso del menu Montaggio);
+   - `editor:export` con il montaggio vuoto apre la finestra su «Clip dai tag» invece dell'avviso «Il montaggio è vuoto»;
+   - finestra delle scorciatoie («?»): «⌘1 … ⌘4 · Prepara, Analisi, Montaggio, Report».
+7. *Parole*: «Prepara» e «Montaggio» come nomi delle pagine in tutti i testi dell'interfaccia e del motore che oggi dicono «pagina Gara», «in Gara», «Gara › …», «nell'Editor», «pagina Editor», «pagina Export» (35 testi in 18 file dell'interfaccia, 2 nel motore). `GLOSSARIO.md`: nuova voce «pagine» (Prepara, Analisi, Montaggio, Report; «gara» resta l'oggetto) e «export» senza «pagina Export». `PROVA_MAC.md`: passi per il menu Vai e File.
+
+**Modello dati.** Nessuna migrazione. Nel motore nulla cambia per gli export di una gara.
+
+**API.** Una rotta nuova: `GET /api/exports?recent_s=3600` → export di **tutte** le gare in preparazione nel motore, in coda, in attesa o in corso, più quelli finiti negli ultimi `recent_s` secondi; ogni voce è quella di `GET /api/projects/{id}/exports` con in più `project_id` e `project_name`. Legge le gare come `list_projects` e si chiede solo mentre il centro lavori ha qualcosa in corso o è aperto (stessi tempi di `lib/jobs.ts`: 1,5 s con lavori in corso, 6 s senza). Gli export in preparazione nell'interfaccia (punto 3) non sono ancora nel motore: li aggiunge `exportRunner` dal lato interfaccia, con il nome della gara.
+
+**Casi limite.**
+- Export in corso mentre si cambia gara: resta nel centro lavori della nuova gara sotto «Altre gare», con il nome della gara; «Annulla» funziona da lì.
+- Grafiche in preparazione mentre si cambia gara o pagina: il disegno continua (punto 3). Chiudere l'app lo interrompe come oggi: nessun file scritto.
+- Montaggio vuoto o nessun montaggio: «Esporta…» resta attivo e la finestra offre solo «Clip dai tag» (le altre due voci disattivate con il motivo). Né montaggio né tag confermati: «Esporta…» disattivato.
+- Export accodati dalla coda della notte (F7): nel centro lavori come «In coda per la notte», con «Annulla»; quando la coda li avvia diventano la stessa voce, in corso. «Gare › Coda» resta dov'è.
+- `#/p/<id>/export` con la gara senza video: il Montaggio si apre come oggi senza video, la finestra offre ciò che c'è.
+- Due export avviati di fila: il secondo aspetta il primo nel motore (un lavoro alla volta, come oggi) e il centro lavori lo dice («In attesa»).
+- Fine di un export mentre si è altrove: l'avviso di oggi resta, con l'azione «Mostra nel Finder» se è finito e «Apri i lavori» se non è riuscito (oggi «Vai a Export»).
+
+**Criteri di accettazione.**
+- Tabella «prima → dopo» qui sotto completa: ogni funzione della pagina Export ha il suo posto nuovo.
+- Test: router (`#/p/<id>/export` → Montaggio con la finestra), `COMMANDS` uguali nei due lati senza `go:export`, scorciatoie ⌘1…⌘4, `collectJobs` con export in preparazione, in coda della notte e di altre gare, elenco dei tag di Rivedere per «Clip dai tag» (solo confermati, filtro, selezione), `exportRunner` (annulla durante la preparazione, la finestra chiusa non lo ferma), rotta `GET /api/exports` (più gare, finiti recenti, una gara rovinata non blocca le altre).
+- Schermate (`scripts/schermate.mjs`, 1280 e 1440): Montaggio con la finestra di export aperta, centro lavori con un export in corso, Rivedere con «Clip dai tag…»; la vecchia `06-export` diventa `06-export-finestra`.
+- Lint, test, build, `pytest`, `ruff`, `npm audit` verdi; nessun test di `analysis/`, `ai/`, `editor/` e `report/` cambiato, salvo quelli della navigazione.
+
+**Prima → dopo.**
+
+| Funzione | Prima | Dopo |
+|---|---|---|
+| Pagina Gara | scheda «Gara», ⌘1 | scheda **Prepara**, ⌘1 (stessa pagina) |
+| Pagina Editor | scheda «Editor», ⌘3 | scheda **Montaggio**, ⌘3 (stessa pagina) |
+| Pagina Report | ⌘5 | ⌘4 |
+| Pagina Export | scheda «Export», ⌘4, `#/p/<id>/export` | finestra di export: «Esporta…» del Montaggio, ⇧⌘E, paletta, `#/p/<id>/export` |
+| Montaggio completo / una clip per elemento | Export › Cosa esportare | finestra di export |
+| Clip dai tag (codice, solo segnalati) | Export › Cosa esportare | finestra di export, e da Analisi › Rivedere «Clip dai tag…» sul filtro o sul tag selezionato |
+| Nome, qualità, risoluzione, formato, audio, cartella | Export › Formato e destinazione | finestra di export |
+| Esporta / Metti in coda | Export | finestra di export |
+| Avanzamento delle grafiche in preparazione | prima riga di «Export fatti» (si perde lasciando la pagina) | centro lavori, continua lasciando la pagina |
+| Avanzamento, passo, Annulla di un export | «Export fatti» e centro lavori | centro lavori |
+| File scaricabili, «Mostra nel Finder», «Togli» | «Export fatti» | centro lavori (ultimi 3) e finestra «Export fatti» (tutti) |
+| Elenco completo degli export della gara | «Export fatti» | «Tutti gli export…» nel centro lavori → finestra «Export fatti» |
+| Export di un'altra gara in corso | non visibile fuori da quella gara | centro lavori › «Altre gare» |
+| Export accodati per la notte | solo Gare › Coda | Gare › Coda e centro lavori |
+| Pallino «export in corso» | scheda Export | scheda Montaggio e anello del centro lavori |
+| Avviso a export finito | azione «Vai a Export» | «Mostra nel Finder» (finito) / «Apri i lavori» (non riuscito) |
+| Nota «I dati dei tag si esportano da Analisi» | Export › Export fatti | finestra di export, sotto «Clip dai tag» |
+| Menu Vai | Gara ⌘1, Analisi ⌘2, Editor ⌘3, Export ⌘4, Report ⌘5 | Prepara ⌘1, Analisi ⌘2, Montaggio ⌘3, Report ⌘4 |
+| Menu File › «Vai all'export del montaggio» | `go:export` | «Esporta il montaggio…» (`editor:export`) |
+| `editor:export` col montaggio vuoto | avviso «Il montaggio è vuoto» | finestra su «Clip dai tag» |
+| Prossimo passo «Esporta il montaggio» | apre la pagina Export | apre il Montaggio con la finestra |
+
+**Decisioni da confermare** (casi che il piano non copre):
+1. Le grafiche in preparazione continuano anche chiudendo la finestra o cambiando pagina/gara (punto 3). L'alternativa è tenere la finestra aperta fino all'avvio nel motore, ma con montaggi lunghi vuol dire minuti di attesa, e oggi lasciare la pagina perde il lavoro senza dirlo.
+2. Il centro lavori tiene gli ultimi 3 export, e l'elenco completo resta nella finestra «Export fatti» (punto 4), così la cronologia degli export e i file da scaricare non si perdono.
+3. Gli id e gli indirizzi delle pagine restano `gara` / `editor`: cambiano solo i nomi visibili (punto 1).
+4. Rotta nuova `GET /api/exports` nel motore per gli export di tutte le gare (API); senza, un export lasciato in corso su un'altra gara non si vedrebbe.
+
 ---
 
 ## Appendice A: pulsantiera predefinita
