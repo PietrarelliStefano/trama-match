@@ -87,10 +87,10 @@ export function workStage(work: ProjectWork | undefined): number {
   return 1;
 }
 
-export type GaraTab = "video" | "rose" | "dati" | "trama";
+export type GaraTab = "video" | "rose" | "aspetto" | "dati" | "trama";
 
 export interface NextStep {
-  key: "video" | "kickoff" | "roster" | "analysis" | "analysing" | "proposals" | "tag" | "montage" | "export" | "report";
+  key: "video" | "kickoff" | "analysis" | "analysing" | "proposals" | "tag" | "montage" | "export" | "report";
   /** Short, as on a button: «Imposta il calcio d'inizio». */
   label: string;
   /** Why, in a sentence (tooltip). */
@@ -108,7 +108,7 @@ export interface NextStep {
 }
 
 /**
- * What to do next on a match, from its work summary: video → kickoff → rosters → pre-analysis → proposals to
+ * What to do next on a match, from its work summary: video → kickoff → pre-analysis (rosters only warn, in Prepara: A2) → proposals to
  * review → montage → export → report. Null when everything has been done (or the summary is not there).
  * A match tagged by hand does not need the pre-analysis: with tags and no proposals the next step is the montage.
  */
@@ -119,9 +119,6 @@ export function nextStep(work: ProjectWork | undefined): NextStep | null {
   }
   if (work.kickoffs === 0) {
     return { key: "kickoff", label: "Imposta il calcio d'inizio", title: "Senza il calcio d'inizio non si calcolano i minuti di gioco né si mettono sul video gli eventi della partita", page: "gara", tab: "video", tone: "warn" };
-  }
-  if (work.players === 0) {
-    return { key: "roster", label: "Importa le rose", title: "Rose vuote: cercale da ESPN o incollale in Prepara", page: "gara", tab: "rose", tone: "" };
   }
   if (work.analysis === "running") {
     const percent = Math.round(Math.min(1, Math.max(0, work.analysis_progress)) * 100);

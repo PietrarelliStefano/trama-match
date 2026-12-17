@@ -25,6 +25,7 @@ Chi scrive un'etichetta, un avviso o un titolo usa queste; il codice resta in in
 | **report** | relazione, dossier | |
 | **export** / **Esporta** | render, salva video | Sostantivo «export» («export completato», «Tutti gli export…»), verbo «Esporta». Non c'è più una pagina Export (A1, 17/12/2026): si esporta dalla finestra «Esporta» del Montaggio. |
 | **Prepara**, **Analisi**, **Montaggio**, **Report** | Gara (come pagina), Editor, Export | I quattro passi di una gara (A1, ⌘1…⌘4). «Gara» resta l'oggetto; la sua pagina iniziale è «Prepara» («in Prepara», «Prepara › Dati esterni»). |
+| **Pronta** | completa, configurata | Stato di una gara in Prepara quando video e calcio d'inizio ci sono (A2). Le voci della lista: «Video», «Calcio d'inizio», «Partita e rose», «Loghi e colori», «Facoltativi». |
 
 ## Azioni
 

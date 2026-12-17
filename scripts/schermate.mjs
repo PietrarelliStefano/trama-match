@@ -189,6 +189,38 @@ try {
         }
       }
       await shot(page, `${name}-${suffix}`);
+      if (name.startsWith("02")) {
+        // A2: one amber action at most, and the list (or the summary) with the player without scrolling.
+        const check = await page.evaluate(() => {
+          const visible = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+          const primaries = [...document.querySelectorAll(".gara-page .btn.primary")].filter(visible).length;
+          const side = document.querySelector(".prep-side")?.getBoundingClientRect();
+          return { primaries, sideBottom: side ? side.bottom : 0, height: innerHeight };
+        });
+        if (check.primaries > 1) problems.push(`${name}-${suffix}: ${check.primaries} azioni ambra in Prepara`);
+        if (width >= 1280 && check.sideBottom > check.height) problems.push(`${name}-${suffix}: la lista di preparazione esce dallo schermo`);
+      }
+      if (name === "02-gara") {
+        const edit = page.getByRole("button", { name: "Modifica" }).first();
+        if (await edit.count()) {
+          await edit.click();
+          await page.waitForTimeout(300);
+          await shot(page, `02e-prepara-lista-${suffix}`);
+          await page.getByRole("button", { name: "Fatto" }).first().click();
+        } else problems.push(`02-gara-${suffix}: la gara di prova non arriva a «Pronta»`);
+        await page.getByRole("button", { name: "Rose", exact: true }).first().click().catch(() => {});
+        await page.waitForTimeout(500);
+        await shot(page, `02f-prepara-rose-${suffix}`);
+        const calendar = page.getByRole("button", { name: /Scegli dal calendario/ }).first();
+        if (await calendar.count()) {
+          await calendar.click();
+          await page.waitForTimeout(400);
+          await shot(page, `02b-calendario-${suffix}`);
+          await page.keyboard.press("Escape");
+        }
+        // The panel is remembered: back to Video for the next width.
+        await page.getByRole("button", { name: "Video", exact: true }).first().click().catch(() => {});
+      }
       if (name === "01-gare") {
         await page.getByRole("button", { name: "Cerca un comando o una gara" }).click();
         await page.waitForTimeout(400);
@@ -230,15 +262,6 @@ try {
           await page.keyboard.press("Escape");
         }
         await page.unroute("**/api/queue/candidates");
-      }
-      if (name === "02-gara") {
-        const calendar = page.getByRole("button", { name: /Scegli dal calendario/ }).first();
-        if (await calendar.count()) {
-          await calendar.click();
-          await page.waitForTimeout(400);
-          await shot(page, `02b-calendario-${suffix}`);
-          await page.keyboard.press("Escape");
-        }
       }
       if (name === "05-editor") {
         // A1: no Export page; the window of the Montaggio (empty montage → «Clip dai tag»).

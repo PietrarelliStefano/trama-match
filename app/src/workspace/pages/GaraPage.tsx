@@ -1,8 +1,10 @@
+import { Circle, CircleCheck, CircleDot, CircleHelp, LoaderCircle, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
 import { PART_LABELS, type Part, type Project, type ProjectInput, type Video } from "../../api/types";
 import { DateField } from "../../components/DateField";
-import { ConfirmDialog } from "../../components/Dialog";
+import { ConfirmDialog, Dialog } from "../../components/Dialog";
+import { Icon } from "../../components/Icon";
 import { FileBrowser } from "../../components/FileBrowser";
 import { VideoPlayer, type PlayerHandle } from "../../components/VideoPlayer";
 import { formatBytes, formatDuration, formatTime, resolutionLabel } from "../../lib/format";
@@ -11,7 +13,9 @@ import { notify } from "../../lib/notify";
 import { relinkedMessage } from "../../screens/transferMessages";
 import "./GaraPage.css";
 import { ExternalDataPanel } from "./ExternalDataPanel";
-import { GARA_TABS, setGaraTab, useGaraTab } from "./garaTabs";
+import { GARA_TABS, setGaraTab, takeGaraRequest, useGaraTab } from "./garaTabs";
+import { isReady, prepareItems, primaryItem, summaryParts, type PrepareAction, type PrepareExtras, type PrepareItem, type Rosters } from "./prepareList";
+import type { GaraTab } from "../../screens/workStatus";
 import { TramaPanel } from "./TramaPanel";
 import { RosterPanel } from "./RosterPanel";
 
@@ -41,13 +45,54 @@ export function GaraPage({ project, onChange, reload, dataVersion = 0 }: Props) 
   const [finding, setFinding] = useState<Video | null>(null);
   // Bumped when an import filled the rosters: the panel reads the players again.
   const [rosterKey, setRosterKey] = useState(0);
+  // A2: players per side and the optional data, for the list; «Modifica» reopens the list of a ready match.
+  const [rosters, setRosters] = useState<Rosters>(null);
+  const [extras, setExtras] = useState<PrepareExtras>({ imports: [], trama: null });
+  const [editing, setEditing] = useState(false);
+  const [helping, setHelping] = useState(false);
   const player = useRef<PlayerHandle>(null);
 
   const selected = project.videos.find((v) => v.id === selectedId) ?? project.videos[0] ?? null;
+  const items = prepareItems(project, rosters, extras, selected?.ready ? selected.id : null);
+  const ready = isReady(items);
+  const primary = primaryItem(items);
+  const showList = !ready || editing;
 
   useEffect(() => {
     if (!selectedId && project.videos[0]) setSelectedId(project.videos[0].id);
   }, [project.videos, selectedId]);
+
+  // A match still to prepare opens on its video (both blocking items live there), unless a panel was asked for.
+  useEffect(() => {
+    if (!takeGaraRequest() && !isReady(prepareItems(project, null, extras))) setGaraTab("video");
+    // Once, when the page opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Players per side: read again when a panel changes, an import ends or the ESPN match changes.
+  useEffect(() => {
+    let alive = true;
+    api.listPlayers(project.id)
+      .then((players) => alive && setRosters({
+        home: players.filter((p) => p.team === "home").length,
+        away: players.filter((p) => p.team === "away").length,
+      }))
+      .catch(() => undefined);
+    return () => void (alive = false);
+  }, [project.id, project.espn_event, rosterKey, dataVersion, tab]);
+
+  useEffect(() => {
+    let alive = true;
+    void Promise.all([
+      api.externalJobs(project.id).catch(() => []),
+      api.tramaStatus().then((s) => s.linked).catch(() => null),
+    ]).then(([jobs, trama]) => {
+      if (!alive) return;
+      const imports = [...new Set(jobs.filter((j) => j.status === "done").map((j) => j.label || "importazione"))];
+      setExtras({ imports, trama });
+    });
+    return () => void (alive = false);
+  }, [project.id, dataVersion]);
 
   const now = () => Math.round((player.current?.currentTime() ?? 0) * 1000) / 1000;
   const run = async (fn: () => Promise<unknown>) => {
@@ -76,6 +121,7 @@ export function GaraPage({ project, onChange, reload, dataVersion = 0 }: Props) 
       action: { label: "Annulla", run: () => void run(() => api.updateVideo(project.id, video.id, { [field]: before })) },
     });
   };
+  const MARK_NAMES = { kickoff_offset: "Calcio d'inizio", second_half: "Inizio del 2° tempo" } as const;
 
   const addVideo = async (path: string) => {
     setPicking(false);
@@ -95,6 +141,20 @@ export function GaraPage({ project, onChange, reload, dataVersion = 0 }: Props) 
     });
   };
 
+  const act = (action: PrepareAction) => {
+    const video = project.videos.find((v) => v.id === action.videoId);
+    if (action.kind === "add-video") setPicking(true);
+    else if (action.kind === "find-match") setGaraTab("rose");
+    else if (!video) return;
+    else if (action.kind === "find-video") setFinding(video);
+    else if (action.kind === "retry-video") void run(() => api.retryProxy(project.id, video.id));
+    else if (action.kind === "open-video") {
+      setSelectedId(video.id);
+      setGaraTab("video");
+    } else if (action.kind === "set-kickoff" && action.field) setMark(video, action.field, MARK_NAMES[action.field]);
+    if (action.kind !== "find-match" && action.kind !== "add-video") setGaraTab("video");
+  };
+
   // A video dragged from the Finder onto the window of the Mac app: added to this match.
   const addRef = useRef(addVideo);
   addRef.current = addVideo;
@@ -103,31 +163,86 @@ export function GaraPage({ project, onChange, reload, dataVersion = 0 }: Props) 
     void addRef.current(path);
   }), []);
 
-  // Only the count: the missing kickoff is said once, on the panel where it is set (EM4).
-  const counts: Record<string, string> = {
-    video: project.videos.length ? String(project.videos.length) : "nessuno",
-  };
+  const summary = summaryParts(project, rosters, extras);
 
   return (
-    <div className="page gara-page">
-      <div className="gara-tabs" role="tablist" aria-label="Sezioni della gara">
-        {GARA_TABS.map((t) => (
-          <button key={t.id} id={`gara-tab-${t.id}`} role="tab" aria-selected={tab === t.id} aria-controls="gara-panel" className={`part-tab${tab === t.id ? " active" : ""}`} onClick={() => setGaraTab(t.id)}>
-            {t.label}
-            {counts[t.id] && <span className="gara-tab-note tabular"> {counts[t.id]}</span>}
-          </button>
-        ))}
-      </div>
+    <div className="page gara-page prep">
+      <aside className="prep-side">
+        {showList ? (
+          <PrepareList
+            items={items}
+            primary={primary}
+            tab={tab}
+            onOpen={(item) => setGaraTab(item.tab)}
+            onAction={act}
+            onClose={ready ? () => setEditing(false) : undefined}
+          />
+        ) : (
+          <section className="panel prep-summary" aria-label="Preparazione della gara">
+            <div className="prep-summary-top">
+              <span className="badge ok">Pronta</span>
+              <button className="btn ghost sm" onClick={() => setEditing(true)}>Modifica</button>
+            </div>
+            <p className="prep-summary-text tabular">{summary.text}</p>
+            {summary.warn && <p className="prep-summary-warn warn-icon">{summary.warn}</p>}
+            <nav className="prep-links" aria-label="Sezioni della gara">
+              {GARA_TABS.map((t) => (
+                <button key={t.id} className={`btn ghost sm${tab === t.id ? " on" : ""}`} aria-pressed={tab === t.id} onClick={() => setGaraTab(t.id)}>
+                  {t.label}
+                </button>
+              ))}
+            </nav>
+          </section>
+        )}
+      </aside>
 
-      {tab === "video" && (
-        <div className="gara" id="gara-panel" role="tabpanel" aria-labelledby="gara-tab-video">
-          <div className="gara-side">
-            <MatchInfo project={project} onSaved={onChange} />
+      <div className="prep-main" id="gara-panel">
+        {tab === "video" && (
+          <div className="prep-video">
+            <section className="gara-preview">
+              <div className="gara-player">
+                <VideoPlayer
+                  ref={player}
+                  src={selected?.ready ? api.streamUrl(project.id, selected) : null}
+                  fps={selected?.fps ?? 25}
+                  emptyMessage={
+                    !selected
+                      ? "Aggiungi un video per vederlo qui."
+                      : selected.missing
+                        ? "Il file non si trova più nel percorso salvato: usa «Trova il file…» nell'elenco dei video."
+                        : "Il video è in preparazione: sarà riproducibile tra poco."
+                  }
+                />
+              </div>
+              {selected?.ready && (
+                <div className="panel kick-marks">
+                  <KickoffMark
+                    label={`Calcio d'inizio · ${PART_LABELS[selected.part]}`}
+                    value={selected.kickoff_offset}
+                    required
+                    fps={selected.fps}
+                    onGo={(t) => player.current?.seek(t)}
+                    onSet={() => setMark(selected, "kickoff_offset", MARK_NAMES.kickoff_offset)}
+                    onHelp={() => setHelping(true)}
+                  />
+                  {selected.part === "ALTRO" && (
+                    <KickoffMark
+                      label="Inizio 2° tempo · partita intera"
+                      value={selected.second_half}
+                      required
+                      fps={selected.fps}
+                      onGo={(t) => player.current?.seek(t)}
+                      onSet={() => setMark(selected, "second_half", MARK_NAMES.second_half)}
+                    />
+                  )}
+                </div>
+              )}
+            </section>
 
-            <section className="panel">
+            <section className="panel prep-videos">
               <div className="panel-head">
                 <h2>Video della partita</h2>
-                <button className="btn primary sm" onClick={() => setPicking(true)} disabled={adding}>
+                <button className="btn sm" onClick={() => setPicking(true)} disabled={adding}>
                   {adding ? "Analisi del file…" : "Aggiungi video"}
                 </button>
               </div>
@@ -156,80 +271,68 @@ export function GaraPage({ project, onChange, reload, dataVersion = 0 }: Props) 
               </div>
             </section>
           </div>
+        )}
 
-          <section className="gara-preview">
-            <div className="gara-player">
-              <VideoPlayer
-                ref={player}
-                src={selected?.ready ? api.streamUrl(project.id, selected) : null}
-                fps={selected?.fps ?? 25}
-                emptyMessage={
-                  !selected
-                    ? "Aggiungi un video per vederlo qui."
-                    : selected.missing
-                      ? "Il file non si trova più nel percorso salvato: usa «Trova il file…» nell'elenco dei video."
-                      : "Il video è in preparazione: sarà riproducibile tra poco."
-                }
-              />
+        {tab === "rose" && (
+          <div className="prep-match">
+            <MatchInfo project={project} onSaved={onChange} part="match" />
+            <div className="gara-rosters">
+              {(["home", "away"] as const).map((side) => (
+                <RosterPanel
+                  key={`${side}-${rosterKey}-${dataVersion}`}
+                  project={project}
+                  side={side}
+                  finder={side === "home"}
+                  onChange={onChange}
+                  onImported={() => setRosterKey((k) => k + 1)}
+                />
+              ))}
             </div>
-            {selected?.ready && (
-              <KickoffMark
-                label={`Calcio d'inizio · ${PART_LABELS[selected.part]}`}
-                value={selected.kickoff_offset}
-                required
-                fps={selected.fps}
-                help="Porta il video al fischio d'inizio e premi «Imposta qui»: il minuto di gioco sarà calcolato da questo punto."
-                onGo={(t) => player.current?.seek(t)}
-                onSet={() => setMark(selected, "kickoff_offset", "Calcio d'inizio")}
-              />
+          </div>
+        )}
+
+        {tab === "aspetto" && (
+          <div className="prep-look">
+            <MatchInfo project={project} onSaved={onChange} part="look" />
+          </div>
+        )}
+
+        {(tab === "dati" || tab === "trama") && (
+          <div className="prep-extra">
+            <div className="gara-tabs" role="tablist" aria-label="Facoltativi">
+              {(["dati", "trama"] as const).map((id) => (
+                <button key={id} role="tab" aria-selected={tab === id} className={`part-tab${tab === id ? " active" : ""}`} onClick={() => setGaraTab(id)}>
+                  {id === "dati" ? "Dati esterni e Sportscode" : "Trama"}
+                </button>
+              ))}
+            </div>
+            {tab === "dati" ? (
+              <div className="gara-data">
+                <ExternalDataPanel
+                  project={project}
+                  onImported={async (summary) => {
+                    await reload();
+                    if (summary?.players) setRosterKey((k) => k + 1);
+                  }}
+                />
+              </div>
+            ) : (
+              <TramaPanel project={project} />
             )}
-            {selected?.ready && selected.part === "ALTRO" && (
-              <KickoffMark
-                label="Inizio 2° tempo · partita intera"
-                value={selected.second_half}
-                fps={selected.fps}
-                help="Se il video contiene tutta la partita, porta il video al fischio d'inizio del secondo tempo e premi «Imposta qui»: le squadre cambiano campo e l'analisi AI ne tiene conto."
-                onGo={(t) => player.current?.seek(t)}
-                onSet={() => setMark(selected, "second_half", "Inizio del 2° tempo")}
-              />
-            )}
-          </section>
-        </div>
-      )}
+          </div>
+        )}
+      </div>
 
-      {tab === "rose" && (
-        <div className="gara-rosters" id="gara-panel" role="tabpanel" aria-labelledby="gara-tab-rose">
-          {(["home", "away"] as const).map((side) => (
-            <RosterPanel
-              key={`${side}-${rosterKey}-${dataVersion}`}
-              project={project}
-              side={side}
-              finder={side === "home"}
-              onChange={onChange}
-              onImported={() => setRosterKey((k) => k + 1)}
-            />
-          ))}
-        </div>
+      {helping && (
+        <Dialog title="Calcio d'inizio e 2° tempo" onClose={() => setHelping(false)}>
+          <ul className="prep-help">
+            <li>Porta il video al fischio d'inizio e premi «Imposta qui»: il minuto di gioco sarà calcolato da questo punto, e gli eventi della partita (gol, cartellini, cambi) si mettono sul video.</li>
+            <li>Se il video contiene tutta la partita, fai lo stesso al fischio d'inizio del secondo tempo: le squadre cambiano campo e l'analisi AI ne tiene conto.</li>
+            <li>Con la partita divisa in più video, imposta il calcio d'inizio su ognuno: si sceglie il video nell'elenco a destra.</li>
+            <li>Dopo «Imposta qui» l'avviso in basso permette di tornare al valore di prima.</li>
+          </ul>
+        </Dialog>
       )}
-
-      {tab === "dati" && (
-        <div className="gara-data" id="gara-panel" role="tabpanel" aria-labelledby="gara-tab-dati">
-          <ExternalDataPanel
-            project={project}
-            onImported={async (summary) => {
-              await reload();
-              if (summary?.players) setRosterKey((k) => k + 1);
-            }}
-          />
-        </div>
-      )}
-
-      {tab === "trama" && (
-        <div id="gara-panel" role="tabpanel" aria-labelledby="gara-tab-trama">
-          <TramaPanel project={project} />
-        </div>
-      )}
-
       {picking && <FileBrowser title="Scegli il video della partita" onPick={addVideo} onClose={() => setPicking(false)} />}
       {finding && (
         <FileBrowser
@@ -261,40 +364,85 @@ export function GaraPage({ project, onChange, reload, dataVersion = 0 }: Props) 
   );
 }
 
+const STATE_LABELS: Record<PrepareItem["state"], string> = { done: "Fatto", todo: "Da fare", running: "In corso", warn: "Da completare", info: "" };
+const STATE_ICONS = { done: CircleCheck, todo: Circle, running: LoaderCircle, warn: TriangleAlert, info: CircleDot } as const;
+
+/** The preparation list (A2): one row per item, the amber button only on the first blocking item not done. */
+function PrepareList({ items, primary, tab, onOpen, onAction, onClose }: {
+  items: PrepareItem[];
+  primary: PrepareItem | null;
+  tab: GaraTab;
+  onOpen: (item: PrepareItem) => void;
+  onAction: (action: PrepareAction) => void;
+  onClose?: () => void;
+}) {
+  return (
+    <section className="panel prep-list" aria-label="Preparazione della gara">
+      <div className="panel-head">
+        <h2>Preparazione</h2>
+        {onClose ? <button className="btn ghost sm" onClick={onClose}>Fatto</button> : <span className="muted tabular">{items.filter((i) => i.blocking && i.state === "done").length} di {items.filter((i) => i.blocking).length}</span>}
+      </div>
+      <ol className="prep-items">
+        {items.map((item) => {
+          const open = tab === item.tab || (item.id === "extra" && tab === "trama");
+          return (
+            <li key={item.id} className={`prep-item ${item.state}${open ? " open" : ""}`}>
+              <button className="prep-item-main" onClick={() => onOpen(item)} aria-current={open ? "true" : undefined}>
+                <span className={`prep-mark ${item.state}`} role={STATE_LABELS[item.state] ? "img" : undefined} aria-label={STATE_LABELS[item.state] || undefined} aria-hidden={STATE_LABELS[item.state] ? undefined : true}>
+                  <Icon icon={STATE_ICONS[item.state]} />
+                </span>
+                <span className="prep-item-text">
+                  <span className="prep-item-title">
+                    {item.title}
+                    {!item.blocking && item.id !== "match" && <span className="muted prep-optional"> · informativa</span>}
+                  </span>
+                  <span className={`prep-item-line${item.state === "warn" ? " warn-icon" : ""}`}>{item.line}</span>
+                </span>
+              </button>
+              {item.action && (
+                <button className={`btn sm prep-item-action${primary?.id === item.id ? " primary" : ""}`} onClick={() => onAction(item.action!)}>
+                  {item.action.label}
+                </button>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+    </section>
+  );
+}
+
 interface KickoffMarkProps {
   label: string;
   value: number | null;
-  /** Without it minutes and match events cannot be placed: the one warning of the page when missing. */
+  /** Without it minutes and match events cannot be placed: a warning when missing. */
   required?: boolean;
   fps: number;
-  help: string;
   onGo: (t: number) => void;
   onSet: () => void;
+  /** The «?» with the explanation (A2: the long text left the page). */
+  onHelp?: () => void;
 }
 
-/** A moment of the video set by the analyst (kickoff, second half), with "go" and "set here". */
-function KickoffMark({ label, value, required, fps, help, onGo, onSet }: KickoffMarkProps) {
+/** A moment of the video set by the analyst (kickoff, second half), as one row: value, "go" and "set here". */
+function KickoffMark({ label, value, required, fps, onGo, onSet, onHelp }: KickoffMarkProps) {
   return (
-    <div className={`kickoff panel${required && value == null ? " missing" : ""}`}>
-      <div>
-        <div className="eyebrow">{label}</div>
-        {value == null ? (
-          <div className={`kickoff-unset${required ? " warn-icon" : " muted"}`}>Non impostato</div>
-        ) : (
-          <div className="kickoff-value mono">{formatTime(value, fps)}</div>
-        )}
-      </div>
-      <p className="muted kickoff-help">{help}</p>
-      <div className="kickoff-actions">
-        {value != null && (
-          <button className="btn sm" onClick={() => onGo(value)}>
-            Vai
-          </button>
-        )}
-        <button className="btn sm primary" onClick={onSet}>
-          Imposta qui
+    <div className={`kick-row${required && value == null ? " missing" : ""}`}>
+      <span className="eyebrow kick-label">{label}</span>
+      {onHelp && (
+        <button className="btn ghost sm icon" onClick={onHelp} title="Come si imposta" aria-label="Come si imposta il calcio d'inizio">
+          <Icon icon={CircleHelp} />
         </button>
-      </div>
+      )}
+      {value == null ? (
+        <span className={`kickoff-unset${required ? " warn-icon" : " muted"}`}>Non impostato</span>
+      ) : (
+        <span className="kickoff-value mono">{formatTime(value, fps)}</span>
+      )}
+      <span className="kick-actions">
+        {value != null && <button className="btn sm" onClick={() => onGo(value)}>Vai</button>}
+        <button className="btn sm" onClick={onSet}>Imposta qui</button>
+      </span>
     </div>
   );
 }
@@ -406,8 +554,8 @@ function VideoStatus({ video, onRetry }: { video: Video; onRetry: () => void }) 
   return <span className="badge ok">Pronto</span>;
 }
 
-/** Match details, saved when a field loses focus. */
-function MatchInfo({ project, onSaved }: { project: Project; onSaved: (p: Project) => void }) {
+/** Match details, saved when a field loses focus: names, competition, date and venue («match»), or colours and logos («look»). */
+function MatchInfo({ project, onSaved, part }: { project: Project; onSaved: (p: Project) => void; part: "match" | "look" }) {
   const [form, setForm] = useState<ProjectInput>(project);
   const [state, setState] = useState<"idle" | "saving" | "saved" | "error">("idle");
 
@@ -457,35 +605,53 @@ function MatchInfo({ project, onSaved }: { project: Project; onSaved: (p: Projec
     />
   );
 
+  const saveState = (
+    <span className="muted save-state" aria-live="polite">
+      {state === "saving" && "Salvataggio…"}
+      {state === "saved" && "Salvato"}
+      {state === "error" && "Non salvato: riprova"}
+    </span>
+  );
+
+  if (part === "look") {
+    const logo = (name?: string) => name
+      ? <img className="prep-logo" src={api.logoUrl(name)} alt="" />
+      : <span className="prep-logo none muted" title="I loghi arrivano con la partita ESPN">—</span>;
+    return (
+      <section className="panel">
+        <div className="panel-head">
+          <h2>Loghi e colori</h2>
+          {saveState}
+        </div>
+        <div className="panel-body prep-look-body">
+          <div className="prep-team">{logo(project.home_logo)}<b>{project.home_name}</b>{color("home_color")}</div>
+          <div className="prep-team">{logo(project.away_logo)}<b>{project.away_name}</b>{color("away_color")}</div>
+          <p className="muted prep-note">
+            I colori servono alla pre-analisi, alle mappe e ai cartelli del montaggio. I loghi arrivano con la partita ESPN
+            (Rose › «Cerca la partita»).
+          </p>
+        </div>
+      </section>
+    );
+  }
+
   return (
     <section className="panel">
       <div className="panel-head">
         <h2>Dati gara</h2>
-        <span className="muted save-state" aria-live="polite">
-          {state === "saving" && "Salvataggio…"}
-          {state === "saved" && "Salvato"}
-          {state === "error" && "Non salvato: riprova"}
-        </span>
+        {saveState}
       </div>
-      <div className="panel-body">
-        <div className="team-row">
-          {text("home_name", "Squadra di casa")}
-          {color("home_color")}
-        </div>
-        <div className="team-row">
-          {text("away_name", "Squadra ospite")}
-          {color("away_color")}
-        </div>
-        <div className="two-col">
-          {text("competition", "Competizione")}
-          <DateField
-            id="mi-match_date"
-            label="Data"
-            value={form.match_date ?? ""}
-            onChange={(iso) => setForm((f) => ({ ...f, match_date: iso }))}
-            onCommit={(iso) => void save({ match_date: iso })}
-          />
-        </div>
+      <div className="panel-body prep-match-body">
+        {text("home_name", "Squadra di casa")}
+        {text("away_name", "Squadra ospite")}
+        {text("competition", "Competizione")}
+        <DateField
+          id="mi-match_date"
+          label="Data"
+          value={form.match_date ?? ""}
+          onChange={(iso) => setForm((f) => ({ ...f, match_date: iso }))}
+          onCommit={(iso) => void save({ match_date: iso })}
+        />
         {text("venue", "Stadio")}
       </div>
     </section>

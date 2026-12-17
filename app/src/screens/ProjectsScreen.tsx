@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { commands, onFileDrop } from "../lib/commands";
 import { notify } from "../lib/notify";
 import { useCommands } from "../lib/useCommands";
-import { setGaraTab } from "../workspace/pages/garaTabs";
+import { requestGaraTab } from "../workspace/pages/garaTabs";
 import { requestAnalisiView } from "../workspace/pages/analisiView";
 import { requestExport } from "../lib/exportRequest";
 import { TeamMark } from "../components/TeamMark";
@@ -76,7 +76,7 @@ export function ProjectsScreen() {
 
   const open = (id: string) => navigate({ screen: "project", projectId: id, page: "gara" });
   const take = (id: string, step: NextStep) => {
-    if (step.tab) setGaraTab(step.tab);
+    if (step.tab) requestGaraTab(step.tab);
     if (step.view) requestAnalisiView(step.view);
     if (step.dialog === "export") requestExport();
     navigate({ screen: "project", projectId: id, page: step.page });

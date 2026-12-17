@@ -934,3 +934,68 @@ In sintesi:
 - **descrittori contestuali** con ⌥ + cifra;
 - **zona** con un clic su un mini-campo 3×5;
 - **giocatore** con `/`.
+
+### 14.A2 Prepara come lista di preparazione (corsia 1, 17/12/2026)
+
+**Obiettivo.** Prepara si usa una volta per gara: deve dire in un colpo d'occhio cosa manca e far fare la cosa successiva, poi farsi da parte. Oggi apre su quattro schede uguali (Video · Rose · Dati esterni · Trama), con il modulo «Dati gara», l'elenco dei video, il player e due riquadri del calcio d'inizio, ognuno con la sua spiegazione lunga e il suo pulsante ambra (tre azioni ambra nella stessa schermata).
+
+**Requisiti.**
+
+1. *Impianto della pagina*: a sinistra (colonna di 340 px) la **lista di preparazione**; a destra il **pannello della voce scelta**. La lista sostituisce le schede in alto: ogni voce si apre con un clic e mostra il suo pannello. All'apertura è scelta la prima voce non fatta (o quella chiesta dal «prossimo passo» della gara, che oggi apre una scheda).
+2. *Le voci, in ordine*; ognuna ha un segno di stato (fatto, da fare, avviso, in corso), una riga che dice lo stato e al massimo un'azione:
+
+   | # | Voce | Fatta quando | Riga di stato (esempi) | Azione | Pannello |
+   |---|---|---|---|---|---|
+   | 1 | **Video** | almeno un video della partita, tutti con il file al suo posto e pronti | «2 video · 1° e 2° tempo» · «In preparazione 40%» · «1 video da ritrovare» | «Aggiungi video» · «Trova il file…» · «Riprova» | elenco dei video + player (come la scheda Video di oggi, senza «Dati gara») |
+   | 2 | **Calcio d'inizio** | ogni video della partita ha il calcio d'inizio e quello della partita intera anche l'inizio del 2° tempo | «00:02 · 2° tempo 47:15» · «Manca nel 2° tempo» | «Imposta qui» (sul video aperto nel player) | lo stesso pannello del video: player e righe dei segni |
+   | 3 | **Partita e rose** | rose di entrambe le squadre non vuote | «ESPN · rose 25 + 23» · «FotMob (posti) · rose 25 + 23» · «Nessuna fonte · rose vuote» | «Cerca la partita» | modulo «Dati gara» (squadre, competizione, data, stadio) e le due rose con la ricerca ESPN (la scheda Rose di oggi) |
+   | 4 | **Loghi e colori** | sempre (non blocca): dice cosa c'è | «Loghi da ESPN · giallo e verde» · «Solo colori: i loghi arrivano con la partita ESPN» | — | colori delle maglie (oggi in «Dati gara») e i due loghi |
+   | 5 | **Facoltativi** | non entra nel conteggio | «Dati esterni: Metrica · Sportscode: 120 tag · Trama: collegato» | — | tre schede: Dati esterni (con Sportscode, come oggi), Trama |
+
+   Bloccano «Pronta» solo le voci 1 e 2: senza video e calcio d'inizio non si analizza. La 3 senza rose è un avviso (triangolo, `--warn`) e non blocca (caso limite del piano); la 4 e la 5 informano soltanto.
+3. *Fonte della partita* (voce 3, serve anche alla fase D): «ESPN» se `espn_event` è impostato, «FotMob (posti)» se c'è solo `fotmob_event` (diverso da «none»), «Dati esterni» se le rose vengono da un'importazione, altrimenti «Nessuna fonte». La corsia 2 (D4) aggiungerà qui «Rileggi dalla fonte»: la riga ha già il posto per un'azione.
+4. *Calcio d'inizio*: si imposta dal player come oggi («Imposta qui» sul fotogramma, avviso con «Annulla»). I due riquadri con la spiegazione diventano **righe** sotto il player: «Calcio d'inizio · Partita intera  00:02.12  Vai  Imposta qui»; la spiegazione va nel «?» accanto al titolo (come `EditorHelp` del Montaggio). Il secondo tempo compare solo sulla partita intera, come oggi.
+5. *Una sola azione ambra per stato*: è l'azione della prima voce bloccante non fatta («Aggiungi video», «Trova il file…» o «Imposta qui» del segno mancante). Tutte le altre sono pulsanti normali. A lista completa nessuna azione ambra nella pagina: il «prossimo passo» in testata porta ad Analisi.
+6. *Riepilogo*: con le voci 1 e 2 fatte la lista si chiude in un riquadro di riepilogo in cima alla colonna: «**Pronta** · 2 video · calcio d'inizio 00:02 · rose 25 + 23 · ESPN» (avviso se mancano le rose), con «Modifica» che riapre la lista. Sotto il riepilogo restano i collegamenti **Video · Rose · Dati esterni · Trama**, che aprono gli stessi pannelli di oggi (le schede di `garaTabs`, ricordate tra un avvio e l'altro). Se una voce bloccante torna da fare (video tolto, file spostato) la lista si riapre da sola.
+7. *Prossimo passo della gara* (`screens/workStatus.nextStep`, testata e schede in Gare): resta video → calcio d'inizio → pre-analisi…; il passo «Importa le rose» esce dalla catena (le rose non bloccano più: l'avviso resta nella lista e nel riepilogo). Un passo di Prepara apre la voce giusta (oggi apre la scheda: `tab: "video" | "rose"`).
+
+**Modello dati.** Nessuna migrazione, nessun campo nuovo. Lo stato delle voci è logica pura in `workspace/pages/prepareList.ts` (`prepareItems(project, rosters, extras)` → voci con stato, riga, azione; `isReady`), testata. I numeri delle rose vengono da `GET /api/projects/{id}/players` (già usata dai pannelli delle rose), lo stato di Trama da `GET /api/trama/status`, le importazioni da `GET …/external/jobs`.
+
+**API.** Nessuna rotta nuova.
+
+**Casi limite.**
+- Gara importata (F8) con video da ricollegare: la voce 1 è «1 video da ritrovare» con «Trova il file…» ambra; il pannello mostra il video con il suo «Trova il file…» come oggi.
+- Video in preparazione: voce 1 «In corso» con la percentuale; il calcio d'inizio si può impostare solo a video pronto (come oggi) e la voce 2 lo dice.
+- Gara senza rose: avviso nella voce 3 e nel riepilogo; «Pronta» comunque.
+- Clip esterne (`part = "CLIP"`): non contano come video della partita (sono fuori da `project.videos`), non compaiono nella lista.
+- Partita in due video con un solo calcio d'inizio: voce 2 «Manca nel 2° tempo», «Imposta qui» apre quel video nel player.
+- Video trascinato dal Finder sulla finestra: si aggiunge come oggi e si apre la voce 1.
+- Importazione finita in background (dati esterni con rose): la voce 3 si aggiorna (come oggi `dataVersion`).
+- Larghezza stretta (sotto 900 px): lista sopra, pannello sotto.
+
+**Criteri di accettazione.**
+- La gara di prova di `scripts/schermate.mjs` a 1280×800 mostra lista e player senza scorrere, e una volta impostato il calcio d'inizio arriva a «Pronta» senza scorrere.
+- Una sola azione ambra per stato (controllo nello script: al massimo un `.btn.primary` visibile nella pagina Prepara).
+- Test: `prepareList` (ordine, stati, una sola azione principale, fonti, gara importata, rose vuote non bloccanti, clip esterne escluse), `workStatus.nextStep` senza il passo delle rose.
+- Schermate prima e dopo (1280 e 1440): lista da fare, gara senza calcio d'inizio, gara importata con video da ritrovare, riepilogo «Pronta».
+- Lint, test, build, `pytest`, `ruff`, `npm audit` verdi; nessun test di `analysis/`, `ai/`, `editor/`, `report/` cambiato.
+
+**Prima → dopo.**
+
+| Funzione | Prima | Dopo |
+|---|---|---|
+| Schede Video · Rose · Dati esterni · Trama | in alto nella pagina | voci della lista; a gara pronta collegamenti sotto il riepilogo |
+| Dati gara (squadre, competizione, data, stadio) | scheda Video, colonna sinistra | voce «Partita e rose» |
+| Colori delle maglie | Dati gara | voce «Loghi e colori» |
+| Aggiungi video, parte, Togli, Riprova, Trova il file… | scheda Video | voce «Video» (stessi pulsanti) |
+| Calcio d'inizio e 2° tempo (Vai, Imposta qui) | riquadri con spiegazione sotto il player | righe sotto il player, spiegazione nel «?» |
+| Rose e ricerca ESPN | scheda Rose | voce «Partita e rose» |
+| Dati esterni e Sportscode | scheda Dati esterni | voce «Facoltativi» › Dati esterni |
+| Collegamento a Trama | scheda Trama | voce «Facoltativi» › Trama |
+| «Importa le rose» come prossimo passo | testata, prima della pre-analisi | avviso nella voce 3 e nel riepilogo |
+
+**Da decidere con l'analista (il piano non lo dice).**
+1. Il 2° tempo della partita intera blocca «Pronta»? Proposta: sì (oggi è facoltativo, ma senza l'analisi AI non sa del cambio di campo).
+2. Le rose escono dal «prossimo passo» in testata? Proposta: sì, come dice il piano («a lista completa il prossimo passo porta ad Analisi»); restano come avviso.
+3. «Loghi e colori» non blocca mai (i loghi vengono solo da ESPN). Proposta: sì, è informativa.
+4. Impianto lista a sinistra + pannello a destra al posto delle schede in alto. Proposta: sì; le schede restano come collegamenti sotto il riepilogo.

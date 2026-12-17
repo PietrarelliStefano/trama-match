@@ -20,7 +20,7 @@ import { AnalisiPage } from "./pages/AnalisiPage";
 import { EditorPage } from "./pages/EditorPage";
 import { summaryText } from "./pages/ExternalDataPanel";
 import { GaraPage } from "./pages/GaraPage";
-import { setGaraTab } from "./pages/garaTabs";
+import { requestGaraTab } from "./pages/garaTabs";
 import { requestAnalisiView } from "./pages/analisiView";
 import { ReportPage } from "../report/ReportPage";
 import { useExportWatch } from "../editor/useExportWatch";
@@ -92,7 +92,7 @@ export function Workspace({ projectId, page }: Props) {
     [projectId],
   );
   const openJob = (p: Page, job: Job) => {
-    if (p === "gara") setGaraTab(job.kind === "import" ? "dati" : "video");
+    if (p === "gara") requestGaraTab(job.kind === "import" ? "dati" : "video");
     go(p);
   };
 
@@ -112,7 +112,7 @@ export function Workspace({ projectId, page }: Props) {
   const suggested = project && !jobs.active.some((j) => j.kind === "import") ? nextStep(work) : null;
   const step = suggested?.key === "kickoff" && page === "gara" ? null : suggested;
   const takeStep = (s: NextStep) => {
-    if (s.tab) setGaraTab(s.tab);
+    if (s.tab) requestGaraTab(s.tab);
     if (s.view) requestAnalisiView(s.view);
     if (s.dialog === "export") requestExport();
     go(s.page);
