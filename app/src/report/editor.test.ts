@@ -6,6 +6,7 @@ import { gridStep } from "./gridKeys";
 import { DEFAULT_SPLIT, formWidth, MIN_FORM, MIN_PREVIEW, splitAt } from "./layout";
 import { autoName, copyName, displayName, fixtureText, isAutoName, shortTeam, visibleReports, withAutoName } from "./listing";
 import { emptyRow, normalizeDoc } from "./model";
+import { normalise, sameTeam } from "./names";
 import { HEADER_BAND, hit, pick, sectionAt, sectionStarts, targetOf } from "./pageMap";
 import { EDITOR_SECTIONS, neighbour, sectionStatus, sectionStatuses } from "./sections";
 import { cellValue } from "./SquadEditor";
@@ -154,6 +155,21 @@ describe("list of reports", () => {
     expect(displayName({ name: "AS Roma · Team Report", team: "AS Roma", next })).toBe("AS Roma · verso Parma–Roma, 12ª giornata");
     expect(displayName({ name: "AS Roma · Team Report", team: "AS Roma", next: null })).toBe("AS Roma · Team Report");
     expect(displayName({ name: "Mio", team: "AS Roma", next })).toBe("Mio");
+  });
+  it("reports saved without name or team do not break the list (A0)", () => {
+    const broken = [{ team: null }, { team: undefined }, { team: "AS Roma" }] as unknown as { team: string }[];
+    expect(visibleReports(broken, "AS Roma", false)).toEqual([{ team: "AS Roma" }]);
+    expect(visibleReports(broken, "AS Roma", true)).toHaveLength(3);
+    const missing = { name: null, team: null, next: null } as unknown as Parameters<typeof displayName>[0];
+    expect(displayName(missing)).toBe("Team Report");
+    expect(displayName({ ...missing, next })).toBe("verso Parma–Roma, 12ª giornata");
+    expect(autoName("", null)).toBe("Team Report");
+    expect(normalise(null)).toBe("");
+    expect(sameTeam(null, "AS Roma")).toBe(false);
+    expect(sameTeam("AS Roma", undefined)).toBe(false);
+    const doc = normalizeDoc({ id: "x" } as unknown as ReportDoc);
+    expect(doc.name).toBe("");
+    expect(doc.team).toBe("");
   });
   it("copies are numbered", () => {
     expect(copyName("X", ["X"])).toBe("X (copia)");

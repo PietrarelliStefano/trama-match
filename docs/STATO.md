@@ -5,6 +5,11 @@ Il punto della situazione per chi riprende il progetto (una nuova sessione di Cl
 come si lavora con l'analista, cosa è stato tarato e con quali numeri, cosa resta aperto.
 Aggiornato al **7 dicembre 2026**: tienilo aggiornato alla fine di ogni blocco di lavoro.
 
+## Trama Match 3 (piano in `docs/PIANO_MATCH_3.md`)
+
+- **In corso: corsia 1 (Interfaccia), blocco A0, 17/12/2026** (ramo `claude/a0-schermata-report`, specifica in `PROGETTAZIONE.md` §14.A0, in attesa di approvazione).
+- PR #64 (`claude/fasi-minime`) unita in `main` il 17/12/2026 con la CI verde: la CI di GitHub è tornata a funzionare.
+
 ## Come si lavora
 
 - **L'analista** usa MatchMind per lavoro, da solo, su un Mac M1 Pro 16 GB. Scrive in italiano e va risposto in

@@ -143,3 +143,19 @@ def test_pdf_with_every_block_type_more_than_three_pages_fonts_embedded(tmp_path
 def test_page_limit_only_warns_now(tmp_path):
     res = report_pdf.build_pdf(_all_blocks(), tmp_path / "x.pdf", "R", "M", max_pages=2)
     assert not res.fits and "pagine" in res.warning and res.path.is_file()
+
+
+def test_reports_without_name_or_team_still_list_and_open(tmp_path):
+    """A0: a report.json without team (or with null, or a number) must not reach the interface as null."""
+    store = reports.ReportStore(tmp_path)
+    made = store.save(None, {"name": "R"})
+    assert made["team"] == "" and made["name"] == "R"
+    for i, doc in enumerate(({"id": "aa1"}, {"id": "aa2", "team": None, "name": None}, {"id": "aa3", "team": 7})):
+        folder = tmp_path / "report" / doc["id"]
+        folder.mkdir(parents=True)
+        (folder / "report.json").write_text(json.dumps(doc), encoding="utf-8")
+        opened = store.get(doc["id"])
+        assert opened["team"] == "" and opened["name"] == "", i
+    listed = store.list()
+    assert len(listed) == 4
+    assert all(isinstance(r["team"], str) and isinstance(r["name"], str) for r in listed)

@@ -1,10 +1,14 @@
-// Schermate delle pagine principali per i blocchi estetici (docs/PIANO_ESTETICA.md): prima e dopo, a 1280 e 390 px.
+// Schermate delle pagine principali per i blocchi estetici (docs/PIANO_ESTETICA.md, docs/PIANO_MATCH_3.md): prima e
+// dopo, a 1280, 1440 e 390 px.
 //
 //   node scripts/schermate.mjs <cartella di uscita>
 //
 // Serve l'interfaccia costruita (cd app && npm run build) e il motore installato (engine/.venv). Lo script avvia il
 // motore su una cartella dati temporanea, crea una gara di prova (video WebM sintetico, rose, tag, proposte, un montaggio
-// e un report; più una gara esportata e importata col video da ricollegare) e fotografa Gare, Gara, Analisi (Taggare e Rivedere), Editor ed Export, Report. Non tocca i dati veri.
+// e un report; più una gara esportata e importata col video da ricollegare) e fotografa Gare, Gara, Analisi (Taggare e Rivedere), Editor ed Export, Report
+// (elenco, poi modulo e anteprima con la gara di prova collegata, senza rete). Non tocca i dati veri.
+// Finisce con un errore se una pagina si rompe (errore non intercettato o riquadro «Questa pagina ha avuto un problema»)
+// o se una schermata è quasi tutta di un colore (PROGETTAZIONE.md §14.A0): le schermate si scrivono comunque.
 // Trama Match ha solo il tema scuro: le schermate sono tutte in quello.
 import { spawn, execFileSync } from "node:child_process";
 import { copyFileSync, mkdtempSync, mkdirSync, rmSync } from "node:fs";
@@ -97,7 +101,8 @@ try {
     path.join(home, "progetti", id, "project.db"), homeLogo, awayLogo]);
   setLogos(project.id, "espn-1.png", "espn-2.png");
   setLogos(empty.id, "espn-3.png", "espn-4.png");
-  await api("POST", "/api/reports", { name: "Frosinone: ultime partite" });
+  // With its team, as the interface makes them: a report without one used to take the whole page down (A0).
+  await api("POST", "/api/reports", { name: "Frosinone: ultime partite", team: "Frosinone" });
   // F8: a match exported and imported again whose video is not where it was: Gara offers «Trova il file…».
   const moved = path.join(home, "udinese-genoa.webm");
   copyFileSync(video, moved);
@@ -116,6 +121,40 @@ try {
   }
 
   const browser = await chromium.launch();
+  // A0: what makes the run fail. A blank page to count colours in (no image library needed), the errors seen.
+  const problems = [];
+  const checker = await (await browser.newContext()).newPage();
+  const FLAT_SHARE = 0.995;   // black pages were 100%; the sparsest good one (one report listed, 1440 px) 98.3%
+  async function flatShare(png) {
+    return checker.evaluate(async (b64) => {
+      const img = new Image();
+      img.src = `data:image/png;base64,${b64}`;
+      await img.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = img.naturalWidth;
+      canvas.height = img.naturalHeight;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(img, 0, 0);
+      const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      const counts = new Map();
+      let best = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        const key = ((data[i] >> 4) << 8) | ((data[i + 1] >> 4) << 4) | (data[i + 2] >> 4);   // 16 levels a channel
+        const n = (counts.get(key) ?? 0) + 1;
+        counts.set(key, n);
+        if (n > best) best = n;
+      }
+      return best / (data.length / 4);
+    }, png.toString("base64"));
+  }
+  async function shot(page, name, options = {}) {
+    const file = path.join(out, `${name}.png`);
+    const png = await page.screenshot({ path: file, ...options });
+    const share = await flatShare(png);
+    if (share > FLAT_SHARE) problems.push(`${name}: ${Math.round(share * 1000) / 10}% dei pixel di un solo colore`);
+    if (await page.locator(".page-error").count()) problems.push(`${name}: «Questa pagina ha avuto un problema»`);
+  }
+  const watch = (page, suffix) => page.on("pageerror", (e) => problems.push(`${page.url().split("#")[1] ?? "/"} (${suffix}): ${e.message}`));
   const pages = [
     ["01-gare", "#/"],
     ["02-gara", `#/p/${project.id}/gara`],
@@ -126,46 +165,53 @@ try {
     ["06-export", `#/p/${project.id}/export`],
     ["07-report", `#/p/${project.id}/report`],
   ];
-  // Gare also at 1440 px, the width where a capped page left empty bands at the sides (EM6).
-  {
-    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
-    const page = await ctx.newPage();
-    await page.goto(`${base}/#/`);
-    await page.waitForLoadState("networkidle");
-    await page.waitForTimeout(800);
-    await page.screenshot({ path: path.join(out, "01-gare-1440.png") });
-    await ctx.close();
-  }
-  for (const [width, height, suffix] of [[1280, 800, "1280"], [390, 844, "390"]]) {
+  // Every page also at 1440 px (PIANO_MATCH_3.md), the width where a capped page left empty bands at the sides (EM6).
+  for (const [width, height, suffix] of [[1280, 800, "1280"], [1440, 900, "1440"], [390, 844, "390"]]) {
     const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 });
     const page = await ctx.newPage();
+    watch(page, suffix);
     for (const [name, hash] of pages) {
       await page.goto(`${base}/${hash}`);
       await page.waitForLoadState("networkidle");
       await page.waitForTimeout(800);
-      await page.screenshot({ path: path.join(out, `${name}-${suffix}.png`), fullPage: false });
+      if (name === "07-report") {
+        // The list first, then the report open with the test match linked: form and preview, without the network.
+        await shot(page, `07b-report-elenco-${suffix}`);
+        try {
+          await page.locator(".report-card-open").first().click({ timeout: 10000 });
+          // The first width links the test match; the report keeps it, so the next ones find it already there.
+          await page.getByText("Squadra e partite").first().waitFor({ timeout: 10000 });
+          const useMatches = page.getByRole("button", { name: /Usa le gare in Trama Match/ });
+          if (await useMatches.isVisible()) await useMatches.click();
+          await page.locator('img[alt="Pagina 1 del report"]').waitFor({ timeout: 20000 }).catch(() => {});
+          await page.waitForTimeout(400);
+        } catch (e) {
+          problems.push(`07-report-${suffix}: il report non si apre (${e.message.split("\n")[0]})`);
+        }
+      }
+      await shot(page, `${name}-${suffix}`);
       if (name === "01-gare") {
         await page.getByRole("button", { name: "Cerca un comando o una gara" }).click();
         await page.waitForTimeout(400);
-        await page.screenshot({ path: path.join(out, `01b-paletta-${suffix}.png`) });
+        await shot(page, `01b-paletta-${suffix}`);
         await page.keyboard.press("Escape");
         await page.getByRole("button", { name: "Nuova gara" }).first().click();
         await page.waitForTimeout(400);
-        await page.screenshot({ path: path.join(out, `01c-nuova-gara-${suffix}.png`) });
+        await shot(page, `01c-nuova-gara-${suffix}`);
         await page.keyboard.press("Escape");
         // F8: the card's buttons, «Esporta la gara», «Importa una gara».
         await page.locator(".match-card").first().hover();
         await page.waitForTimeout(200);
-        await page.screenshot({ path: path.join(out, `01d-gare-scheda-${suffix}.png`) });
+        await shot(page, `01d-gare-scheda-${suffix}`);
         await page.locator(".match-card").first().getByRole("button", { name: /^Esporta / }).click();
         await page.waitForTimeout(500);
-        await page.screenshot({ path: path.join(out, `01e-esporta-gara-${suffix}.png`) });
+        await shot(page, `01e-esporta-gara-${suffix}`);
         await page.keyboard.press("Escape");
         const importButton = page.getByRole("button", { name: "Importa una gara…" }).first();
         if (await importButton.isVisible()) await importButton.click();
         else await page.evaluate(() => window.tramaMatch?.command("projects:import"));   // phone width: from the palette
         await page.waitForTimeout(500);
-        await page.screenshot({ path: path.join(out, `01f-importa-gara-${suffix}.png`) });
+        await shot(page, `01f-importa-gara-${suffix}`);
         await page.keyboard.press("Escape");
         // F7b: «Coda» → «Più gare…», with three matches to analyse (one with a video that is gone).
         await page.route("**/api/queue/candidates", (route) => route.fulfill({ json: [
@@ -181,7 +227,7 @@ try {
           await page.getByRole("checkbox").nth(0).check();
           await page.getByRole("checkbox").nth(2).check();
           await page.waitForTimeout(200);
-          await page.screenshot({ path: path.join(out, `01g-coda-piu-gare-${suffix}.png`) });
+          await shot(page, `01g-coda-piu-gare-${suffix}`);
           await page.keyboard.press("Escape");
         }
         await page.unroute("**/api/queue/candidates");
@@ -191,7 +237,7 @@ try {
         if (await calendar.count()) {
           await calendar.click();
           await page.waitForTimeout(400);
-          await page.screenshot({ path: path.join(out, `02b-calendario-${suffix}.png`) });
+          await shot(page, `02b-calendario-${suffix}`);
           await page.keyboard.press("Escape");
         }
       }
@@ -200,7 +246,7 @@ try {
         if (await help.count()) {
           await help.click();
           await page.waitForTimeout(400);
-          await page.screenshot({ path: path.join(out, `05b-editor-aiuto-${suffix}.png`) });
+          await shot(page, `05b-editor-aiuto-${suffix}`);
           await page.keyboard.press("Escape");
         }
       }
@@ -209,7 +255,7 @@ try {
         if (await review.count()) {
           await review.click();
           await page.waitForTimeout(600);
-          await page.screenshot({ path: path.join(out, `04-analisi-rivedere-${suffix}.png`), fullPage: false });
+          await shot(page, `04-analisi-rivedere-${suffix}`);
         }
       }
     }
@@ -217,6 +263,10 @@ try {
   }
   await browser.close();
   console.log(`Schermate in ${out}`);
+  if (problems.length) {
+    console.error(`Schermate da controllare:\n- ${problems.join("\n- ")}`);
+    process.exitCode = 1;
+  }
 } finally {
   engine.kill();
   rmSync(home, { recursive: true, force: true });

@@ -788,6 +788,60 @@ Le fasi 1-2 danno subito uno strumento utilizzabile. La fase 3 è la più incert
 
 ---
 
+## 14. Trama Match 3 (piano in `docs/PIANO_MATCH_3.md`)
+
+Le specifiche estese dei blocchi del piano, una per blocco, scritte prima del codice e approvate dall'analista.
+
+### 14.A0 Schermata del Report vuota (corsia 1, 17/12/2026)
+
+**Obiettivo.** Lo script delle schermate (`scripts/schermate.mjs`) deve fotografare il Report vero, con il modulo e l'anteprima. Deve anche accorgersi da solo quando una pagina non si vede, così le PR della fase A non portano più schermate nere senza che nessuno se ne accorga.
+
+**Causa trovata (17/12, su `main` `5b00c74`).** La colpa non è dell'attesa né del worker: è la **pagina**, che si rompe.
+- Lo script crea il report con `POST /api/reports {"name": …}`, senza squadra. Il motore lo salva così: `reports.normalize` dà un valore a `matches`, `cover`, `sections`… ma non a `name` e `team`. Così `GET /api/reports` restituisce `"team": null`.
+- In Report, `ReportList` chiama `listing.visibleReports` → `names.sameTeam(null, …)` → `normalise(null)` → `TypeError: Cannot read properties of null (reading 'normalize')`. L'errore non è intercettato e React smonta tutta l'applicazione: resta lo sfondo, barra in alto compresa. Lo stesso succederebbe con `displayName` (`r.name.trim()`) se mancasse il nome.
+- L'interfaccia crea i report sempre con squadra e nome, quindi in uso normale non capita. Capita però con un `report.json` scritto prima che esistesse `team`, scritto a mano o rovinato: un solo file così rende inutilizzabile la pagina Report di **tutte** le gare.
+- Anche con la squadra a posto, lo script fotograferebbe l'**elenco** dei report, non il modulo: l'apertura del report e i dati per l'anteprima mancano.
+
+**Requisiti.**
+1. *Motore*: `reports.normalize` garantisce `name` e `team` come stringhe (`""` se mancano o non sono testo) e `ReportStore.list` li restituisce sempre come stringhe, anche dai file vecchi che non passano da `normalize`.
+2. *Interfaccia*: `report/model.normalizeDoc` fa lo stesso (resta allineato con `reports.normalize`, regola di `CLAUDE.md`). `names.normalise` / `sameTeam` e `listing.displayName` / `visibleReports` accettano un nome vuoto o mancante senza rompersi: un report senza squadra si vede con «Tutti i report» e ha il nome automatico «Team Report».
+3. *Pagina*: un errore imprevisto dentro una pagina non porta più via tutta l'applicazione. Un confine d'errore (`components/PageErrorBoundary.tsx`) attorno alla pagina del lavoro (`Workspace`) mostra «Questa pagina ha avuto un problema» con «Riprova» (rimonta la pagina) e il testo dell'errore piccolo, per segnalarlo; la barra in alto resta, quindi si può cambiare pagina o gara. L'errore finisce anche nel log del browser. Si azzera cambiando pagina o gara.
+4. *Script delle schermate*:
+   - il report di prova si crea con squadra (`team: "Frosinone"`); lo script lo apre e lo collega alla gara di prova con «Usa le gare in Trama Match», poi aspetta la prima pagina dell'anteprima (`PagedPreview`, al massimo 20 s), senza rete: niente ESPN né FotMob;
+   - nuove schermate `07-report-<larghezza>.png` (modulo + anteprima) e `07b-report-elenco-<larghezza>.png` (l'elenco di prima, da non perdere);
+   - **tutte** le pagine anche a **1440×900** (oggi solo Gare), come chiede il piano; 1280 e 390 restano;
+   - **controlli**: lo script finisce con un errore (codice di uscita 1 e l'elenco delle schermate sbagliate) se (a) una pagina lancia un errore non intercettato (`pageerror`) o mostra il riquadro del punto 3, oppure (b) una schermata è quasi tutta di un colore: oltre il **99,5%** dei pixel nello stesso colore, con i canali ridotti a 16 livelli. Il conteggio si fa nel Chromium dello script, da un `<canvas>`, senza librerie nuove. Le schermate si scrivono comunque, per poterle guardare.
+
+**Modello dati.** Nessuna migrazione. Nel JSON dei report `name` e `team` diventano sempre stringhe; i file vecchi si leggono come prima.
+
+**API.** Nessuna rotta nuova. `GET /api/reports` dà `name` e `team` sempre come stringhe (oggi possono essere `null`); `POST /api/reports` e `PUT /api/reports/{id}` salvano con `normalize`, come oggi.
+
+**Casi limite.**
+- `report.json` senza `team`, con `team: null` o con un numero al posto del testo → elenco e apertura funzionano, squadra vuota.
+- Report senza nome → nome automatico, come per un nome vuoto.
+- Errore in una sola pagina → le altre pagine e la testata restano usabili; tornando sulla pagina si riprova.
+- Errore fuori dalla pagina (testata, finestre globali) → resta fuori da questo blocco: il confine copre il contenuto della pagina, che è dove stanno i calcoli sui dati.
+- Anteprima lenta (prima esecuzione di pypdfium2) → lo script aspetta fino a 20 s, poi scatta lo stesso e il controllo del colore decide.
+- Schermate di pagine legittimamente spoglie: su `main` la più uniforme era Export al 95% (misurato il 17/12); i due report neri sono al 100,0%. La soglia era stata scritta al 98%, ma l'elenco dei report con un solo report a 1440 px, schermata nuova di questo blocco, arriva al 98,3% ed è giusto così: portata al **99,5%** in fase di implementazione. Il controllo del colore prende le pagine vuote; le pagine rotte le prendono già `pageerror` e il riquadro del confine. Se una pagina futura supera la soglia senza essere rotta, la soglia si rivede qui, non si spegne il controllo.
+- Rete assente (cloud, CI): nessun passo dello script ne ha bisogno. Oggi la pagina Gara prova FotMob e riceve un 403 in cloud senza conseguenze; resta così.
+
+**Criteri di accettazione.**
+- `07-report-1280.png` e `07-report-1440.png` mostrano modulo e anteprima con la copertina.
+- Lo script, lanciato su `main` prima della correzione, termina con errore e nomina `07-report-*`; dopo la correzione termina senza errori.
+- Test nuovi: motore (`normalize` e `list` con `team`/`name` mancanti o `null`), interfaccia (`normaliseName`/`sameTeam`/`visibleReports`/`displayName` con valori mancanti, `normalizeDoc` senza squadra, confine d'errore che mostra il riquadro e si riprende con «Riprova»).
+- `npm run lint`, `npm test`, `npm run build`, `pytest -q engine`, `ruff check .` verdi; `npm audit` pulito.
+
+**Prima → dopo.** Nessuna funzione si sposta. Cambiano solo le schermate prodotte:
+
+| Prima | Dopo |
+|---|---|
+| `07-report-1280/390.png` (nere) | `07-report-1280/1440/390.png` (modulo + anteprima) |
+| — (l'elenco dei report non era fotografato) | `07b-report-elenco-1280/1440/390.png` |
+| Solo `01-gare-1440.png` a 1440 px | Tutte le pagine anche a 1440 px (`<nome>-1440.png`); il vecchio `01-gare-1440.png` resta con lo stesso nome |
+| Lo script finisce sempre bene | Fallisce con errori di pagina o schermate di un colore solo |
+
+---
+
 ## Appendice A: pulsantiera predefinita
 
 La pulsantiera è definita in un documento dedicato: **[PULSANTIERA.md](PULSANTIERA.md)**.

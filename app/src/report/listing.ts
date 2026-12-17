@@ -19,12 +19,16 @@ export function fixtureText(next: Next): string {
   return `verso ${shortTeam(next.home)}–${shortTeam(next.away)}${day ? `, ${day}` : ""}`;
 }
 
-const legacyName = (team: string) => `${team} · Team Report`;
+/** Text or "": report lists from old files may carry null or nothing in name and team (A0). */
+const text = (value: unknown): string => (typeof value === "string" ? value : "");
+
+const legacyName = (team: string) => (team.trim() ? `${team} · Team Report` : "Team Report");
 
 /** The name a report gets by itself: «AS Roma · verso Parma–Roma, 12ª giornata», «AS Roma · Team Report» until the next match is known. */
 export function autoName(team: string, next: Next): string {
   const fixture = fixtureText(next);
-  return fixture ? `${team} · ${fixture}` : legacyName(team);
+  if (!fixture) return legacyName(team);
+  return team.trim() ? `${team} · ${fixture}` : fixture;
 }
 
 /** Still the automatic name (so it may follow the team and the next match), not one the analyst wrote. */
@@ -42,13 +46,15 @@ export function withAutoName(before: ReportDoc, after: ReportDoc): ReportDoc {
 
 /** What the list shows as title: reports made before the automatic names read like the new ones. */
 export function displayName(r: Pick<ReportListItem, "name" | "team" | "next">): string {
-  return r.name.trim() === legacyName(r.team) ? autoName(r.team, r.next) : r.name.trim() || autoName(r.team, r.next);
+  const name = text(r.name).trim();
+  const team = text(r.team);
+  return name === legacyName(team) ? autoName(team, r.next) : name || autoName(team, r.next);
 }
 
 /** The reports of a team (the analysed team of the open match); all of them on request or when the match has no team. */
 export function visibleReports<T extends Pick<ReportListItem, "team">>(list: T[], team: string, all: boolean): T[] {
   if (all || !team.trim()) return list;
-  return list.filter((r) => sameTeam(r.team, team));
+  return list.filter((r) => sameTeam(text(r.team), team));
 }
 
 /** "X (copia)", "X (copia 2)"…: the first not taken. */
