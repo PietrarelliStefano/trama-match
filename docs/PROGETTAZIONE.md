@@ -810,7 +810,7 @@ Le specifiche estese dei blocchi del piano, una per blocco, scritte prima del co
    - il report di prova si crea con squadra (`team: "Frosinone"`); lo script lo apre e lo collega alla gara di prova con «Usa le gare in Trama Match», poi aspetta la prima pagina dell'anteprima (`PagedPreview`, al massimo 20 s), senza rete: niente ESPN né FotMob;
    - nuove schermate `07-report-<larghezza>.png` (modulo + anteprima) e `07b-report-elenco-<larghezza>.png` (l'elenco di prima, da non perdere);
    - **tutte** le pagine anche a **1440×900** (oggi solo Gare), come chiede il piano; 1280 e 390 restano;
-   - **controlli**: lo script finisce con un errore (codice di uscita 1 e l'elenco delle schermate sbagliate) se (a) una pagina lancia un errore non intercettato (`pageerror`) o mostra il riquadro del punto 3, oppure (b) una schermata è quasi tutta di un colore: oltre il **98%** dei pixel nello stesso colore, con i canali ridotti a 16 livelli. Il conteggio si fa nel Chromium dello script, da un `<canvas>`, senza librerie nuove. Le schermate si scrivono comunque, per poterle guardare.
+   - **controlli**: lo script finisce con un errore (codice di uscita 1 e l'elenco delle schermate sbagliate) se (a) una pagina lancia un errore non intercettato (`pageerror`) o mostra il riquadro del punto 3, oppure (b) una schermata è quasi tutta di un colore: oltre il **99,5%** dei pixel nello stesso colore, con i canali ridotti a 16 livelli. Il conteggio si fa nel Chromium dello script, da un `<canvas>`, senza librerie nuove. Le schermate si scrivono comunque, per poterle guardare.
 
 **Modello dati.** Nessuna migrazione. Nel JSON dei report `name` e `team` diventano sempre stringhe; i file vecchi si leggono come prima.
 
@@ -822,7 +822,7 @@ Le specifiche estese dei blocchi del piano, una per blocco, scritte prima del co
 - Errore in una sola pagina → le altre pagine e la testata restano usabili; tornando sulla pagina si riprova.
 - Errore fuori dalla pagina (testata, finestre globali) → resta fuori da questo blocco: il confine copre il contenuto della pagina, che è dove stanno i calcoli sui dati.
 - Anteprima lenta (prima esecuzione di pypdfium2) → lo script aspetta fino a 20 s, poi scatta lo stesso e il controllo del colore decide.
-- Schermate di pagine legittimamente spoglie: oggi la più uniforme è Export al 95% (misurato il 17/12 su tutte le schermate di `main`); i due report neri sono al 100%. La soglia del 98% lascia margine da entrambe le parti. Se una pagina futura la supera senza essere rotta, la soglia si rivede qui, non si spegne il controllo.
+- Schermate di pagine legittimamente spoglie: su `main` la più uniforme era Export al 95% (misurato il 17/12); i due report neri sono al 100,0%. La soglia era stata scritta al 98%, ma l'elenco dei report con un solo report a 1440 px, schermata nuova di questo blocco, arriva al 98,3% ed è giusto così: portata al **99,5%** in fase di implementazione. Il controllo del colore prende le pagine vuote; le pagine rotte le prendono già `pageerror` e il riquadro del confine. Se una pagina futura supera la soglia senza essere rotta, la soglia si rivede qui, non si spegne il controllo.
 - Rete assente (cloud, CI): nessun passo dello script ne ha bisogno. Oggi la pagina Gara prova FotMob e riceve un 403 in cloud senza conseguenze; resta così.
 
 **Criteri di accettazione.**

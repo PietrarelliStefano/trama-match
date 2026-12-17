@@ -16,14 +16,15 @@ const ALIASES: Record<string, string> = {
   "newcastle united": "newcastle", "west ham united": "west ham", "nottingham forest": "nott m forest", "hellas verona": "verona",
 };
 
-export function normalise(name: string): string {
-  const text = name.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter(Boolean).join(" ");
+/** Tolerates a missing name ("" then): a report saved without team must not break the Report page (A0). */
+export function normalise(name: string | null | undefined): string {
+  const text = (typeof name === "string" ? name : "").normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter(Boolean).join(" ");
   if (ALIASES[text]) return ALIASES[text];
   const short = text.split(" ").filter((w) => !NOISE.has(w)).join(" ") || text;
   return ALIASES[short] ?? short;
 }
 
-export function sameTeam(a: string, b: string): boolean {
+export function sameTeam(a: string | null | undefined, b: string | null | undefined): boolean {
   const na = normalise(a);
   const nb = normalise(b);
   if (!na || !nb) return false;

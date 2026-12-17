@@ -23,6 +23,9 @@ SECTIONS = ("rosa", "overview", "dati", "formazioni", "inattive")
 def normalize(doc: dict[str, Any]) -> dict[str, Any]:
     """The document with every field of the current version (old reports gain empty editable parts)."""
     out = dict(doc)
+    # Name and team are always text: one report without them used to take the whole Report page down (A0).
+    for key in ("name", "team"):
+        out[key] = out[key] if isinstance(out.get(key), str) else ""
     for key, value in (("matches", []), ("warnings", []), ("sources", []), ("notes", ""), ("summary", None),
                        ("summary_at", None), ("squad", []), ("next", None), ("comments", {}), ("set_pieces", None)):
         if value is None:
@@ -65,7 +68,12 @@ class ReportStore:
                     doc = json.loads(f.read_text(encoding="utf-8"))
                 except json.JSONDecodeError:
                     continue
+                if not isinstance(doc, dict):
+                    continue
                 item = {k: doc.get(k) for k in ("id", "name", "team", "updated_at", "created_at")}
+                # Files written before `normalize` gave them a value: the list still says text.
+                for key in ("name", "team"):
+                    item[key] = item[key] if isinstance(item[key], str) else ""
                 # What tells two reports of the same team apart in the list: the match they prepare, how much is in.
                 nxt = doc.get("next") if isinstance(doc.get("next"), dict) else None
                 item["next"] = {k: nxt.get(k) for k in ("home", "away", "date", "matchday")} if nxt else None

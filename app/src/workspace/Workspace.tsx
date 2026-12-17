@@ -12,6 +12,7 @@ import { notify } from "../lib/notify";
 import { navigate, PAGES, type Page } from "../lib/router";
 import { useCommands } from "../lib/useCommands";
 import { BrandMark } from "../components/BrandMark";
+import { PageErrorBoundary } from "../components/PageErrorBoundary";
 import { nextStep, type NextStep } from "../screens/workStatus";
 import { ExportMatchDialog } from "../screens/MatchTransfer";
 import { AnalisiPage } from "./pages/AnalisiPage";
@@ -200,11 +201,15 @@ export function Workspace({ projectId, page }: Props) {
           </div>
         )}
         {project && exportingMatch && <ExportMatchDialog project={project} onClose={() => setExportingMatch(false)} />}
-        {project && page === "gara" && <GaraPage project={project} onChange={setProject} reload={reload} dataVersion={dataVersion} />}
-        {project && page === "analisi" && <AnalisiPage project={project} onChange={setProject} goToGara={() => go("gara")} />}
-        {project && page === "editor" && <EditorPage project={project} goTo={go} />}
-        {project && page === "export" && <ExportPage project={project} />}
-        {project && page === "report" && <ReportPage project={project} />}
+        {project && (
+          <PageErrorBoundary key={`${project.id}/${page}`}>
+            {page === "gara" && <GaraPage project={project} onChange={setProject} reload={reload} dataVersion={dataVersion} />}
+            {page === "analisi" && <AnalisiPage project={project} onChange={setProject} goToGara={() => go("gara")} />}
+            {page === "editor" && <EditorPage project={project} goTo={go} />}
+            {page === "export" && <ExportPage project={project} />}
+            {page === "report" && <ReportPage project={project} />}
+          </PageErrorBoundary>
+        )}
       </main>
     </div>
   );

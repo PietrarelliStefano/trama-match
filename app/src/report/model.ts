@@ -27,6 +27,9 @@ const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 
 /** Every field of the current version; a version-1 summary becomes the comments of the blocks it spoke about. */
 export function normalizeDoc(raw: ReportDoc): ReportDoc {
   const doc: ReportDoc = { ...raw };
+  // Always text, as in reports.normalize: a report without them took the whole Report page down (A0).
+  doc.name = typeof doc.name === "string" ? doc.name : "";
+  doc.team = typeof doc.team === "string" ? doc.team : "";
   doc.matches = Array.isArray(doc.matches) ? doc.matches : [];
   doc.warnings = Array.isArray(doc.warnings) ? doc.warnings : [];
   doc.sources = Array.isArray(doc.sources) ? doc.sources : [];
