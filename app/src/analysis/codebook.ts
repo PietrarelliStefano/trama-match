@@ -79,6 +79,15 @@ export const MOMENTO_INFO: Record<Momento, { label: string; long: string; color:
   GF: { label: "GF", long: "Gioco fermo", color: "#6b7480" },
 };
 
+/** Every abbreviation of the interface with its whole name (A3): the tooltips and the «Sigle» of the guide read it. */
+export const SIGLE: { sigla: string; long: string }[] = [
+  ...(Object.keys(MOMENTO_INFO) as Momento[]).map((k) => ({ sigla: k, long: MOMENTO_INFO[k].long })),
+  { sigla: "EV", long: "Evento (istantaneo)" },
+];
+const SIGLA_LONG = new Map(SIGLE.map((s) => [s.sigla, s.long]));
+/** «TN = Transizione negativa»; the sigla itself when unknown. */
+export const siglaTitle = (sigla: string): string => (SIGLA_LONG.has(sigla) ? `${sigla} = ${SIGLA_LONG.get(sigla)}` : sigla);
+
 const v = (id: string, name: string, nameOpp?: string): LabelValue => ({ id, name, nameOpp });
 const g = (id: string, name: string, side: Side, values: LabelValue[], nameOpp?: string, exclusive = true): LabelGroup => ({
   id, name, nameOpp, side, exclusive, values,

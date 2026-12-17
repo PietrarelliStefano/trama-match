@@ -1,3 +1,4 @@
+import { SIGLE } from "../analysis/codebook";
 import { EDITOR_SHORTCUTS } from "../editor/shortcuts";
 import { Dialog } from "./Dialog";
 import "./ShortcutsDialog.css";
@@ -21,11 +22,17 @@ const SECTIONS: { title: string; rows: [string, string][] }[] = [
   {
     title: "Analisi, pulsantiera",
     rows: [
-      ["Lettere", "Momenti: costruzione, sviluppo, pressing, blocco…"],
-      ["⇧ + lettera", "Palle inattive contro"],
+      ["Q A Z X", "I quattro momenti: FP, FNP, TP, TN (la sottofase si sceglie nella clip o in «Ultimi tag»)"],
+      ["Y U I O P", "Palle inattive a favore (⇧ = contro)"],
       ["Cifre", "Eventi (⇧ = avversario)"],
-      ["M", "Segnaposto"],
+      ["H · M", "Gioco fermo · segnaposto"],
+      ["", "Tutti i tasti funzionano sia in «Essenziale» sia in «Completa»: cambiano solo i pulsanti in vista"],
     ],
+  },
+  {
+    // A3: the abbreviations of the code window, of the tags and of the timeline.
+    title: "Sigle",
+    rows: SIGLE.map((x) => [x.sigla, x.long]),
   },
   {
     title: "Analisi, tag selezionato",
@@ -65,8 +72,8 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
           <section key={s.title} className="keys-section">
             <h3>{s.title}</h3>
             {s.rows.map(([keys, what]) => (
-              <div key={keys} className="keys-row">
-                <kbd>{keys}</kbd>
+              <div key={keys || what} className="keys-row">
+                {keys ? <kbd>{keys}</kbd> : <span />}
                 <span>{what}</span>
               </div>
             ))}

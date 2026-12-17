@@ -1,6 +1,7 @@
 import type { CSSProperties } from "react";
 import type { TagEvent } from "../api/types";
-import { inCodeWindow, MOMENTO_INFO, type Codebook, type EventCode, type Momento, type MomentCode, type Team } from "./codebook";
+import { MOMENTO_INFO, type Codebook, type EventCode, type Momento, type MomentCode, type Team } from "./codebook";
+import { PAD_LEVELS, padCodes, setPadLevel, usePadLevel } from "./padLevel";
 import "./CodeWindow.css";
 
 interface Props {
@@ -32,11 +33,11 @@ function isActive(open: TagEvent | null, code: MomentCode, shift: boolean, oppon
 
 export function CodeWindow({ book, open, team, teamName, opponentName, onMoment, onEvent }: Props) {
   const opponentOwns = !!open && open.owner !== "" && open.owner !== team;
-  const visible = book.moments.filter(inCodeWindow);
+  // A3: the level only chooses the buttons in view; every key works at both levels (AnalisiPage → keyForCode).
+  const level = usePadLevel();
+  const { moments: visible, events, marker } = padCodes(book, level);
   const setPieces = visible.filter((c) => c.moment === "palla_inattiva");
   const stop = visible.find((c) => c.moment === "gioco_fermo");
-  const events = book.events.filter((c) => !c.disabled && c.kind === "event");
-  const marker = book.events.find((c) => !c.disabled && c.kind === "marker");
 
   const momentButton = (c: MomentCode, shift = false, label?: string) => (
     <button
@@ -82,12 +83,19 @@ export function CodeWindow({ book, open, team, teamName, opponentName, onMoment,
 
   return (
     <div className="cw">
+      <div className="cw-level" role="radiogroup" aria-label="Pulsantiera">
+        {PAD_LEVELS.map((l) => (
+          <button key={l.id} role="radio" aria-checked={level === l.id} className={`cw-level-btn${level === l.id ? " on" : ""}`} onClick={() => setPadLevel(l.id)} title={l.title}>
+            {l.label}
+          </button>
+        ))}
+      </div>
       {SECTIONS.map((s) => {
         const codes = visible.filter(s.test);
         if (!codes.length) return null;
         return (
           <section key={s.momento} className="cw-section" style={{ "--c": MOMENTO_INFO[s.momento].color } as CSSProperties} aria-label={s.title}>
-            <h3 className="cw-title" title={s.title}>
+            <h3 className="cw-title" title={`${s.momento} = ${s.title}`}>
               <b>{s.momento}</b> <span className="cw-long">{s.title}</span>
             </h3>
             <div className="cw-grid">{codes.map((c) => momentButton(c))}</div>
@@ -97,7 +105,7 @@ export function CodeWindow({ book, open, team, teamName, opponentName, onMoment,
 
       {setPieces.length > 0 && (
         <section className="cw-section" style={{ "--c": MOMENTO_INFO.PI.color } as CSSProperties} aria-label="Palle inattive">
-          <h3 className="cw-title" title="Palle inattive">
+          <h3 className="cw-title" title="PI = Palle inattive">
             <b>PI</b> <span className="cw-long">Palle inattive</span>
           </h3>
           <div className="cw-body">
@@ -110,7 +118,7 @@ export function CodeWindow({ book, open, team, teamName, opponentName, onMoment,
       )}
 
       <section className="cw-section events" aria-label="Eventi">
-        <h3 className="cw-title" title="Eventi">
+        <h3 className="cw-title" title="EV = Eventi">
           <b>EV</b> <span className="cw-long">Eventi</span>
         </h3>
         <div className="cw-body">
@@ -135,7 +143,7 @@ export function CodeWindow({ book, open, team, teamName, opponentName, onMoment,
 
       {(stop || marker) && (
         <section className="cw-section" style={{ "--c": MOMENTO_INFO.GF.color } as CSSProperties} aria-label="Gioco fermo e segnaposto">
-          <h3 className="cw-title" title="Gioco fermo e segnaposto">
+          <h3 className="cw-title" title="GF = Gioco fermo">
             <b>GF</b> <span className="cw-long">Gioco fermo</span>
           </h3>
           <div className="cw-grid">

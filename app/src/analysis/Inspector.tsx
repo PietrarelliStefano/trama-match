@@ -3,7 +3,8 @@ import { Icon } from "../components/Icon";
 import { useEffect, useRef, useState } from "react";
 import type { Player, TagEvent, Video } from "../api/types";
 import { formatTime } from "../lib/format";
-import { FLAGS, MOMENTO_INFO, SUB_PHASES, type Codebook, type LabelGroup, type MomentCode, type Team } from "./codebook";
+import { isEssentialGroup, usePadLevel } from "./padLevel";
+import { FLAGS, MOMENTO_INFO, siglaTitle, SUB_PHASES, type Codebook, type LabelGroup, type MomentCode, type Team } from "./codebook";
 import { autoOutcome, matchMinute, numbersState, outcomeGroup, scoreState, type Situation } from "./derive";
 import { cellToZone, groupName, LANES, THIRDS, valueName, zoneName, zoneToCell, type Reading } from "./perspective";
 import { hasLabel } from "./tagging";
@@ -104,6 +105,14 @@ export function subPhaseOf(ev: TagEvent, reading: Reading, team: Team): { family
   return { family, field, chosen: code.parent ? code.id : null };
 }
 
+/**
+ * The clip with sub-phase `id` chosen, or back to the moment when it was already chosen: the same change from the
+ * clip panel and from «Ultimi tag» (A3).
+ */
+export function withSubPhase(ev: TagEvent, sub: NonNullable<ReturnType<typeof subPhaseOf>>, id: string): TagEvent {
+  return { ...ev, [sub.field]: sub.chosen === id ? sub.family : id };
+}
+
 export function Inspector(props: Props) {
   const { ev, reading, book, team, video, events, players, possession, situation, activeGroup } = props;
   const groups = groupsFor(ev, reading, book);
@@ -122,6 +131,14 @@ export function Inspector(props: Props) {
 
   const info = reading.momento ? MOMENTO_INFO[reading.momento] : null;
   const subPhase = props.onClipChange ? subPhaseOf(ev, reading, team) : null;
+  // The sub-phase the AI proposed (A3): marked even when the analyst chose another one.
+  const aiSub = subPhase ? ev.ai_original?.[subPhase.field] ?? null : null;
+  // «Essenziale» (A3): only the outcome stays open, the other descriptors under «Altri descrittori»; ⌥ and Tab
+  // reach them as before, and Tab on a closed group opens them.
+  const level = usePadLevel();
+  const [more, setMore] = useState(false);
+  const hidden = level === "essenziale" ? groups.filter((gr) => !isEssentialGroup(gr.id)).length : 0;
+  const showAll = !hidden || more || !isEssentialGroup(groups[activeGroup]?.id ?? "esito");
   const facts = [
     minute,
     ev.kind === "moment" ? `${formatTime(ev.start, video.fps)} – ${ev.end > ev.start ? formatTime(ev.end, video.fps) : "in corso"}` : formatTime(ev.at ?? ev.start, video.fps),
@@ -134,7 +151,7 @@ export function Inspector(props: Props) {
     <div className="insp">
       <div className="insp-head">
         {info ? (
-          <span className="insp-chip" style={{ background: info.color }}>{info.label}</span>
+          <span className="insp-chip" style={{ background: info.color }} title={siglaTitle(info.label)}>{info.label}</span>
         ) : (
           <span className="insp-chip" style={{ background: reading.color }}>EV</span>
         )}
@@ -155,9 +172,10 @@ export function Inspector(props: Props) {
                 <button
                   key={id}
                   className={`insp-value${on ? " on" : ""}`}
-                  onClick={() => props.onClipChange!((e) => ({ ...e, [subPhase.field]: on ? subPhase.family : id }))}
+                  onClick={() => props.onClipChange!((e) => withSubPhase(e, subPhase, id))}
                 >
                   {reading.own ? c.name : c.nameOpp}
+                  {aiSub === id && <span className="insp-ai" title="Sottofase proposta dall'AI">AI</span>}
                 </button>
               );
             })}
@@ -166,6 +184,7 @@ export function Inspector(props: Props) {
       )}
 
       {groups.map((group, gi) => {
+        if (!showAll && !isEssentialGroup(group.id)) return null;
         const isOutcome = group.id === outcomeGroup(ev);
         const tagged = ev.labels[group.id];
         return (
@@ -189,6 +208,12 @@ export function Inspector(props: Props) {
           </div>
         );
       })}
+
+      {hidden > 0 && (
+        <button className="btn ghost sm insp-more" onClick={() => setMore(!showAll)} aria-expanded={showAll}>
+          {showAll ? "Meno descrittori" : `Altri descrittori (${hidden})`}
+        </button>
+      )}
 
       {/* The zone grid is small and sits beside players and flags: note and «Elimina» stay in view. */}
       <div className={`insp-side${canZone ? " with-zone" : ""}`}>

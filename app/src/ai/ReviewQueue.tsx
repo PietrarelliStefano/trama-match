@@ -11,7 +11,7 @@ import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Ellipsis, Play, S
 import { Icon } from "../components/Icon";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { TagEvent, TeamSide, Video } from "../api/types";
-import { FLAGS, GROUPS, MOMENTO_INFO, type Codebook, type Momento } from "../analysis/codebook";
+import { FLAGS, GROUPS, MOMENTO_INFO, siglaTitle, type Codebook, type Momento } from "../analysis/codebook";
 import { matchMinute } from "../analysis/derive";
 import { readEvent, valueName, zoneName } from "../analysis/perspective";
 import {
@@ -554,7 +554,7 @@ function ItemRow({ item, group: g, pos, selected, minute, team, byImportance, on
   return (
     <div className={className} onClick={() => onSelect(p)} onDoubleClick={() => onPlay([p])} title={times}>
       <span className="rq-minute tabular">{minute}</span>
-      <span className={`rq-chip${proposal ? "" : " solid"}`} style={proposal ? { color, borderColor: color } : { background: color, borderColor: color }}>
+      <span className={`rq-chip${proposal ? "" : " solid"}`} style={proposal ? { color, borderColor: color } : { background: color, borderColor: color }} title={siglaTitle(r.momento ?? "EV")}>
         {r.momento ?? "EV"}
       </span>
       <span className="rq-name">

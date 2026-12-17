@@ -18,6 +18,15 @@
 .lt-rec { color: var(--danger); font-size: var(--fs-xs); white-space: nowrap; }
 .lt .btn.sm.lt-act { width: 22px; height: 20px; padding: 0; color: var(--muted); font-size: var(--fs-xs); }
 .lt-act:hover:not(:disabled) { color: var(--fg); }
+/* A3: the sub-phase still to choose, under the tag, across the whole row. */
+.lt .btn.sm.lt-pick { grid-column: 1 / -1; justify-self: start; margin: 0 0 3px 94px; color: var(--muted); height: 20px; }
+.lt-subs { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 0 4px 5px 98px; }
+.lt-subs-label { font-size: var(--fs-xs); }
+.lt-sub {
+  border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel-2); color: var(--fg);
+  font: inherit; font-size: var(--fs-xs); padding: 2px 7px; cursor: pointer;
+}
+.lt-sub:hover { background: var(--panel-3); }
 
 /* Player picker */
 .pp-list { list-style: none; margin: 0; padding: 0; max-height: 50vh; overflow: auto; display: grid; gap: 1px; }
