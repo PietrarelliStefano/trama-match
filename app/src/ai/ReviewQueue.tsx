@@ -6,6 +6,7 @@
  * seen (lib/virtualList.ts). Keys: ↑ ↓ every item, ← → the proposals, A accept, E accept and edit, X reject,
  * Enter play. A confirmed tag selected opens the inspector of the page; a proposal its detail under the list.
  */
+import { rivedereTags, type TagPreset } from "../editor/exportChoice";
 import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Ellipsis, Play, Star } from "lucide-react";
 import { Icon } from "../components/Icon";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -37,6 +38,8 @@ interface Props {
   proposing?: boolean;
   /** The selected item: a tag (its inspector is open) or a proposal (its detail is under the list). */
   selectedId: string | null;
+  /** «Clip dai tag…» (A1): the confirmed tags of the filter, and the selected one, to the export window. */
+  onExportTags?: (preset: TagPreset) => void;
   onSelect: (ev: TagEvent | null) => void;
   /** Makes the AI proposals (offered when there is nothing to review). */
   onPropose: () => void;
@@ -89,7 +92,7 @@ const FACET_HINT: Record<Facet, string> = {
   import: "Proposte importate (Sportscode, dati esterni): i tagli sono quelli del file",
 };
 
-export function ReviewQueue({ events, team, book, canPropose, proposing = false, selectedId, onSelect, onPropose, onSettings, onAccept, onReject, onPlay, rankings = null, ranking = false, scope = "match", onScope, scopeNote = "", scopeLoading = false, video }: Props) {
+export function ReviewQueue({ events, team, book, canPropose, proposing = false, selectedId, onExportTags, onSelect, onPropose, onSettings, onAccept, onReject, onPlay, rankings = null, ranking = false, scope = "match", onScope, scopeNote = "", scopeLoading = false, video }: Props) {
   const items = useMemo(() => reviewItems(events, team, book), [events, team, book]);
   const hasImports = items.some((x) => x.facet === "import");
 
@@ -131,6 +134,7 @@ export function ReviewQueue({ events, team, book, canPropose, proposing = false,
   const groups = useMemo(() => arrange(shown, by, rankings, rankList), [shown, by, rankings, rankList]);
   const flat = useMemo(() => groups.flatMap((g) => g.items.map((x) => x.ev)), [groups]);
   const proposalsShown = useMemo(() => flat.filter(isProposal), [flat]);
+  const tagPreset = useMemo(() => rivedereTags(shown, selectedId), [shown, selectedId]);
   const selected = selectedId ? flat.find((e) => e.id === selectedId) ?? null : null;
   const selectedProposal = selected && isProposal(selected) ? selected : null;
   // Thresholds only on what has a score: imported proposals are never accepted or thrown away at a threshold.
@@ -304,7 +308,7 @@ export function ReviewQueue({ events, team, book, canPropose, proposing = false,
           <p className="muted">
             {canPropose
               ? "Niente da rivedere: nessun tag e nessuna proposta in questo video. L'AI propone possesso, transizioni e fasi (costruzione, sviluppo, pressing, blocco) dove non hai ancora taggato."
-              : "Niente da rivedere: nessun tag e nessuna proposta in questo video. Con la pre-analisi AI qui arrivano le proposte da confermare; i tag importati da Sportscode arrivano da Gara › Dati esterni."}
+              : "Niente da rivedere: nessun tag e nessuna proposta in questo video. Con la pre-analisi AI qui arrivano le proposte da confermare; i tag importati da Sportscode arrivano da Prepara › Dati esterni."}
           </p>
           <div className="rq-empty-actions">
             {canPropose ? (
@@ -363,6 +367,12 @@ export function ReviewQueue({ events, team, book, canPropose, proposing = false,
             <button className="btn ghost sm" onClick={() => onPlay(flat)} disabled={!flat.length} title="Riproduci in sequenza le clip in elenco, nell'ordine dell'elenco">
               <Icon icon={Play} /> Riproduci
             </button>
+            {onExportTags && (
+              <button className="btn ghost sm" onClick={() => onExportTags(tagPreset)} disabled={!tagPreset.ids.length}
+                title={tagPreset.ids.length ? `Esporta un file per ognuno dei ${tagPreset.ids.length} tag confermati in elenco` : "Nessun tag confermato in elenco: le proposte non si esportano come clip"}>
+                Clip dai tag…
+              </button>
+            )}
             <div className="rq-more" ref={menuRef} onKeyDown={(e) => { if (e.key === "Escape" && menu) { e.stopPropagation(); setMenu(false); } }}>
               <button className="btn ghost bordered sm icon" onClick={() => setMenu((m) => !m)} aria-haspopup="menu" aria-expanded={menu} aria-label="Azioni sulle proposte in elenco" title="Azioni sulle proposte in elenco">
                 <Icon icon={Ellipsis} />

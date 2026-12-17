@@ -499,6 +499,33 @@ class ProjectStore:
         with self._closing(project_id) as conn, conn:
             conn.execute("DELETE FROM export_job WHERE id=?", (export_id,))
 
+    def recent_exports(self, recent_s: float) -> list[dict[str, Any]]:
+        """The exports of every match that are not over, and those over in the last `recent_s` seconds, newest first,
+        each with its match (`project_id`, `project_name`): the job centre shows them from any match (A1).
+        An unreadable match is skipped, as in `list_projects`."""
+        cutoff = datetime.fromtimestamp(datetime.now(timezone.utc).timestamp() - recent_s, timezone.utc)
+        since = cutoff.isoformat(timespec="seconds")
+        out: list[dict[str, Any]] = []
+        for folder in self.root.iterdir():
+            if not (folder / "project.db").is_file():
+                continue
+            try:
+                with self._closing(folder.name) as conn:
+                    project = conn.execute("SELECT name FROM project").fetchone()
+                    rows = conn.execute(
+                        "SELECT * FROM export_job WHERE status IN ('queued', 'pending', 'running') "
+                        "OR (finished_at IS NOT NULL AND finished_at >= ?)",
+                        (since,),
+                    ).fetchall()
+            except (NotFound, sqlite3.DatabaseError, RuntimeError):
+                continue
+            if project is None:
+                continue
+            for r in rows:
+                out.append({**self._export_out(dict(r), False), "project_id": folder.name, "project_name": project["name"]})
+        out.sort(key=lambda e: e.get("created_at") or "", reverse=True)
+        return out
+
     def interrupted_exports(self) -> list[tuple[str, str]]:
         found = []
         for project in self.list_projects():

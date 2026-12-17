@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { AnalysisInfo, ExportJob, ExternalJob } from "../api/types";
-import { collectJobs, endedJobs, jobsSummary, KEEP_FINISHED } from "./jobs";
+import type { AnalysisInfo, ExportJob, ExternalJob, MatchExportJob } from "../api/types";
+import { collectJobs, endedJobs, jobsSummary, KEEP_FINISHED, otherJobs } from "./jobs";
+import type { Preparing } from "./preparing";
 
 const video = (id: string, proxy_status: "none" | "pending" | "running" | "done" | "error", proxy_progress = 0) =>
   ({ id, file_name: `${id}.mp4`, proxy_status, proxy_progress, proxy_error: proxy_status === "error" ? "ffmpeg" : "" });
@@ -23,7 +24,7 @@ describe("lavori in background", () => {
       ["proxy:a", "running", "gara"],
       ["analysis:b", "running", "analisi"],
       ["import:i1", "pending", "gara"],
-      ["export:e1", "done", "export"],
+      ["export:e1", "done", "editor"],
       ["analysis:a", "done", "analisi"],
     ]);
     expect(jobs[1].label).toBe("Pre-analisi · b.mp4");
@@ -49,5 +50,37 @@ describe("lavori in background", () => {
     expect(jobsSummary(one)).toBe("Pre-analisi 42%");
     expect(jobsSummary(collectJobs({ imports: [imported("i", "pending")] }))).toBe("Importazione in coda");
     expect(jobsSummary([...one, ...collectJobs({ imports: [imported("i", "running")] })])).toBe("2 lavori in corso");
+  });
+
+  it("gli export in coda per la notte restano visibili dopo quelli in corso e non contano tra i finiti", () => {
+    const jobs = collectJobs({ exports: [exported("q", "queued"), exported("r", "running"), exported("d", "done", "2026-11-07T12:00:00+00:00")] });
+    expect(jobs.map((j) => [j.rawId, j.status])).toEqual([["r", "running"], ["q", "queued"], ["d", "done"]]);
+    expect(jobs.every((j) => j.page === "editor")).toBe(true);
+    expect(jobsSummary(jobs.filter((j) => j.status === "running"))).toBe("Export 25%");
+  });
+
+  it("un export che sta disegnando le grafiche è già nel centro, in corso, con il suo passo", () => {
+    const prep: Preparing = { id: "prep-1", projectId: "p1", projectName: "Gara 1", name: "Pressing", done: 2, total: 10, share: 0.5 };
+    const [job] = collectJobs({ preparing: [prep] });
+    expect(job).toMatchObject({ id: "export:prep-1", kind: "export", status: "running", prepId: "prep-1", page: "editor" });
+    expect(job.progress).toBeGreaterThan(0);
+    expect(job.progress).toBeLessThan(0.5);
+    expect(job.step).not.toBe("");
+  });
+
+  it("le altre gare: solo i loro export, prima quelli che vanno, con il nome della gara", () => {
+    const all: MatchExportJob[] = [
+      { ...exported("mine", "running"), project_id: "p1", project_name: "Questa" },
+      { ...exported("old", "done", "2026-11-07T12:00:00+00:00"), project_id: "p2", project_name: "Altra" },
+      { ...exported("go", "running"), project_id: "p2", project_name: "Altra" },
+    ];
+    const prep: Preparing[] = [
+      { id: "prep-1", projectId: "p1", projectName: "Questa", name: "A", done: 0, total: 3, share: 0.4 },
+      { id: "prep-2", projectId: "p3", projectName: "Terza", name: "B", done: 1, total: 3, share: 0.4 },
+    ];
+    const others = otherJobs("p1", all, prep);
+    expect(others.map((j) => [j.rawId, j.projectId, j.projectName])).toEqual([
+      ["prep-2", "p3", "Terza"], ["go", "p2", "Altra"], ["old", "p2", "Altra"],
+    ]);
   });
 });

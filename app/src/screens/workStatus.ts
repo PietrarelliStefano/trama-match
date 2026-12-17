@@ -96,8 +96,10 @@ export interface NextStep {
   /** Why, in a sentence (tooltip). */
   title: string;
   /** Where the step is done. */
-  page: "gara" | "analisi" | "editor" | "export" | "report";
-  /** The section of the Gara page, when the step is there. */
+  page: "gara" | "analisi" | "editor" | "report";
+  /** The export window of the Montaggio (A1: Export is no longer a page), when the step is there. */
+  dialog?: "export";
+  /** The section of Prepara, when the step is there. */
   tab?: GaraTab;
   /** The view of Analisi, when the step is there: «Rivedere» for proposals, «Impostazioni AI» for the pre-analysis. */
   view?: "tag" | "review" | "ai";
@@ -113,13 +115,13 @@ export interface NextStep {
 export function nextStep(work: ProjectWork | undefined): NextStep | null {
   if (!work) return null;
   if (work.videos === 0) {
-    return { key: "video", label: "Collega il video", title: "Nessun video ancora: collega il file della partita nella pagina Gara", page: "gara", tab: "video", tone: "warn" };
+    return { key: "video", label: "Collega il video", title: "Nessun video ancora: collega il file della partita in Prepara", page: "gara", tab: "video", tone: "warn" };
   }
   if (work.kickoffs === 0) {
     return { key: "kickoff", label: "Imposta il calcio d'inizio", title: "Senza il calcio d'inizio non si calcolano i minuti di gioco né si mettono sul video gli eventi della partita", page: "gara", tab: "video", tone: "warn" };
   }
   if (work.players === 0) {
-    return { key: "roster", label: "Importa le rose", title: "Rose vuote: cercale da ESPN o incollale nella pagina Gara", page: "gara", tab: "rose", tone: "" };
+    return { key: "roster", label: "Importa le rose", title: "Rose vuote: cercale da ESPN o incollale in Prepara", page: "gara", tab: "rose", tone: "" };
   }
   if (work.analysis === "running") {
     const percent = Math.round(Math.min(1, Math.max(0, work.analysis_progress)) * 100);
@@ -141,8 +143,8 @@ export function nextStep(work: ProjectWork | undefined): NextStep | null {
     if (work.analysis === "partial") return { key: "analysis", label: "Completa la pre-analisi", title: `Pre-analisi AI fatta su ${work.analysed} video su ${work.videos}`, page: "analisi", view: "ai", tone: "" };
     return { key: "tag", label: "Proponi i tag", title: "Pre-analisi fatta: fai le proposte o inizia a taggare in Analisi", page: "analisi", view: "ai", tone: "" };
   }
-  if (work.sequences === 0) return { key: "montage", label: "Crea il montaggio", title: `${count(work.tags, "tag confermato", "tag confermati")}: monta le clip nell'Editor`, page: "editor", tone: "" };
-  if (work.exports === 0) return { key: "export", label: "Esporta il montaggio", title: "Il montaggio non è ancora stato esportato", page: "export", tone: "" };
+  if (work.sequences === 0) return { key: "montage", label: "Crea il montaggio", title: `${count(work.tags, "tag confermato", "tag confermati")}: monta le clip nel Montaggio`, page: "editor", tone: "" };
+  if (work.exports === 0) return { key: "export", label: "Esporta il montaggio", title: "Il montaggio non è ancora stato esportato", page: "editor", dialog: "export", tone: "" };
   if (work.reports === 0) return { key: "report", label: "Prepara il report", title: "Nessun report usa ancora questa gara", page: "report", tone: "" };
   return null;
 }

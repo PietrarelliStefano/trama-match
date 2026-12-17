@@ -67,7 +67,7 @@ export interface ShortcutSection {
 
 /** The «Editor» section of the shortcuts window. */
 export const EDITOR_SHORTCUTS: ShortcutSection = {
-  title: "Editor",
+  title: "Montaggio",
   rows: [
     ["Spazio", "Riproduci / pausa"],
     ["← →", "1 secondo indietro / avanti (⇧ = 5 secondi)"],

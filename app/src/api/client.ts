@@ -15,7 +15,7 @@ import type {
   SportscodeSettings,
   MatchFile,
   MatchImport,
-  AiStatus, AnalysisData, AnalysisInfo, ClaudeStatus, LineupMatch, OpenForm, ReportBlock, ReportDoc, ReportListItem, ReportPreviewInfo, ReportSummary, TeamForm, TeamSquad, EventOps, ExportJob, FsListing, Health, Part, Player, Project, ProjectInput, ProjectSummary, ProjectWork, Sequence, TagEvent, TeamSide, Video,
+  AiStatus, AnalysisData, AnalysisInfo, ClaudeStatus, LineupMatch, OpenForm, ReportBlock, ReportDoc, ReportListItem, ReportPreviewInfo, ReportSummary, TeamForm, TeamSquad, EventOps, ExportJob, MatchExportJob, FsListing, Health, Part, Player, Project, ProjectInput, ProjectSummary, ProjectWork, Sequence, TagEvent, TeamSide, Video,
 } from "./types";
 
 export class ApiError extends Error {
@@ -250,6 +250,8 @@ export const api = {
   },
   exportFolder: (projectId: string) => request<{ folder: string }>("GET", `/api/projects/${enc(projectId)}/export-folder`),
   listExports: (projectId: string) => request<ExportJob[]>("GET", `/api/projects/${enc(projectId)}/exports`),
+  /** Exports of every match not over yet, plus those over in the last `recentS` seconds (A1: the job centre). */
+  allExports: (recentS = 3600) => request<MatchExportJob[]>("GET", `/api/exports?recent_s=${recentS}`),
   createExport: (projectId: string, body: object) => request<ExportJob>("POST", `/api/projects/${enc(projectId)}/exports`, body),
   /** The folder an export would write to, or an error in Italian when it cannot be used (asked before preparing the graphics). */
   checkExportFolder: (projectId: string, folder: string) =>

@@ -77,7 +77,7 @@ export function MatchLineups({ players, project, team, video, events, onFormatio
   if (empty) {
     return (
       <section className="lineups empty" aria-label="Formazioni">
-        <p className="lineups-empty"><b>Formazioni</b> <span className="muted">Nessuna formazione: importa le rose da ESPN nella pagina Gara.</span></p>
+        <p className="lineups-empty"><b>Formazioni</b> <span className="muted">Nessuna formazione: importa le rose da ESPN in Prepara.</span></p>
       </section>
     );
   }

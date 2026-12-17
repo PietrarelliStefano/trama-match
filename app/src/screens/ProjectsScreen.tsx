@@ -7,6 +7,7 @@ import { notify } from "../lib/notify";
 import { useCommands } from "../lib/useCommands";
 import { setGaraTab } from "../workspace/pages/garaTabs";
 import { requestAnalisiView } from "../workspace/pages/analisiView";
+import { requestExport } from "../lib/exportRequest";
 import { TeamMark } from "../components/TeamMark";
 import { api } from "../api/client";
 import type { ExternalSample, ProjectSummary, QueueState } from "../api/types";
@@ -77,6 +78,7 @@ export function ProjectsScreen() {
   const take = (id: string, step: NextStep) => {
     if (step.tab) setGaraTab(step.tab);
     if (step.view) requestAnalisiView(step.view);
+    if (step.dialog === "export") requestExport();
     navigate({ screen: "project", projectId: id, page: step.page });
   };
   useCommands({ "projects:new": () => setCreating(true), "projects:import": () => setImporting(true), "help:sample": () => setSampling(true) });
@@ -439,7 +441,7 @@ function SampleDialog({ onClose, onCreated }: { onClose: () => void; onCreated: 
   return (
     <Dialog title="Partita di esempio" onClose={onClose}>
       <p className="muted" style={{ marginTop: 0 }}>
-        La gara si crea subito e si riempie da sola: il caricamento dei dati si segue nella pagina Gara.
+        La gara si crea subito e si riempie da sola: il caricamento dei dati si segue in Prepara.
       </p>
       {error && <div className="notice error">{error}</div>}
       {!samples && !error && <p className="muted">Carico l'elenco…</p>}

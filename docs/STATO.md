@@ -7,7 +7,9 @@ Aggiornato al **7 dicembre 2026**: tienilo aggiornato alla fine di ogni blocco d
 
 ## Trama Match 3 (piano in `docs/PIANO_MATCH_3.md`)
 
-- **In corso: corsia 1 (Interfaccia), blocco A0, 17/12/2026** (ramo `claude/a0-schermata-report`, specifica in `PROGETTAZIONE.md` §14.A0, in attesa di approvazione).
+- **In corso: corsia 1 (Interfaccia), blocco A1, 17/12/2026** (ramo `claude/a1-quattro-passi`, specifica in `PROGETTAZIONE.md` §14.A1).
+- **A0 fatto (17/12/2026, PR #65)**: la schermata nera del Report era la pagina che si rompeva, non lo script. Un report salvato senza squadra arrivava all'interfaccia con `team: null`, il confronto dei nomi lanciava un errore e React smontava tutta l'app. Ora nome e squadra sono sempre testo (motore e interfaccia) e ogni pagina della gara ha un confine d'errore con «Riprova» (`components/PageErrorBoundary.tsx`). `scripts/schermate.mjs` apre il report con la gara di prova collegata (modulo e anteprima, senza rete), fotografa tutte le pagine anche a 1440 px e fallisce su errori di pagina o schermate con oltre il 99,5% dei pixel di un colore. Schermate in `docs/screenshots/a0/`.
+- Da sistemare fuori dalla corsia 1: durante `pytest -q engine` un test prova a chiamare ESPN (passa lo stesso, ma il piano vieta la rete nei test). Area della corsia 2.
 - PR #64 (`claude/fasi-minime`) unita in `main` il 17/12/2026 con la CI verde: la CI di GitHub è tornata a funzionare.
 
 ## Come si lavora

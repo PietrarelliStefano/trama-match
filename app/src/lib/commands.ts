@@ -17,7 +17,6 @@ export const COMMANDS = [
   "go:gara",
   "go:analisi",
   "go:editor",
-  "go:export",
   "go:report",
   "analisi:propose",
   "analisi:rules",
@@ -44,11 +43,10 @@ export const COMMAND_INFO: Record<CommandId, { label: string; group: string; key
   "projects:list": { label: "Tutte le gare", group: "Gare" },
   "projects:import": { label: "Importa una gara…", group: "Gare" },
   "projects:export": { label: "Esporta la gara…", group: "Gare" },
-  "go:gara": { label: "Vai a Gara", group: "Vai", keys: "⌘1" },
+  "go:gara": { label: "Vai a Prepara", group: "Vai", keys: "⌘1" },
   "go:analisi": { label: "Vai ad Analisi", group: "Vai", keys: "⌘2" },
-  "go:editor": { label: "Vai all'Editor", group: "Vai", keys: "⌘3" },
-  "go:export": { label: "Vai a Export", group: "Vai", keys: "⌘4" },
-  "go:report": { label: "Vai a Report", group: "Vai", keys: "⌘5" },
+  "go:editor": { label: "Vai al Montaggio", group: "Vai", keys: "⌘3" },
+  "go:report": { label: "Vai a Report", group: "Vai", keys: "⌘4" },
   "analisi:propose": { label: "Rifai le proposte AI", group: "Analisi" },
   "analisi:rules": { label: "Regole delle proposte…", group: "Analisi" },
   "analisi:team": { label: "Cambia squadra analizzata", group: "Analisi" },
@@ -67,8 +65,8 @@ export const COMMAND_INFO: Record<CommandId, { label: string; group: string; key
 
 /** The page that owns the commands with this prefix, and what to say when it does not answer. */
 const OWNERS: Record<string, { page: Page; missing: string }> = {
-  analisi: { page: "analisi", missing: "Collega prima il video nella pagina Gara." },
-  editor: { page: "editor", missing: "Questo comando non è disponibile qui: usa i pulsanti della pagina Editor." },
+  analisi: { page: "analisi", missing: "Collega prima il video in Prepara." },
+  editor: { page: "editor", missing: "Questo comando non è disponibile qui: usa i pulsanti del Montaggio." },
   report: { page: "report", missing: "Questo comando non è disponibile qui: usa i pulsanti della pagina Report." },
 };
 
@@ -213,7 +211,7 @@ export function exposeToMenu(): void {
   window.tramaMatch = {
     command: (id) => commands.run(id),
     dropFile: (path) => {
-      if (dropListeners.size === 0) showNotice("Per aggiungere un video trascinalo sull'elenco delle gare, o usa «Aggiungi video» in Gara.");
+      if (dropListeners.size === 0) showNotice("Per aggiungere un video trascinalo sull'elenco delle gare, o usa «Aggiungi video» in Prepara.");
       dropListeners.forEach((l) => l(path));
     },
   };

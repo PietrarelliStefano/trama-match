@@ -6,10 +6,10 @@ import "./ShortcutsDialog.css";
 const SECTIONS: { title: string; rows: [string, string][] }[] = [
   {
     title: "Ovunque",
-    rows: [["⌘1 … ⌘5", "Gara, Analisi, Editor, Export, Report"], ["⌘N", "Nuova gara"], ["⌘K", "Cerca un comando, una gara o un minuto"], ["⌘Z · ⇧⌘Z", "Annulla · ripeti"], ["?", "Questa finestra"], ["Esc", "Chiude la finestra aperta"]],
+    rows: [["⌘1 … ⌘4", "Prepara, Analisi, Montaggio, Report"], ["⌘N", "Nuova gara"], ["⌘K", "Cerca un comando, una gara o un minuto"], ["⌘Z · ⇧⌘Z", "Annulla · ripeti"], ["?", "Questa finestra"], ["Esc", "Chiude la finestra aperta"]],
   },
   {
-    title: "Player (Gara, Analisi)",
+    title: "Player (Prepara, Analisi)",
     rows: [
       ["Spazio", "Riproduci / pausa"],
       ["← →", "2 secondi indietro / avanti (⇧ = 10 secondi)"],

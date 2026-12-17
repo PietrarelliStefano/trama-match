@@ -32,7 +32,7 @@ export function PlayerPicker({ players, firstTeam, teamNames, selected, onToggle
   return (
     <Dialog title="Giocatori coinvolti" onClose={onClose} footer={<button className="btn primary" onClick={onClose}>Fatto</button>}>
       {players.length === 0 ? (
-        <p className="muted">Nessun giocatore in rosa. Aggiungi le rose nella pagina Gara.</p>
+        <p className="muted">Nessun giocatore in rosa. Aggiungi le rose in Prepara.</p>
       ) : (
         <>
           <input

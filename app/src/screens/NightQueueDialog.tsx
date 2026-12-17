@@ -256,7 +256,7 @@ function AddJobs({ projects, queued, onAdd, onAddMatches }: {
           ))}
         </ul>
       )}
-      <p className="muted nq-hint">Gli export si mettono in coda dalla pagina Export della gara, con «Metti in coda».</p>
+      <p className="muted nq-hint">Gli export si mettono in coda dal Montaggio della gara: «Esporta…», poi «Metti in coda».</p>
     </section>
   );
 }

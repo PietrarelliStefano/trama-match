@@ -10,14 +10,21 @@
  *
  * Progress is always 0…1. A job id is `<kind>:<id of the engine>` (`rawId` is the engine's own id).
  * The engine routes are the existing ones (project videos, `/analysis` per video, `/external/jobs`, `/exports`).
+ *
+ * Exports (A1): also those whose graphics are still being drawn in the page (`lib/preparing.ts`), those waiting for
+ * the night queue (`queued`), and — in `others` — those of the other matches (`GET /api/exports`), so an export
+ * left running elsewhere is still in sight.
  */
 import { useEffect, useSyncExternalStore } from "react";
 import { api } from "../api/client";
-import type { AnalysisInfo, ExportJob, ExternalJob, Video } from "../api/types";
+import type { AnalysisInfo, ExportJob, ExternalJob, MatchExportJob, Video } from "../api/types";
+import { prepProgress, prepText, stepText } from "../editor/exportProgress";
+import { onPreparing, preparing, type Preparing } from "./preparing";
 import type { Page } from "./router";
 
 export type JobKind = "proxy" | "analysis" | "import" | "export";
-export type JobStatus = "pending" | "running" | "done" | "error" | "cancelled";
+/** `queued`: an export waiting for the night queue (F7), not running and not over. */
+export type JobStatus = "queued" | "pending" | "running" | "done" | "error" | "cancelled";
 
 export interface Job {
   /** `<kind>:<rawId>`: unique among the jobs of a match. */
@@ -36,6 +43,13 @@ export interface Job {
   /** The page where the job is followed (and its result is). */
   page: Page;
   finishedAt: string | null;
+  /** The export as the engine gives it (files, folder): for the rows of the centre. */
+  export?: ExportJob;
+  /** An export whose graphics are being drawn in the page: its id in `lib/preparing.ts`. */
+  prepId?: string;
+  /** Set on the jobs of another match (`others`). */
+  projectId?: string;
+  projectName?: string;
 }
 
 export interface JobsState {
@@ -45,6 +59,8 @@ export interface JobsState {
   active: Job[];
   /** False until the first answer of the engine. */
   loaded: boolean;
+  /** Exports of the other matches: being prepared, queued, going, or over in the last hour (A1). */
+  others: Job[];
 }
 
 export const isActive = (job: Pick<Job, "status">): boolean => job.status === "pending" || job.status === "running";
@@ -64,6 +80,8 @@ export interface JobSources {
   analyses?: (AnalysisInfo | null)[];
   imports?: ExternalJob[];
   exports?: ExportJob[];
+  /** Exports being prepared in the page, of this match. */
+  preparing?: Preparing[];
 }
 
 /** How many finished jobs of each kind stay in the list. */
@@ -95,17 +113,12 @@ export function collectJobs(sources: JobSources): Job[] {
       status: j.status, progress: j.status === "done" ? 1 : clamp(j.progress), step: j.step ?? "", error: j.error ?? "", page: "gara", finishedAt: j.finished_at,
     });
   }
-  for (const j of sources.exports ?? []) {
-    if (j.status === "queued") continue;   // waiting for the night queue: followed in Gare › Coda
-    jobs.push({
-      id: `export:${j.id}`, kind: "export", rawId: j.id, label: j.name ? `${KIND_NAMES.export} · ${j.name}` : KIND_NAMES.export,
-      status: j.status, progress: j.status === "done" ? 1 : clamp(j.progress), step: (j as { step?: string }).step ?? "", error: j.error ?? "", page: "export",
-      finishedAt: j.finished_at,
-    });
-  }
+  for (const p of sources.preparing ?? []) jobs.push(preparingJob(p));
+  for (const j of sources.exports ?? []) jobs.push(exportJob(j));
   const running = jobs.filter(isActive);
+  const waiting = jobs.filter((j) => j.status === "queued");
   const finished = jobs
-    .filter((j) => !isActive(j))
+    .filter((j) => !isActive(j) && j.status !== "queued")
     .sort((a, b) => (b.finishedAt ?? "").localeCompare(a.finishedAt ?? ""));
   const kept: Job[] = [];
   const perKind = new Map<JobKind, number>();
@@ -115,7 +128,35 @@ export function collectJobs(sources: JobSources): Job[] {
     perKind.set(j.kind, n + 1);
     kept.push(j);
   }
-  return [...running, ...kept];
+  return [...running, ...waiting, ...kept];
+}
+
+/** An export of the engine as a job; queued ones wait for the night queue (Gare › Coda). */
+export function exportJob(j: ExportJob): Job {
+  return {
+    id: `export:${j.id}`, kind: "export", rawId: j.id, label: j.name ? `${KIND_NAMES.export} · ${j.name}` : KIND_NAMES.export,
+    status: j.status, progress: j.status === "done" ? 1 : clamp(j.progress),
+    step: j.status === "queued" ? stepText(j) : j.step ?? "", error: j.error ?? "", page: "editor", finishedAt: j.finished_at, export: j,
+  };
+}
+
+/** An export still drawing its graphics in the page: running, with the share of the bar they take. */
+export function preparingJob(p: Preparing): Job {
+  return {
+    id: `export:${p.id}`, kind: "export", rawId: p.id, label: `${KIND_NAMES.export} · ${p.name}`, status: "running",
+    progress: prepProgress(p.done, p.total, p.share), step: prepText(p.done, p.total), error: "", page: "editor", finishedAt: null, prepId: p.id,
+  };
+}
+
+/** The exports of the matches other than `projectId`: in the engine, or being prepared here. Pure. */
+export function otherJobs(projectId: string, all: MatchExportJob[], prep: Preparing[]): Job[] {
+  const mine = (id: string) => id === projectId;
+  const jobs = [
+    ...prep.filter((p) => !mine(p.projectId)).map((p) => ({ ...preparingJob(p), projectId: p.projectId, projectName: p.projectName })),
+    ...all.filter((j) => !mine(j.project_id)).map((j) => ({ ...exportJob(j), projectId: j.project_id, projectName: j.project_name })),
+  ];
+  const rank = (j: Job) => (isActive(j) ? 0 : j.status === "queued" ? 1 : 2);
+  return jobs.sort((a, b) => rank(a) - rank(b) || (b.finishedAt ?? "").localeCompare(a.finishedAt ?? ""));
 }
 
 /** The jobs that were going in `before` and are over in `after`. Pure. */
@@ -138,7 +179,24 @@ export function jobsSummary(active: Job[]): string {
 export const ACTIVE_MS = 1500;
 export const IDLE_MS = 6000;
 
-const EMPTY: JobsState = { jobs: [], active: [], loaded: false };
+const EMPTY: JobsState = { jobs: [], active: [], loaded: false, others: [] };
+
+// «Apri i lavori» of a notice: the centre of the top bar opens (components/JobsIndicator.tsx).
+const centreListeners = new Set<() => void>();
+export function openJobsCentre(): void {
+  centreListeners.forEach((l) => l());
+}
+export function onOpenJobsCentre(listener: () => void): () => void {
+  centreListeners.add(listener);
+  return () => void centreListeners.delete(listener);
+}
+
+/** True while the centre is open: the exports of the other matches are asked for then too. */
+let centreOpen = false;
+export function setJobsCentreOpen(open: boolean): void {
+  centreOpen = open;
+  if (open) watches.forEach((w) => void w.refresh());
+}
 
 type EndListener = (job: Job, projectId: string) => void;
 const endListeners = new Set<EndListener>();
@@ -156,20 +214,38 @@ class Watch {
   private timer = 0;
   private busy: Promise<void> | null = null;
   private again = false;
+  private offPreparing: (() => void) | null = null;
+  /** The exports of every match, last asked for (A1): kept while nothing asks again. */
+  private all: MatchExportJob[] = [];
+  private askedAll = false;
 
   constructor(readonly projectId: string) {}
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
-    if (this.listeners.size === 1) void this.refresh();
+    if (this.listeners.size === 1) {
+      void this.refresh();
+      // An export starting or drawing its graphics shows at once, without waiting for the engine.
+      this.offPreparing = onPreparing(() => {
+        if (this.state.loaded) this.apply(this.last);
+        this.schedule();
+      });
+    }
     return () => {
       this.listeners.delete(listener);
       if (this.listeners.size === 0) {
         window.clearTimeout(this.timer);
         this.timer = 0;
+        this.offPreparing?.();
+        this.offPreparing = null;
       }
     };
   };
+
+  /** Whether to ask for the exports of every match: at first, while the centre is open, or while one goes. */
+  private wantsAll(): boolean {
+    return !this.askedAll || centreOpen || this.state.others.some((j) => isActive(j) || j.status === "queued");
+  }
 
   snapshot = (): JobsState => this.state;
 
@@ -201,21 +277,29 @@ class Watch {
     const quiet = <T,>(p: Promise<T>, fallback: T) => p.catch(() => fallback);
     // The videos come from whoever has the project on screen; without them, ask (rare: only outside the workspace).
     const videos: NonNullable<JobSources["videos"]> = this.videos ?? (await quiet(api.getProject(id).then((p) => p.videos), [] as Video[]));
-    const [imports, exports, analyses] = await Promise.all([
+    const askAll = this.wantsAll();
+    const [imports, exports, analyses, all] = await Promise.all([
       quiet(api.externalJobs(id), this.last.imports ?? []),
       quiet(api.listExports(id), this.last.exports ?? []),
       Promise.all(videos.map((v) => quiet(api.getAnalysis(id, v.id), null))),
+      askAll ? quiet(api.allExports(), this.all) : Promise.resolve(this.all),
     ]);
+    if (askAll) {
+      this.all = all;
+      this.askedAll = true;
+    }
     this.apply({ videos: this.videos ?? videos, analyses, imports, exports });
   }
 
   private apply(sources: JobSources): void {
     this.last = sources;
-    const jobs = collectJobs(sources);
+    const prep = preparing();
+    const jobs = collectJobs({ ...sources, preparing: prep.filter((p) => p.projectId === this.projectId) });
+    const others = otherJobs(this.projectId, this.all, prep);
     const before = this.state.jobs;
-    const same = this.state.loaded && JSON.stringify(before) === JSON.stringify(jobs);
+    const same = this.state.loaded && JSON.stringify(before) === JSON.stringify(jobs) && JSON.stringify(this.state.others) === JSON.stringify(others);
     if (same) return;
-    this.state = { jobs, active: jobs.filter(isActive), loaded: true };
+    this.state = { jobs, active: jobs.filter(isActive), loaded: true, others };
     this.listeners.forEach((l) => l());
     for (const job of endedJobs(before, jobs)) endListeners.forEach((l) => l(job, this.projectId));
   }
@@ -227,7 +311,7 @@ class Watch {
       // A hidden window does not need the numbers: look again when it comes back.
       if (typeof document !== "undefined" && document.hidden) this.schedule();
       else void this.refresh();
-    }, this.state.active.length ? ACTIVE_MS : IDLE_MS);
+    }, this.state.active.length || this.state.others.some(isActive) ? ACTIVE_MS : IDLE_MS);
   }
 }
 

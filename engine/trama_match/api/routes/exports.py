@@ -120,6 +120,13 @@ def register(app: FastAPI, ctx: Context) -> None:
         return [{**job, "step": jobs.export_step(project_id, job["id"]) if job["status"] == "running" else ""}
                 for job in store.list_exports(project_id)]
 
+    @app.get("/api/exports")
+    def all_exports(recent_s: float = Query(3600, ge=0, le=7 * 86400)) -> list[dict[str, Any]]:
+        """Exports of every match not over yet, plus those over in the last `recent_s` seconds (A1: the job centre
+        shows an export left running on another match)."""
+        return [{**job, "step": jobs.export_step(job["project_id"], job["id"]) if job["status"] == "running" else ""}
+                for job in store.recent_exports(recent_s)]
+
     @app.post("/api/projects/{project_id}/exports/{export_id}/cancel")
     def cancel_export(project_id: str, export_id: str) -> dict[str, Any]:
         """«Annulla»: stops the export queued or running. Nothing of it stays in the destination folder."""
