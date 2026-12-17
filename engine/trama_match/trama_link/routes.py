@@ -175,7 +175,7 @@ def register(
         """«Da partita a lavagna» (R6): a board made from the tracks of an action, saved among the user's boards in
         Trama Board. Only positions in metres: no frames, no names (the interface never puts them in)."""
         if not link.linked:
-            raise HTTPException(409, "Collega prima Trama Match all'account Trama (Gara › Trama).")
+            raise HTTPException(409, "Collega prima Trama Match all'account Trama (Prepara › Trama).")
         title = str(body.get("title", "")).strip()[:200] or "Dalla partita"
         doc = body.get("doc")
         if not isinstance(doc, dict) or doc.get("schema") != "board/2":

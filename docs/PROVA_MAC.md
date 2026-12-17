@@ -218,6 +218,17 @@ Per queste prove apri un montaggio della gara A (o creane uno nuovo con tre o qu
 - **Deve succedere**: il lavoro riparte da solo e arriva in fondo. Nessun processo `ffmpeg` resta acceso dopo la chiusura (Monitoraggio Attività → cerca «ffmpeg»).
 - **Se va storto**: l'avanzamento prima e dopo, se in Monitoraggio Attività resta `ffmpeg`, e il `tail` del log.
 
+### 14b. I quattro passi e l'export (A1)
+- **File**: una gara con un montaggio non vuoto e qualche tag confermato.
+- **Passi**:
+  1. Apri il menu **Vai**: ci sono Prepara ⌘1, Analisi ⌘2, Montaggio ⌘3, Report ⌘4 e nessuna voce Export.
+  2. Menu **File** › «Esporta il montaggio…» (⇧⌘E): si apre il Montaggio con la finestra «Esporta».
+  3. Premi «Esporta», poi subito chiudi la finestra e passa ad Analisi.
+  4. Apri i lavori in background (il cerchio in alto a destra).
+  5. A export finito premi «Mostra nel Finder» nell'avviso.
+- **Deve succedere**: l'export continua anche fuori dal Montaggio e il centro dei lavori lo mostra con la percentuale; il Finder si apre sulla cartella del file.
+- **Se va storto**: schermata del menu o del centro dei lavori e il `tail` del log.
+
 ---
 
 ## La notte
@@ -226,7 +237,7 @@ Per queste prove apri un montaggio della gara A (o creane uno nuovo con tre o qu
 - **File**: due o tre gare senza pre-analisi, più un montaggio da esportare.
 - **Passi** (la sera):
   1. In **Gare** apri «Coda». Con il pulsante delle pre-analisi di più gare aggiungi le due o tre gare.
-  2. Nell'editor, sul montaggio, premi «Metti in coda» invece di esportare.
+  2. Nel Montaggio premi «Esporta…» e nella finestra «Metti in coda» invece di «Esporta».
   3. Avvia la coda e lascia il Mac acceso, attaccato alla corrente, con il coperchio aperto.
   4. Dopo qualche minuto, nel Terminale:
 
@@ -294,5 +305,6 @@ Copiala in un messaggio e riempila; per ogni ❌ aggiungi quello che chiede la p
 | 12 | Report FP/FNP e FotMob | | |
 | 13 | Collegamento a Trama | | |
 | 14 | Chiusura durante un'analisi | | |
+| 14b | I quattro passi e l'export | | |
 | 15 | Coda della notte | | |
 | 16–20 | Script (facoltativi) | | |

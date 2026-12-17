@@ -21,7 +21,7 @@ log = logging.getLogger("trama_match.menus")
 
 COMMANDS = (
     "projects:new", "projects:list", "projects:import", "projects:export",
-    "go:gara", "go:analisi", "go:editor", "go:export", "go:report",
+    "go:gara", "go:analisi", "go:editor", "go:report",
     "analisi:propose", "analisi:rules", "analisi:team", "analisi:codebook", "analisi:export",
     "analisi:mode", "analisi:ai",
     "editor:new", "editor:export",
@@ -95,14 +95,13 @@ def build_menu(send: Callable[[str], None], home: Path, log_file: Path | None = 
             command("Esporta la gara…", "projects:export"),
             MenuSeparator(),
             command("Esporta i tag…", "analisi:export"),
-            command("Vai all'export del montaggio", "go:export"),
+            command("Esporta il montaggio…", "editor:export"),
         ]),
         Menu("Vai", [
-            command("Gara", "go:gara", "cmd+1"),
+            command("Prepara", "go:gara", "cmd+1"),
             command("Analisi", "go:analisi", "cmd+2"),
-            command("Editor", "go:editor", "cmd+3"),
-            command("Export", "go:export", "cmd+4"),
-            command("Report", "go:report", "cmd+5"),
+            command("Montaggio", "go:editor", "cmd+3"),
+            command("Report", "go:report", "cmd+4"),
             MenuSeparator(),
             command("Cerca un comando o una gara…", "app:palette", "cmd+k"),
         ]),

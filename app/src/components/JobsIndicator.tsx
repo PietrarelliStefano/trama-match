@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
+import { ExportFiles, ExportHistoryDialog, RevealButton } from "../editor/ExportHistory";
 import { dateTimeLabel } from "../lib/dates";
-import { isActive, jobsSummary, refreshJobs, type Job, type JobsState } from "../lib/jobs";
-import type { Page } from "../lib/router";
+import { isActive, jobsSummary, onOpenJobsCentre, refreshJobs, setJobsCentreOpen, type Job, type JobsState } from "../lib/jobs";
+import { notify } from "../lib/notify";
+import { cancelPreparing } from "../lib/preparing";
+import { navigate, PAGE_LABELS, type Page } from "../lib/router";
 import "./JobsIndicator.css";
 
 interface Props {
@@ -13,25 +16,34 @@ interface Props {
 }
 
 const STATUS: Record<Job["status"], string> = {
+  queued: "In coda per la notte",
   pending: "In coda",
   running: "In corso",
   done: "Finito",
   error: "Non riuscito",
   cancelled: "Annullato",
 };
-const PAGE_NAMES: Record<Page, string> = { gara: "Gara", analisi: "Analisi", editor: "Editor", export: "Export", report: "Report" };
-
 /**
  * The background jobs of the open match, in the top bar: a small ring while something runs (with the share done),
  * and on click the list — running and just finished — each with its progress and the page where it lives.
+ * Exports (A1) have their whole life here: preparing the graphics, queued for the night, going, and once over
+ * their files, «Mostra nel Finder» and «Togli»; those of the other matches are under «Altre gare».
  */
 export function JobsIndicator({ projectId, state, onOpen }: Props) {
   const [open, setOpen] = useState(false);
+  const [history, setHistory] = useState(false);
   const box = useRef<HTMLDivElement>(null);
-  const { jobs, active } = state;
+  const { jobs, active, others } = state;
   const failed = jobs.filter((j) => j.status === "error").length;
   const overall = active.length ? active.reduce((sum, j) => sum + j.progress, 0) / active.length : 0;
   const summary = jobsSummary(active);
+
+  // «Apri i lavori» of a notice opens the list; while open, the other matches are asked for too.
+  useEffect(() => onOpenJobsCentre(() => setOpen(true)), []);
+  useEffect(() => {
+    setJobsCentreOpen(open);
+    return () => setJobsCentreOpen(false);
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -53,10 +65,25 @@ export function JobsIndicator({ projectId, state, onOpen }: Props) {
   }, [open]);
 
   const cancel = async (job: Job) => {
-    if (job.kind === "import") await api.cancelExternalJob(projectId, job.rawId).catch(() => undefined);
-    if (job.kind === "export") await api.cancelExport(projectId, job.rawId).catch(() => undefined);
+    const match = job.projectId ?? projectId;
+    if (job.prepId) cancelPreparing(job.prepId);
+    else if (job.kind === "import") await api.cancelExternalJob(match, job.rawId).catch(() => undefined);
+    else if (job.kind === "export") await api.cancelExport(match, job.rawId).catch(() => undefined);
     void refreshJobs(projectId);
   };
+  const remove = async (job: Job) => {
+    const match = job.projectId ?? projectId;
+    await api.deleteExport(match, job.rawId).catch((e: Error) => notify(e.message, { tone: "error" }));
+    void refreshJobs(projectId);
+  };
+  const row = (job: Job) => (
+    <JobRow key={job.id} job={job} projectId={projectId} onCancel={cancel} onRemove={remove}
+      onOpen={() => {
+        setOpen(false);
+        if (job.projectId) navigate({ screen: "project", projectId: job.projectId, page: job.page });
+        else onOpen(job.page, job);
+      }} />
+  );
 
   const title = summary || (failed ? `${failed === 1 ? "Un lavoro non riuscito" : `${failed} lavori non riusciti`}` : "Lavori in background: niente in corso");
   return (
@@ -84,42 +111,65 @@ export function JobsIndicator({ projectId, state, onOpen }: Props) {
               Qui compaiono la preparazione dei video, la pre-analisi AI, le importazioni e gli export di questa gara, con l'avanzamento.
             </p>
           )}
-          <ul className="jobs-list">
-            {jobs.map((job) => (
-              <li key={job.id} className={`jobs-row ${job.status}`}>
-                <div className="jobs-row-top">
-                  <span className="jobs-label" title={job.label}>{job.label}</span>
-                  <span className={`badge tabular${job.status === "done" ? " ok" : job.status === "error" ? " danger" : isActive(job) ? " warn" : ""}`}>
-                    {job.status === "running" ? `${Math.round(job.progress * 100)}%` : STATUS[job.status]}
-                  </span>
-                </div>
-                {isActive(job) && (
-                  <div className="progress" aria-label={`${job.label}: ${Math.round(job.progress * 100)}%`}>
-                    <i style={{ width: `${Math.round(job.progress * 100)}%` }} />
-                  </div>
-                )}
-                {job.status === "error" && job.error && <div className="jobs-error">{job.error}</div>}
-                <div className="jobs-row-foot">
-                  <span className="muted">{!isActive(job) && job.finishedAt ? dateTimeLabel(job.finishedAt) : ""}</span>
-                  {isActive(job) && (job.kind === "import" || job.kind === "export") && (
-                    <button className="btn ghost sm bordered" onClick={() => void cancel(job)}>Annulla</button>
-                  )}
-                  <button
-                    className="btn ghost sm bordered"
-                    onClick={() => {
-                      setOpen(false);
-                      onOpen(job.page, job);
-                    }}
-                  >
-                    Apri {PAGE_NAMES[job.page]}
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ul>
+          <ul className="jobs-list">{jobs.map(row)}</ul>
+          {others.length > 0 && (
+            <>
+              <div className="jobs-head jobs-others"><strong>Altre gare</strong></div>
+              <ul className="jobs-list">{others.map(row)}</ul>
+            </>
+          )}
+          <div className="jobs-foot">
+            <button className="btn ghost sm" onClick={() => { setOpen(false); setHistory(true); }}>Tutti gli export…</button>
+          </div>
         </div>
       )}
+      {history && <ExportHistoryDialog projectId={projectId} onClose={() => { setHistory(false); void refreshJobs(projectId); }} />}
     </div>
+  );
+}
+
+function JobRow({ job, projectId, onCancel, onRemove, onOpen }: {
+  job: Job;
+  projectId: string;
+  onCancel: (job: Job) => void;
+  onRemove: (job: Job) => void;
+  onOpen: () => void;
+}) {
+  const percent = Math.round(job.progress * 100);
+  const match = job.projectId ?? projectId;
+  const exp = job.export;
+  const canCancel = (isActive(job) || job.status === "queued") && (job.kind === "import" || job.kind === "export");
+  const label = job.projectName ? `${job.label} · ${job.projectName}` : job.label;
+  return (
+    <li className={`jobs-row ${job.status}`}>
+      <div className="jobs-row-top">
+        <span className="jobs-label" title={label}>{label}</span>
+        <span className={`badge tabular${job.status === "done" ? " ok" : job.status === "error" ? " danger" : ""}`}>
+          {job.status === "running" ? `${percent}%` : STATUS[job.status]}
+        </span>
+      </div>
+      {isActive(job) && (
+        <div className="progress" aria-label={`${job.label}: ${percent}%`}>
+          <i style={{ width: `${percent}%` }} />
+        </div>
+      )}
+      {(isActive(job) || job.status === "queued") && job.step && <div className="muted jobs-step tabular">{job.step}</div>}
+      {job.status === "error" && job.error && <div className="jobs-error">{job.error}</div>}
+      {job.status === "done" && exp && <ExportFiles projectId={match} job={exp} />}
+      <div className="jobs-row-foot">
+        <span className="muted">{!isActive(job) && job.finishedAt ? dateTimeLabel(job.finishedAt) : ""}</span>
+        {canCancel && (
+          <button className="btn ghost sm bordered" onClick={() => onCancel(job)}>Annulla</button>
+        )}
+        {job.status === "done" && exp && <RevealButton projectId={match} job={exp} />}
+        {exp && !isActive(job) && job.status !== "queued" && (
+          <button className="btn ghost sm" onClick={() => onRemove(job)} title="Toglie dall'elenco; i file restano">Togli</button>
+        )}
+        <button className="btn ghost sm bordered" onClick={onOpen}>
+          {job.projectId ? "Apri la gara" : `Apri ${PAGE_LABELS[job.page]}`}
+        </button>
+      </div>
+    </li>
   );
 }
 

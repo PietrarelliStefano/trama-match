@@ -23,3 +23,8 @@
 .jobs-row-foot { display: flex; align-items: center; gap: 6px; }
 .jobs-row-foot .muted { margin-right: auto; font-size: var(--fs-xs); }
 .jobs-error { color: var(--danger); overflow-wrap: anywhere; }
+.jobs-step { font-size: var(--fs-xs); }
+.jobs-row-foot { flex-wrap: wrap; }
+.jobs-others { padding-top: 4px; border-top: 1px solid var(--line); }
+.jobs-foot { display: flex; justify-content: flex-end; }
+.jobs-row .job-files { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: var(--fs-xs); }

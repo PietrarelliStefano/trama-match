@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import threading
+import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -195,3 +197,37 @@ def test_folder_that_cannot_be_written(tmp_path: Path, monkeypatch):
     assert "Non si può scrivere" in export_folder_problem(locked, tmp_path / "x")
     assert "Non si può creare" in export_folder_problem(locked / "Nuova", tmp_path / "x")
     assert export_folder_problem(tmp_path / "ok", tmp_path / "x") == ""
+
+
+def test_exports_of_every_match_for_the_job_centre(client, tmp_path: Path):
+    """A1: GET /api/exports lists what is not over in every match, plus what ended recently, with the match."""
+    store = client.app.state.store
+    a = client.post("/api/projects", json={"home_name": "Casa", "away_name": "Ospite"}).json()
+    b = client.post("/api/projects", json={"home_name": "Roma", "away_name": "Lazio"}).json()
+    running = store.create_export(a["id"], "Uscite", "sequence", str(tmp_path / "out"), {})
+    store.set_export_state(a["id"], running["id"], status="running", progress=0.4)
+    queued = store.create_export(a["id"], "Notte", "clips", str(tmp_path / "out"), {})
+    store.set_export_state(a["id"], queued["id"], status="queued")
+    done = store.create_export(b["id"], "Fatto", "sequence", str(tmp_path / "out"), {})
+    store.set_export_state(b["id"], done["id"], status="done", progress=1)
+    old = store.create_export(b["id"], "Vecchio", "sequence", str(tmp_path / "out"), {})
+    store.set_export_state(b["id"], old["id"], status="done", progress=1)
+    with store._closing(b["id"]) as conn, conn:
+        conn.execute("UPDATE export_job SET finished_at='2026-01-01T00:00:00+00:00' WHERE id=?", (old["id"],))
+    # A broken match does not hide the others.
+    broken = store.root / "rotta"
+    broken.mkdir()
+    (broken / "project.db").write_bytes(b"not a database")
+
+    listed = client.get("/api/exports").json()
+    by_id = {e["id"]: e for e in listed}
+    assert set(by_id) == {running["id"], queued["id"], done["id"]}
+    assert by_id[running["id"]]["project_id"] == a["id"]
+    assert by_id[running["id"]]["project_name"] == a["name"]
+    assert by_id[done["id"]]["project_name"] == b["name"]
+    assert "plan" not in by_id[done["id"]]
+    ten_minutes_ago = datetime.fromtimestamp(time.time() - 600, timezone.utc).isoformat(timespec="seconds")
+    with store._closing(b["id"]) as conn, conn:
+        conn.execute("UPDATE export_job SET finished_at=? WHERE id=?", (ten_minutes_ago, done["id"]))
+    assert {e["id"] for e in client.get("/api/exports", params={"recent_s": 60}).json()} == {running["id"], queued["id"]}
+    assert client.get("/api/exports", params={"recent_s": -1}).status_code == 422

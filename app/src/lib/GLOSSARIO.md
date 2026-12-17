@@ -23,7 +23,8 @@ Chi scrive un'etichetta, un avviso o un titolo usa queste; il codice resta in in
 | **lavoro** (in background) | job, processo, task | Preparazione del video, pre-analisi, importazione, export. Indicatore «Lavori in background» nella barra. |
 | **Gol** | Goal | Ovunque, anche nelle tabelle del PDF. |
 | **report** | relazione, dossier | |
-| **export** / **Esporta** | render, salva video | Sostantivo «export» (pagina Export, «export completato»), verbo «Esporta». |
+| **export** / **Esporta** | render, salva video | Sostantivo «export» («export completato», «Tutti gli export…»), verbo «Esporta». Non c'è più una pagina Export (A1, 17/12/2026): si esporta dalla finestra «Esporta» del Montaggio. |
+| **Prepara**, **Analisi**, **Montaggio**, **Report** | Gara (come pagina), Editor, Export | I quattro passi di una gara (A1, ⌘1…⌘4). «Gara» resta l'oggetto; la sua pagina iniziale è «Prepara» («in Prepara», «Prepara › Dati esterni»). |
 
 ## Azioni
 

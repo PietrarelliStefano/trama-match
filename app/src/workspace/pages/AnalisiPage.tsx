@@ -1,4 +1,6 @@
 import { ArrowLeftRight, Redo2, Undo2 } from "lucide-react";
+import { ExportDialog as VideoExportDialog } from "../../editor/ExportDialog";
+import type { TagPreset } from "../../editor/exportChoice";
 import { Icon } from "../../components/Icon";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAnalisiView } from "./analisiView";
@@ -71,8 +73,8 @@ export function AnalisiPage({ project, onChange, goToGara }: Props) {
     return (
       <div className="placeholder">
         <h2>Nessun video pronto</h2>
-        <p className="muted">Collega il video della partita nella pagina Gara per iniziare l'analisi.</p>
-        <button className="btn primary" onClick={goToGara}>Vai a Gara</button>
+        <p className="muted">Collega il video della partita in Prepara per iniziare l'analisi.</p>
+        <button className="btn primary" onClick={goToGara}>Vai a Prepara</button>
       </div>
     );
   }
@@ -151,6 +153,8 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
   const recent = useRef<string[]>([]);
   const [proposalId, setProposalId] = useState<string | null>(null);
   const [dialog, setDialog] = useState<"" | "players" | "export" | "editor" | "heatmap" | "rules" | "ranking">("");
+  // «Clip dai tag…» of Rivedere (A1): the export window on the tags of the filter.
+  const [clipTags, setClipTags] = useState<TagPreset | null>(null);
   // The weights of the order of importance (and «Usa le mie scelte»), one file per installation like the rules.
   const [rankChoice, setRankChoice] = useState<RankingChoice>(DEFAULT_CHOICE);
   const [rankScope, setRankScope] = useState<RankScope>("match");
@@ -812,6 +816,7 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
               canPropose={!!analysis.data}
               proposing={proposing}
               selectedId={selectedId ?? proposalId}
+              onExportTags={setClipTags}
               onSelect={(ev) => {
                 if (!ev) showProposal(null);
                 else if (ev.status === "proposed") showProposal(ev);
@@ -987,6 +992,7 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
           onClose={() => setDialog("")}
         />
       )}
+      {clipTags && <VideoExportDialog project={project} source="tags" preset={clipTags} onClose={() => setClipTags(null)} />}
       {dialog === "editor" && (
         <CodebookEditor
           settings={settings}
@@ -1018,7 +1024,7 @@ function LiveClock({ getTime, video }: { getTime: () => number; video: Project["
     return () => cancelAnimationFrame(raf);
   }, [getTime, video]);
   return (
-    <span className="live-clock mono" title={video.kickoff_offset == null ? "Imposta il calcio d'inizio nella pagina Gara per vedere il minuto di gioco" : "Minuto di gioco"}>
+    <span className="live-clock mono" title={video.kickoff_offset == null ? "Imposta il calcio d'inizio in Prepara per vedere il minuto di gioco" : "Minuto di gioco"}>
       <span ref={el} />
     </span>
   );

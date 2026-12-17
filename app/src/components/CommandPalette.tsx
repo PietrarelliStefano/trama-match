@@ -60,7 +60,7 @@ export function CommandPalette({ route, onClose }: Props) {
     } else if (projectId) {
       const target = videos ? minuteTarget(videos.filter((v) => v.ready), item.minute) : null;
       if (!target) {
-        notify(`Non so dov'è il minuto ${minuteLabel(item.minute)} nel video: imposta il calcio d'inizio (e l'inizio del 2° tempo) nella pagina Gara.`, { tone: "warn" });
+        notify(`Non so dov'è il minuto ${minuteLabel(item.minute)} nel video: imposta il calcio d'inizio (e l'inizio del 2° tempo) in Prepara.`, { tone: "warn" });
         return;
       }
       requestSeek({ projectId, ...target });

@@ -43,7 +43,7 @@ def period_starts(videos: list[dict[str, Any]], periods: set[int]) -> dict[int, 
     missing = sorted(periods - set(out))
     if missing:
         what = " e ".join("del calcio d'inizio" if p == 1 else f"dell'inizio del {p}° tempo" for p in missing)
-        raise SyncError(f"Nella pagina Gara manca il segno {what}: servono per mettere i dati al punto giusto del video.")
+        raise SyncError(f"In Prepara manca il segno {what}: servono per mettere i dati al punto giusto del video.")
     return out
 
 

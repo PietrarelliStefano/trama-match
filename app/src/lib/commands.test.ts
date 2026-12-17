@@ -13,7 +13,7 @@ function setup(start: Route) {
   };
   return { bus: new CommandBus(env), state };
 }
-const inProject = (page: "gara" | "analisi" | "editor" | "export" | "report" = "gara"): Route => ({ screen: "project", projectId: "p1", page });
+const inProject = (page: "gara" | "analisi" | "editor" | "report" = "gara"): Route => ({ screen: "project", projectId: "p1", page });
 
 describe("comandi del menu", () => {
   it("conosce solo i suoi comandi", () => {
@@ -57,7 +57,7 @@ describe("comandi del menu", () => {
     const { bus, state } = setup(inProject("analisi"));
     bus.run("analisi:export");
     state.timers.forEach((t) => t());
-    expect(state.notices).toEqual(["Collega prima il video nella pagina Gara."]);
+    expect(state.notices).toEqual(["Collega prima il video in Prepara."]);
     bus.register("analisi:export", () => state.notices.push("troppo tardi"));
     expect(state.notices).toHaveLength(1);        // the wait is over
   });
@@ -152,6 +152,14 @@ describe("comandi di Montaggio, Report e Aiuto", () => {
     for (const id of COMMANDS) expect(COMMAND_INFO[id].label, id).toBeTruthy();
     const keys = COMMANDS.map((id) => COMMAND_INFO[id].keys).filter(Boolean);
     expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  it("le pagine sono i quattro passi, ⌘1…⌘4, e l'export non è più una pagina (A1)", () => {
+    expect(COMMANDS.filter((id) => id.startsWith("go:"))).toEqual(["go:gara", "go:analisi", "go:editor", "go:report"]);
+    expect(["go:gara", "go:analisi", "go:editor", "go:report"].map((id) => COMMAND_INFO[id as "go:gara"].keys)).toEqual(["⌘1", "⌘2", "⌘3", "⌘4"]);
+    expect(COMMAND_INFO["go:gara"].label).toBe("Vai a Prepara");
+    expect(COMMAND_INFO["go:editor"].label).toBe("Vai al Montaggio");
+    expect(isCommand("go:export")).toBe(false);
   });
 
   it("un comando del montaggio porta all'Editor e parte quando la pagina lo registra", () => {

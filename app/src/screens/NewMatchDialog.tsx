@@ -154,7 +154,7 @@ export function NewMatchDialog({ onCreated, onClose, initialVideo }: Props) {
           <p className={`hint ${chosen ? "" : "muted"}`}>
             {chosen
               ? `Riconosciuta: ${chosen.home} – ${chosen.away}${chosen.home_goals != null ? ` ${chosen.home_goals}-${chosen.away_goals}` : ""}, ${chosen.league_name}. Alla creazione arrivano anche rose, cambi, minuti e loghi.`
-              : video.guess.error ?? "Partita non riconosciuta dal nome del file: completa i dati qui sotto (le rose si cercano poi dalla pagina Gara)."}
+              : video.guess.error ?? "Partita non riconosciuta dal nome del file: completa i dati qui sotto (le rose si cercano poi da Prepara)."}
           </p>
         )}
         <div className="team-row">

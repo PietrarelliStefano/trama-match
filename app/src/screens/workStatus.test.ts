@@ -16,7 +16,7 @@ describe("prossimo passo della gara", () => {
     expect(step({ analysis: "done", proposals: 397 })).toMatchObject({ key: "proposals", label: "397 proposte da rivedere", page: "analisi", view: "review" });
     expect(step({ analysis: "none" })).toMatchObject({ key: "analysis", view: "ai" });
     expect(step({ analysis: "done", tags: 120 })).toMatchObject({ key: "montage", label: "Crea il montaggio", page: "editor" });
-    expect(step({ analysis: "done", tags: 120, sequences: 1 })).toMatchObject({ key: "export", page: "export" });
+    expect(step({ analysis: "done", tags: 120, sequences: 1 })).toMatchObject({ key: "export", page: "editor", dialog: "export" });
     expect(step({ analysis: "done", tags: 120, sequences: 1, exports: 2 })).toMatchObject({ key: "report", page: "report" });
     expect(step({ analysis: "done", tags: 120, sequences: 1, exports: 2, reports: 1 })).toBeNull();
   });

@@ -223,7 +223,7 @@ function LineupFields({ card, teams, look, hasRoster, onLineup, onLineupReset }:
     <>
       {!hasRoster && blank && (
         <p className="notice ei-note" id="ei-lineup-empty">
-          {teams[look.side]} non ha ancora una rosa. Importa le rose nella pagina Gara e poi premi «Rileggi dalla rosa»; intanto puoi scrivere numeri e cognomi a mano.
+          {teams[look.side]} non ha ancora una rosa. Importa le rose in Prepara e poi premi «Rileggi dalla rosa»; intanto puoi scrivere numeri e cognomi a mano.
         </p>
       )}
       {card.side !== look.side && (
@@ -277,7 +277,7 @@ function LineupFields({ card, teams, look, hasRoster, onLineup, onLineupReset }:
       </div>
       <div className="ei-section">
         <div className="ei-buttons">
-          <button id="ei-lineup-reset" className="btn sm" onClick={onLineupReset} title="Rifà il cartello dalla rosa della pagina Gara: titolari, panchina, modulo e posti. Le modifiche fatte qui si perdono (si può annullare).">Rileggi dalla rosa</button>
+          <button id="ei-lineup-reset" className="btn sm" onClick={onLineupReset} title="Rifà il cartello dalla rosa di Prepara: titolari, panchina, modulo e posti. Le modifiche fatte qui si perdono (si può annullare).">Rileggi dalla rosa</button>
         </div>
       </div>
     </>

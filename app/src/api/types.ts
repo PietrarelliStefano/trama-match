@@ -277,6 +277,12 @@ export interface ExportJob {
   finished_at: string | null;
 }
 
+/** An export with its match (`GET /api/exports`, A1). */
+export interface MatchExportJob extends ExportJob {
+  project_id: string;
+  project_name: string;
+}
+
 export interface AiStatus {
   installed: boolean;
   folder: string;

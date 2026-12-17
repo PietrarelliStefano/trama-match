@@ -30,6 +30,8 @@ import { useCommands } from "../../lib/useCommands";
 import type { BoxSample } from "../../editor/playerMask";
 import { ConfirmDialog, Dialog } from "../../components/Dialog";
 import { FileBrowser } from "../../components/FileBrowser";
+import { ExportDialog } from "../../editor/ExportDialog";
+import { useExportRequest } from "../../lib/exportRequest";
 import { formatTime } from "../../lib/format";
 import { isTyping } from "../../lib/keys";
 import "../../editor/Editor.css";
@@ -44,7 +46,7 @@ function ownsArrows(target: EventTarget | null): boolean {
 /** One undo step for repeated changes of the same properties of the same thing. */
 const coalesce = (what: string, patch: object, label?: string): EditOptions => ({ coalesce: `${what}:${Object.keys(patch).sort().join(",")}`, label });
 
-export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "analisi" | "export") => void }) {
+export function EditorPage({ project }: { project: Project }) {
   const seq = useSequences(project.id);
   const viewer = useRef<ViewerHandle>(null);
   const [events, setEvents] = useState<TagEvent[]>([]);
@@ -60,6 +62,8 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
   const [selectedGraphicId, setSelectedGraphicId] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  // The export window (A1: once the Export page); `tags` when it starts from «Clip dai tag».
+  const [exporting, setExporting] = useState<null | { source?: "tags" }>(null);
   const [trackingId, setTrackingId] = useState<string | null>(null);
   const [trackBusy, setTrackBusy] = useState(false);
   const [trackStatus, setTrackStatus] = useState("");
@@ -149,6 +153,13 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
 
   const placed = useMemo(() => layout(seq.doc), [seq.doc]);
   const total = totalLength(placed);
+  /** «Esporta…», ⇧⌘E, the menu: the window reads the montage from the engine, so the last change goes first. */
+  const openExport = async (source?: "tags") => {
+    if (!total && !entries.length) return void notify("Né clip nel montaggio né tag confermati da esportare.");
+    await seq.flush();
+    // An empty montage leaves only «Clip dai tag».
+    setExporting({ source: source ?? (total ? undefined : "tags") });
+  };
   const colors = useMemo(() => {
     const byEvent = new Map(entries.map((e) => [e.ev.id, e.color]));
     return new Map(seq.doc.items.map((it) => [it.id, it.kind === "clip" && it.event_id ? (byEvent.get(it.event_id) ?? "var(--muted)") : "var(--muted)"]));
@@ -524,13 +535,10 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
   // The same from the menu bar and the command palette (Montaggio).
   useCommands({
     "editor:new": () => void seq.create(`Montaggio ${(seq.list?.length ?? 0) + 1}`),
-    "editor:export": async () => {
-      if (!total) return void notify("Il montaggio è vuoto: aggiungi clip prima di esportare.");
-      // Export reads the montage from the engine: the last change must be there first.
-      await seq.flush();
-      goTo("export");
-    },
+    "editor:export": () => void openExport(),
   }, !!seq.list);
+  // The old Export address, the «next step» and the menu ask for the window from outside (lib/exportRequest.ts).
+  useExportRequest((request) => void openExport(request.source), !!seq.list);
 
   useEffect(() => {
     if (!cardMenu) return;
@@ -632,7 +640,7 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
                     <b>Formazione</b>
                     <span className="muted">{hasRoster
                       ? "Gli undici sul campo, panchina e allenatore, prima della clip alla testina"
-                      : "Questa squadra non ha ancora una rosa (si importa nella pagina Gara): undici vuoto da scrivere a mano"}</span>
+                      : "Questa squadra non ha ancora una rosa (si importa in Prepara): undici vuoto da scrivere a mano"}</span>
                   </button>
                 </div>
               )}
@@ -857,11 +865,14 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
           <span className="muted seq-save">{seq.error ? <button className="btn ghost sm danger" onClick={() => void seq.retry()}>Non salvato · Riprova</button> : seq.saving ? "Salvataggio…" : "Salvato"}</span>
           <button className="btn ghost bordered sm" onClick={seq.undo} disabled={!seq.canUndo} title={`Annulla${seq.undoLabel ? `: ${seq.undoLabel}` : ""} (⌘Z)`} aria-label={`Annulla${seq.undoLabel ? `: ${seq.undoLabel}` : ""} (⌘Z)`}><Icon icon={Undo2} /></button>
           <button className="btn ghost bordered sm" onClick={seq.redo} disabled={!seq.canRedo} title={`Ripeti${seq.redoLabel ? `: ${seq.redoLabel}` : ""} (⇧⌘Z)`} aria-label={`Ripeti${seq.redoLabel ? `: ${seq.redoLabel}` : ""} (⇧⌘Z)`}><Icon icon={Redo2} /></button>
-          <button className="btn sm primary" onClick={async () => {
-            // Export reads the montage from the engine: the last change must be there first.
-            await seq.flush();
-            goTo("export");
-          }} disabled={!total}>Esporta…</button>
+          <button
+            className="btn sm primary"
+            onClick={() => void openExport()}
+            disabled={!total && !entries.length}
+            title={!total && !entries.length ? "Né clip nel montaggio né tag confermati da esportare" : total ? "Esporta il montaggio o le sue clip (⇧⌘E)" : "Il montaggio è vuoto: si possono esportare le clip dai tag (⇧⌘E)"}
+          >
+            Esporta…
+          </button>
           <span className="seq-divider" aria-hidden />
           <button className="btn ghost bordered sm danger" onClick={() => setConfirmDelete(true)}>Elimina montaggio</button>
         </div>
@@ -895,6 +906,8 @@ export function EditorPage({ project, goTo }: { project: Project; goTo: (page: "
       </section>
 
       {picking && <FileBrowser title="Clip esterna" onPick={(path) => void importExternal(path)} onClose={() => setPicking(false)} />}
+
+      {exporting && <ExportDialog project={project} source={exporting.source} onClose={() => setExporting(null)} />}
 
       {confirmDelete && (
         <ConfirmDialog

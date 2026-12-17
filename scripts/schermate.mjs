@@ -162,7 +162,6 @@ try {
     ["02d-gara-importata", `#/p/${imported.id}/gara`],
     ["03-analisi", `#/p/${project.id}/analisi`],
     ["05-editor", `#/p/${project.id}/editor`],
-    ["06-export", `#/p/${project.id}/export`],
     ["07-report", `#/p/${project.id}/report`],
   ];
   // Every page also at 1440 px (PIANO_MATCH_3.md), the width where a capped page left empty bands at the sides (EM6).
@@ -242,6 +241,35 @@ try {
         }
       }
       if (name === "05-editor") {
+        // A1: no Export page; the window of the Montaggio (empty montage → «Clip dai tag»).
+        try {
+          await page.getByRole("button", { name: /^Esporta…/ }).first().click({ timeout: 10000 });
+          await page.locator(".export-dialog").first().waitFor({ timeout: 10000 });
+          await page.waitForTimeout(500);
+          await shot(page, `06-export-finestra-${suffix}`);
+          await page.keyboard.press("Escape");
+        } catch (e) {
+          problems.push(`06-export-finestra-${suffix}: la finestra di export non si apre (${e.message.split("\n")[0]})`);
+        }
+        // The job centre with an export going here, one done, one queued for the night and one of another match.
+        const job = (id, status, extra = {}) => ({ id, name: `Montaggio ${id}`, mode: "sequence", status, progress: 0.46, step: "Unione delle clip",
+          folder: "/Users/analista/Movies", outputs: status === "done" ? ["/Users/analista/Movies/Costruzione dal basso.mp4"] : [], error: "",
+          created_at: "2026-12-17T18:00:00+00:00", finished_at: status === "done" ? "2026-12-17T18:05:00+00:00" : null, ...extra });
+        await page.route(`**/api/projects/${project.id}/exports`, (route) => route.fulfill({ json: [
+          job("Pressing alto", "running"), job("Notte", "queued"), job("Costruzione dal basso", "done"),
+        ] }));
+        await page.route("**/api/exports?*", (route) => route.fulfill({ json: [
+          job("Palle inattive", "running", { progress: 0.2, project_id: bare.id, project_name: "Lecce – Pisa" }),
+        ] }));
+        await page.reload();
+        await page.waitForLoadState("networkidle");
+        await page.waitForTimeout(800);
+        await page.locator(".jobs-btn").first().click();
+        await page.waitForTimeout(600);
+        await shot(page, `06b-centro-lavori-${suffix}`);
+        await page.keyboard.press("Escape");
+        await page.unroute(`**/api/projects/${project.id}/exports`);
+        await page.unroute("**/api/exports?*");
         const help = page.getByRole("button", { name: "Come si usa il montaggio" }).first();
         if (await help.count()) {
           await help.click();
@@ -256,6 +284,14 @@ try {
           await review.click();
           await page.waitForTimeout(600);
           await shot(page, `04-analisi-rivedere-${suffix}`);
+          // A1: «Clip dai tag…» on the confirmed tags of the filter.
+          const clips = page.getByRole("button", { name: "Clip dai tag…" }).first();
+          if (await clips.count()) {
+            await clips.click();
+            await page.waitForTimeout(600);
+            await shot(page, `04b-rivedere-clip-dai-tag-${suffix}`);
+            await page.keyboard.press("Escape");
+          } else problems.push(`04b-rivedere-clip-dai-tag-${suffix}: manca «Clip dai tag…»`);
         }
       }
     }

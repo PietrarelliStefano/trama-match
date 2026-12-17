@@ -44,10 +44,13 @@ def test_every_item_runs_a_known_command_or_the_engine_s_own_action(tmp_path):
     assert {"projects:new", "go:analisi", "analisi:rules", "help:shortcuts"} <= set(sent)
 
 
-def test_vai_has_the_five_pages_with_command_1_to_5(tmp_path):
+def test_vai_has_the_four_steps_with_command_1_to_4(tmp_path):
+    """A1: Prepara · Analisi · Montaggio · Report; Export is a window of the Montaggio, not a page."""
     vai = next(m for m in menus.build_menu(lambda c: None, tmp_path) if m.title == "Vai")
     assert [(i.title, i.shortcut) for i in vai.items if hasattr(i, "shortcut")][:5] == [
-        ("Gara", "cmd+1"), ("Analisi", "cmd+2"), ("Editor", "cmd+3"), ("Export", "cmd+4"), ("Report", "cmd+5")]
+        ("Prepara", "cmd+1"), ("Analisi", "cmd+2"), ("Montaggio", "cmd+3"), ("Report", "cmd+4"),
+        ("Cerca un comando o una gara…", "cmd+k")]
+    assert "go:export" not in menus.COMMANDS
 
 
 def test_no_two_items_share_a_shortcut(tmp_path):

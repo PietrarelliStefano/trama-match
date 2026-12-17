@@ -9,7 +9,8 @@ import { formatDate } from "../lib/format";
 import { commands } from "../lib/commands";
 import { onJobEnd, useJobs, type Job } from "../lib/jobs";
 import { notify } from "../lib/notify";
-import { navigate, PAGES, type Page } from "../lib/router";
+import { navigate, PAGE_LABELS, PAGES, type Page } from "../lib/router";
+import { requestExport } from "../lib/exportRequest";
 import { useCommands } from "../lib/useCommands";
 import { BrandMark } from "../components/BrandMark";
 import { PageErrorBoundary } from "../components/PageErrorBoundary";
@@ -17,7 +18,6 @@ import { nextStep, type NextStep } from "../screens/workStatus";
 import { ExportMatchDialog } from "../screens/MatchTransfer";
 import { AnalisiPage } from "./pages/AnalisiPage";
 import { EditorPage } from "./pages/EditorPage";
-import { ExportPage } from "./pages/ExportPage";
 import { summaryText } from "./pages/ExternalDataPanel";
 import { GaraPage } from "./pages/GaraPage";
 import { setGaraTab } from "./pages/garaTabs";
@@ -26,14 +26,6 @@ import { ReportPage } from "../report/ReportPage";
 import { useExportWatch } from "../editor/useExportWatch";
 import { useProject } from "./useProject";
 import "./Workspace.css";
-
-const PAGE_LABELS: Record<Page, string> = {
-  gara: "Gara",
-  analisi: "Analisi",
-  editor: "Editor",
-  export: "Export",
-  report: "Report",
-};
 
 interface Props {
   projectId: string;
@@ -46,9 +38,9 @@ export function Workspace({ projectId, page }: Props) {
   // The same pages from the menu bar (Vai).
   // «Esporta la gara…» (F8) of the open match: menu File and palette.
   const [exportingMatch, setExportingMatch] = useState(false);
-  useCommands({ "go:gara": () => go("gara"), "go:analisi": () => go("analisi"), "go:editor": () => go("editor"), "go:export": () => go("export"), "go:report": () => go("report"), "projects:export": () => setExportingMatch(true) });
+  useCommands({ "go:gara": () => go("gara"), "go:analisi": () => go("analisi"), "go:editor": () => go("editor"), "go:report": () => go("report"), "projects:export": () => setExportingMatch(true) });
 
-  // ⌘1…⌘5 switch page. (⇧ + digit is taken by opponent events in Analisi.)
+  // ⌘1…⌘4 switch page (A1: Prepara, Analisi, Montaggio, Report). (⇧ + digit is taken by opponent events in Analisi.)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || document.querySelector(".scrim")) return;
@@ -65,8 +57,8 @@ export function Workspace({ projectId, page }: Props) {
 
   // Background jobs of the match (lib/jobs.ts): the indicator in the bar, and a notice when one ends elsewhere.
   const jobs = useJobs(project ? projectId : null, project?.videos);
-  // A dot on the Export tab while an export runs, and a notice when it ends on whatever page (editor/useExportWatch.ts).
-  const exporting = useExportWatch(project ? projectId : null, page, go);
+  // A dot on the Montaggio tab while an export runs, and a notice when it ends on whatever page (editor/useExportWatch.ts).
+  const exporting = useExportWatch(project ? projectId : null);
   // Bumped when an import ends: the Gara page reads rosters and data again.
   const [dataVersion, setDataVersion] = useState(0);
   const here = useRef(page);
@@ -94,7 +86,7 @@ export function Workspace({ projectId, page }: Props) {
         } else if (job.kind === "proxy" && job.status === "error") {
           notify(`Preparazione del video non riuscita${job.error ? `: ${job.error}` : "."}`, { tone: "error", ms: 12000, action: open("gara", job) });
         }
-        // Exports: the Export page (and its own app-wide poll) says when one ends.
+        // Exports: editor/useExportWatch.ts says when one ends.
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [projectId],
@@ -116,12 +108,13 @@ export function Workspace({ projectId, page }: Props) {
     };
   }, [projectId, project, page, jobsKey]);
   // While an import fills the match, what is missing is about to arrive: no step to suggest yet.
-  // In Gara the missing kickoff is already said where it is set: the bar does not repeat it (EM4, one warning per page).
+  // In Prepara the missing kickoff is already said where it is set: the bar does not repeat it (EM4, one warning per page).
   const suggested = project && !jobs.active.some((j) => j.kind === "import") ? nextStep(work) : null;
   const step = suggested?.key === "kickoff" && page === "gara" ? null : suggested;
   const takeStep = (s: NextStep) => {
     if (s.tab) setGaraTab(s.tab);
     if (s.view) requestAnalisiView(s.view);
+    if (s.dialog === "export") requestExport();
     go(s.page);
   };
 
@@ -159,7 +152,7 @@ export function Workspace({ projectId, page }: Props) {
             >
               <PageIcon page={p} />
               <span>{PAGE_LABELS[p]}</span>
-              {p === "export" && exporting && <i className="ws-tab-dot" role="status" aria-label="Export in corso" title="Export in corso" />}
+              {p === "editor" && exporting && <i className="ws-tab-dot" role="status" aria-label="Export in corso" title="Export in corso" />}
             </button>
           ))}
         </nav>
@@ -205,8 +198,7 @@ export function Workspace({ projectId, page }: Props) {
           <PageErrorBoundary key={`${project.id}/${page}`}>
             {page === "gara" && <GaraPage project={project} onChange={setProject} reload={reload} dataVersion={dataVersion} />}
             {page === "analisi" && <AnalisiPage project={project} onChange={setProject} goToGara={() => go("gara")} />}
-            {page === "editor" && <EditorPage project={project} goTo={go} />}
-            {page === "export" && <ExportPage project={project} />}
+            {page === "editor" && <EditorPage project={project} />}
             {page === "report" && <ReportPage project={project} />}
           </PageErrorBoundary>
         )}
@@ -243,14 +235,6 @@ function PageIcon({ page }: { page: Page }) {
           <rect x="12" y="6" width="9" height="5" rx="1" />
           <rect x="3" y="14" width="11" height="5" rx="1" />
           <line x1="17" y1="13" x2="17" y2="20" />
-        </svg>
-      );
-    case "export":
-      return (
-        <svg {...common}>
-          <path d="M12 4v11" />
-          <path d="M7.5 10.5 12 15l4.5-4.5" />
-          <path d="M4 17v3h16v-3" />
         </svg>
       );
     case "report":
