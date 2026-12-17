@@ -1,9 +1,10 @@
 /**
- * The phase proposals of a whole match under given rules: counts and minutes per phase, and how long it takes.
+ * The moment proposals of a whole match under given rules: possessions by zone of the ball and transitions, with
+ * counts and minutes, and how long it takes.
  *
  *   cd app && npx vite-node ../scripts/eval/phases.ts -- <analisi.json.gz> <inizio 2° tempo s> [0=away,1=home[,home=left]] [regola=valore ...]
  *
- * Rules are the names of `app/src/ai/rules.ts`, e.g. `lineLowM=30 lineHighM=50`. Without any: the defaults.
+ * Rules are the names of `app/src/ai/rules.ts`, e.g. `buildUpEndM=30 finalThirdStartM=65`. Without any: the defaults.
  * Uses the app's own code (proposals.ts, rules.ts): what it prints is what the analyst gets.
  */
 import { readFileSync } from "node:fs";
@@ -42,8 +43,7 @@ const line = (title: string, rows: Record<string, { n: number; seconds: number }
   console.log(`${title.padEnd(14)}` + Object.entries(rows).sort().map(([k, v]) => `${k} ${v.n} (${Math.round(v.seconds / 60)} min)`).join(" · "));
 console.log(`Regole: ${Object.entries(rules).filter(([k, v]) => v !== mergeRules()[k as keyof typeof rules]).map(([k, v]) => `${k}=${v}`).join(" ") || "predefinite"}`);
 console.log(`Proposte di momenti: ${s.total} in ${(ms / 1000).toFixed(1)} s`);
-line("Con palla", s.attack);
-line("Senza palla", s.defense);
-line("Transizioni", s.transitions);
-console.log(`Pressione    ${JSON.stringify(s.pressure)}`);
+// Zona bassa / media / alta for the team on the ball = blocco alto / medio / basso for the other (the rule of opposites).
+line("Zona palla", s.zones);
+console.log(`Transizioni   ${s.transitions} (${Math.round(s.transitionSeconds / 60)} min)`);
 process.exit(0);

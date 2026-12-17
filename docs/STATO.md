@@ -3,7 +3,7 @@
 Il punto della situazione per chi riprende il progetto (una nuova sessione di Claude o l'analista).
 `CLAUDE.md` dice com'è fatto il programma, `PROGETTAZIONE.md` perché; qui: a che punto siamo,
 come si lavora con l'analista, cosa è stato tarato e con quali numeri, cosa resta aperto.
-Aggiornato al **3 dicembre 2026**: tienilo aggiornato alla fine di ogni blocco di lavoro.
+Aggiornato al **7 dicembre 2026**: tienilo aggiornato alla fine di ogni blocco di lavoro.
 
 ## Come si lavora
 
@@ -31,6 +31,24 @@ Tutte le fasi della progettazione sono in uso: Gara (nuova gara dal video, ESPN 
 esterni), Analisi (pulsantiera, timeline con eventi ESPN, pre-analisi AI, proposte, coda di revisione, Qualità AI),
 Editor ed Export, Report (squadra analizzata, ultime 5 partite da ESPN + Understat, sintesi di Claude, PDF di massimo
 3 pagine), app per Mac con finestra nativa.
+
+## Sottofasi dalla palla (7 dicembre 2026)
+
+**Decisione dell'analista**: «il valore aggiunto del software è togliere il tempo dell'analisi», ma le fasi proposte sbagliavano dove si leggevano dai giocatori, e nessuna gara aveva abbastanza decisioni vere per misurarle (Frosinone–Sassuolo 8, Napoli–Frosinone 0, Muggiò–Zingonia 100 accettate in blocco). Prima riduzione ai soli quattro momenti; poi, su richiesta dell'analista («avendo individuato la palla non possiamo determinare una sottofase?»), le sottofasi tornano dove si ricavano dalla palla (`docs/PULSANTIERA.md` §3.0):
+- possesso dalla zona della palla e, per chi difende, il blocco opposto (**regola degli opposti**: zona alta = blocco basso). L'altezza della linea difensiva non si usa più: una linea sbagliata di 3 m cambiava fascia al 14% delle finestre;
+- rinvio del portiere (nuovo: ripresa dopo il gioco fermo dalla propria area), gioco diretto, contropiede / consolidamento come prima;
+- transizione negativa senza sottofase (riaggressione, temporeggiamento, ripiegamento dipendono dai giocatori); sottofasi scelte o cambiate nella clip;
+- tasti solo per i quattro momenti (Q, A, Z, X); tolti i suggerimenti di sottofase sui tag importati, le fasi «al limite», le soglie di linea, pressing, riaggressione e pressione nelle Regole (un profilo salvato con quelle chiavi si apre e le ignora).
+
+**Misure**: gara sintetica dei test: stesse clip agli stessi tempi di prima (333). Gare vere, per tipo (Frosinone–Sassuolo / Napoli–Frosinone / Muggiò–Zingonia): costruzione bassa 23 / 19 / 26, sviluppo medio 44 / 59 / 39, sviluppo alto 29 / 51 / 16, rinvio 8 / 2 / 1, gioco diretto 24 / 10 / 17, contropiede 23 / 25 / 3, consolidamento 126 / 140 / 39. Banco (`banco.ts`, sottofasi esatte): tiri e pause uguali; tag trovati Frosinone 4/7, Napoli 2/12; Muggiò–Zingonia giuste 28/28 e tag trovati 52/52 (erano 66/66 e 100/100: il banco conta solo i tag di un tipo che l'AI propone, e 48 dei 100 hanno un blocco letto dalla linea o «ripiegamento» / «riaggressione», che ora non si propongono). Quelle 100 decisioni sono accettazioni in blocco del vecchio algoritmo, quindi non sono un riferimento. Serve una gara rivista davvero (accettando **e** correggendo la sottofase nella clip) per misurare le sottofasi.
+**Da provare sul Mac**: «Rifai le proposte» su una gara, in «Rivedere» filtro FNP (le FP dell'avversario con il blocco opposto), nel riquadro della clip il gruppo «Sottofase», nelle Regole l'anteprima per zona.
+
+## Prato col sole basso (7 dicembre 2026)
+
+**Caso**: Correggese–Oltrepò (ripresa Veo) dava sempre 72 proposte. Dal 25' al 70' del video la pre-analisi scartava come «altro» fino al 91% dei campioni (calibrati 4%): col sole basso il prato in ombra è scurissimo (luminosità 10–40) e quello al sole giallo (tinta 20–29), fuori dalle soglie fisse di `shots.grass_ratio` (erba vista 11% su un campo largo pulito).
+**Correzione**: opzione `grass_low_sun` (`vision/options.py`, **accesa**), `shots.grass_mask` conta anche ombra profonda e prato giallo non brillante, **solo** per distinguere il campo da «altro». Provata anche sulla zona del campo della calibrazione e scartata: siepi e recinzione hanno il colore del prato al sole, e con luce buona i calibrati scendevano da 61% a 28%.
+**Misure** (`compare_options.py`, 5 minuti ciascuna): Correggese–Oltrepò al tramonto (50'): campioni analizzati 202 → 1500, con palla vista circa 103 → 1040, calibrati circa 90 → 420; luce buona (10'): invariato (calibrati 61,0 → 61,7%); Frosinone–Sassuolo (10'): identico.
+**Resta**: anche con la correzione al tramonto solo il 28% dei campioni è calibrato (poche linee visibili in campo medio): per le fasi in metri è il limite di questo video. Dopo l'aggiornamento: rifare la pre-analisi della gara, poi «Rifai le proposte».
 
 ## Taratura delle proposte AI
 
@@ -401,7 +419,7 @@ Raccolte dalle sezioni sopra: ciò che qui è provato solo con i test e nel brow
 - **F6c** (4/12/2026): completamento dell'export verticale, specifica in `PROGETTAZIONE.md` §3.3ter. **Lente**: su 9:16 e 1:1 il vetro scivola in orizzontale dentro l'inquadratura della clip (margine `LENS_MARGIN`, 2% del fotogramma) e si rimpicciolisce se è più largo; il punto ingrandito resta dov'è. Calcolo unico in `graphics.lensAt` con `Scene.window` (da `crop.windowFor`, passato da `plan.itemWindow` e da `Viewer`), quindi bordo, immagine ingrandita dell'anteprima e `plan.lensFrames` coincidono; `stateKey` rifà il bordo solo quando il vetro si muove; prese e trascinamenti partono da dove è disegnato (`glassInWindow`, `bounds`, `hitTest`); `render.py` invariato. **Cartello formazione** disegnato per il formato (`lineupShape`, `drawTallLineup`): 9:16 intestazione in alto, campo in verticale con la squadra che attacca in su, panchina su due colonne sotto, allenatore sopra la fascia dei pulsanti delle app; 1:1 campo in verticale a sinistra e panchina in colonna a destra. Sul campo verticale il nome del portiere va accanto al pallino (sopra c'erano i difensori). Stessi dati dei posti: cambiando formato la formazione resta. `lineupPoint/Place/Hit` ricevono la forma, tolta la conversione a parte in `Viewer`. 16:9 identico chiamata per chiamata (`__snapshots__/lineupCard.test.ts.snap`, da rifare con `-u` solo per un cambio voluto). Schermate `docs/screenshots/f6/06…08-formazione-*.png`. **Da provare sul Mac** (elenco sopra).
 - **ESLint come la suite** (29/11/2026): in `app/eslint.config.js` le regole del `eslint.config.js` del repo `trama` che valgono anche qui: `@typescript-eslint/consistent-type-imports`, divieto di `<input type="date">` e `<input type="time">` (le date solo con `DateField`), di `confirm()` / `prompt()` (anche `window.` e `globalThis.`), messaggi in italiano che indicano il componente dell'app. Il codice le rispettava già: zero correzioni, verificato con un file di prova che ogni regola scatta. Non portate: quelle su `@trama/ui` e su app/pacchetti, che qui non esistono. Con questo CM2 è chiuso del tutto.
 
-1. **Fasi di gioco** (transizioni, pressing alto / blocco medio / blocco basso, costruzione): non verificabili con ESPN.
+1. **Fasi di gioco**: dal 7/12/2026 l'AI propone le sottofasi solo dalla palla (sezione «Sottofasi dalla palla»); da misurare su una gara rivista correggendo le sottofasi. Non verificabili con ESPN.
    Servono le decisioni dell'analista (accetta / scarta / correggi in coda) su almeno 15–20 minuti, poi uno zip della
    gara: "Qualità AI" e `quality.ts` danno precisione per tipo. **Strumento pronto (3/12/2026)**: con lo zip di
    «Esporta» sulla scheda della gara, `cd app && npx vite-node ../scripts/eval/decisions.ts -- "<Gara ….zip>" [altri zip]

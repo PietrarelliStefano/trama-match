@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AnalysisData, AnalysisObject, AnalysisSample, TagEvent } from "../api/types";
-import { ballEvents, passes, penalties, phaseEdges, playerSpeeds, possessionConfidence, possessions, propose, scoreInputs, stoppages } from "./proposals";
+import { ballEvents, passes, penalties, playerSpeeds, possessionConfidence, possessions, propose, scoreInputs, stoppages } from "./proposals";
 
 const names = { home: "Casa", away: "Ospiti" };
 const map = { "0": "home", "1": "away", home_attacks: "right" } as const;
@@ -76,15 +76,18 @@ describe("AI proposals", () => {
     expect(possessions({ ...ctx, data: touch }).map((x) => x.side)).toEqual(["home", "away"]);
   });
 
-  it("proposes phases by zone and the transition after a recovery", () => {
+  it("proposes possession by zone of the ball, with the sub-phases read from the ball, and the transition after a recovery", () => {
     const tags = propose(ctx);
-    const brief = tags.map((e) => [e.moment, e.owner, e.attack_phase, e.defense_phase, Math.round(e.start), Math.round(e.end)]);
+    const brief = tags.map((e) => [e.moment, e.owner, e.attack_phase, e.defense_phase, e.labels.zona_palla, Math.round(e.start), Math.round(e.end)]);
     // The transition clip starts 3 s before the recovery (how the ball was won): the possession before it ends there.
-    expect(brief[0]).toEqual(["possesso", "home", "costruzione_bassa", expect.any(String), 0, 8]);
-    // A counter-attack runs until 4 s after the ball reaches the final third (x 35 at 16 s).
-    expect(brief[1]).toEqual(["transizione", "away", "contropiede", "riaggressione", 8, 21]);
-    // Away attacks left: x 20 is its final third.
-    expect(brief.at(-1)!.slice(0, 3)).toEqual(["possesso", "away", "sviluppo_alto"]);
+    // Ball in home's low zone: costruzione bassa for home, and for away (the rule of opposites) the high block.
+    expect(brief[0]).toEqual(["possesso", "home", "costruzione_bassa", "pressing_alto", "bassa", 0, 8]);
+    // A counter-attack runs until 4 s after the ball reaches the final third (x 35 at 16 s). How the team that lost the
+    // ball reacts is not read from the ball: the moment, without a sub-phase.
+    expect(brief[1]).toEqual(["transizione", "away", "contropiede", "transizione_neg", undefined, 8, 21]);
+    // Away attacks left: x 20 is its high zone (for home, by the rule of opposites, a low block).
+    expect(brief.at(-1)!.slice(0, 5)).toEqual(["possesso", "away", "sviluppo_alto", "blocco_basso", "alta"]);
+    expect(tags.at(-1)!.ai_reason).toContain("per Casa: blocco basso");
     for (const e of tags) {
       expect(e.origin).toBe("ai");
       expect(e.status).toBe("proposed");
@@ -116,8 +119,9 @@ describe("AI proposals", () => {
       if (smp.t > 11.1 && smp.t < 20) smp.ball = null;
     }
     const tr = propose({ ...ctx, data: blind }).find((e) => e.moment === "transizione")!;
+    // The clip runs on as a counter-attack's does (to the final third and after), though the ball is not seen.
     expect(tr.attack_phase).toBe("contropiede");
-    expect(tr.end - tr.start).toBeGreaterThanOrEqual(6);
+    expect(tr.end - tr.start).toBeGreaterThanOrEqual(10);
   });
 
   it("does not call a recovery lost again at once a consolidation", () => {
@@ -145,11 +149,8 @@ describe("AI proposals", () => {
   });
 });
 
-describe("phases from the shape of the team", () => {
-  /**
-   * Home keeps the ball in its own third (x 20) for 24 s. The away players stand at the given x
-   * (away defends the goal at x 105, so its line height is 105 - x).
-   */
+describe("possession: the zone of the ball, and the block it means for the other team", () => {
+  /** Home keeps the ball at x `ball` for 24 s (home attacks right); the away players stand at the given x. */
   function holding(awayX: number[], ball = 20): AnalysisData {
     const samples: AnalysisSample[] = [];
     for (let i = 0; i <= 120; i++) {
@@ -162,92 +163,58 @@ describe("phases from the shape of the team", () => {
     }
     return { version: 1, fps: 5, pitch: [105, 68], teams: { colors_bgr: null }, samples };
   }
-  const phase = (awayX: number[], extra: Record<string, unknown> = {}, ball = 20) => {
-    const tags = propose({ data: holding(awayX, ball), map, videoId: "v1", names, ...extra }).filter((e) => e.moment === "possesso");
+  const phase = (ball: number, extra: Record<string, unknown> = {}) => {
+    const tags = propose({ data: holding([85, 85, 85, 85, 70, 70, 70, 70], ball), map, videoId: "v1", names, ...extra }).filter((e) => e.moment === "possesso");
     expect(tags).toHaveLength(1);
     return tags[0];
   };
-  const low = [85, 85, 85, 85, 70, 70, 70, 70]; // line 20 m
-  const mid = [67, 67, 67, 67, 55, 55, 55, 55]; // line 38 m
-  const highPressing = [55, 55, 55, 55, 30, 30, 30, 30]; // line 50 m, four players in the first 40 m of home's half
-  const highNoPress = [55, 55, 55, 55, 50, 50, 50, 50]; // line 50 m, nobody that far forward
 
-  it("reads the block from the line of the defenders, not from where the ball is", () => {
-    // The ball is in home's own third in all of them: the old rule always said blocco medio here.
-    expect(phase(low).defense_phase).toBe("blocco_basso");
-    expect(phase(mid).defense_phase).toBe("blocco_medio");
-    expect(phase(highPressing).defense_phase).toBe("pressing_alto");
-    expect(phase(highNoPress).defense_phase).toBe("blocco_medio");
+  it("labels the zone of the ball; the block of the other team is the opposite, never measured on its line", () => {
+    expect(phase(20).labels).toEqual({ zona_palla: "bassa" });
+    expect(phase(50).labels).toEqual({ zona_palla: "media" });
+    expect(phase(85).labels).toEqual({ zona_palla: "alta" });
+    expect([20, 50, 85].map((b) => [phase(b).attack_phase, phase(b).defense_phase])).toEqual([
+      ["costruzione_bassa", "pressing_alto"], ["sviluppo_medio", "blocco_medio"], ["sviluppo_alto", "blocco_basso"],
+    ]);
+    expect(phase(20).ai_reason).toContain("nel terzo difensivo");
+    expect(phase(20).ai_reason).toContain("per Ospiti: blocco alto");
+    expect(phase(85).ai_reason).toContain("per Ospiti: blocco basso");
   });
 
-  it("says why, with the numbers", () => {
-    const reason = phase(low).ai_reason;
-    expect(reason).toContain("linea di Ospiti a 20 m");
-    expect(reason).toContain("giocatori nei primi 40 m");
+  it("follows the club's own zones", () => {
+    expect(phase(20, { rules: { buildUpEndM: 15, finalThirdStartM: 60 } }).labels.zona_palla).toBe("media");
+    expect(phase(65, { rules: { finalThirdStartM: 60 } }).labels.zona_palla).toBe("alta");
+    expect(propose({ data: holding([85], 20), map, videoId: "v1", names, rules: { minClipS: 30 } })).toHaveLength(0);
   });
 
-  it("follows the club's own rules", () => {
-    expect(phase(low, { rules: { lineLowM: 15 } }).defense_phase).toBe("blocco_medio");
-    expect(phase(mid, { rules: { lineLowM: 40, lineHighM: 60 } }).defense_phase).toBe("blocco_basso");
-    expect(phase(highPressing, { rules: { pressPlayers: 5 } }).defense_phase).toBe("blocco_medio");
-    expect(phase(low, { rules: { buildUpEndM: 15, finalThirdStartM: 60 } }).attack_phase).toBe("sviluppo_medio");
-    expect(propose({ data: holding(low), map, videoId: "v1", names, rules: { minClipS: 30 } })).toHaveLength(0);
+  it("a restart from the own box after a stoppage is the keeper's restart (rinvio / pressione sul rinvio)", () => {
+    const d = holding([85, 85, 85, 85, 70, 70, 70, 70], 8);
+    // Home plays at x 50 first (24 s), then play stops for 6 s (players and ball still), then the keeper plays it from x 8.
+    const first = holding([85, 85, 85, 85, 70, 70, 70, 70], 50).samples;
+    const still = d.samples.slice(0, 31).map((smp) => ({ ...smp, t: smp.t + 24.2, cut: false, ball: [0.5, 0.5, 0.9, [6, 34]] as AnalysisSample["ball"],
+      objs: smp.objs.map((o, k) => (k === 0 ? [...o.slice(0, 7), [6.5, 34]] : o) as AnalysisObject) }));
+    const after = d.samples.map((smp) => ({ ...smp, t: smp.t + 30.4, cut: false }));
+    const data = { ...d, samples: [...first, ...still, ...after] };
+    const tags = propose({ data, map, videoId: "v1", names }).filter((e) => e.moment === "possesso");
+    expect(tags.map((e) => [e.attack_phase, e.defense_phase])).toEqual([["sviluppo_medio", "blocco_medio"], ["rinvio", "pressione_rinvio"]]);
+    expect(tags[1].ai_reason).toContain("ripresa dalla propria area");
+    // The same ball in the box without a stoppage before it: a build-up.
+    expect(phase(8).attack_phase).toBe("costruzione_bassa");
   });
 
-  it("falls back on the ball's zone when too few players are seen to measure the line", () => {
-    const few = phase([85, 85, 70]);
-    expect(few.defense_phase).toBe("blocco_medio");
-    expect(few.ai_reason).toContain("non misurabile");
-  });
-
-  it("fills in the pressure on the ball carrier, if the club wants it", () => {
-    expect(phase(low).labels).toEqual({ pressione_avv: "libera" });
-    expect(phase([85, 85, 85, 24, 24, 85, 70, 70]).labels).toEqual({ pressione_avv: "contrastata" });
-    expect(phase(low, { rules: { fillLabels: false } }).labels).toEqual({});
-    expect(phase(low, { rules: { pressureM: 4, pressurePlayers: 1 } }).labels).toEqual({ pressione_avv: "libera" });
-  });
-
-  it("says when the line is right on a threshold, and trusts the phase less", () => {
-    const edge = phase([76, 76, 76, 76, 60, 60, 60, 60]); // line 29 m: a metre above the low block
-    expect(edge.defense_phase).toBe("blocco_medio");
-    expect(edge.ai_reason).toContain("al limite tra blocco medio e blocco basso: linea a 29 m, soglia 28 m");
-    expect(phaseEdges(edge.ai_reason)).toEqual([{ what: "linea", between: ["blocco medio", "blocco basso"], measured: 29, threshold: 28 }]);
-    // The same picture well clear of the thresholds scores higher; the closer to the threshold, the lower.
-    const clear = phase(mid);
-    expect(phaseEdges(clear.ai_reason)).toEqual([]);
-    expect(edge.ai_score!).toBeLessThan(clear.ai_score!);
-    expect(phase([77, 77, 77, 77, 60, 60, 60, 60]).ai_score!).toBeLessThan(edge.ai_score!);
-    const below = phase([78.5, 78.5, 78.5, 78.5, 60, 60, 60, 60]); // 26.5 m: low block, but only just
-    expect(below.defense_phase).toBe("blocco_basso");
-    expect(below.ai_reason).toContain("al limite tra blocco basso e blocco medio: linea a 26,5 m, soglia 28 m");
-  });
-
-  it("the high threshold is a limit only where it splits pressing alto from blocco medio", () => {
-    // Line 46 m, a metre above the threshold: with four players forward it is a high press that could be a mid block…
-    const press = phase([59, 59, 59, 59, 30, 30, 30, 30]);
-    expect(press.defense_phase).toBe("pressing_alto");
-    expect(phaseEdges(press.ai_reason)).toEqual([{ what: "linea", between: ["pressing alto", "blocco medio"], measured: 46, threshold: 45 }]);
-    // …with nobody forward it is a mid block on both sides of the threshold: nothing to say.
-    expect(phaseEdges(phase([59, 59, 59, 59, 50, 50, 50, 50]).ai_reason)).toEqual([]);
-  });
-
-  it("the margin is a rule: wider, narrower, or off; the doubt never hides a proposal", () => {
-    const line29 = [76, 76, 76, 76, 60, 60, 60, 60];
-    const off = phase(line29, { rules: { edgeMarginM: 0 } });
-    expect(off.ai_reason).not.toContain("al limite");
-    expect(off.ai_score).toBe(phase(mid).ai_score);
-    expect(phase(line29, { rules: { edgeMarginM: 1 } }).ai_reason).not.toContain("al limite");
-    const line34 = [71, 71, 71, 71, 55, 55, 55, 55];
-    expect(phase(line34).ai_reason).not.toContain("al limite");
-    expect(phase(line34, { rules: { edgeMarginM: 8 } }).ai_reason).toContain("al limite tra blocco medio e blocco basso: linea a 34 m, soglia 28 m");
-    // A threshold of reliability just under the full score: the lowered score stops at it, the proposal stays.
-    const kept = phase(line29, { rules: { minScore: 0.95 } });
-    expect(kept.ai_score).toBe(0.95);
-  });
-
-  it("does not fill in the pressure where the phase has no such descriptor", () => {
-    // Ball at x 80: home's final third (sviluppo alto).
-    expect(phase([95, 95, 95, 95, 90, 90, 90, 90], {}, 80).labels).toEqual({});
+  it("cuts a possession where the ball changes zone for long enough", () => {
+    const d = holding([85, 85, 85, 85, 70, 70, 70, 70]);
+    // The ball goes up to x 80 at 12 s and stays there.
+    for (const smp of d.samples) {
+      if (smp.t < 12) continue;
+      const bx = 80 + 4 * Math.sin(smp.t * 0.8);
+      smp.ball = [0.5, 0.5, 0.9, [bx, 34]];
+      smp.objs[0][7] = [bx + 0.5, 34];
+    }
+    const zones = propose({ data: d, map, videoId: "v1", names }).filter((e) => e.moment === "possesso").map((e) => e.labels.zona_palla);
+    expect(zones).toEqual(["bassa", "alta"]);
+    // A shorter stay than minPhaseS does not cut it.
+    expect(propose({ data: d, map, videoId: "v1", names, rules: { minPhaseS: 15 } }).filter((e) => e.moment === "possesso")).toHaveLength(1);
   });
 });
 
@@ -486,7 +453,6 @@ describe("direct play", () => {
     expect(direct(longBall(), { directToM: 80 })).toHaveLength(0);
     expect(direct(longBall(), { directFromM: 20 })).toHaveLength(0);
     expect(direct(longBall(), { directS: 1.5 })).toHaveLength(0);
-    expect(direct(longBall(), { fillLabels: false })[0].labels).toEqual({});
   });
 });
 

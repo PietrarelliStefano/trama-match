@@ -34,8 +34,14 @@ describe("proposte su una partita intera sintetica (28k campioni)", () => {
     // Before: 322 proposals, 59aea3f8.
     // 6 December 2026, changed on purpose (measured on the reference set, scripts/eval/banco.ts): shots wide or over
     // read from the ball then lying in front of goal (goalKickShots), 13 more here. Before: 320 proposals, b85f4f14.
+    // 7 December 2026, changed on purpose (docs/PULSANTIERA.md §3.0): the sub-phases only from the ball. The same
+    // clips at the same times as before (checked: 96 possessions in the high zone, 44 in the middle one, 23 in the
+    // low one, 46 transitions, 1 long ball), each with the zone of the ball as a label; the block of the team
+    // without the ball is the opposite of the zone (never the height of its line); 21 of the low-zone possessions
+    // start from the own box after a stoppage here (rinvio / pressione sul rinvio); the team that lost the ball
+    // reads «Transizione negativa» without a sub-phase. Before: 333 proposals, 81a6b2b7.
     expect(out).toHaveLength(333);
-    expect(fnv(JSON.stringify(out))).toBe("81a6b2b7");
+    expect(fnv(JSON.stringify(out))).toBe("6a470053");
     // About half a second on a developer's machine (0.3 s before the fitted speeds): far slower than this,
     // something went quadratic again.
     expect(ms).toBeLessThan(5000);
@@ -47,17 +53,18 @@ describe("proposte su una partita intera sintetica (28k campioni)", () => {
     // On this match: one more proposal than the 318 of before, nothing else (319, 5654d4de).
     // 15 November 2026: the players' speed is measured on a fitted line and cannot be switched off either. Still
     // 319 proposals, but the stoppages moved: 2 consolidations more, 2 phases fewer (274d85c1).
-    const rules = { stopStillS: 0, stopOutS: 0, shotGapS: 0, shotOutS: 0, shotCloseM: 0, crossGapS: 0, directS: 0, entryGapS: 0, shotHolderS: 0, edgeMarginM: 0 };
+    const rules = { stopStillS: 0, stopOutS: 0, shotGapS: 0, shotOutS: 0, shotCloseM: 0, crossGapS: 0, directS: 0, entryGapS: 0, shotHolderS: 0 };
     const out = withoutIds(propose({ data: syntheticMatch(), map, videoId: "v", names: { home: "A", away: "B" }, rules }));
     // 16 November 2026: with the possession of before too (possessionReachM 0) the proposals are those of
     // 274d85c1, moment for moment and time for time (checked against that version); only the scores of the
     // events and of the transitions differ, which cannot be switched off (319, c3794acc).
     const old = withoutIds(propose({ data: syntheticMatch(), map, videoId: "v", names: { home: "A", away: "B" }, rules: { ...rules, possessionReachM: 0 } }));
+    // 7 December 2026 (sub-phases only from the ball): the same clips, with the new names (before c3794acc, 900753b0).
     expect(old).toHaveLength(319);
-    expect(fnv(JSON.stringify(old))).toBe("c3794acc");
-    // And with the new possession, the default: one proposal fewer (318, 900753b0; before 319, 274d85c1).
+    expect(fnv(JSON.stringify(old))).toBe("1111e6dd");
+    // And with the new possession, the default: one proposal fewer.
     expect(out).toHaveLength(318);
-    expect(fnv(JSON.stringify(out))).toBe("900753b0");
+    expect(fnv(JSON.stringify(out))).toBe("9affe586");
   }, 30_000);
 
   it("sono deterministiche e restano tra i tratti di gioco", () => {

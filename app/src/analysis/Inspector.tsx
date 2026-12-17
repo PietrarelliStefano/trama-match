@@ -3,7 +3,7 @@ import { Icon } from "../components/Icon";
 import { useEffect, useRef, useState } from "react";
 import type { Player, TagEvent, Video } from "../api/types";
 import { formatTime } from "../lib/format";
-import { FLAGS, MOMENTO_INFO, type Codebook, type LabelGroup, type Team } from "./codebook";
+import { FLAGS, MOMENTO_INFO, SUB_PHASES, type Codebook, type LabelGroup, type MomentCode, type Team } from "./codebook";
 import { autoOutcome, matchMinute, numbersState, outcomeGroup, scoreState, type Situation } from "./derive";
 import { cellToZone, groupName, LANES, THIRDS, valueName, zoneName, zoneToCell, type Reading } from "./perspective";
 import { hasLabel } from "./tagging";
@@ -83,9 +83,25 @@ export class NoteDraft {
 /** Descriptor groups shown for an item, outcome first (its ⌥ numbers stay fixed). */
 export function groupsFor(ev: TagEvent, reading: Reading, book: Codebook): LabelGroup[] {
   const ids = [...(reading.code?.groups ?? [])];
+  // A sub-phase keeps the descriptors of its moment too (e.g. the zone of the ball of «Fase di non possesso»).
+  const parent = reading.code?.kind === "moment" && reading.code.parent ? book.byId.get(reading.code.parent) : null;
+  for (const id of parent?.groups ?? []) if (!ids.includes(id)) ids.push(id);
   const outcome = outcomeGroup(ev);
   if (outcome && !ids.includes(outcome)) ids.unshift(outcome);
   return ids.map((id) => book.groups.get(id)).filter((g): g is LabelGroup => !!g);
+}
+
+/**
+ * The sub-phase of a moment, chosen by hand (the AI proposes only the four moments): the moment's family, the phase
+ * field the clip is read from and the sub-phase chosen, or null when the clip is not one of the four moments.
+ */
+export function subPhaseOf(ev: TagEvent, reading: Reading, team: Team): { family: string; field: "attack_phase" | "defense_phase"; chosen: string | null } | null {
+  const code = reading.code;
+  if (ev.kind !== "moment" || code?.kind !== "moment") return null;
+  const family = code.parent ?? (SUB_PHASES[code.id] ? code.id : null);
+  if (!family) return null;
+  const field = (ev.owner === team) === reading.own ? "attack_phase" : "defense_phase";
+  return { family, field, chosen: code.parent ? code.id : null };
 }
 
 export function Inspector(props: Props) {
@@ -105,6 +121,7 @@ export function Inspector(props: Props) {
   useEffect(() => () => draft.commit(), [draft]);
 
   const info = reading.momento ? MOMENTO_INFO[reading.momento] : null;
+  const subPhase = props.onClipChange ? subPhaseOf(ev, reading, team) : null;
   const facts = [
     minute,
     ev.kind === "moment" ? `${formatTime(ev.start, video.fps)} – ${ev.end > ev.start ? formatTime(ev.end, video.fps) : "in corso"}` : formatTime(ev.at ?? ev.start, video.fps),
@@ -125,6 +142,28 @@ export function Inspector(props: Props) {
         <button className="btn ghost sm icon" onClick={props.onClose} aria-label="Chiudi"><Icon icon={X} /></button>
       </div>
       <div className="insp-facts muted tabular">{facts.join(" · ")}</div>
+
+      {subPhase && (
+        <div className="insp-group">
+          <div className="insp-group-name">Sottofase <span className="muted">· facoltativa</span></div>
+          <div className="insp-values">
+            {SUB_PHASES[subPhase.family].map((id) => {
+              const c = book.byId.get(id) as MomentCode | undefined;
+              if (!c || c.disabled) return null;
+              const on = subPhase.chosen === id;
+              return (
+                <button
+                  key={id}
+                  className={`insp-value${on ? " on" : ""}`}
+                  onClick={() => props.onClipChange!((e) => ({ ...e, [subPhase.field]: on ? subPhase.family : id }))}
+                >
+                  {reading.own ? c.name : c.nameOpp}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {groups.map((group, gi) => {
         const isOutcome = group.id === outcomeGroup(ev);

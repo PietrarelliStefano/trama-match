@@ -13,7 +13,7 @@ import type {
   EventOps, LabelMap, MatchEvent, Player, SportscodeFile, SportscodeInstance, SportscodeLabel, SportscodeLabelKind, SportscodeLabelTarget,
   SportscodeSettings, SportscodeTarget, SportscodeTeam, TagEvent,
 } from "../api/types";
-import { FLAGS, GENERIC_PHASES, MOMENTO_INFO, type Code, type Codebook, type LabelGroup, type Team } from "./codebook";
+import { FLAGS, MOMENTO_INFO, parentPhase, type Code, type Codebook, type LabelGroup, type Team } from "./codebook";
 import { cellToZone, groupName, LANES, other, THIRDS, valueName } from "./perspective";
 import { MIN_MOMENT, newId } from "./tagging";
 
@@ -476,8 +476,8 @@ export function instanceTags(file: SportscodeFile, rows: CodeRow[], ctx: ImportC
 }
 
 const fromSportscode = (e: TagEvent) => e.origin === "import" && (e.ai_reason ?? "").startsWith(SC_REASON);
-/** A generic phase and the sub-phase it became (ai/refinePhases) are the same clip of the file. */
-const samePhase = (a: string, b: string) => a === b || !!GENERIC_PHASES[a]?.includes(b) || !!GENERIC_PHASES[b]?.includes(a);
+/** Same moment: the sub-phase the analyst chose or changed in the clip still makes it the same clip of the file. */
+const samePhase = (a: string, b: string) => parentPhase(a) === parentPhase(b);
 const sameTag = (a: TagEvent, b: TagEvent) =>
   a.kind === b.kind && a.moment === b.moment && a.owner === b.owner && samePhase(a.attack_phase, b.attack_phase) &&
   samePhase(a.defense_phase, b.defense_phase) && a.code === b.code && Math.abs(a.start - b.start) < 0.05 && Math.abs(a.end - b.end) < 0.05;
@@ -631,7 +631,7 @@ export interface SideRow {
   source: "saved" | "auto";
 }
 
-const FALLBACK: Record<"us" | "them", string> = { us: "sviluppo_medio", them: "blocco_medio" };
+const FALLBACK: Record<"us" | "them", string> = { us: "fase_possesso", them: "fase_non_possesso" };
 
 /** One row per code of a label-level file: who has the ball. */
 export function sideRows(file: SportscodeFile, book: Codebook, saved: SportscodeSettings): SideRow[] {
@@ -651,18 +651,23 @@ export function sideRows(file: SportscodeFile, book: Codebook, saved: Sportscode
 
 /** The analyst's words for the phases → moment of the code window; `sure` false = a guess to confirm. */
 const PHASE_WORDS: Record<string, { code: string; sure?: boolean }> = {
+  // The four moments; every other word is a sub-phase of one of them (a detail of the clip).
+  possesso: { code: "fase_possesso", sure: true },
+  "fase di possesso": { code: "fase_possesso", sure: true },
+  "non possesso": { code: "fase_non_possesso", sure: true },
+  nonpossesso: { code: "fase_non_possesso", sure: true },
+  "fase di non possesso": { code: "fase_non_possesso", sure: true },
   costruzione: { code: "costruzione_bassa", sure: true },
   // The analyst's "alta" is a build-up further up the pitch.
   "costruzione alta": { code: "sviluppo_medio", sure: true },
   "costruzione dal basso": { code: "costruzione_bassa", sure: true },
-  // A development without the sub-phase: generic, the tracking says medio or alto (ai/refinePhases.ts). An earlier
-  // saved choice (sviluppo_medio, the first default) stays saved: saved mappings always win over these words.
+  // A development without medio / alto. An earlier saved choice (sviluppo_medio, the first default) stays saved:
+  // saved mappings always win over these words.
   sviluppo: { code: "sviluppo", sure: true },
   rifinitura: { code: "sviluppo_alto" },
   "attacco porta": { code: "sviluppo_alto" },
   "attacco alla porta": { code: "sviluppo_alto" },
   finalizzazione: { code: "sviluppo_alto" },
-  // Transitions without the sub-phase: generic, the tracking suggests contropiede / riaggressione… (ai/refinePhases.ts).
   "transizione piu": { code: "transizione_pos", sure: true },
   "transizione positiva": { code: "transizione_pos", sure: true },
   "transizione offensiva": { code: "transizione_pos", sure: true },

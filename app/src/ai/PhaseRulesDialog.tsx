@@ -45,9 +45,10 @@ interface Props {
   onClose: () => void;
 }
 
-const ATTACK_NAMES: Record<string, string> = { costruzione_bassa: "Costruzione bassa", sviluppo_medio: "Sviluppo medio", sviluppo_alto: "Sviluppo alto", gioco_diretto: "Gioco diretto" };
-const DEFENSE_NAMES: Record<string, string> = { blocco_basso: "Blocco basso", blocco_medio: "Blocco medio", pressing_alto: "Pressing alto", difesa_palla_lunga: "Difesa palla lunga" };
-const TRANSITION_NAMES: Record<string, string> = { contropiede: "Contropiede", consolidamento: "Consolidamento" };
+/** Possessions by the zone of the ball, and what it means for the team without it (the rule of opposites). */
+const ZONE_NAMES: Record<string, string> = {
+  bassa: "Costruzione bassa · pressing alto", media: "Sviluppo medio · blocco medio", alta: "Sviluppo alto · blocco basso",
+};
 const EVENT_NAMES: Record<string, string> = { tiro: "Tiri", cross: "Cross", ingresso_area: "Ingressi in area" };
 
 type Scope = "profile" | "match";
@@ -213,7 +214,7 @@ export function PhaseRulesDialog({ settings: savedSettings, match, analysis, onS
   const [menuOpen, setMenuOpen] = useState(false);
   const essentials = groupsAt(RULE_GROUPS, "essential");
   const advanced = groupsAt(RULE_GROUPS, "advanced");
-  const advancedKeys = [...advanced.flatMap((g) => g.fields.map((f) => f.key as keyof PhaseRules)), "fillLabels" as const];
+  const advancedKeys = advanced.flatMap((g) => g.fields.map((f) => f.key as keyof PhaseRules));
   const advancedChanged = advancedKeys.filter((k) => resettable([k])).length;
   const found = searchGroups(advanced, query);
   const showAdvanced = advancedOpen || query.trim() !== "";
@@ -402,22 +403,14 @@ export function PhaseRulesDialog({ settings: savedSettings, match, analysis, onS
               {found.length === 0 && <p className="muted hint">Nessuna regola avanzata con «{query.trim()}».</p>}
               {found.map((g) => {
                 const keys = g.fields.map((f) => f.key as keyof PhaseRules);
-                const withCheck = g.title.startsWith("Informazioni");
                 return (
                   <section key={g.title} className="pr-group" aria-label={g.title}>
                     <div className="pr-group-head">
                       <h3>{g.title}</h3>
-                      {resetButton(withCheck ? [...keys, "fillLabels"] : keys, g.title)}
+                      {resetButton(keys, g.title)}
                     </div>
                     {g.note && <p className="muted hint">{g.note}</p>}
                     {g.fields.map((f) => row(f, false))}
-                    {withCheck && (
-                      <label className="check pr-check">
-                        <input type="checkbox" checked={shown.fillLabels} onChange={(e) => set({ fillLabels: e.target.checked })} />
-                        <span>Compila «Pressione avversaria» (libera / contrastata) nella costruzione bassa e nello sviluppo medio</span>
-                        <RowNote rkey="fillLabels" scope={scope} source={ruleSource("fillLabels", profile, eff.overrides)} profileRules={eff.profileRules} overrides={eff.overrides} profileName={profile.name} />
-                      </label>
-                    )}
                   </section>
                 );
               })}
@@ -528,9 +521,9 @@ function RowNote({ rkey, scope, source, profileRules, overrides, profileName }: 
 
 /** Which strip of the pitch scheme a value belongs to: hovered or focused, that strip is highlighted. */
 const STRIP_OF: Partial<Record<keyof PhaseRules, Strip>> = {
-  lineLowM: "line", lineHighM: "line", pressPlayers: "press", pressZoneM: "press", buildUpEndM: "ball", finalThirdStartM: "ball", counterM: "counter", counterS: "counter",
+  buildUpEndM: "ball", finalThirdStartM: "ball", counterM: "counter", counterS: "counter",
 };
-type Strip = "line" | "press" | "ball" | "counter";
+type Strip = "ball" | "counter";
 
 const L = 105;
 const H = 13;
@@ -581,38 +574,15 @@ function PitchScheme({ rules, active }: { rules: PhaseRules; active: keyof Phase
   const on = active ? STRIP_OF[active] ?? null : null;
   const cls = (strip: Strip) => `pr-strip-box${on === strip ? " on" : on ? " dim" : ""}`;
   const counterFrom = Math.max(0, rules.finalThirdStartM - rules.counterM);
-  const highLine = L - rules.lineHighM;
   return (
     <div className="pr-scheme" aria-label="Le soglie sul campo">
-      <div className={cls("line")}>
-        <p className="pr-caption"><b>Senza palla</b> · linea di chi difende, m dalla <i>sua</i> porta</p>
-        <MiniPitch label={`Blocco basso sotto ${rules.lineLowM} m, alto da ${rules.lineHighM} m`}>
-          <Bands marks={[
-            { at: rules.lineLowM, label: "basso", tone: "low" },
-            { at: rules.lineHighM, label: "medio", tone: "mid" },
-            { at: L, label: "alto: pressing o medio", tone: "high" },
-          ]} />
-          <Tick at={rules.lineLowM} on={active === "lineLowM"} />
-          <Tick at={rules.lineHighM} on={active === "lineHighM"} />
-        </MiniPitch>
-      </div>
-      <div className={cls("press")}>
-        <p className="pr-caption"><b>Pressing alto</b> · m dalla porta di <i>chi ha palla</i></p>
-        <MiniPitch label={`Pressing alto: almeno ${rules.pressPlayers} giocatori nei primi ${rules.pressZoneM} m`}>
-          <rect x={0} y={0} width={rules.pressZoneM} height={H} className={`pr-band high${active === "pressPlayers" ? " strong" : ""}`} />
-          <text x={rules.pressZoneM / 2} y={H / 2 + 1.3} className="pr-band-text" textAnchor="middle">almeno {rules.pressPlayers} di chi difende</text>
-          <line x1={highLine} y1={0} x2={highLine} y2={H} className="pr-defline" />
-          <text x={highLine + 1.2} y={H - 2} className="pr-small">linea alta</text>
-          <Tick at={rules.pressZoneM} on={active === "pressZoneM"} />
-        </MiniPitch>
-      </div>
       <div className={cls("ball")}>
-        <p className="pr-caption"><b>Con palla</b> · palla, m dalla porta di <i>chi attacca</i></p>
+        <p className="pr-caption"><b>Zona della palla</b> · m dalla porta di <i>chi attacca</i>; per chi difende al contrario</p>
         <MiniPitch label={`Costruzione bassa fino a ${rules.buildUpEndM} m, sviluppo alto da ${rules.finalThirdStartM} m`}>
           <Bands marks={[
-            { at: rules.buildUpEndM, label: "costruzione", tone: "low" },
-            { at: rules.finalThirdStartM, label: "sviluppo medio", tone: "mid" },
-            { at: L, label: "sviluppo alto", tone: "high" },
+            { at: rules.buildUpEndM, label: "costruzione · pressing", tone: "low" },
+            { at: rules.finalThirdStartM, label: "sviluppo medio · blocco medio", tone: "mid" },
+            { at: L, label: "sviluppo alto · blocco basso", tone: "high" },
           ]} />
           <Tick at={rules.buildUpEndM} on={active === "buildUpEndM"} />
           <Tick at={rules.finalThirdStartM} on={active === "finalThirdStartM"} />
@@ -694,42 +664,46 @@ function Preview({ state }: { state: PreviewState }) {
   if (state.status === "wait") return <p className="muted hint"><span className="spinner pr-spin" /> Calcolo le proposte…</p>;
   if (state.status === "error") return <div className="notice error">{state.message}</div>;
   const s = state.summary;
-  const block = (title: string, names: Record<string, string>, rows: Record<string, { n: number; seconds: number }>) => (
-    <div className="pr-sum">
-      <h4>{title}</h4>
-      {Object.entries(names).map(([key, label]) => {
-        const r = rows[key] ?? { n: 0, seconds: 0 };
-        return (
-          <div key={key} className="pr-sum-row">
-            <span>{label}</span>
-            <b className="tabular">{r.n}</b>
-            <span className="muted tabular">{Math.round(r.seconds / 60)} min</span>
-          </div>
-        );
-      })}
-    </div>
-  );
-  const pressed = s.pressure.contrastata ?? 0;
-  const free = s.pressure.libera ?? 0;
   return (
     <>
       <p className="muted hint">{s.total} proposte di momenti, calcolate in {state.seconds.toFixed(1).replace(".", ",")} s.</p>
-      {block("Senza palla", DEFENSE_NAMES, s.defense)}
-      {block("Con palla", ATTACK_NAMES, s.attack)}
-      {block("Dopo un recupero", TRANSITION_NAMES, s.transitions)}
+      <div className="pr-sum">
+        <h4>Possesso, dalla zona della palla</h4>
+        {Object.entries(ZONE_NAMES).map(([key, label]) => {
+          const r = s.zones[key] ?? { n: 0, seconds: 0 };
+          return (
+            <div key={key} className="pr-sum-row">
+              <span>{label}</span>
+              <b className="tabular">{r.n}</b>
+              <span className="muted tabular">{Math.round(r.seconds / 60)} min</span>
+            </div>
+          );
+        })}
+        <div className="pr-sum-row">
+          <span>Gioco diretto · difesa palla lunga</span>
+          <b className="tabular">{s.direct.n}</b>
+          <span className="muted tabular">{Math.round(s.direct.seconds / 60)} min</span>
+        </div>
+      </div>
+      <div className="pr-sum">
+        <h4>Dopo un recupero</h4>
+        <div className="pr-sum-row">
+          <span>Transizioni</span>
+          <b className="tabular">{s.transitions}</b>
+          <span className="muted tabular">{Math.round(s.transitionSeconds / 60)} min</span>
+        </div>
+        <div className="pr-sum-row">
+          <span>di cui contropiede</span>
+          <b className="tabular">{s.counters}</b>
+          <span />
+        </div>
+      </div>
       <div className="pr-sum">
         <h4>Eventi dal percorso della palla</h4>
         {Object.entries(EVENT_NAMES).map(([key, label]) => (
           <div key={key} className="pr-sum-row"><span>{label}</span><b className="tabular">{s.events?.[key] ?? 0}</b><span /></div>
         ))}
       </div>
-      {pressed + free > 0 && (
-        <div className="pr-sum">
-          <h4>Pressione sul portatore</h4>
-          <div className="pr-sum-row"><span>Libera</span><b className="tabular">{free}</b><span /></div>
-          <div className="pr-sum-row"><span>Contrastata</span><b className="tabular">{pressed}</b><span /></div>
-        </div>
-      )}
     </>
   );
 }

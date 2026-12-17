@@ -35,6 +35,11 @@ DEFAULTS: dict[str, Any] = {
     # Frosinone–Sassuolo, 10 minutes (3/12/2026, compare_options.py): ball seen 78.7% → 79.8%, time ×1.01, nothing
     # else changed; the other ball options were worse or slower (docs/STATO.md).
     "ball_tiles_after_reject": True,
+    # Grass recognised also in deep shadows and lit yellow by a low sun (shots.grass_mask), only to tell a shot of the
+    # pitch from «altro»; the calibration keeps the strict grass (with it too, calibrated samples halved in good light).
+    # Correggese–Oltrepò (Veo, 7/12/2026, compare_options.py, 5 minutes each): at sunset analysable samples 202 → 1500,
+    # with the ball seen ~103 → ~1040 and calibrated ~90 → ~420; in good light and on Frosinone–Sassuolo nothing changed.
+    "grass_low_sun": True,
     # --- da provare sul video, OFF ---
     # Calibrations from the keypoints alone that disagree with their neighbours are replaced (calibtime.py).
     # On the synthetic sequence: frames over 3 m from 6.7 / 3.0 / 10.0% to 4.3 / 2.0 / 9.0% when the keypoints

@@ -270,7 +270,8 @@ function collect(tags: TagEvent[], videos: Video[], actor: TeamSide, out: TeamZo
   const nn = <T>(x: T | null): x is T => x != null;
 
   add(out.buildUp,
-    () => mine.filter((e) => e.kind === "moment" && e.attack_phase === "costruzione_bassa").map((e) => {
+    // A build-up: tagged as such, or a «Fase di possesso» with the ball in the low zone.
+    () => mine.filter((e) => e.kind === "moment" && (e.attack_phase === "costruzione_bassa" || (e.attack_phase === "fase_possesso" && e.labels?.zona_palla === "bassa"))).map((e) => {
       const v = byVideo(e);
       return v ? firstPassEnd(v, e.start, actor) : null;
     }).filter(nn),
