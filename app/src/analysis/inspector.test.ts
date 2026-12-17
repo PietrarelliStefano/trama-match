@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { TagEvent } from "../api/types";
 import { buildCodebook, SUB_PHASES } from "./codebook";
-import { groupsFor, NoteDraft, subPhaseOf } from "./Inspector";
+import { groupsFor, NoteDraft, subPhaseOf, withSubPhase } from "./Inspector";
 import { readEvent, valueName } from "./perspective";
 
 describe("nota dell'inspector", () => {
@@ -62,5 +62,25 @@ describe("sottofase scelta nella clip", () => {
     expect(sub(clip({ moment: "palla_inattiva", attack_phase: "corner", defense_phase: "" }), "home")).toBeNull();
     expect(sub(clip({ moment: "gioco_fermo", owner: "", attack_phase: "", defense_phase: "" }), "home")).toBeNull();
     expect(sub(clip({ kind: "event", moment: "", attack_phase: "", defense_phase: "", code: "tiro" }), "home")).toBeNull();
+  });
+});
+
+describe("sottofase da «Ultimi tag» (A3)", () => {
+  const book = buildCodebook();
+  const tn: TagEvent = {
+    id: "t", video_id: "v", kind: "moment", moment: "transizione", owner: "away", attack_phase: "transizione_pos", defense_phase: "transizione_neg",
+    code: "", at: null, start: 0, end: 10, labels: {}, players: [], note: "", origin: "manual", status: "confirmed",
+  };
+
+  it("sceglie la sottofase con lo stesso cambiamento della clip, e un secondo clic torna al momento", () => {
+    const sub = subPhaseOf(tn, readEvent(tn, "home", book), "home");
+    expect(sub).toMatchObject({ family: "transizione_neg", field: "defense_phase", chosen: null });
+    const id = SUB_PHASES.transizione_neg[0];
+    const chosen = withSubPhase(tn, sub!, id);
+    expect(chosen.defense_phase).toBe(id);
+    expect(chosen.attack_phase).toBe("transizione_pos");
+    const again = subPhaseOf(chosen, readEvent(chosen, "home", book), "home");
+    expect(again?.chosen).toBe(id);
+    expect(withSubPhase(chosen, again!, id).defense_phase).toBe("transizione_neg");
   });
 });

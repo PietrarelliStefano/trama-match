@@ -238,6 +238,15 @@ Per queste prove apri un montaggio della gara A (o creane uno nuovo con tre o qu
 - **Deve succedere**: il video si aggiunge e si apre la voce Video; dopo il calcio d'inizio (e il 2° tempo, se il video è la partita intera) la lista diventa il riquadro «Pronta» e in testata il prossimo passo porta ad Analisi.
 - **Se va storto**: schermata della pagina.
 
+### 14d. Pulsantiera Essenziale e Completa (A3)
+- **File**: una gara con il video e il calcio d'inizio.
+- **Passi**:
+  1. Apri Analisi › Taggare con le formazioni aperte: in cima alla pulsantiera c'è «Essenziale».
+  2. Premi X mentre il video scorre, poi una sottofase sotto il tag in «Ultimi tag».
+  3. Premi 5 (Cross, che in «Essenziale» non ha un pulsante), poi passa a «Completa».
+- **Deve succedere**: la pulsantiera sta tutta senza scorrere e nessun nome finisce con «…»; la sottofase scelta compare nel tag e ⌘Z la toglie; il Cross viene registrato anche in «Essenziale»; dopo il riavvio dell'app resta il livello scelto.
+- **Se va storto**: schermata della pagina.
+
 ---
 
 ## La notte
@@ -316,5 +325,6 @@ Copiala in un messaggio e riempila; per ogni ❌ aggiungi quello che chiede la p
 | 14 | Chiusura durante un'analisi | | |
 | 14b | I quattro passi e l'export | | |
 | 14c | Prepara | | |
+| 14d | Pulsantiera Essenziale e Completa | | |
 | 15 | Coda della notte | | |
 | 16–20 | Script (facoltativi) | | |

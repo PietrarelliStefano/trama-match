@@ -302,6 +302,50 @@ try {
         }
       }
       if (name === "03-analisi") {
+        // A3: the pad in «Essenziale» is all in view with the formations open, and no name is cut.
+        const lineups = page.locator("button[aria-expanded='false']", { hasText: "Formazioni" }).first();
+        if (await lineups.count()) {
+          await lineups.click();
+          await page.waitForTimeout(400);
+          await shot(page, `03a-analisi-formazioni-aperte-${suffix}`);
+        }
+        const pad = await page.evaluate(() => {
+          const cw = document.querySelector(".cw");
+          if (!cw) return { missing: true };
+          let scrolls = false;
+          const bottom = cw.getBoundingClientRect().bottom;
+          for (let el = cw.parentElement; el && el !== document.body; el = el.parentElement) {
+            const st = getComputedStyle(el);
+            if (/(auto|scroll|hidden)/.test(st.overflowY) && bottom > el.getBoundingClientRect().bottom + 1) scrolls = true;
+          }
+          if (bottom > window.innerHeight) scrolls = true;
+          const cut = [...cw.querySelectorAll(".cw-name")].filter((n) => n.scrollWidth > n.clientWidth + 1 || /…$/.test(n.textContent ?? "")).map((n) => n.textContent);
+          return { missing: false, scrolls, cut };
+        });
+        if (pad.missing) problems.push(`03-analisi-${suffix}: manca la pulsantiera`);
+        else {
+          if (pad.scrolls) problems.push(`03-analisi-${suffix}: la pulsantiera «Essenziale» non sta tutta in vista`);
+          if (pad.cut.length) problems.push(`03-analisi-${suffix}: nomi tagliati ${pad.cut.join(", ")}`);
+        }
+        const full = page.getByRole("radio", { name: "Completa" }).first();
+        if (await full.count()) {
+          await full.click();
+          await page.waitForTimeout(300);
+          await shot(page, `03b-pulsantiera-completa-${suffix}`);
+          await page.getByRole("radio", { name: "Essenziale" }).first().click();
+          await page.waitForTimeout(300);
+        } else problems.push(`03b-pulsantiera-completa-${suffix}: manca il livello «Completa»`);
+        // A3: a TN just tagged asks for its sub-phase in «Ultimi tag».
+        await page.evaluate(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined));
+        await page.keyboard.press("x");
+        await page.waitForTimeout(500);
+        if (await page.locator(".lt-subs").count()) await shot(page, `03c-ultimi-tag-sottofase-${suffix}`);
+        else problems.push(`03c-ultimi-tag-sottofase-${suffix}: dopo X non c'è la scelta della sottofase`);
+        const del = page.locator(".lt-row").first().getByRole("button", { name: /^Elimina/ });
+        if (await del.count()) {
+          await del.click();
+          await page.waitForTimeout(300);
+        }
         const review = page.getByText(/^Rivedere/).first();
         if (await review.count()) {
           await review.click();

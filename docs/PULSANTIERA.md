@@ -207,6 +207,16 @@ L'abbinamento verticale dei tasti (W ↔ S, E ↔ D…) è solo un aiuto di memo
  └───────────────────────────────────────────────┘
 ```
 
+### 7.1 Essenziale e Completa (A3, 17/12/2026)
+
+In cima alla pulsantiera due livelli, ricordati tra un avvio e l'altro (predefinito «Essenziale»):
+- **Essenziale**: i quattro momenti (FP, FNP, TP, TN), le palle inattive, gioco fermo, Tiro, Gol e Ingresso in area. Nella clip restano aperti sottofase, esito, zona, giocatori, segnala e nota; gli altri descrittori stanno sotto «Altri descrittori (N)» (⌥ + cifra e Tab li raggiungono lo stesso).
+- **Completa**: tutti gli eventi, il segnaposto (M) e le sottofasi a cui l'analista ha dato un tasto.
+
+Il livello cambia solo cosa si vede: **tutti i tasti funzionano in entrambi**, e Sportscode, proposte, ordine per importanza e report non lo leggono. Nomi dei pulsanti interi (mai «…»); le sigle (FP, FNP, TP, TN, PI, GF, EV) si spiegano al passaggio del mouse e nella guida (⌘/).
+
+Un momento senza sottofase compare in «Ultimi tag» come «sottofase da scegliere»: sul tag più recente le sottofasi sono già pulsanti, sugli altri le apre un clic. La scelta fa lo stesso cambiamento della clip (un passo di Annulla), e nella clip la sottofase proposta dall'AI porta il segno «AI».
+
 ## 8. Personalizzazione
 
 Tutto è modificabile dall'editor della pulsantiera:

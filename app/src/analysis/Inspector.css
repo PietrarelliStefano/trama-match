@@ -42,3 +42,5 @@
 .insp-value.stale { background: var(--raise); color: var(--muted); border-style: dashed; }
 .insp-value.outcome-negative.on { background: var(--card-red); border-color: var(--card-red); color: var(--fg); }
 .insp-value.outcome-positive.on { background: var(--ok); border-color: var(--ok); color: var(--accent-ink); }
+.insp-ai { margin-left: 6px; padding: 0 4px; border: 1px solid currentColor; border-radius: var(--r-control); font-size: var(--fs-xs); opacity: 0.8; }
+.insp-more { justify-self: start; }

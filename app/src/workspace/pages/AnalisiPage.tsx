@@ -864,6 +864,7 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
                 }}
                 onPlay={(ev) => play([ev])}
                 onDelete={(ev) => removeTag(ev.id)}
+                onChange={(ev) => store.apply({ upsert: [ev], delete: [] })}
                 onAll={() => chooseMode("review")}
                 total={videoEvents.length}
               />

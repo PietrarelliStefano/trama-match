@@ -999,3 +999,55 @@ In sintesi:
 2. Le rose escono dal «prossimo passo» in testata? Proposta: sì, come dice il piano («a lista completa il prossimo passo porta ad Analisi»); restano come avviso.
 3. «Loghi e colori» non blocca mai (i loghi vengono solo da ESPN). Proposta: sì, è informativa.
 4. Impianto lista a sinistra + pannello a destra al posto delle schede in alto. Proposta: sì; le schede restano come collegamenti sotto il riepilogo.
+
+### 14.A3 Pulsantiera e sottofasi leggibili (corsia 1, 17/12/2026)
+
+**Obiettivo.** Si tagga dal primo giorno senza imparare la pulsantiera, e la sottofase si sceglie senza cercarla. Oggi (dopo la PR #64) la pulsantiera ha i quattro momenti con un tasto, ma in vista ci sono anche dieci eventi con il loro «contro», segnaposto e cinque palle inattive; i nomi lunghi si tagliano («Fase di posses…», «Transizione …») perché ogni momento sta in una colonna da un quarto; le sigle FP, FNP, TP, TN, PI, EV, GF si spiegano solo nel suggerimento del titolo; la sottofase mancante di un tag si vede solo aprendo la clip.
+
+**Requisiti.**
+
+1. *Due livelli di vista* della pulsantiera, **Essenziale** e **Completa**, con un interruttore a due voci in cima alla pulsantiera (in «Taggare»). La scelta si ricorda tra un avvio e l'altro (`trama-match.pulsantiera.livello`); il predefinito è **Essenziale**.
+   - *Essenziale*: i quattro momenti (FP Q, FNP A, TP Z, TN X); gli eventi Tiro (1), Gol (2), Ingresso in area (4), ognuno con il suo «contro» (⇧); le cinque palle inattive a favore e contro (Y U I O P, ⇧); Gioco fermo (H).
+   - *Completa*: tutto ciò che c'è oggi (tutti gli eventi, segnaposto) più le sottofasi a cui è stato dato un tasto in «Personalizza».
+   - I codici sono gli stessi nei due livelli e **tutti i tasti funzionano in tutti e due**: il livello cambia solo i pulsanti in vista (un tasto di un codice nascosto tagga come sempre e il tag compare in «Ultimi tag»). Import ed export Sportscode, regole delle proposte, ordine per importanza, qualità e report non leggono il livello.
+   - Descrittori nel riquadro della clip: in Essenziale si vedono Sottofase, Esito, Zona, Giocatori, Segnala e Nota; gli altri gruppi di descrittori stanno sotto «Altri descrittori (N)», chiuso. ⌥ + cifra e Tab funzionano come oggi: se Tab arriva a un gruppo chiuso, «Altri descrittori» si apre. In Completa tutto è aperto come oggi.
+2. *Nomi interi*: nessun «…» nei pulsanti della pulsantiera. Un momento da solo nella sua riga occupa tutta la larghezza; un nome che non sta va a capo su due righe (il pulsante si alza). Se la colonna è stretta si riducono prima la legenda e le colonne degli eventi, mai il nome.
+3. *Legenda delle sigle* FP, FNP, TP, TN, PI, EV, GF: al passaggio del mouse su ogni sigla (titoli della pulsantiera, chip di «Ultimi tag», di «Rivedere» e della timeline) col nome intero, e una sezione «Sigle» nella guida delle scorciatoie («?» in testata). Un solo elenco (`MOMENTO_INFO` più EV) da cui leggono tutti.
+4. *Sottofase nel riquadro della clip* (PR #64): il gruppo «Sottofase» resta il primo, con le sottofasi del momento come pulsanti. Quella proposta dall'AI (da `ai_original`) ha il segno «AI»; se l'analista ne sceglie un'altra, il segno resta su quella dell'AI.
+5. *Sottofase da «Ultimi tag»*: un momento senza sottofase dice «TN · sottofase da scegliere». Sulla riga più recente le sottofasi compaiono subito come pulsanti piccoli sotto il nome (un clic sceglie, come nel riquadro della clip, ed è un passo da annullare); sulle altre righe «sottofase da scegliere» è un pulsante che le mostra. Le palle inattive, il gioco fermo e gli eventi non hanno sottofasi e non cambiano.
+6. *Documenti*: `PULSANTIERA.md` §7 (vista d'insieme) e §8 (livelli); `GLOSSARIO.md` («Essenziale», «Completa», «sottofase»).
+
+**Modello dati.** Nessuna migrazione. Il livello è una preferenza dell'interfaccia (`localStorage`), non sta nella pulsantiera salvata (`Dati/pulsantiera…`) né nella gara. Logica pura in `analysis/padLevel.ts`: `padCodes(book, level)` → i codici in vista; `isEssentialGroup(groupId)`; test.
+
+**API.** Nessuna rotta nuova.
+
+**Casi limite.**
+- Un codice nascosto premuto col tasto: tagga come sempre; il pulsante non lampeggia (non c'è), il tag appare in «Ultimi tag».
+- Un evento personalizzato (Personalizza › eventi nuovi) o una sottofase con tasto: solo in Completa; il tasto funziona anche in Essenziale.
+- Un momento registrato da un tasto nascosto: il riquadro della registrazione lo dice come oggi.
+- Tag di Sportscode o dell'AI con sottofase: «Ultimi tag» mostra la sottofase, nessun «da scegliere».
+- Riquadro della clip di un evento (non un momento): niente gruppo «Sottofase», come oggi.
+- Colonna stretta (finestra piccola): i pulsanti vanno a capo, la pulsantiera scorre solo se non c'è altro modo.
+
+**Criteri di accettazione.**
+- A 1280×800, in «Taggare» con le formazioni aperte, la pulsantiera Essenziale sta tutta senza scorrere (controllo nello script delle schermate) e nessun nome finisce con «…».
+- Test: i tasti sono gli stessi nei due livelli (stessa mappa tasto → codice); `padCodes` Essenziale contiene esattamente i codici dell'elenco; import/export Sportscode e `propose` danno lo stesso risultato con i due livelli (non lo leggono); la sottofase scelta da «Ultimi tag» produce le stesse ops del riquadro della clip.
+- Schermata: transizione negativa appena taggata con la scelta della sottofase in «Ultimi tag»; pulsantiera Essenziale e Completa a 1280 e 1440.
+- Lint, test, build, `pytest`, `ruff`, `npm audit` verdi; nessun test di `ai/`, `editor/`, `report/` cambiato.
+
+**Prima → dopo.**
+
+| Funzione | Prima | Dopo |
+|---|---|---|
+| Eventi 3, 5, 6, 7, 8, 9, 0 e segnaposto M | pulsanti sempre in vista | pulsanti in Completa; tasti sempre attivi |
+| Sottofasi con tasto (Personalizza) | pulsanti in vista | pulsanti in Completa; tasti sempre attivi |
+| Descrittori oltre Esito e Zona | sempre aperti | Completa: aperti; Essenziale: sotto «Altri descrittori», ⌥/Tab li raggiungono |
+| Nomi dei momenti | tagliati con «…» | interi, su due righe se serve |
+| Sigle | suggerimento sul titolo | suggerimento su ogni sigla e sezione «Sigle» nella guida «?» |
+| Scelta della sottofase | solo nel riquadro della clip | anche da «Ultimi tag» |
+
+**Da decidere con l'analista (il piano non lo dice).**
+1. Descrittori in Essenziale: Sottofase, Esito, Zona, Giocatori, Segnala e Nota in vista, gli altri sotto «Altri descrittori». Proposta: sì.
+2. Segnaposto (M) solo in Completa? Il piano non lo elenca in Essenziale. Proposta: sì, il tasto resta attivo.
+3. Livello predefinito per tutti Essenziale, anche per chi tagga già da tempo (un clic per tornare a Completa, e resta). Proposta: sì.
+4. In «Ultimi tag» le sottofasi in vista solo sulla riga più recente, sulle altre dietro un clic. Proposta: sì (sei sottofasi di FP su cinque righe affollerebbero il riquadro).

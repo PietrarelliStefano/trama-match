@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { TagEvent } from "../api/types";
 import { formatTime } from "../lib/format";
-import type { Codebook, Team } from "./codebook";
+import { siglaTitle, type Codebook, type Team } from "./codebook";
 import { readEvent, type Reading } from "./perspective";
 import { buildRows, type Row } from "./rows";
 import "./Timeline.css";
@@ -351,7 +351,7 @@ const TrackRow = memo(function TrackRow({ row, overview, proposal, width, pps, r
         onClick={() => onPlay(row.items.filter((e) => e.end > e.start))}
         title={`${row.sub ? `${row.sub} · ` : ""}${row.label} (${row.items.length}): clic per riprodurre tutte le clip`}
       >
-        {row.sub && <span className="tl-sub" style={{ color: row.color }}>{row.sub}</span>}
+        {row.sub && <span className="tl-sub" style={{ color: row.color }} title={siglaTitle(row.sub)}>{row.sub}</span>}
         <span className="tl-name">{row.label}</span>
         <span className="tl-n tabular">{row.items.length}</span>
       </button>
