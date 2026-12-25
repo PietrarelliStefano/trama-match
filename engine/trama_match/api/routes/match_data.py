@@ -162,12 +162,13 @@ def register(app: FastAPI, ctx: Context) -> None:
         return guess | {"duration": info.duration, "file_name": path.name}
 
     @app.get("/api/projects/{project_id}/espn/search")
-    def espn_search(project_id: str, league: str) -> dict[str, Any]:
-        if league not in espn.LEAGUES:
+    def espn_search(project_id: str, league: str = "") -> dict[str, Any]:
+        """The matches between the project's teams: near its date, else in the season; without a league, in all of them."""
+        if league and league not in espn.LEAGUES:
             raise HTTPException(404, "Competizione non disponibile")
         project = store.get_project(project_id, with_videos=False)
         try:
-            found = espn.candidates(league, project["home_name"], project["away_name"], project.get("match_date") or None, opendata_cache)
+            found = espn.search(league, project["home_name"], project["away_name"], project.get("match_date") or None, opendata_cache)
         except (opendata.SourceError, ValueError, KeyError) as exc:
             raise HTTPException(502, f"ESPN non raggiungibile (serve Internet): {exc}") from exc
         return {"league": league, "matches": found, "source": "espn.com"}
@@ -175,11 +176,22 @@ def register(app: FastAPI, ctx: Context) -> None:
     @app.post("/api/projects/{project_id}/espn/import")
     def espn_import(project_id: str, body: EspnImportIn) -> dict[str, Any]:
         """Both rosters (numbers, roles, starters, bench, minutes) and the team logos; the match is remembered."""
-        store.get_project(project_id, with_videos=False)
+        before = store.get_project(project_id, with_videos=False)
+        if body.league not in espn.LEAGUES:
+            raise HTTPException(404, "Competizione non disponibile")
         try:
-            lu = espn.lineup(espn.summary(body.league, body.event_id, opendata_cache))
+            doc = espn.summary(body.league, body.event_id, opendata_cache)
         except (opendata.SourceError, ValueError, KeyError) as exc:
             raise HTTPException(502, f"ESPN non raggiungibile (serve Internet): {exc}") from exc
+        try:
+            lu = espn.lineup(doc)
+        except opendata.SourceError as exc:
+            # Reached, but without line-ups: not a network problem, and the roster already there stays.
+            raise HTTPException(409, "ESPN non ha ancora pubblicato le formazioni di questa partita: riprova più tardi, "
+                                     "oppure incolla l'elenco dei giocatori. La rosa che c'era non è stata toccata.") from exc
+        except (ValueError, KeyError, TypeError, AttributeError, IndexError) as exc:
+            log.warning("ESPN: formazioni della partita %s non leggibili", body.event_id, exc_info=True)
+            raise HTTPException(502, "Le formazioni di ESPN per questa partita non si leggono: incolla l'elenco dei giocatori.") from exc
         if body.swapped:
             lu = {"home": lu["away"], "away": lu["home"]}
         players: list[dict[str, Any]] = []
@@ -195,8 +207,15 @@ def register(app: FastAPI, ctx: Context) -> None:
                 changes[f"{side}_logo"] = espn.logo(lu[side]["team_id"], lu[side]["logo"], logos_dir)
             except opendata.SourceError:
                 pass   # no logo: the colour dot stays
+        # The project takes the real day of the match: FotMob's places and the report look for it by date.
+        day = espn.match_day(doc)
+        if day and not espn.same_day(before.get("match_date") or "", day):
+            changes["match_date"] = day
+        if not (before.get("competition") or "").strip():
+            changes["competition"] = espn.LEAGUES[body.league][1]
+        fotmob_retry_after.pop(project_id, None)
         project = store.update_project(project_id, changes)
-        return {"project": project, "players": players,
+        return {"project": project, "players": players, "date_changed": "match_date" in changes,
                 "formations": {side: lu[side]["formation"] for side in ("home", "away")}}
 
     @app.post("/api/projects/{project_id}/espn/formations")

@@ -11,12 +11,12 @@ Tempo: circa 2 ore per le prove 1–14, più una notte per la 15 (coda). Le prov
 **Aggiorna il programma.** Chiudi Trama Match, poi apri il Terminale e scrivi:
 
 ```bash
-cd ~/Desktop/TramaMatch/Programma && git pull --ff-only
+cd ~/Progetti/TramaMatch/Programma && git pull --ff-only
 ```
 
 Se compare un errore con «not possible to fast-forward», fermati e mandami il testo.
 
-Non serve rifare l'app: usa questa cartella, quindi le novità di interfaccia e motore arrivano col `git pull`. Apri **Trama Match.app**: al primo avvio ricostruisce l'interfaccia da sola (circa un minuto). Se non si apre, manda l'ultima parte di `~/Desktop/TramaMatch/Dati/log/avvio.log`. `./scripts/make-mac-app.sh` serve solo se l'app nella cartella Applicazioni manca o non parte più.
+Non serve rifare l'app: usa questa cartella, quindi le novità di interfaccia e motore arrivano col `git pull`. Apri **Trama Match.app**: al primo avvio ricostruisce l'interfaccia da sola (circa un minuto). Se non si apre, manda l'ultima parte di `~/Progetti/TramaMatch/Dati/log/avvio.log`. `./scripts/make-mac-app.sh` serve solo se l'app nella cartella Applicazioni manca o non parte più.
 
 Usa sempre la finestra del Mac, non il browser: molte prove servono proprio a vedere la finestra WKWebView.
 
@@ -27,10 +27,10 @@ Usa sempre la finestra del Mac, non il browser: molte prove servono proprio a ve
 
 **Cosa mandarmi quando qualcosa va storto.** Ogni prova dice cosa serve. In generale:
 - **Schermata**: ⇧⌘4 e poi spazio fotografa la finestra. ⇧⌘5 registra un video breve, utile per gli sfarfallii.
-- **Log**: i file `~/Desktop/TramaMatch/Dati/log/trama-match.log` e `avvio.log`. Basta l'ultima parte:
+- **Log**: i file `~/Progetti/TramaMatch/Dati/log/trama-match.log` e `avvio.log`. Basta l'ultima parte:
 
   ```bash
-  tail -n 200 ~/Desktop/TramaMatch/Dati/log/trama-match.log
+  tail -n 200 ~/Progetti/TramaMatch/Dati/log/trama-match.log
   ```
 - **Dove**: la gara, il video e il minuto (es. «gara A, 1° tempo, 23:40»).
 - **File**: un export o un PDF sbagliato. Se pesa troppo, basta la schermata del punto sbagliato.
@@ -247,7 +247,14 @@ Per queste prove apri un montaggio della gara A (o creane uno nuovo con tre o qu
 - **Deve succedere**: la pulsantiera sta tutta senza scorrere e nessun nome finisce con «…»; la sottofase scelta compare nel tag e ⌘Z la toglie; il Cross viene registrato anche in «Essenziale»; dopo il riavvio dell'app resta il livello scelto.
 - **Se va storto**: schermata della pagina.
 
-### 14e. Elenchi e azione ambra (A6)
+### 14e. Rose di Torino – Lazio e ultime formazioni
+
+1. Apri la gara Torino – Lazio, Prepara › «Partita e rose» › «Cerca formazioni», scegli «Tutte le competizioni» e importa.
+   **Atteso**: la partita compare anche se la data della gara era sbagliata (l'app la corregge e lo dice), rose complete.
+2. Report › Squadra e partite: carica le ultime 5 partite; Formazioni: cambia un modulo e un giocatore di una gara.
+   **Atteso**: anteprima e PDF con la pagina «Ultime formazioni: moduli e disposizioni» e la correzione fatta.
+
+### 14f. Elenchi e azione ambra (A6)
 - **File**: la gara di sempre.
 - **Passi**:
   1. In Analisi › Rivedere clicca il filtro «Tutte le fasi e i codici»: si apre un elenco dell'app (non il menu del Mac).
@@ -282,7 +289,7 @@ Per queste prove apri un montaggio della gara A (o creane uno nuovo con tre o qu
 
 ## Facoltative: script della visione
 
-Lanciali dalla cartella `Programma` e mandami tutto ciò che stampano. Sostituisci `<gara>` e `<video>` con i nomi delle cartelle vere sotto `~/Desktop/TramaMatch/Dati/progetti/`.
+Lanciali dalla cartella `Programma` e mandami tutto ciò che stampano. Sostituisci `<gara>` e `<video>` con i nomi delle cartelle vere sotto `~/Progetti/TramaMatch/Dati/progetti/`.
 
 ### 16. Diagnosi di una pre-analisi
 ```bash
@@ -336,6 +343,7 @@ Copiala in un messaggio e riempila; per ogni ❌ aggiungi quello che chiede la p
 | 14b | I quattro passi e l'export | | |
 | 14c | Prepara | | |
 | 14d | Pulsantiera Essenziale e Completa | | |
-| 14e | Elenchi e azione ambra | | |
+| 14e | Rose e ultime formazioni | | |
+| 14f | Elenchi e azione ambra | | |
 | 15 | Coda della notte | | |
 | 16–20 | Script (facoltativi) | | |

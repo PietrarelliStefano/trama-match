@@ -67,7 +67,6 @@
 .report-edit .input.sm, .report-edit .select.sm { width: 100%; min-width: 0; }
 .report-edit tr.off { opacity: 0.45; }
 .report-line { display: block; font-size: var(--fs-xs); margin-top: 2px; }
-.report-matchlist { margin: 0; padding-left: 18px; font-size: var(--fs-sm); display: grid; gap: 2px; }
 /* Two columns only where both fit whole: «Contro» goes under «A favore» on a narrow panel instead of being cut. */
 .report-sp-scroll { overflow-x: auto; min-width: 0; }
 .report-sp-table { width: 100%; }
@@ -233,3 +232,13 @@
 @media (max-width: 1199px) {
   .report-body { grid-template-columns: 150px minmax(0, 1fr); }
 }
+
+/* «Formazioni»: one block per match, the eleven open one at a time. */
+.report-lineups { display: grid; gap: 10px; min-width: 0; }
+.report-lineup { display: grid; gap: 6px; min-width: 0; padding-top: 10px; border-top: 1px solid var(--line); }
+.report-lineup:first-child { padding-top: 0; border-top: 0; }
+.report-lineup-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.report-lineup .report-actions { align-items: end; }
+.report-lineup-note { margin: 0; font-size: var(--fs-sm); }
+.report-lineup-place { width: 4.5em; }
+.report-lineup .report-lineup-num { width: 4em; min-width: 0; }

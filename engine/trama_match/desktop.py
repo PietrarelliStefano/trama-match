@@ -7,6 +7,8 @@ Closing the window, or ⌘Q, stops the engine too. If an engine is already runni
 
 from __future__ import annotations
 
+import contextlib
+import faulthandler
 import logging
 import os
 import sys
@@ -71,6 +73,9 @@ def run() -> None:
     logs.mkdir(parents=True, exist_ok=True)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s",
                         filename=logs / "trama_match.log")
+    # A crash in a library (ONNX, OpenCV) ends the process without a Python error: at least where it was, in the log.
+    with contextlib.suppress(OSError, ValueError, AttributeError, RuntimeError):   # no real stderr (tests)
+        faulthandler.enable()
     url = f"http://{settings.host}:{settings.port}"
 
     server: uvicorn.Server | None = None

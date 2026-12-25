@@ -108,7 +108,7 @@ export const api = {
   searchEspn: (projectId: string, league: string) =>
     request<{ league: string; matches: EspnMatch[] }>("GET", `/api/projects/${projectId}/espn/search?league=${enc(league)}`),
   importEspn: (projectId: string, body: { league: string; event_id: string; swapped: boolean }) =>
-    request<{ project: Project; players: Player[]; formations: Record<TeamSide, string> }>("POST", `/api/projects/${projectId}/espn/import`, body),
+    request<{ project: Project; players: Player[]; formations: Record<TeamSide, string>; date_changed?: boolean }>("POST", `/api/projects/${projectId}/espn/import`, body),
   matchEvents: (projectId: string) =>
     request<{ events: MatchEvent[]; linked: boolean }>("GET", `/api/projects/${projectId}/espn/match-events`),
   logoUrl: (name: string) => `/api/logos/${enc(name)}`,

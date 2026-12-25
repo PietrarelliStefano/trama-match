@@ -160,7 +160,11 @@ def test_espn_candidates_survive_a_day_that_cannot_be_read(tmp_path, monkeypatch
             return [espn._match(_event("9", True))]
         return []
 
+    def offline(*_args, **_kwargs):
+        raise opendata.SourceError("offline")
+
     monkeypatch.setattr(espn, "scoreboard", fake_scoreboard)
+    monkeypatch.setattr(espn, "_get", offline)   # the season search must not reach the network
     found = espn.candidates("serie_a", "Frosinone", "Sassuolo", "2026-10-16", tmp_path)
     assert [m["id"] for m in found] == ["9"]
 
@@ -203,7 +207,7 @@ def test_espn_minutes_count_extra_time():
     assert {p["name"]: p["minutes"] for p in espn.lineup(_summary(periods=2))["home"]["players"]}["Titolare"] == 90
 
 
-def test_espn_team_form_skips_a_match_without_lineups(tmp_path, monkeypatch):
+def test_espn_team_form_keeps_a_match_without_lineups(tmp_path, monkeypatch):
     def m(id_, day):
         return {"id": id_, "date": day, "home": "Frosinone", "away": "Sassuolo", "home_id": "1", "away_id": "2",
                 "home_goals": 2, "away_goals": 1, "played": True}
@@ -219,11 +223,15 @@ def test_espn_team_form_skips_a_match_without_lineups(tmp_path, monkeypatch):
         return _summary()
 
     monkeypatch.setattr(espn, "summary", fake_summary)
+    monkeypatch.setattr(espn, "fixtures", lambda *a: [])
     form = espn.team_form("serie_a", "Frosinone", None, tmp_path)
-    assert [x["event_id"] for x in form["matches"]] == ["1"]
+    # All three stay, with their results: the analyst can write the formation ESPN does not have.
+    assert [x["event_id"] for x in form["matches"]] == ["3", "2", "1"]
+    assert [x["sheet"] is None for x in form["matches"]] == [True, True, False]
+    assert form["matches"][1]["goals_for"] == 2 and form["matches"][1]["result"] == "V"
     assert len(form["warnings"]) == 2
-    assert "2026-10-08" in form["warnings"][1] and "formazioni" in form["warnings"][1]
-    assert "2026-10-15" in form["warnings"][0]
+    assert "08/10/2026" in form["warnings"][1] and "formazioni" in form["warnings"][1]
+    assert "15/10/2026" in form["warnings"][0]
     assert form["players"][0]["name"] == "Titolare"
 
 

@@ -16,7 +16,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from . import SourceError, fetch, saved_before_day_ended
+from . import SourceError, fetch, saved_before_day_ended, season_start
 from .names import similarity
 
 log = logging.getLogger(__name__)
@@ -25,6 +25,8 @@ BASE = "https://site.api.espn.com/apis/site/v2/sports/soccer"
 SAME_TEAM = 0.72
 FULL_TIME_MIN = 90
 EXTRA_TIME_MIN = 120   # a match that went to extra time (periods 3 and 4; 5 = penalties)
+NO_ROSTER_RETRY_S = 120   # a finished match saved before ESPN had its line-ups is asked again this soon
+NEAR_DAYS = 2             # a match this close to the date of the project needs no wider search
 PENDING_RETRY_S = 6 * 3600   # a past day with matches not marked finished (postponed?) is asked again this often
 
 # Trama Match league id → (ESPN league slug, name). ESPN also covers what Understat does not (Serie B, cups).
@@ -103,10 +105,13 @@ def _match(e: dict[str, Any]) -> dict[str, Any] | None:
     return {
         "id": str(e["id"]), "date": e["date"][:10],
         "home": sides["home"]["team"]["displayName"], "away": sides["away"]["team"]["displayName"],
+        "home_short": str(sides["home"]["team"].get("abbreviation") or ""), "away_short": str(sides["away"]["team"].get("abbreviation") or ""),
         "home_id": str(sides["home"]["team"]["id"]), "away_id": str(sides["away"]["team"]["id"]),
         "home_goals": goals(sides["home"]), "away_goals": goals(sides["away"]), "played": played,
         "home_color": colour(sides["home"]), "away_color": colour(sides["away"]),
         "venue": (comp.get("venue") or {}).get("fullName", ""),
+        "kickoff": e["date"] if "T" in e["date"] and e.get("timeValid", True) else "",
+        "city": ((comp.get("venue") or {}).get("address") or {}).get("city", ""),
     }
 
 
@@ -152,16 +157,17 @@ def teams(league: str, cache_dir: Path) -> list[dict[str, str]]:
         team = t.get("team") if isinstance(t, dict) else None
         if not team or "id" not in team or not team.get("displayName"):
             continue
-        out.append({"id": str(team["id"]), "name": team["displayName"], "logo": ((team.get("logos") or [{}])[0] or {}).get("href", "")})
+        out.append({"id": str(team["id"]), "name": team["displayName"], "short": str(team.get("abbreviation") or ""), "logo": ((team.get("logos") or [{}])[0] or {}).get("href", "")})
     return out
 
 
-def schedule(league: str, team_id: str, cache_dir: Path) -> list[dict[str, Any]]:
-    """The team's matches this season in the league, played and to play."""
+def schedule(league: str, team_id: str, cache_dir: Path, season: int | None = None) -> list[dict[str, Any]]:
+    """The team's matches of a season in the league (`season` = the year it starts; none = the current one)."""
     if not team_id.isdigit():
         raise SourceError("Squadra ESPN non valida")
     slug = _slug(league)
-    doc = _get(f"{BASE}/{slug}/teams/{team_id}/schedule", cache_dir / f"espn_{slug}_schedule_{team_id}.json", max_age=3600)
+    query, tag = (f"?season={season}", f"_{season}") if season else ("", "")
+    doc = _get(f"{BASE}/{slug}/teams/{team_id}/schedule{query}", cache_dir / f"espn_{slug}_schedule_{team_id}{tag}.json", max_age=3600)
     return [m for m in (_match(e) for e in doc.get("events", [])) if m]
 
 
@@ -170,24 +176,9 @@ def find_team(league: str, name: str, cache_dir: Path) -> dict[str, str] | None:
     return scored[0][1] if scored and scored[0][0] >= SAME_TEAM else None
 
 
-def candidates(league: str, home: str, away: str, day: str | None, cache_dir: Path, limit: int = 8) -> list[dict[str, Any]]:
-    """Played matches between the two teams, either way round: around the match date, else this season's."""
-    if day:
-        d = date.fromisoformat(day)
-        pool, failed = [], []
-        for k in range(-2, 3):
-            try:
-                pool += scoreboard(league, d + timedelta(days=k), cache_dir)
-            except SourceError as exc:   # one day not readable: the others may still have the match
-                failed.append(exc)
-        if len(failed) == 5:
-            raise failed[0]
-    else:
-        team = find_team(league, home, cache_dir)
-        if team is None:
-            raise SourceError(f"ESPN: squadra «{home}» non trovata in questo campionato")
-        pool = schedule(league, team["id"], cache_dir)
-    out = []
+def _between(pool: list[dict[str, Any]], home: str, away: str, league: str) -> list[dict[str, Any]]:
+    """The played matches of the pool between the two teams, either way round (one entry per match)."""
+    out: dict[str, dict[str, Any]] = {}
     for m in pool:
         if not m["played"]:
             continue
@@ -195,16 +186,109 @@ def candidates(league: str, home: str, away: str, day: str | None, cache_dir: Pa
         crossed = min(similarity(home, m["away"]), similarity(away, m["home"]))
         best = max(straight, crossed)
         if best >= SAME_TEAM:
-            out.append({**m, "swapped": crossed > straight, "score": round(best, 2)})
+            out[m["id"]] = {**m, "swapped": crossed > straight, "score": round(best, 2),
+                            "league": league, "league_name": LEAGUES[league][1]}
+    return list(out.values())
+
+
+def _days_apart(a: str, b: str) -> int:
+    return abs((date.fromisoformat(a) - date.fromisoformat(b)).days)
+
+
+def candidates(league: str, home: str, away: str, day: str | None, cache_dir: Path, limit: int = 8) -> list[dict[str, Any]]:
+    """Played matches between the two teams in a league, either way round, nearest to the date first (without a
+    date: the latest first). The days around the date come first; when they have none, the whole season does:
+    the date of a match created by hand is often the day it was created."""
+    failed: SourceError | None = None
     if day:
-        out.sort(key=lambda m: abs((date.fromisoformat(m["date"]) - date.fromisoformat(day)).days))
+        d = date.fromisoformat(day)
+        pool, errors = [], []
+        for k in range(-NEAR_DAYS, NEAR_DAYS + 1):
+            try:
+                pool += scoreboard(league, d + timedelta(days=k), cache_dir)
+            except SourceError as exc:   # one day not readable: the others may still have the match
+                errors.append(exc)
+        out = _between(pool, home, away, league)
+        if out:
+            return sorted(out, key=lambda m: _days_apart(m["date"], day))[:limit]
+        if len(errors) == 2 * NEAR_DAYS + 1:
+            failed = errors[0]
+    out = _season_matches(league, home, away, day, cache_dir, failed)
+    if day:
+        out.sort(key=lambda m: _days_apart(m["date"], day))
     else:
         out.sort(key=lambda m: m["date"], reverse=True)
     return out[:limit]
 
 
+def _season_matches(league: str, home: str, away: str, day: str | None, cache_dir: Path,
+                    failed: SourceError | None) -> list[dict[str, Any]]:
+    """The two teams' matches in the season of the date (none: the current one), else in the one before.
+    `failed` = the days around the date could not be read: raised when the season cannot be read either."""
+    try:
+        team = find_team(league, home, cache_dir) or find_team(league, away, cache_dir)
+    except SourceError as exc:
+        raise failed or exc
+    if team is None:
+        if failed:
+            raise failed
+        if day:
+            return []
+        raise SourceError(f"ESPN: squadra «{home}» non trovata in questo campionato")
+    when = date.fromisoformat(day) if day else datetime.now(timezone.utc).date()
+    start = season_start((when.year, when.month))
+    current = season_start((date.today().year, date.today().month))
+    out: list[dict[str, Any]] = []
+    for season in (start, start - 1):
+        try:
+            out = _between(schedule(league, team["id"], cache_dir, None if season == current else season), home, away, league)
+        except SourceError as exc:
+            if season == start:
+                raise failed or exc
+            break
+        if out:
+            break
+    return out
+
+
+def search(league: str, home: str, away: str, day: str | None, cache_dir: Path) -> list[dict[str, Any]]:
+    """The matches between two teams for the analyst to choose from: in the competition asked, and when it has none
+    (or none was asked) in every competition that lists both teams."""
+    first: SourceError | None = None
+    found: list[dict[str, Any]] = []
+    if league:
+        try:
+            found = candidates(league, home, away, day, cache_dir)
+        except SourceError as exc:
+            first = exc
+        if found:
+            return found
+    read = bool(league) and first is None
+    for other in LEAGUES:
+        if other == league:
+            continue
+        try:
+            if not (find_team(other, home, cache_dir) and find_team(other, away, cache_dir)):
+                read = True
+                continue
+            found += candidates(other, home, away, day, cache_dir)
+            read = True
+        except SourceError as exc:   # one competition not readable: the others may have the match
+            first = first or exc
+    if not found and not read and first:
+        raise first
+    found.sort(key=(lambda m: _days_apart(m["date"], day)) if day else (lambda m: -date.fromisoformat(m["date"]).toordinal()))
+    return found[:8]
+
+
 def _completed(doc: dict[str, Any]) -> bool:
     return bool(doc.get("header", {}).get("competitions", [{}])[0].get("status", {}).get("type", {}).get("completed"))
+
+
+def _has_rosters(doc: dict[str, Any]) -> bool:
+    """Both teams have players: ESPN closes a match some time before (or without) publishing its line-ups."""
+    with_players = [t for t in doc.get("rosters") or [] if isinstance(t, dict) and t.get("roster")]
+    return len(with_players) >= 2
 
 
 def summary(league: str, event_id: str, cache_dir: Path) -> dict[str, Any]:
@@ -212,14 +296,17 @@ def summary(league: str, event_id: str, cache_dir: Path) -> dict[str, Any]:
     if not event_id.isdigit():
         raise SourceError("Partita ESPN non valida")
     cache = cache_dir / f"espn_summary_{event_id}.json"
+    max_age = 3600.0
     if cache.is_file():
         try:
             kept = json.loads(cache.read_text(encoding="utf-8"))
-            if _completed(kept):
-                return kept   # a finished match does not change: no need to ask again
-        except ValueError:
-            pass
-    return _get(f"{BASE}/{_slug(league)}/summary?event={event_id}", cache, max_age=3600)
+            if _completed(kept) and _has_rosters(kept):
+                return kept   # a finished match with its line-ups does not change: no need to ask again
+            if not _has_rosters(kept):
+                max_age = NO_ROSTER_RETRY_S   # saved before the line-ups were out: they may be there now
+        except (ValueError, AttributeError, IndexError, TypeError):
+            max_age = 0
+    return _get(f"{BASE}/{_slug(league)}/summary?event={event_id}", cache, max_age=max_age)
 
 
 def full_time(doc: dict[str, Any]) -> int:
@@ -247,16 +334,18 @@ def lineup(doc: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """Per side ("home"/"away"): team, formation, logo and the players with role, minutes and substitutions."""
     out: dict[str, dict[str, Any]] = {}
     full = full_time(doc)
-    for team in doc.get("rosters", []):
+    for team in doc.get("rosters") or []:
         side = team.get("homeAway")
         if side not in ("home", "away"):
             continue
-        by_name = {p["athlete"]["displayName"]: p for p in team.get("roster", [])}
+        # A row without a name, or a field ESPN left empty (null), must not take the whole roster away.
+        roster = [p for p in team.get("roster") or [] if isinstance(p, dict) and (p.get("athlete") or {}).get("displayName")]
+        by_name = {p["athlete"]["displayName"]: p for p in roster}
         players = []
-        for p in team.get("roster", []):
+        for p in roster:
             sub_in = sub_out = red = None
-            for play in p.get("plays", []):
-                minute = _minute(play.get("clock", {}).get("displayValue"))
+            for play in p.get("plays") or []:
+                minute = _minute((play.get("clock") or {}).get("displayValue"))
                 if play.get("substitution"):
                     if p.get("subbedIn") and sub_in is None:
                         sub_in = minute
@@ -264,11 +353,12 @@ def lineup(doc: dict[str, Any]) -> dict[str, dict[str, Any]]:
                         sub_out = minute
                 if play.get("redCard"):
                     red = minute
-            position = p.get("position", {}).get("abbreviation", "")
-            if position == "SUB" and p.get("subbedInFor"):
+            position = (p.get("position") or {}).get("abbreviation") or ""
+            replaces = p.get("subbedInFor")
+            if position == "SUB" and isinstance(replaces, dict):
                 # A substitute takes the role of the player he replaced.
-                replaced = by_name.get(p["subbedInFor"].get("athlete", {}).get("displayName", ""))
-                position = replaced.get("position", {}).get("abbreviation", "") if replaced else ""
+                replaced = by_name.get((replaces.get("athlete") or {}).get("displayName") or "")
+                position = ((replaced.get("position") or {}).get("abbreviation") or "") if replaced else ""
             starter = bool(p.get("starter"))
             players.append({
                 "name": p["athlete"]["displayName"],
@@ -279,15 +369,16 @@ def lineup(doc: dict[str, Any]) -> dict[str, dict[str, Any]]:
                 "sub_in": sub_in,
                 "sub_out": sub_out,
                 "minutes": _minutes(starter, sub_in, sub_out, red, full),
-                "order": int(p.get("formationPlace") or 99) if starter else 100 + (sub_in or 99),
+                "order": (int(p["formationPlace"]) if str(p.get("formationPlace") or "").isdigit() else 99) if starter else 100 + (sub_in or 99),
             })
         players.sort(key=lambda x: (not x["starter"], x["order"], x["sub_in"] is None))
         out[side] = {
             "team": team["team"]["displayName"], "team_id": str(team["team"]["id"]),
-            "formation": team.get("formation", ""), "players": players,
+            "formation": team.get("formation") or "", "players": players,
             "logo": team["team"].get("logo") or (team["team"].get("logos") or [{}])[0].get("href", ""),
         }
-    if set(out) != {"home", "away"}:
+    # A team listed without players is no line-up: importing it would empty the roster already there.
+    if set(out) != {"home", "away"} or not all(t["players"] for t in out.values()):
         raise SourceError("ESPN: formazioni non ancora disponibili per questa partita")
     return out
 
@@ -314,6 +405,14 @@ _KEY_KINDS = {"goal": "gol", "own-goal": "gol", "penalty---scored": "gol", "yell
               "substitution": "cambio"}
 _SHOT_KINDS = {"shot-on-target": "tiro_porta", "shot-off-target": "tiro_fuori", "shot-blocked": "tiro_respinto",
                "goal": "gol", "corner-awarded": "corner", "offside": "fuorigioco"}
+
+
+def _play_type(play: dict[str, Any]) -> str:
+    """ESPN's type of a play; "goal---header", "goal---volley", "goal---free-kick"… are all goals."""
+    kind = (play.get("type") or {}).get("type") or ""
+    return "goal" if kind.startswith("goal---") else kind
+
+
 PERIOD_START_S = {1: 0, 2: 2700, 3: 5400, 4: 6300}
 PERIOD_END_MIN = {1: 45, 2: 90, 3: 105, 4: 120}
 
@@ -344,7 +443,7 @@ def match_events(doc: dict[str, Any], home: dict[str, str]) -> list[dict[str, An
         return ""
 
     def add(source: str, kinds: dict[str, str], item: dict[str, Any], play: dict[str, Any]) -> None:
-        kind = kinds.get(play.get("type", {}).get("type", ""))
+        kind = kinds.get(_play_type(play))
         if not kind:
             return
         period = int(play.get("period", {}).get("number") or 0)
@@ -367,6 +466,21 @@ def match_events(doc: dict[str, Any], home: dict[str, str]) -> list[dict[str, An
     keys = {(e["period"], e["seconds"]) for e in out if e["source"] == "key" and e["kind"] == "gol"}
     out = [e for e in out if not (e["source"] == "commentary" and e["kind"] == "gol" and (e["period"], e["seconds"]) in keys)]
     return sorted(out, key=lambda e: (e["period"], e["seconds"]))
+
+
+def match_day(doc: dict[str, Any]) -> str:
+    """The day of the match in Italian time ("" when ESPN does not say)."""
+    comp = ((doc.get("header") or {}).get("competitions") or [{}])[0]
+    raw = str(comp.get("date") or "")
+    return local_kickoff(raw)[0] or (raw[:10] if re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw[:10]) else "")
+
+
+def same_day(a: str, b: str) -> bool:
+    """The same day, or the one next to it (a late kick-off far from Italy)."""
+    try:
+        return _days_apart(a, b) <= 1
+    except ValueError:
+        return False
 
 
 def home_team(doc: dict[str, Any]) -> dict[str, str]:
@@ -403,16 +517,37 @@ def _named(team: str, words: set[str]) -> bool:
     return bool(parts) and (all(w in words for w in parts) or any(len(w) >= 6 and w in words for w in parts))
 
 
+def _named_in(m: dict[str, Any], words: set[str]) -> bool:
+    """Both teams are in the file name, by name or by ESPN's abbreviation ("TOR-LAZ")."""
+    return all(_named(m[side], words) or (len(m.get(f"{side}_short") or "") >= 3 and m[f"{side}_short"].lower() in words)
+               for side in ("home", "away"))
+
+
+def _season_guess(words: set[str], order: list[str], cache_dir: Path) -> list[dict[str, Any]]:
+    """Without a date in the name: this season's played matches between the two teams it names, latest first."""
+    for league in order:
+        try:
+            named = [t for t in teams(league, cache_dir) if _named(t["name"], words)]
+            if len(named) != 2:
+                continue
+            found = candidates(league, named[0]["name"], named[1]["name"], None, cache_dir)
+        except SourceError:
+            continue
+        if found:
+            return [{**m, "swapped": False} for m in found]
+    return []
+
+
 def guess_from_name(name: str, cache_dir: Path) -> dict[str, Any]:
     """The match a video file is about, from its name ("FROSINONE-SASSUOLO-SA-G07-20261016-TACT.mp4"):
     the date in it, then the matches of that day (±1) whose two teams are both named."""
     stem = Path(name).stem
     day = _file_date(stem)
     words = set(re.sub(r"[^a-z0-9]+", " ", stem.lower()).split())
-    if day is None:
-        return {"date": None, "matches": []}
     hinted = [_HINTS[w] for w in words if w in _HINTS]
     order = list(dict.fromkeys(hinted + list(LEAGUES)))
+    if day is None:
+        return {"date": None, "matches": _season_guess(words, order, cache_dir)}
     for league in order:
         found = []
         for offset in (0, -1, 1):
@@ -421,7 +556,7 @@ def guess_from_name(name: str, cache_dir: Path) -> dict[str, Any]:
             except SourceError:
                 continue
             found += [m | {"league": league, "league_name": LEAGUES[league][1]}
-                      for m in day_matches if _named(m["home"], words) and _named(m["away"], words)]
+                      for m in day_matches if _named_in(m, words)]
         if found:
             return {"date": day.isoformat(), "matches": found}
     return {"date": day.isoformat(), "matches": []}
@@ -473,25 +608,26 @@ def team_form(league: str, team: str, before: str | None, cache_dir: Path, logos
     for m in played[:n]:
         home = m["home_id"] == found["id"]
         side = "home" if home else "away"
+        mine: dict[str, Any] = {"formation": "", "players": []}
+        box: dict[str, dict[str, float]] = {}
+        events: list[dict[str, Any]] = []
+        sheet = None
         reason = "dati ESPN non disponibili"
         try:
             doc = summary(league, m["id"], cache_dir)
             reason = "ESPN non ha le formazioni"
-            lineups = lineup(doc)
+            mine = lineup(doc)[side]
             reason = "dati ESPN non leggibili"
             box = box_score(doc)
             events = match_events(doc, home_team(doc))
-        except (SourceError, KeyError, ValueError, TypeError) as exc:
-            # One match without rosters (or not readable) must not take the others away.
-            opponent = m["away"] if home else m["home"]
-            log.warning("ESPN team_form: match %s skipped: %s", m["id"], exc)
-            warnings.append(f"Partita del {m['date']} contro {opponent} esclusa: {reason}.")
-            continue
-        try:
             sheet = match_sheet(doc, side)
-        except (SourceError, KeyError, ValueError, TypeError, IndexError):
-            sheet = None
-        mine = lineups[side]
+        except (SourceError, KeyError, ValueError, TypeError, AttributeError, IndexError) as exc:
+            # One match without rosters (or not readable) must not take the others away, nor leave the report:
+            # its result stays and the analyst can write the formation.
+            opponent = m["away"] if home else m["home"]
+            log.warning("ESPN team_form: match %s incomplete: %s", m["id"], exc)
+            warnings.append(f"Partita del {italian_date(m['date'])} contro {opponent} senza formazione: {reason}. "
+                            "Puoi scriverla in «Formazioni».")
         gf, ga = (m["home_goals"], m["away_goals"]) if home else (m["away_goals"], m["home_goals"])
         scorers = [e["players"][0] for e in events if e["kind"] == "gol" and e["side"] == side and e["players"]]
         if mine["formation"]:
@@ -603,11 +739,8 @@ def fixtures(league: str, team_id: str, cache_dir: Path) -> list[dict[str, Any]]
     out = []
     for e in doc.get("events", []):
         m = _match(e)
-        if not m:
-            continue
-        m["kickoff"] = e.get("date", "") if e.get("timeValid", True) else ""
-        m["city"] = ((e["competitions"][0].get("venue") or {}).get("address") or {}).get("city", "")
-        out.append(m)
+        if m:
+            out.append(m)
     return out
 
 
@@ -634,6 +767,13 @@ def italian_day(day: str) -> str:
     except ValueError:
         return day
     return f"{_DAYS[d.weekday()]} {d.day} {_MONTHS[d.month - 1]} {d.year}"
+
+
+def italian_date(day: str) -> str:
+    """"2026-11-22" → "22/11/2026"."""
+    y, _, rest = day.partition("-")
+    m, _, d = rest.partition("-")
+    return f"{d}/{m}/{y}" if y and m and d else day
 
 
 def matchdays(played: list[dict[str, Any]], upcoming: list[dict[str, Any]]) -> dict[str, int]:
@@ -682,15 +822,15 @@ def match_sheet(doc: dict[str, Any], side: str) -> dict[str, Any]:
     home = home_team(doc)
     other = "away" if side == "home" else "home"
     figures: dict[str, dict[str, float]] = {}
-    for team in doc.get("rosters", []):
+    for team in doc.get("rosters") or []:
         if team.get("homeAway") == side:
-            for p in team.get("roster", []):
+            for p in team.get("roster") or []:
                 name = (p.get("athlete") or {}).get("displayName")
                 if name:
                     figures[name] = _player_stats(p)
     subs, goals = [], []
     for k in doc.get("keyEvents") or []:
-        kind = (k.get("type") or {}).get("type", "")
+        kind = _play_type(k)
         team = k.get("team") or {}
         who = "home" if str(team.get("id", "")) == home["id"] else "away" if team else ""
         names = [p["athlete"]["displayName"] for p in k.get("participants") or [] if p.get("athlete", {}).get("displayName")]

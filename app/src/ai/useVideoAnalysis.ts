@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError } from "../api/client";
 import type { AiStatus, AnalysisData, AnalysisInfo } from "../api/types";
 import { prepareAnalysis } from "./ai";
+import { followAnalysis, POLL_MS } from "./followAnalysis";
 
 export interface VideoAnalysis {
   ai: AiStatus | null;
@@ -17,7 +18,6 @@ export interface VideoAnalysis {
   relinking: boolean;
 }
 
-const POLL_MS = 1500;
 /** About a minute and a half of asking: a whole match takes a few seconds. */
 const RELINK_TRIES = 60;
 
@@ -48,28 +48,17 @@ export function useVideoAnalysis(projectId: string, videoId: string, secondHalf?
   }, [projectId, videoId]);
 
   useEffect(() => {
-    let alive = true;
-    let timer = 0;
-    const poll = async () => {
-      try {
-        const next = await api.getAnalysis(projectId, videoId);
-        if (!alive) return;
+    const seen = () => setPolledFor(`${projectId}/${videoId}`);
+    return followAnalysis(() => api.getAnalysis(projectId, videoId), {
+      info: (next) => {
         setInfo(next);
-        setPolledFor(`${projectId}/${videoId}`);
-        if (next && (next.status === "pending" || next.status === "running")) {
-          timer = window.setTimeout(poll, POLL_MS);
-        }
-      } catch (e) {
-        if (!alive) return;
-        setError(e instanceof ApiError ? e.message : String(e));
-        setPolledFor(`${projectId}/${videoId}`);
-      }
-    };
-    void poll();
-    return () => {
-      alive = false;
-      window.clearTimeout(timer);
-    };
+        seen();
+      },
+      error: (message) => {
+        setError(message);
+        seen();
+      },
+    });
   }, [projectId, videoId, pollKey]);
 
   // Download the document once per finished analysis.

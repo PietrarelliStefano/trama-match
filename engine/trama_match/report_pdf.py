@@ -449,7 +449,7 @@ class Cover(Flowable):
         c.rect(0, h - block_h - 3 * mm, w, 3 * mm, stroke=0, fill=1)
         # Crest.
         top = h - block_h - 14 * mm
-        box = box_h()
+        box = box_h(len(b.get("sections") or []))
         if self.logo:
             reader, iw, ih = self.logo
             lw, lh = (box, box * ih / iw) if iw >= ih else (box * iw / ih, box)
@@ -560,8 +560,11 @@ def _numbered(label: str) -> tuple[str, str]:
     return (m.group(1), m.group(2)) if m else ("", label)
 
 
-def box_h() -> float:
-    return 62 * mm
+def box_h(sections: int) -> float:
+    """Side of the crest on the cover: smaller with many sections, so that the match and the stadium stay above their strips."""
+    strips_top = PITCH_STRIP + 16 * mm + 10.5 * mm * max(0, sections - 1)
+    room = PAGE_H - (92 + 14) * mm - strips_top - (42 + 5) * mm   # 42 mm: name, coach, match and stadium; 5 mm of air
+    return max(20 * mm, min(62 * mm, room))
 
 
 def _mix(a: colors.Color, b: colors.Color, t: float) -> colors.Color:

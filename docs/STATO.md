@@ -3,7 +3,7 @@
 Il punto della situazione per chi riprende il progetto (una nuova sessione di Claude o l'analista).
 `CLAUDE.md` dice com'è fatto il programma, `PROGETTAZIONE.md` perché; qui: a che punto siamo,
 come si lavora con l'analista, cosa è stato tarato e con quali numeri, cosa resta aperto.
-Aggiornato al **7 dicembre 2026**: tienilo aggiornato alla fine di ogni blocco di lavoro.
+Aggiornato al **25 dicembre 2026**: tienilo aggiornato alla fine di ogni blocco di lavoro.
 
 ## Trama Match 3 (piano in `docs/PIANO_MATCH_3.md`)
 
@@ -12,8 +12,43 @@ Aggiornato al **7 dicembre 2026**: tienilo aggiornato alla fine di ogni blocco d
 - **A2 fatto (17/12/2026, PR #67)**: Prepara è una lista di preparazione (`workspace/pages/prepareList.ts`: Video → Calcio d'inizio → Partita e rose → Loghi e colori → Facoltativi) con il pannello della voce a destra e una sola azione ambra; bloccano solo video e calcio d'inizio (2° tempo compreso sulla partita intera), le rose vuote sono un avviso e non sono più un «prossimo passo». A gara pronta la lista diventa il riepilogo «Pronta» con «Modifica» e i collegamenti Video · Rose · Colori · Dati esterni · Trama. La voce «Partita e rose» dice la fonte (ESPN, FotMob (posti), Dati esterni, nessuna): la corsia 2 può aggiungere lì «Rileggi dalla fonte» (D4). Da provare sul Mac: prova 14c di `PROVA_MAC.md`. Schermate in `docs/screenshots/a2/`.
 - **A1 fatto (17/12/2026, PR #66)**: pagine Prepara · Analisi · Montaggio · Report (⌘1…⌘4, menu Vai uguale); niente pagina Export: finestra «Esporta» del Montaggio (`editor/ExportDialog.tsx`, ⇧⌘E, `#/p/<id>/export` la apre) e «Clip dai tag…» in Analisi › Rivedere. Le grafiche si preparano fuori dalle pagine (`editor/exportRunner.ts`, `lib/preparing.ts`) e l'export si segue nel centro dei lavori, con quelli in coda per la notte, i file finiti e gli export delle altre gare (`GET /api/exports`); «Tutti gli export…» apre l'elenco completo. Da provare sul Mac: prova 14b di `PROVA_MAC.md`. Schermate in `docs/screenshots/a1/`. `test_menus.py` gira solo con pywebview installato (`pip install pywebview` nel venv): in questa sessione l'ho installato e passa.
 - **A0 fatto (17/12/2026, PR #65)**: la schermata nera del Report era la pagina che si rompeva, non lo script. Un report salvato senza squadra arrivava all'interfaccia con `team: null`, il confronto dei nomi lanciava un errore e React smontava tutta l'app. Ora nome e squadra sono sempre testo (motore e interfaccia) e ogni pagina della gara ha un confine d'errore con «Riprova» (`components/PageErrorBoundary.tsx`). `scripts/schermate.mjs` apre il report con la gara di prova collegata (modulo e anteprima, senza rete), fotografa tutte le pagine anche a 1440 px e fallisce su errori di pagina o schermate con oltre il 99,5% dei pixel di un colore. Schermate in `docs/screenshots/a0/`.
-- Da sistemare fuori dalla corsia 1: durante `pytest -q engine` un test prova a chiamare ESPN (passa lo stesso, ma il piano vieta la rete nei test). Area della corsia 2.
 - PR #64 (`claude/fasi-minime`) unita in `main` il 17/12/2026 con la CI verde: la CI di GitHub è tornata a funzionare.
+
+## Rose da ESPN e ultime formazioni nel report (25 dicembre 2026)
+
+Richiesta dell'analista: le rose di Torino – Lazio non si recuperavano, e il report serve per l'esame di gennaio con
+le ultime formazioni come disposizioni e moduli. La gara vera sta sul Mac e non è stata vista: le cause sono state
+trovate nel codice.
+
+- **Cause**: la data della nuova gara era oggi se non scritta, e la ricerca guardava solo ±2 giorni; una partita letta
+  prima che ESPN pubblicasse le formazioni restava in cache senza rose per sempre; l'errore dell'importazione alla
+  creazione non si vedeva; una risposta senza giocatori sostituiva la rosa con niente.
+- **Ora**: `espn.search` cerca prima vicino alla data, poi in tutta la stagione e nella precedente, in una competizione
+  o in tutte («Tutte le competizioni»); una partita finita senza formazioni si richiede di nuovo (dopo 2 minuti);
+  l'importazione corregge la data della gara se era sbagliata, e senza formazioni dice perché senza toccare la rosa.
+- **Report, sezione 4**: si apre con «Ultime formazioni: moduli e disposizioni» (tabella, moduli usati, linea difensiva,
+  sempre titolari, un campo per gara), poi le gare senza pre-analisi con inizio e fine gara, due per pagina. In
+  `LineupsEditor.tsx` modulo e undici si correggono o si scrivono a mano; logica in `report/sheets.ts`.
+- **Provato sui dati veri di ESPN** (25/12): Torino – Lazio (28/11/2026, 1-2) si trova anche con data del 23/12 e senza
+  competizione, 25 + 26 giocatori. La prova ha mostrato, e ora è corretto: i gol di testa, al volo e su punizione
+  mancavano da marcatori ed eventi (15 su 47 del Torino; ESPN li chiama `goal---header`… → `espn._play_type`), i ruoli
+  sulle maglie venivano dalle sigle ESPN (`formations.placeRole` li prende dal modulo), in copertina partita e stadio
+  finivano sotto l'indice. **Non provato**: FotMob (risponde 403 al server in cloud), quindi piede e allenatore.
+
+## Report per l'esame e pre-analisi ferma allo 0% (25 dicembre 2026)
+
+- **Report provato con una gara che ha la pre-analisi** (tracking Metrica sotto Torino – Lazio, rose ESPN vere) e con
+  la stessa gara senza: 11 e 7 pagine. Corretti: i battitori uscivano come codici (`load.ts` ora traduce gli id dei tag in
+  nomi; chi non è più in rosa resta fuori); lettera della squadra sugli autogol (ESPN dà già la squadra che ne beneficia);
+  ora della prossima partita quando è già stata giocata; campi FP/FNP illeggibili con quattro tratti; riquadri vuoti
+  (regola in `PROGETTAZIONE.md`, Report).
+- **Rose reimportate**: `store.replace_players` dava id nuovi e i tag perdevano i giocatori; ora chi c'era tiene il suo
+  (`_keep_ids`: nome, poi cognome unico con maglia compatibile). I tag già rimasti senza giocatore non si recuperano.
+- **Pre-analisi ferma allo 0% con «Il motore non risponde»** (schermata dell'analista): una sola risposta persa fermava
+  per sempre l'aggiornamento della pagina. Ora `ai/followAnalysis.ts` riprova da solo e la barra in alto segue la
+  percentuale vera. **Causa della risposta persa non trovata**: il caricamento dei modelli non blocca il motore (provato
+  con ONNX Runtime su CPU, non con Core ML). `faulthandler` scrive in `trama-match.log` dove si ferma un crash di libreria:
+  se ricapita servono `trama_match.log` e `trama-match.log`.
 
 ## Come si lavora
 
@@ -25,8 +60,8 @@ Aggiornato al **7 dicembre 2026**: tienilo aggiornato alla fine di ogni blocco d
   `trama_match`, `TRAMA_MATCH_*`, `Trama Match.app` con id `it.trama.match`). Sul Mac fatto il 22/11: cartella spostata
   in `~/Desktop/TramaMatch` con `scripts/sposta-cartella.py` e app rifatta. Prova finale riuscita (gare con i video, export,
   «Invia a Trama», «Apri in Trama Board»); poi tolti rimandi e letture dei nomi vecchi.
-- **Sul Mac**: tutto in `~/Desktop/TramaMatch`: `Programma` (clone di GitHub), `Dati` (gare, report, modelli, log,
-  `segreti.json`), `Video`. Aggiorna con `cd ~/Desktop/TramaMatch/Programma && git pull --ff-only`, poi riapre l'app (`Trama Match.app`, creata da
+- **Sul Mac**: dal 25/12/2026 la cartella è in `~/Progetti/TramaMatch` (spostata dall'analista). Dopo uno spostamento: `rm -f engine/.venv/.installed`, `scripts/make-mac-app.sh`, poi «Trova il file…» per i video di ogni gara. Contiene: `Programma` (clone di GitHub), `Dati` (gare, report, modelli, log,
+  `segreti.json`), `Video`. Aggiorna con `cd ~/Progetti/TramaMatch/Programma && git pull --ff-only`, poi riapre l'app (`Trama Match.app`, creata da
   `scripts/make-mac-app.sh`) o `./start.sh` (browser). Dopo un cambio delle regole AI: Proposte → "Rifai le proposte".
 - **Sviluppo in cloud**: si lavora su `main` e si fa il push a fine di ogni modifica (la sessione cloud è temporanea:
   ciò che non è su GitHub si perde). Commit con identità `Claude <noreply@anthropic.com>` (lo richiede il controllo

@@ -406,6 +406,8 @@ export interface ShapeImageOptions {
   bottomLeft: string;
   bottomRight: string;
   width?: number;
+  /** Length of the pitch against the true one (SHAPE_SQUASH): shorter, two rows of line-ups fit a page. */
+  squash?: number;
 }
 
 /** The pitch of the formation pictures is drawn a little shorter than true (as the model's): three stretches fit a page. */
@@ -420,7 +422,7 @@ const SHAPE_SQUASH = 0.86;
 export function shapeImage(players: ShapePoint[], opponents: { x: number; y: number }[], o: ShapeImageOptions): string {
   const width = o.width ?? 560;
   const strip = 34;
-  const height = Math.round((width - 32) * (L / W) * SHAPE_SQUASH + 2 * strip + 12);
+  const height = Math.round((width - 32) * (L / W) * (o.squash ?? SHAPE_SQUASH) + 2 * strip + 12);
   const [c, ctx] = canvas(width, height);
   // The phase as a band over the strip: green in possession, yellow out of it, none on the line-up.
   if (o.phase !== "lineup") {

@@ -6,8 +6,8 @@ import type { ReportDoc } from "../api/types";
 import { api } from "../api/client";
 import type { Computed } from "./compute";
 import { shortName } from "../analysis/lineupLayout";
-import { matchShapes } from "./formations";
-import type { ReportImages } from "./compose";
+import { finalLineup, matchShapes } from "./formations";
+import { dateIt, score, type ReportImages } from "./compose";
 import { deliveryImage, gridImage, heatImage, overviewImage, pitchFonts, PRINT, recoveriesImage, shapeImage } from "./pitchDraw";
 import { deliveries } from "./setPieces";
 import { grid, ATTACK_GRID, BOX_GRID, BUILD_GRID, type Pt2 } from "./zones";
@@ -79,13 +79,23 @@ export async function reportImages(doc: ReportDoc, computed: Computed | null): P
     const opp = sheet ? (sheet.side === "home" ? sheet.away : sheet.home) : m.opponent;
     const team = (sheet ? (sheet.side === "home" ? sheet.home : sheet.away) : doc.team).toUpperCase();
     const vs = `${m.matchday ?? ""} vs ${shortName(opp)}`.trim();
+    if (sheet && shapes?.stretches[0]?.lineup.length) {
+      // «Ultime formazioni»: every match's starting eleven, small, on one page.
+      out[`mini:${mi}`] = shapeImage(shapes.stretches[0].lineup, [], {
+        phase: "lineup", colour, topLeft: `vs ${shortName(opp)}`, topRight: `${score(m)} ${m.result}`.trim(), bottomLeft: dateIt(m.date).slice(0, 5),
+        bottomRight: sheet.formation ? `1-${sheet.formation}` : "", width: 520, squash: 0.72,
+      });
+    }
     if (shapes?.analysed) {
       shapes.stretches.forEach((st, si) => {
         if (st.fp) out[`fp:${mi}:${si}`] = shapeImage(st.fp.players, st.fp.opponents, { phase: "fp", colour, topLeft: vs, topRight: st.fp.oppFormation ? `FNP ${st.fp.oppFormation}` : "", bottomLeft: team, bottomRight: `FP ${st.fp.formation}`, width: 520 });
         if (st.fnp) out[`fnp:${mi}:${si}`] = shapeImage(st.fnp.players, st.fnp.opponents, { phase: "fnp", colour, topLeft: vs, topRight: st.fnp.oppFormation ? `FP ${st.fnp.oppFormation}` : "", bottomLeft: team, bottomRight: `FNP ${st.fnp.formation}`, width: 520 });
       });
     } else if (shapes?.stretches[0]) {
-      out[`lineup:${mi}`] = shapeImage(shapes.stretches[0].lineup, [], { phase: "lineup", colour, topLeft: vs, topRight: "", bottomLeft: team, bottomRight: `1-${sheet?.formation ?? ""}`, width: 520 });
+      out[`lineup:${mi}`] = shapeImage(shapes.stretches[0].lineup, [], { phase: "lineup", colour, topLeft: vs, topRight: "Inizio", bottomLeft: team, bottomRight: sheet?.formation ? `1-${sheet.formation}` : "", width: 520 });
+      if (sheet?.subs.some((s) => s.side === sheet.side)) {
+        out[`lineup_end:${mi}`] = shapeImage(finalLineup(sheet), [], { phase: "lineup", colour, topLeft: vs, topRight: "Fine gara", bottomLeft: team, bottomRight: "dopo i cambi", width: 520 });
+      }
     }
   });
   const plays = computed?.setPlays.plays ?? [];

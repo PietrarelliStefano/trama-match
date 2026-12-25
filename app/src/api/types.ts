@@ -406,6 +406,8 @@ export interface ReportMatch {
   scorers?: string[];
   /** ESPN match sheet of the team (line-ups with positions, substitutions, goals), for the formations page. */
   sheet?: MatchSheet | null;
+  /** The sheet as the source gave it, kept while `sheet` is the analyst's («Annulla le modifiche»). */
+  sheet_auto?: MatchSheet | null;
   /** The team's n-th match of the league season; home and away names; stadium. */
   matchday?: number | null;
   home?: string;
@@ -612,6 +614,9 @@ export interface SheetPlayer {
   sub_in: number | null;
   sub_out: number | null;
   minutes?: number;
+  /** Place on the pitch, when a source gave it (as Player.slot_x / slot_y). */
+  slot_x?: number | null;
+  slot_y?: number | null;
 }
 
 export interface MatchSheet {
@@ -624,6 +629,10 @@ export interface MatchSheet {
   opponents: SheetPlayer[];
   subs: { minute: string; period: number; side: "" | TeamSide; in: string; out: string; seconds: number | null }[];
   goals: { minute: string; player: string; side: "" | TeamSide; own: boolean; penalty: boolean }[];
+  /** Where it comes from: ESPN when not said, the project's roster («rosa») or written by the analyst («mano»). */
+  source?: "rosa" | "mano";
+  /** Changed by the analyst: loading from ESPN again leaves it as it is. */
+  edited?: boolean;
 }
 
 export interface ReportListItem {
@@ -660,6 +669,9 @@ export interface EspnMatch {
   away_goals: number | null;
   /** ESPN lists the teams the other way round from the project. */
   swapped: boolean;
+  /** The competition it was found in (it may not be the one asked). */
+  league?: string;
+  league_name?: string;
 }
 
 /** A match recognised from a video file name (ESPN), with what a new match needs. */

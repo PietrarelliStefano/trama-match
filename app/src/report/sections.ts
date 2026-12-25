@@ -3,7 +3,7 @@
  * completed, or without the data it needs. Pure logic: the index only shows it.
  */
 import type { ReportDoc, ReportSection, SetPieceItem } from "../api/types";
-import { COMMENT_BLOCKS } from "./compose";
+import { COMMENT_BLOCKS, hasSetPieces, hasTeamData } from "./compose";
 import type { Computed } from "./compute";
 
 export type EditorSection = "setup" | "cover" | ReportSection | "note";
@@ -29,9 +29,6 @@ export const STATE_LABEL: Record<SectionState, string> = {
 
 const filled = (s: string | null | undefined) => !!s?.trim();
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-
-const hasRows = (items: SetPieceItem[]) =>
-  items.some((it) => (it.kind === "text" ? filled(it.text) : it.rows.some((r) => r.cells.some(filled))));
 
 export interface StatusInput {
   doc: ReportDoc;
@@ -77,20 +74,23 @@ export function sectionStatus(id: EditorSection, { doc, computed, setPieces }: S
     }
     case "overview": {
       const sheets = doc.matches.some((m) => m.sheet);
-      if (!sheets && !doc.overview?.slots?.length) return { state: "missing", text: "servono le distinte ESPN" };
+      if (!sheets && !doc.overview?.slots?.length) return { state: "missing", text: "servono le formazioni" };
       return commentStatus(doc, "overview", STATE_LABEL.ok);
     }
     case "dati": {
       if (!computed?.zones?.matches) return { state: "missing", text: "nessuna gara collegata" };
+      if (!hasTeamData(computed)) return { state: "missing", text: "mancano tag e pre-analisi" };
       return commentStatus(doc, "dati", STATE_LABEL.ok);
     }
     case "formazioni": {
       const shown = doc.matches.filter((m) => m.sheet || (m.project_id && computed?.shapes[m.project_id]?.anonymous)).length;
       if (!shown) return { state: "missing", text: "nessuna distinta" };
+      const lacking = doc.matches.length - shown;
+      if (lacking) return { state: "todo", text: lacking === 1 ? "manca in 1 gara" : `manca in ${lacking} gare` };
       return commentStatus(doc, "formazioni", plural(shown, "gara", "gare"));
     }
     case "inattive": {
-      if (!setPieces || (!hasRows(setPieces.for) && !hasRows(setPieces.against))) return { state: "missing", text: "nessun dato" };
+      if (!hasSetPieces(doc, setPieces)) return { state: "missing", text: "nessun dato" };
       return commentStatus(doc, "inattive", STATE_LABEL.ok);
     }
     case "note":
@@ -100,6 +100,21 @@ export function sectionStatus(id: EditorSection, { doc, computed, setPieces }: S
 
 export function sectionStatuses(input: StatusInput): Record<EditorSection, SectionStatus> {
   return Object.fromEntries(EDITOR_SECTIONS.map((s) => [s.id, sectionStatus(s.id, input)])) as Record<EditorSection, SectionStatus>;
+}
+
+/**
+ * What the analyst has to do for a section without data, in the panel: these sections stay out of the PDF until
+ * then (compose.printedSections). Empty when there is nothing to say.
+ */
+export function missingAdvice(id: EditorSection, input: StatusInput): string {
+  const { doc, computed } = input;
+  if ((id !== "dati" && id !== "inattive") || sectionStatus(id, input).state !== "missing") return "";
+  const out = "Per ora questa sezione resta fuori dal PDF (se scrivi un commento entra lo stesso). ";
+  const linked = doc.matches.filter((m) => m.project_id).length;
+  if (!linked) return `${out}Collega almeno una partita a una gara di Trama Match: «Squadra e partite», colonna della gara.`;
+  const analysed = computed?.zones?.analysed ?? 0;
+  if (id === "dati") return `${out}Le gare collegate non hanno né pre-analisi né tag: apri la gara, Analisi › Impostazioni AI, e avvia la pre-analisi.`;
+  return `${out}Servono i tag delle palle inattive (corner, punizioni, rimesse) nelle gare collegate${analysed ? "" : "; con la pre-analisi si contano anche i giocatori in area e la marcatura"}. Per i battitori scegli il giocatore nella clip.`;
 }
 
 /** The part before / after one in the index (null at the ends). */

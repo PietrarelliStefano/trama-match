@@ -281,7 +281,8 @@ class Watch {
     const [imports, exports, analyses, all] = await Promise.all([
       quiet(api.externalJobs(id), this.last.imports ?? []),
       quiet(api.listExports(id), this.last.exports ?? []),
-      Promise.all(videos.map((v) => quiet(api.getAnalysis(id, v.id), null))),
+      // A lost answer keeps the last one: the analysis has not gone away.
+      Promise.all(videos.map((v) => quiet(api.getAnalysis(id, v.id), this.last.analyses?.find((a) => a?.video_id === v.id) ?? null))),
       askAll ? quiet(api.allExports(), this.all) : Promise.resolve(this.all),
     ]);
     if (askAll) {
