@@ -44,8 +44,8 @@ trovate nel codice.
   `trama_match`, `TRAMA_MATCH_*`, `Trama Match.app` con id `it.trama.match`). Sul Mac fatto il 22/11: cartella spostata
   in `~/Desktop/TramaMatch` con `scripts/sposta-cartella.py` e app rifatta. Prova finale riuscita (gare con i video, export,
   «Invia a Trama», «Apri in Trama Board»); poi tolti rimandi e letture dei nomi vecchi.
-- **Sul Mac**: tutto in `~/Desktop/TramaMatch`: `Programma` (clone di GitHub), `Dati` (gare, report, modelli, log,
-  `segreti.json`), `Video`. Aggiorna con `cd ~/Desktop/TramaMatch/Programma && git pull --ff-only`, poi riapre l'app (`Trama Match.app`, creata da
+- **Sul Mac**: dal 25/12/2026 la cartella è in `~/Progetti/TramaMatch` (spostata dall'analista). Dopo uno spostamento: `rm -f engine/.venv/.installed`, `scripts/make-mac-app.sh`, poi «Trova il file…» per i video di ogni gara. Contiene: `Programma` (clone di GitHub), `Dati` (gare, report, modelli, log,
+  `segreti.json`), `Video`. Aggiorna con `cd ~/Progetti/TramaMatch/Programma && git pull --ff-only`, poi riapre l'app (`Trama Match.app`, creata da
   `scripts/make-mac-app.sh`) o `./start.sh` (browser). Dopo un cambio delle regole AI: Proposte → "Rifai le proposte".
 - **Sviluppo in cloud**: si lavora su `main` e si fa il push a fine di ogni modifica (la sessione cloud è temporanea:
   ciò che non è su GitHub si perde). Commit con identità `Claude <noreply@anthropic.com>` (lo richiede il controllo
