@@ -247,6 +247,16 @@ Per queste prove apri un montaggio della gara A (o creane uno nuovo con tre o qu
 - **Deve succedere**: la pulsantiera sta tutta senza scorrere e nessun nome finisce con «…»; la sottofase scelta compare nel tag e ⌘Z la toglie; il Cross viene registrato anche in «Essenziale»; dopo il riavvio dell'app resta il livello scelto.
 - **Se va storto**: schermata della pagina.
 
+### 14e. Elenchi e azione ambra (A6)
+- **File**: la gara di sempre.
+- **Passi**:
+  1. In Analisi › Rivedere clicca il filtro «Tutte le fasi e i codici»: si apre un elenco dell'app (non il menu del Mac).
+  2. Scrivi «tr»: la voce attiva va su «Transizione…»; ↓ e Invio la scelgono.
+  3. Nel Montaggio apri «Esporta…», apri «Qualità» e premi Esc.
+  4. In Gare apri «Nuova gara».
+- **Deve succedere**: Esc chiude solo l'elenco e la finestra resta aperta; mentre l'elenco è aperto le lettere non taggano nulla; in «Nuova gara» l'unico pulsante ambra è «Crea gara», e solo quando si può premere.
+- **Se va storto**: schermata della pagina.
+
 ---
 
 ## La notte
@@ -326,5 +336,6 @@ Copiala in un messaggio e riempila; per ogni ❌ aggiungi quello che chiede la p
 | 14b | I quattro passi e l'export | | |
 | 14c | Prepara | | |
 | 14d | Pulsantiera Essenziale e Completa | | |
+| 14e | Elenchi e azione ambra | | |
 | 15 | Coda della notte | | |
 | 16–20 | Script (facoltativi) | | |

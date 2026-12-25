@@ -19,6 +19,7 @@ import { clipFromEvent, itemLength, normalizeDoc, sequenceLengthOf, type Item } 
 import type { OutputOptions } from "./plan";
 import { openSequenceId, whenSaved } from "./useSequences";
 import "./ExportDialog.css";
+import { Select } from "../components/Select";
 
 const RESOLUTIONS = { "1080": [1920, 1080], "720": [1280, 720] } as const;
 
@@ -166,12 +167,12 @@ export function ExportDialog({ project, onClose, source: asked, preset = null }:
           {shown !== "tags" ? (
             <label className="field">
               <span>Montaggio</span>
-              <select id="ex-seq" className="select" value={sequenceId} onChange={(e) => {
-                setSequenceId(e.target.value);
-                setName(sequences?.find((s) => s.id === e.target.value)?.name ?? "");
+              <Select id="ex-seq" className="select" value={sequenceId} onChange={(value) => {
+                setSequenceId(value);
+                setName(sequences?.find((s) => s.id === value)?.name ?? "");
               }}>
                 {(sequences ?? []).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-              </select>
+              </Select>
             </label>
           ) : (
             <>
@@ -197,10 +198,10 @@ export function ExportDialog({ project, onClose, source: asked, preset = null }:
                 <div className="two-col">
                   <label className="field">
                     <span>Codice</span>
-                    <select id="ex-code" className="select" value={tagCode} onChange={(e) => setTagCode(e.target.value)}>
+                    <Select id="ex-code" className="select" value={tagCode} onChange={(value) => setTagCode(value)}>
                       <option value="">Tutti i tag</option>
                       {codes.map(([k, n]) => <option key={k} value={k}>{n}</option>)}
-                    </select>
+                    </Select>
                   </label>
                   <label className="ei-check export-flag">
                     <input id="ex-flag" type="checkbox" checked={onlyFlagged} onChange={(e) => setOnlyFlagged(e.target.checked)} />
@@ -231,27 +232,27 @@ export function ExportDialog({ project, onClose, source: asked, preset = null }:
           <div className="two-col">
             <label className="field">
               <span>Qualità</span>
-              <select id="ex-q" className="select" value={quality} onChange={(e) => setQuality(e.target.value as OutputOptions["quality"])}>
+              <Select id="ex-q" className="select" value={quality} onChange={(value) => setQuality(value as OutputOptions["quality"])}>
                 <option value="alta">Alta (per proiettare)</option>
                 <option value="media">Media (file più leggeri)</option>
                 <option value="leggera">{`Leggera (WhatsApp, ${sizeText(720)})`}</option>
-              </select>
+              </Select>
             </label>
             <label className="field">
               <span>Risoluzione{isVertical(format) ? ` (${format})` : ""}</span>
-              <select id="ex-res" className="select" disabled={quality === "leggera"} value={quality === "leggera" ? "720" : resolution} onChange={(e) => setResolution(e.target.value as keyof typeof RESOLUTIONS)}>
+              <Select id="ex-res" className="select" disabled={quality === "leggera"} value={quality === "leggera" ? "720" : resolution} onChange={(value) => setResolution(value as keyof typeof RESOLUTIONS)}>
                 <option value="1080">{sizeText(1080)}</option>
                 <option value="720">{sizeText(720)}</option>
-              </select>
+              </Select>
             </label>
           </div>
           <div className="two-col">
             <label className="field">
               <span>Formato</span>
-              <select id="ex-codec" className="select" value={codec} onChange={(e) => setCodec(e.target.value as OutputOptions["codec"])}>
+              <Select id="ex-codec" className="select" value={codec} onChange={(value) => setCodec(value as OutputOptions["codec"])}>
                 <option value="h264">MP4 H.264 (si apre ovunque)</option>
                 <option value="hevc">MP4 HEVC (metà dello spazio)</option>
-              </select>
+              </Select>
             </label>
             <label className="ei-check export-flag">
               <input id="ex-audio" type="checkbox" checked={audio} onChange={(e) => setAudio(e.target.checked)} />

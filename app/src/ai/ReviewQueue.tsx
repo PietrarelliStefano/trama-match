@@ -21,11 +21,12 @@ import {
 } from "../analysis/reviewList";
 import { ConfirmDialog } from "../components/Dialog";
 import { formatTime } from "../lib/format";
-import { isTyping } from "../lib/keys";
+import { isSelect, isTyping } from "../lib/keys";
 import { offsetsOf, scrollToShow, windowOf } from "../lib/virtualList";
 import { NEEDS_TRACKING, needsTracking, parseImportanceReason, recurrenceText, type CodeRanking, type RankList } from "./patterns";
 import { clipOutcome, rankFigures } from "./reasonParts";
 import { bulkTargets } from "./review";
+import { Select } from "../components/Select";
 
 interface Props {
   /** Every item of the video on screen: tags and proposals (the rejected ones are left out here). */
@@ -227,7 +228,7 @@ export function ReviewQueue({ events, team, book, canPropose, proposing = false,
       if (e.code === "ArrowUp" || e.code === "ArrowDown" || e.code === "ArrowLeft" || e.code === "ArrowRight") {
         // ⇧ + arrow stays the player's (10 s); arrows on a list of choices or a slider move that control.
         const el = e.target as HTMLElement | null;
-        if (e.shiftKey || (el && (el.tagName === "SELECT" || (el as HTMLInputElement).type === "range"))) return;
+        if (e.shiftKey || (el && (isSelect(el) || (el as HTMLInputElement).type === "range"))) return;
         const dir = e.code === "ArrowDown" || e.code === "ArrowRight" ? 1 : -1;
         if (e.code === "ArrowUp" || e.code === "ArrowDown") {
           const i = stepSelection(flat.map((x) => x.id), selectedId, dir);
@@ -338,7 +339,7 @@ export function ReviewQueue({ events, team, book, canPropose, proposing = false,
             })}
           </div>
           <div className="rq-head">
-            <select className="select sm rq-filter" value={filter} onChange={(e) => setFilter(e.target.value as ReviewFilter)} aria-label="Filtra per fase o codice">
+            <Select className="select sm rq-filter" value={filter} onChange={(value) => setFilter(value as ReviewFilter)} aria-label="Filtra per fase o codice">
               <option value="">Tutte le fasi e i codici</option>
               <optgroup label="Fasi">
                 {(Object.keys(MOMENTO_INFO) as Momento[]).map((m) => (
@@ -352,12 +353,12 @@ export function ReviewQueue({ events, team, book, canPropose, proposing = false,
                   <option key={c.value} value={c.value}>{c.momento ? `${c.momento} · ` : ""}{c.name} ({c.n})</option>
                 ))}
               </optgroup>
-            </select>
-            <select className="select sm rq-by" value={by} onChange={(e) => setOrder(e.target.value as ReviewOrder)} aria-label="Ordina" title="Per importanza: le proposte importate per codice (punti di forza o deboli), poi i tag confermati">
+            </Select>
+            <Select className="select sm rq-by" value={by} onChange={(value) => setOrder(value as ReviewOrder)} aria-label="Ordina" title="Per importanza: le proposte importate per codice (punti di forza o deboli), poi i tag confermati">
               <option value="time">{ORDER_LABEL.time}</option>
               <option value="score">{ORDER_LABEL.score}</option>
               {hasImports && <option value="importance">{ORDER_LABEL.importance}</option>}
-            </select>
+            </Select>
             <input className="input sm rq-search" placeholder="Cerca" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Cerca nel nome, nell'esito o nella nota" />
           </div>
           <div className="rq-bulk">

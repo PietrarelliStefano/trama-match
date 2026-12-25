@@ -5,6 +5,7 @@ import { buildCodebook, type CodebookSettings } from "../../analysis/codebook";
 import { buildSummary, OUTCOMES, tagRows, type Outcome, type TagMapping } from "../../analysis/tramaSummary";
 import { notify } from "../../lib/notify";
 import "./TramaPanel.css";
+import { Select } from "../../components/Select";
 
 const PHASES: Record<string, string> = {
   possession: "Fase offensiva",
@@ -240,7 +241,7 @@ export function TramaPanel({ project }: { project: Project }) {
                       <td>{r.name}</td>
                       <td className="num tabular">{r.clips}</td>
                       <td>
-                        <select className="select" aria-label={`Principio per ${r.name}`} value={mapping[r.key]?.principle_id ?? ""} onChange={(e) => setTag(r.key, { principle_id: e.target.value })}>
+                        <Select className="select" aria-label={`Principio per ${r.name}`} value={mapping[r.key]?.principle_id ?? ""} onChange={(value) => setTag(r.key, { principle_id: value })}>
                           <option value="">— non inviare —</option>
                           {Object.entries(PHASES).map(([phase, label]) => (
                             <optgroup key={phase} label={label}>
@@ -252,16 +253,16 @@ export function TramaPanel({ project }: { project: Project }) {
                               ))}
                             </optgroup>
                           ))}
-                        </select>
+                        </Select>
                       </td>
                       <td>
-                        <select className="select" aria-label={`Esito per ${r.name}`} disabled={!mapping[r.key]} value={mapping[r.key]?.outcome ?? "negative"} onChange={(e) => setTag(r.key, { outcome: e.target.value as Outcome })}>
+                        <Select className="select" aria-label={`Esito per ${r.name}`} disabled={!mapping[r.key]} value={mapping[r.key]?.outcome ?? "negative"} onChange={(value) => setTag(r.key, { outcome: value as Outcome })}>
                           {OUTCOMES.map((o) => (
                             <option key={o.id} value={o.id}>
                               {o.label}
                             </option>
                           ))}
-                        </select>
+                        </Select>
                       </td>
                     </tr>
                   ))}
@@ -321,14 +322,14 @@ export function TramaPanel({ project }: { project: Project }) {
               {calendar.length > 0 && (
                 <label className="field">
                   <span>Partita nel calendario di Trama</span>
-                  <select className="select" value={eventId} onChange={(e) => setEventId(e.target.value)}>
+                  <Select className="select" value={eventId} onChange={(value) => setEventId(value)}>
                     <option value="">Non collegare</option>
                     {calendar.map((c) => (
                       <option key={c.event_id} value={c.event_id}>
                         {new Date(c.starts_at).toLocaleDateString("it-IT")} · {c.opponent ?? "partita"}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </label>
               )}
             </div>

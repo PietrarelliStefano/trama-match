@@ -6,6 +6,7 @@ import type { EspnMatch, Player, Project, TeamSide } from "../../api/types";
 import { TeamMark } from "../../components/TeamMark";
 import { formatItalianDate } from "../../lib/dates";
 import { notify } from "../../lib/notify";
+import { Select } from "../../components/Select";
 
 type Draft = Pick<Player, "number" | "name" | "role" | "starter" | "minutes" | "sub_in" | "sub_out" | "pos" | "slot_x" | "slot_y"> & { id?: string };
 
@@ -227,11 +228,11 @@ export function RosterPanel({ project, onChange, side, finder: withFinder = true
               partita tra {project.home_name} e {project.away_name}{project.match_date ? " vicino alla data della gara" : " in questa stagione"}.
             </p>
             <div className="roster-actions">
-              <select className="select" value={league} onChange={(e) => setLeague(e.target.value)} aria-label="Competizione">
+              <Select className="select" value={league} onChange={(value) => setLeague(value)} aria-label="Competizione">
                 <option value="">Competizione…</option>
                 {LEAGUES.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-              </select>
-              <button className="btn sm primary" disabled={!league || busy} onClick={() => void search()}>{busy && !found ? "Cerco…" : "Cerca"}</button>
+              </Select>
+              <button className="btn sm" disabled={!league || busy} onClick={() => void search()}>{busy && !found ? "Cerco…" : "Cerca"}</button>
             </div>
             {found && !found.length && <p className="muted">Nessuna partita giocata tra queste squadre. Controlla i nomi, la data o la competizione.</p>}
             {found?.map((m) => (
@@ -271,9 +272,9 @@ export function RosterPanel({ project, onChange, side, finder: withFinder = true
                   </td>
                   <td><input id={`rname-${i}`} className="input" value={p.name} onChange={(e) => set(i, { name: e.target.value })} aria-label="Nome" /></td>
                   <td>
-                    <select id={`rr-${i}`} className="select roster-role" value={p.role} onChange={(e) => set(i, { role: e.target.value, pos: "", slot_x: null, slot_y: null })} aria-label="Ruolo">
+                    <Select id={`rr-${i}`} className="select roster-role" value={p.role} onChange={(value) => set(i, { role: value, pos: "", slot_x: null, slot_y: null })} aria-label="Ruolo">
                       {ROLES.map((r) => <option key={r} value={r}>{r || "–"}</option>)}
-                    </select>
+                    </Select>
                   </td>
                   <td><input id={`rs-${i}`} type="checkbox" checked={p.starter} onChange={(e) => set(i, { starter: e.target.checked })} aria-label="Titolare" /></td>
                   <td className="roster-min tabular muted" title={subText(p) || undefined}>

@@ -34,7 +34,7 @@ export function gridStep(key: string, mods: { shift: boolean; alt: boolean; meta
 }
 
 function stateOf(el: Element): CellState | null {
-  if (el instanceof HTMLSelectElement) return { kind: "select", start: 0, end: 0, length: 0 };
+  if (el instanceof HTMLSelectElement || el.getAttribute("role") === "combobox") return { kind: "select", start: 0, end: 0, length: 0 };
   if (el instanceof HTMLTextAreaElement) return { kind: "area", start: el.selectionStart, end: el.selectionEnd, length: el.value.length };
   if (el instanceof HTMLInputElement) {
     if (el.type === "checkbox") return { kind: "check", start: 0, end: 0, length: 0 };

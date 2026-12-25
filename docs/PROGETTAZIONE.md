@@ -1128,7 +1128,9 @@ Nel codice altri casi che lo script non fotografa: Montaggio («Traccia i giocat
 
 Nessuna funzione tolta.
 
-**Da decidere con l'analista (il piano non lo dice).**
+**Note dell'implementazione.** Il `Select` accetta le voci anche come figli `<option>` / `<optgroup>`, così ogni `<select>` è diventato un `Select` con le stesse righe; nelle Rose «Aggiungi» dell'incolla resta ambra come da specifica (il riquadro non è fotografato dallo script).
+
+**Da decidere con l'analista (il piano non lo dice).** Approvate il 17/12/2026 con le proposte.
 1. Con una finestra aperta (Nuova gara, Esporta, Coda…) conta solo la finestra, e l'ambra della pagina sotto resta così com'è (oscurata dallo sfondo della finestra). Proposta: sì. L'alternativa è spegnere l'ambra della pagina mentre la finestra è aperta, ma la pagina sotto non si usa comunque.
 2. La specifica dei menu di `@trama/ui` sta nel repo `trama`, che da questa sessione non posso leggere: il `Select` sopra segue la paletta già portata in EM3 e lo standard WAI-ARIA. Proposta: va bene così; se vuoi che sia identico a un componente preciso della suite, incollami la sua specifica (o il file `Select` di `@trama/ui`) e la seguo.
 3. Lettere a elenco chiuso: scelgono subito la voce (come il menu del Mac e i `<select>` di oggi). Proposta: sì. L'alternativa è che aprano l'elenco sulla voce trovata, senza sceglierla.

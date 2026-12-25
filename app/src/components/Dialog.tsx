@@ -1,6 +1,7 @@
 import { X } from "lucide-react";
 import { Icon } from "./Icon";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { isOpenSelect } from "../lib/keys";
 
 interface DialogProps {
   title: string;
@@ -52,6 +53,8 @@ export function Dialog({ title, onClose, children, footer, wide }: DialogProps) 
     const onKey = (e: KeyboardEvent) => {
       const el = box.current;
       if (!el || stack[stack.length - 1] !== el) return;
+      // An open Select (A6) closes its own list first.
+      if (e.key === "Escape" && isOpenSelect(e.target)) return;
       if (e.key === "Escape") {
         e.stopPropagation();
         e.preventDefault();

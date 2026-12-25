@@ -7,6 +7,7 @@ import { MOMENTO_INFO, type Codebook, type Momento, type Team } from "../analysi
 import { autoOutcome, matchMinute, outcomeGroup } from "../analysis/derive";
 import { readEvent, valueName } from "../analysis/perspective";
 import { clickSelection, NO_SELECTION, selectedVisible, type BinSelection } from "./binSelection";
+import { Select } from "../components/Select";
 
 export interface BinEntry {
   ev: TagEvent;
@@ -106,15 +107,15 @@ export function Bin({ entries, videos, onAdd, external, usedExternal, onAddExter
         )}
       </div>
       <div className="bin-filters">
-        <select id="bin-code" className="select" value={code} onChange={(e) => setCode(e.target.value)} aria-label="Codice">
+        <Select id="bin-code" className="select" value={code} onChange={(value) => setCode(value)} aria-label="Codice">
           <option value="">Tutti i codici</option>
           {codes.map(([key, name]) => <option key={key} value={key}>{name}</option>)}
-        </select>
+        </Select>
         {videos.length > 1 && (
-          <select id="bin-video" className="select" value={videoId} onChange={(e) => setVideoId(e.target.value)} aria-label="Parte di gara">
+          <Select id="bin-video" className="select" value={videoId} onChange={(value) => setVideoId(value)} aria-label="Parte di gara">
             <option value="">Tutta la gara</option>
             {videos.map((v) => <option key={v.id} value={v.id}>{PART_LABELS[v.part]}</option>)}
-          </select>
+          </Select>
         )}
         <div className="bin-search">
           <input id="bin-search" className="input" placeholder="Cerca (esito, nota…)" value={query} onChange={(e) => setQuery(e.target.value)} />

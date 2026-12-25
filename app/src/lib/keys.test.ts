@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isTyping } from "./keys";
+import { isOpenSelect, isSelect, isTyping } from "./keys";
 
 // No DOM in the test environment: minimal element stand-ins.
 function el(tagName: string, attrs: { type?: string; readOnly?: boolean; isContentEditable?: boolean } = {}) {
@@ -37,3 +37,20 @@ describe("isTyping", () => {
 function window_like(): EventTarget {
   return {} as EventTarget;
 }
+
+describe("Select dell'app (A6)", () => {
+  const select = (open: boolean) =>
+    ({ nodeType: 1, tagName: "BUTTON", readOnly: false, isContentEditable: false, getAttribute: (n: string) => (n === "role" ? "combobox" : n === "data-select-open" && open ? "true" : null) }) as unknown as EventTarget;
+
+  it("aperto è «si sta scrivendo»: lettere e frecce vanno all'elenco, non alla pulsantiera o al player", () => {
+    expect(isTyping(select(true))).toBe(true);
+    expect(isOpenSelect(select(true))).toBe(true);
+  });
+
+  it("chiuso no, come un select nativo; le frecce restano sue", () => {
+    expect(isTyping(select(false))).toBe(false);
+    expect(isOpenSelect(select(false))).toBe(false);
+    expect(isSelect(select(false))).toBe(true);
+    expect(isSelect(null)).toBe(false);
+  });
+});

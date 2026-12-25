@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import type { MatchEvent, Player, Project, TeamSide, Video } from "../api/types";
 import { applySubstitutions, drawnAttack, lineupsCollapsed, formationChoices, inkOn, layoutLineup, matchClock, placesFit, shortName, substitutionsDone, substitutionsOf, type Spot } from "./lineupLayout";
 import "./Lineup.css";
+import { Select } from "../components/Select";
 
 interface Props {
   players: Player[];
@@ -172,16 +173,16 @@ function FormationChip({ side, formation, sources, onFormation }: { side: TeamSi
   return (
     <span className="lineups-conflict" title={`Le fonti non concordano sul modulo iniziale (${detail}). Scegli quello giusto guardando il video.`}>
       <span className="lineups-warning" aria-hidden="true"><Icon icon={TriangleAlert} size={14} /></span>
-      <select
+      <Select
         className="lineups-formation"
         value={formation}
         aria-label="Modulo iniziale: le fonti non concordano"
-        onChange={(e) => onFormation(side, e.target.value)}
+        onChange={(value) => onFormation(side, value)}
       >
         {choices.map((c) => (
           <option key={c.formation} value={c.formation}>{c.formation} · {c.sources.join(", ")}</option>
         ))}
-      </select>
+      </Select>
     </span>
   );
 }

@@ -23,6 +23,7 @@ import { DateField } from "../components/DateField";
 import { Autosave } from "../lib/autosave";
 import { useCommands } from "../lib/useCommands";
 import { FORMATIONS } from "../editor/lineupCard";
+import { Select } from "../components/Select";
 
 const errorText = (e: unknown) => (e instanceof ApiError ? e.message : String(e));
 const today = () => new Date().toISOString().slice(0, 10);
@@ -379,15 +380,15 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
             </div>
           )}
           <label className="field"><span>Competizione (ESPN)</span>
-            <select className="select" value={doc.espn_league ?? ""} onChange={(e) => patch({ espn_league: e.target.value })}>
+            <Select className="select" value={doc.espn_league ?? ""} onChange={(value) => patch({ espn_league: value })}>
               <option value="">Nessuna</option>
               {espnLeagues.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
-            </select>
+            </Select>
           </label>
           <DateField label="Partite fino al" value={doc.until ?? ""} onChange={(iso) => patch({ until: iso })} />
         </div>
         <div className="report-actions">
-          <button className="btn primary sm" onClick={() => void loadEspn()} disabled={!!espnReason || busy === "espn"}>
+          <button className={`btn sm${hasData ? "" : " primary"}`} onClick={() => void loadEspn()} disabled={!!espnReason || busy === "espn"}>
             {busy === "espn" ? "Scarico da ESPN… (la prima volta fino a un minuto)" : "Carica da ESPN: ultime 5, rosa e prossima partita"}
           </button>
           <button className="btn sm" onClick={() => patch({ matches: matchesFromProjects(doc.team, projects) })} disabled={!teamProjects.length} title="Le gare in Trama Match in cui compare la squadra">
@@ -405,13 +406,13 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
                   <td>{m.opponent} <span className="muted">({m.venue || "–"})</span></td>
                   <td className="tabular">{score(m)} {m.result}</td>
                   <td>
-                    <select className="select sm" value={m.project_id ?? ""} onChange={(e) => {
-                      const p = projects.find((x) => x.id === e.target.value);
+                    <Select className="select sm" value={m.project_id ?? ""} onChange={(value) => {
+                      const p = projects.find((x) => x.id === value);
                       patch((d) => ({ matches: d.matches.map((x, k) => (k === i ? { ...x, project_id: p?.id ?? null, side: p ? sideOf(p, d.team) : null } : x)) }));
                     }}>
                       <option value="">— solo dati ESPN</option>
                       {teamProjects.map((p) => <option key={p.id} value={p.id}>{p.home_name} – {p.away_name}{p.match_date ? ` · ${dateIt(p.match_date)}` : ""}</option>)}
-                    </select>
+                    </Select>
                   </td>
                   <td><button className="btn ghost sm icon" title="Togli la gara dal report" aria-label={`Togli la gara dal report: ${m.opponent}`} onClick={() => patch((d) => ({ matches: d.matches.filter((_, k) => k !== i) }))}><Icon icon={X} /></button></td>
                 </tr>
@@ -644,10 +645,10 @@ function OverviewEditor({ doc, auto, onChange }: { doc: ReportDoc; auto: ReturnT
     <div className="report-overview">
       <div className="report-actions" data-field="formation">
         <label className="field"><span>Sistema</span>
-          <select className="select sm" value={ov.formation || auto?.formation || ""} onChange={(e) => patch({ formation: e.target.value, slots: null })}>
+          <Select className="select sm" value={ov.formation || auto?.formation || ""} onChange={(value) => patch({ formation: value, slots: null })}>
             <option value="">automatico</option>
             {formations.map((f) => <option key={f} value={f}>1-{f}</option>)}
-          </select>
+          </Select>
         </label>
         <span className="muted">{ov.slots ? "Formazione modificata a mano." : "Dalle distinte delle ultime partite (titolare = chi ha giocato di più in quel posto)."}</span>
         {ov.slots && <button className="btn ghost sm" onClick={() => patch({ slots: null })}>Ricalcola</button>}

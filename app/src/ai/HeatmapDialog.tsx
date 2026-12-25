@@ -6,6 +6,7 @@ import { formatTime } from "../lib/format";
 import { attackDirection, heatGrid, smooth } from "./ai";
 import { phaseOptions, phaseRanges, rangesLength } from "./phases";
 import { cssToken, drawHeat, drawPitch, fitPitch } from "./pitchCanvas";
+import { Select } from "../components/Select";
 
 interface Props {
   project: Project;
@@ -112,11 +113,11 @@ export function HeatmapDialog({ project, data, info, team, events, videoId, book
       <div className="ai-heat-controls">
         <label className="field-inline">
           <span className="muted">Fase ({names[team]})</span>
-          <select
+          <Select
             className="select"
             value={momento ?? ""}
-            onChange={(e) => {
-              setMomento((e.target.value || null) as Momento | null);
+            onChange={(value) => {
+              setMomento((value || null) as Momento | null);
               setRowKey(null);
             }}
           >
@@ -124,17 +125,17 @@ export function HeatmapDialog({ project, data, info, team, events, videoId, book
             {PHASES.map((m) => (
               <option key={m} value={m}>{MOMENTO_INFO[m].label} · {MOMENTO_INFO[m].long}</option>
             ))}
-          </select>
+          </Select>
         </label>
         {momento && (
           <label className="field-inline">
             <span className="muted">Momento</span>
-            <select className="select" value={rowKey ?? ""} onChange={(e) => setRowKey(e.target.value || null)} disabled={!options.length}>
+            <Select className="select" value={rowKey ?? ""} onChange={(value) => setRowKey(value || null)} disabled={!options.length}>
               <option value="">Tutti</option>
               {options.map((o) => (
                 <option key={o.rowKey} value={o.rowKey}>{o.name} ({o.count})</option>
               ))}
-            </select>
+            </Select>
           </label>
         )}
         {ranges && (

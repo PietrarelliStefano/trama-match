@@ -23,6 +23,7 @@ export default tseslint.config(
         "error",
         { selector: "JSXAttribute[name.name='type'][value.value='date']", message: 'Niente <input type="date">: usa components/DateField (gg/mm/aaaa).' },
         { selector: "JSXAttribute[name.name='type'][value.value='time']", message: 'Niente <input type="time">: scrivi l\'ora come testo hh:mm, come il resto dell\'app.' },
+        { selector: "JSXOpeningElement[name.name='select']", message: "Niente <select> nativo: usa components/Select (A6)." },
       ],
       "no-restricted-globals": [
         "error",

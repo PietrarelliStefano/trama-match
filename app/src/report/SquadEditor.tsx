@@ -4,6 +4,7 @@ import { memo, useCallback } from "react";
 import type { SquadRow } from "../api/types";
 import { onGridKeyDown } from "./gridKeys";
 import { emptyRow } from "./model";
+import { Select } from "../components/Select";
 
 const FOOT = ["", "destro", "sinistro", "ambidestro"];
 /** Widths chosen so that the whole table fits the form at 1440 (and at 1180 with the form alone); player and role are read whole. */
@@ -48,9 +49,9 @@ const Row = memo(function Row({ row, index, onChange }: { row: SquadRow; index: 
       {SQUAD_COLS.map((c, ci) => (
         <td key={c.key} className={c.key === "name" ? "report-squad-name" : undefined}>
           {c.key === "foot" ? (
-            <select className="cell" data-cell={`${index}:${ci + 1}`} value={row.foot} aria-label={`Piede di ${row.name}`} onChange={(e) => edit("foot", e.target.value)}>
+            <Select className="cell" data-cell={`${index}:${ci + 1}`} value={row.foot} aria-label={`Piede di ${row.name}`} onChange={(value) => edit("foot", value)}>
               {FOOT.map((f) => <option key={f} value={f}>{f || "–"}</option>)}
-            </select>
+            </Select>
           ) : (
             <input
               className={`cell${c.numeric ? " num" : ""}`} data-cell={`${index}:${ci + 1}`} aria-label={`${c.title ?? c.label} di ${row.name}`}
