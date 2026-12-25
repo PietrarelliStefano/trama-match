@@ -5,8 +5,13 @@ import { prepareAnalysis } from "../ai/ai";
 import { effectiveRules, type RulesSettings } from "../ai/ruleProfiles";
 import type { LoadedMatch } from "./compute";
 
-export async function loadMatch(api: Pick<typeof Api, "getProject" | "listEvents" | "getAnalysis" | "analysisData">, m: { project_id: string; side: TeamSide; sheet: MatchSheet | null }, settings?: RulesSettings | null): Promise<LoadedMatch> {
-  const [project, events] = await Promise.all([api.getProject(m.project_id), api.listEvents(m.project_id)]);
+export async function loadMatch(api: Pick<typeof Api, "getProject" | "listEvents" | "listPlayers" | "getAnalysis" | "analysisData">, m: { project_id: string; side: TeamSide; sheet: MatchSheet | null }, settings?: RulesSettings | null): Promise<LoadedMatch> {
+  const [project, tagged, players] = await Promise.all([
+    api.getProject(m.project_id), api.listEvents(m.project_id), api.listPlayers(m.project_id).catch(() => []),
+  ]);
+  // Tags name their players by id; the report wants names. Someone no longer in the roster is left out, never an id.
+  const names = new Map(players.map((p) => [p.id, p.name]));
+  const events = tagged.map((e) => ({ ...e, players: (e.players ?? []).flatMap((id) => names.get(id) ?? []) }));
   const analyses: LoadedMatch["analyses"] = [];
   for (const v of project.videos) {
     const info = await api.getAnalysis(project.id, v.id).catch(() => null);

@@ -34,6 +34,21 @@ trovate nel codice.
   sulle maglie venivano dalle sigle ESPN (`formations.placeRole` li prende dal modulo), in copertina partita e stadio
   finivano sotto l'indice. **Non provato**: FotMob (risponde 403 al server in cloud), quindi piede e allenatore.
 
+## Report per l'esame e pre-analisi ferma allo 0% (25 dicembre 2026)
+
+- **Report provato con una gara che ha la pre-analisi** (tracking Metrica sotto Torino – Lazio, rose ESPN vere) e con
+  la stessa gara senza: 11 e 7 pagine. Corretti: i battitori uscivano come codici (`load.ts` ora traduce gli id dei tag in
+  nomi; chi non è più in rosa resta fuori); lettera della squadra sugli autogol (ESPN dà già la squadra che ne beneficia);
+  ora della prossima partita quando è già stata giocata; campi FP/FNP illeggibili con quattro tratti; riquadri vuoti
+  (regola in `PROGETTAZIONE.md`, Report).
+- **Rose reimportate**: `store.replace_players` dava id nuovi e i tag perdevano i giocatori; ora chi c'era tiene il suo
+  (`_keep_ids`: nome, poi cognome unico con maglia compatibile). I tag già rimasti senza giocatore non si recuperano.
+- **Pre-analisi ferma allo 0% con «Il motore non risponde»** (schermata dell'analista): una sola risposta persa fermava
+  per sempre l'aggiornamento della pagina. Ora `ai/followAnalysis.ts` riprova da solo e la barra in alto segue la
+  percentuale vera. **Causa della risposta persa non trovata**: il caricamento dei modelli non blocca il motore (provato
+  con ONNX Runtime su CPU, non con Core ML). `faulthandler` scrive in `trama-match.log` dove si ferma un crash di libreria:
+  se ricapita servono `trama_match.log` e `trama-match.log`.
+
 ## Come si lavora
 
 - **L'analista** usa MatchMind per lavoro, da solo, su un Mac M1 Pro 16 GB. Scrive in italiano e va risposto in

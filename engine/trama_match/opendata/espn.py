@@ -110,6 +110,8 @@ def _match(e: dict[str, Any]) -> dict[str, Any] | None:
         "home_goals": goals(sides["home"]), "away_goals": goals(sides["away"]), "played": played,
         "home_color": colour(sides["home"]), "away_color": colour(sides["away"]),
         "venue": (comp.get("venue") or {}).get("fullName", ""),
+        "kickoff": e["date"] if "T" in e["date"] and e.get("timeValid", True) else "",
+        "city": ((comp.get("venue") or {}).get("address") or {}).get("city", ""),
     }
 
 
@@ -737,11 +739,8 @@ def fixtures(league: str, team_id: str, cache_dir: Path) -> list[dict[str, Any]]
     out = []
     for e in doc.get("events", []):
         m = _match(e)
-        if not m:
-            continue
-        m["kickoff"] = e.get("date", "") if e.get("timeValid", True) else ""
-        m["city"] = ((e["competitions"][0].get("venue") or {}).get("address") or {}).get("city", "")
-        out.append(m)
+        if m:
+            out.append(m)
     return out
 
 

@@ -24,7 +24,8 @@ function analysis(): AnalysisData {
 vi.mock("../api/client", () => ({
   api: {
     getProject: vi.fn(async () => project),
-    listEvents: vi.fn(async () => []),
+    listEvents: vi.fn(async () => [{ id: "e1", players: ["274E20642FC4", "sparito"] }]),
+    listPlayers: vi.fn(async () => [{ id: "274E20642FC4", name: "Nikola Vlasic" }]),
     getAnalysis: vi.fn(async () => ({ has_data: true, team_map: { "0": "home", "1": "away" } })),
     analysisData: vi.fn(async () => analysis()),
   },
@@ -43,6 +44,13 @@ describe("analisi per il report", () => {
     expect(broken.q).toBe(0);
     // Without the rule profiles nothing is said: the defaults.
     expect(input.rules).toBeUndefined();
+  });
+
+  it("i giocatori dei tag arrivano per nome; chi non è più in rosa resta fuori, mai il suo codice", async () => {
+    const { loadMatch } = await import("./load");
+    const { api } = await import("../api/client");
+    const input = await loadMatch(api, { project_id: "p1", side: "home", sheet: null });
+    expect(input.events[0].players).toEqual(["Nikola Vlasic"]);
   });
 
   it("le regole della gara: profilo e valori propri, come «Rifai le proposte»", async () => {

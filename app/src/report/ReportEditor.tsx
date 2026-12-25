@@ -16,7 +16,7 @@ import { mergeSquad, seasonOf } from "./model";
 import { sameTeam as sameName } from "./names";
 import type { Target } from "./pageMap";
 import { PagedPreview, pdfTexts } from "./PagedPreview";
-import { EDITOR_SECTIONS, neighbour, sectionStatuses, STATE_LABEL, type EditorSection, type SectionStatus } from "./sections";
+import { EDITOR_SECTIONS, missingAdvice, neighbour, sectionStatuses, STATE_LABEL, type EditorSection, type SectionStatus } from "./sections";
 import { defaultSetPieces } from "./setPieces";
 import { SetPieceColumn, type SetPieceChange } from "./SetPieceEditor";
 import { SquadEditor, type SquadChange } from "./SquadEditor";
@@ -377,6 +377,7 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
   const showForm = !narrow || tab === "edit";
   const showPreview = narrow ? tab === "preview" : !hidden;
   const meta = EDITOR_SECTIONS.find((s) => s.id === section)!;
+  const advice = computing ? "" : missingAdvice(section, { doc, computed, setPieces: shownSetPieces });
   const inPdf = (["rosa", "overview", "dati", "formazioni", "inattive"] as string[]).includes(section) ? (section as ReportSection) : null;
   const prev = neighbour(section, -1);
   const next = neighbour(section, 1);
@@ -443,7 +444,7 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
         )}
         {doc.warnings.map((w) => <p key={w} className="muted report-warn">{w}</p>)}
         {computing ? <p className="muted">Calcolo mappe e formazioni dalle gare collegate…</p> : computed && (
-          <p className="muted">Dalle gare collegate: {computed.zones.matches} gare, {computed.zones.analysed} con pre-analisi AI, {computed.setPlays.plays.length} palle inattive lette.</p>
+          <p className="muted">Dalle gare collegate: {computed.zones.matches} {computed.zones.matches === 1 ? "gara" : "gare"}, {computed.zones.analysed} con pre-analisi AI, {computed.setPlays.plays.length} {computed.setPlays.plays.length === 1 ? "palla inattiva letta" : "palle inattive lette"}.</p>
         )}
       </>
     );
@@ -479,6 +480,7 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
   } else if (section === "dati") {
     body = (
       <>
+        {advice && <p className="notice">{advice}</p>}
         <p className="muted">Mappe di squadra dai tag confermati delle gare collegate e, dove mancano, dalla pre-analisi AI. I commenti entrano nel PDF sotto ogni mappa.</p>
         <ClaudeKey status={claude} onChange={setClaude} />
         <div className="report-actions">
@@ -501,6 +503,7 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
   } else if (section === "inattive") {
     body = (
       <>
+        {advice && <p className="notice">{advice}</p>}
         <div className="report-actions">
           <span className="muted">{doc.set_pieces ? "Modificate a mano." : "Calcolate dai dati: diventano tue alla prima modifica."}</span>
           {doc.set_pieces && <button className="btn ghost sm" onClick={() => patch({ set_pieces: null })}>Ricalcola dai dati</button>}

@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import shutil
 import sqlite3
+import unicodedata
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -101,6 +102,39 @@ def _work_summary(conn: sqlite3.Connection) -> dict[str, Any]:
             "analysis_progress": round(min(progress, 1.0), 3), "analysed": done, "videos": videos,
             # For the «next step» of the match: videos with the kickoff set, players in the rosters.
             "kickoffs": row["kickoffs"], "players": row["players"]}
+
+
+def _plain(name: str) -> str:
+    text = unicodedata.normalize("NFKD", name)
+    return " ".join("".join(c for c in text if not unicodedata.combining(c)).lower().replace(".", " ").split())
+
+
+def _keep_ids(players: list[dict[str, Any]], before: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Gives the players without an id the one they had in the roster before: same name, else same surname (when
+    only one has it on both sides and the shirt numbers do not disagree)."""
+    taken = {p["id"] for p in players if p.get("id")}
+    free = [b for b in before if b["id"] not in taken]
+    out = [dict(p) for p in players]
+
+    def surname(p: dict[str, Any]) -> str:
+        return (_plain(p["name"]).split() or [""])[-1]
+
+    for p in out:
+        same = next((b for b in free if not p.get("id") and _plain(b["name"]) == _plain(p["name"])), None)
+        if same:
+            p["id"] = same["id"]
+            free.remove(same)
+    lacking = [p for p in out if not p.get("id")]
+    for p in lacking:
+        same_name = [b for b in free if surname(b) == surname(p)]
+        if len(same_name) != 1 or sum(surname(q) == surname(p) for q in lacking) != 1:
+            continue
+        b = same_name[0]
+        if p.get("number") is not None and b["number"] is not None and p["number"] != b["number"]:
+            continue
+        p["id"] = b["id"]
+        free.remove(b)
+    return out
 
 
 class ProjectStore:
@@ -335,8 +369,11 @@ class ProjectStore:
         return [{**dict(r), "starter": bool(r["starter"])} for r in rows]
 
     def replace_players(self, project_id: str, team: str, players: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """The roster of one team is saved as a whole (it is edited as a list)."""
+        """The roster of one team is saved as a whole (it is edited as a list). A roster read again (ESPN, a list
+        pasted) comes without ids: who was already there keeps theirs, or the tags would lose their players."""
         with self._closing(project_id) as conn, conn:
+            before = [dict(r) for r in conn.execute("SELECT id, number, name FROM player WHERE team=?", (team,))]
+            players = _keep_ids(players, before)
             conn.execute("DELETE FROM player WHERE team=?", (team,))
             for index, p in enumerate(players):
                 conn.execute(

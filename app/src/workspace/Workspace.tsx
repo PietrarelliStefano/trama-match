@@ -107,9 +107,12 @@ export function Workspace({ projectId, page }: Props) {
       alive = false;
     };
   }, [projectId, project, page, jobsKey]);
+  // The summary is read when a job changes state: the percentage in between comes from the job itself.
+  const analysing = jobs.active.filter((j) => j.kind === "analysis");
+  const live = work?.analysis === "running" && work.videos === 1 && analysing.length === 1 ? { ...work, analysis_progress: analysing[0].progress } : work;
   // While an import fills the match, what is missing is about to arrive: no step to suggest yet.
   // In Prepara the missing kickoff is already said where it is set: the bar does not repeat it (EM4, one warning per page).
-  const suggested = project && !jobs.active.some((j) => j.kind === "import") ? nextStep(work) : null;
+  const suggested = project && !jobs.active.some((j) => j.kind === "import") ? nextStep(live) : null;
   const step = suggested?.key === "kickoff" && page === "gara" ? null : suggested;
   const takeStep = (s: NextStep) => {
     if (s.tab) requestGaraTab(s.tab);

@@ -8,7 +8,7 @@ import { autoName, copyName, displayName, fixtureText, isAutoName, shortTeam, vi
 import { emptyRow, normalizeDoc } from "./model";
 import { normalise, sameTeam } from "./names";
 import { HEADER_BAND, hit, pick, sectionAt, sectionStarts, targetOf } from "./pageMap";
-import { EDITOR_SECTIONS, neighbour, sectionStatus, sectionStatuses } from "./sections";
+import { EDITOR_SECTIONS, missingAdvice, neighbour, sectionStatus, sectionStatuses } from "./sections";
 import { cellValue } from "./SquadEditor";
 
 const doc = (p: Partial<ReportDoc> = {}): ReportDoc =>
@@ -17,7 +17,8 @@ const next = { date: "2026-11-22", time: "18:00", home: "Parma", away: "AS Roma"
 const match = (p: Record<string, unknown> = {}) => ({ date: "2026-11-07", opponent: "Sassuolo", venue: "casa", goals_for: 2, goals_against: 0, result: "V", ...p }) as ReportDoc["matches"][number];
 const sheet = { home: "AS Roma", away: "Sassuolo", side: "home", formation: "3-4-2-1", opp_formation: "4-3-3", players: [], opponents: [], subs: [], goals: [] };
 const table: SetPieceItem = { kind: "table", id: "corners", title: "Corner", columns: ["N."], rows: [{ label: "In area", cells: ["5"] }] };
-const computed = (matches: number) => ({ zones: { matches, analysed: matches }, shapes: {}, setPlays: { plays: [], tags: [] } }) as unknown as Computed;
+const maps = (n: number) => Object.fromEntries(["buildUp", "entries", "crosses", "recoveries", "progression"].map((k) => [k, { items: Array(n).fill({ x: 60, y: 30, from: { x: 60, y: 30 } }), tag: 0, ai: 0 }]));
+const computed = (matches: number) => ({ zones: { matches, analysed: matches, team: maps(1), conceded: maps(0) }, shapes: {}, setPlays: { plays: [], tags: [] } }) as unknown as Computed;
 
 describe("section status", () => {
   const empty = { doc: doc(), computed: null, setPieces: null };
@@ -56,6 +57,17 @@ describe("section status", () => {
   it("set pieces with empty tables count as no data", () => {
     const blank: SetPieceItem = { ...table, rows: [{ label: "In area", cells: [" "] }] } as SetPieceItem;
     expect(sectionStatus("inattive", { doc: doc(), computed: null, setPieces: { for: [blank], against: [{ kind: "text", id: "j", title: "S", text: "" }] } }).state).toBe("missing");
+  });
+  it("a linked match with nothing read: the section is missing, and the panel says what to do", () => {
+    const c = computed(1);
+    const nothing = { ...c, zones: { ...c.zones, analysed: 0, team: maps(0) } } as unknown as Computed;
+    const input = { doc: doc({ matches: [match({ project_id: "p1", side: "home" })] }), computed: nothing, setPieces: null };
+    expect(sectionStatus("dati", input)).toEqual({ state: "missing", text: "mancano tag e pre-analisi" });
+    expect(missingAdvice("dati", input)).toContain("avvia la pre-analisi");
+    expect(missingAdvice("inattive", input)).toContain("tag delle palle inattive");
+    expect(missingAdvice("dati", { ...input, doc: doc() })).toContain("Collega almeno una partita");
+    expect(missingAdvice("dati", { ...input, computed: c })).toBe("");
+    expect(missingAdvice("rosa", input)).toBe("");
   });
   it("neighbours follow the index", () => {
     expect(neighbour("setup", -1)).toBeNull();
@@ -112,7 +124,7 @@ describe("page map", () => {
     expect(pick([], 1, 0.5, 0.5)).toBeNull();
   });
   it("the blocks carry the refs the map reads", () => {
-    const d = doc({ squad: [emptyRow("Svilar")], next, comments: { rosa: "Bene", inattive_favore: "Ok" }, notes: "Nota" });
+    const d = doc({ squad: [emptyRow("Svilar")], next, comments: { rosa: "Bene", cross: "Molti", inattive_favore: "Ok" }, overview: { ...doc().overview!, injured: "Dybala" }, notes: "Nota" });
     const out = blocks({ doc: d, computed: null, images: {}, setPieces: { for: [table], against: [] }, today: "2026-11-16" });
     const refs: string[] = [];
     const walk = (list: typeof out) => list.forEach((b) => { if (b.ref) refs.push(b.ref); if (b.type === "columns") b.items.forEach(walk); if (b.type === "box") walk(b.items); });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AnalysisData, AnalysisObject, MatchSheet, ReportBlock, ReportDoc, SheetPlayer, SquadRow, TagEvent } from "../api/types";
 import { syntheticMatch } from "../ai/synthetic";
-import { blocks, facts, scorersLine, squadTable, ageOn, birthIt, longDay, headerLines } from "./compose";
+import { blocks, facts, scorersLine, squadTable, ageOn, birthIt, longDay, headerLines, printedSections } from "./compose";
 import { computeReport, matchPart, mergeParts, setPlaysOf, type LoadedMatch } from "./compute";
 import { changes, formationOf, KNOWN_FORMATIONS, matchShapes, NAME_STABLE, probableXI, playerLine, roleOf, slotStability, videoRanges } from "./formations";
 import { placeLabels, type LabelBox } from "./labelLayout";
@@ -414,17 +414,18 @@ describe("etichette delle formazioni", () => {
 });
 
 describe("composizione dei blocchi", () => {
-  it("copertina, intestazione e le cinque sezioni del modello", () => {
+  it("copertina, intestazione e le sezioni del modello, senza quelle vuote", () => {
     const d = doc();
     const bs = blocks({ doc: d, computed: null, images: { logo: "data:image/png;base64,AA" }, setPieces: defaultSetPieces({ plays: [], tags: [] }, d.squad!, []), today: "2026-11-14" });
     expect(types(bs).slice(0, 3)).toEqual(["header", "cover", "section"]);
     const cover = bs[1] as Extract<ReportBlock, { type: "cover" }>;
     expect(cover).toMatchObject({ matchday: "12ª Giornata", season: "Stagione 2026-27", team: "AS Roma", competition: "Serie A" });
     expect(cover.when).toBe("Sabato 21 novembre 2026 – h.18.00");
-    expect(cover.sections.map((s) => s.label)).toEqual(["1 – ROSA E STATISTICHE", "2 – TEAM OVERVIEW", "3 – ANALISI DATI", "4 – FORMAZIONI SCHIERATE", "5 – PALLE INATTIVE"]);
+    expect(cover.sections.map((s) => s.label)).toEqual(["1 – ROSA E STATISTICHE", "2 – TEAM OVERVIEW", "3 – FORMAZIONI SCHIERATE"]);
     const sections = flat(bs).filter((b): b is Extract<ReportBlock, { type: "section" }> => b.type === "section").map((b) => b.text);
     expect(sections[0]).toBe("1 - LA ROSA – 2026-27");
-    expect(sections).toContain("4 - FORMAZIONI SCHIERATE");
+    expect(sections).toContain("3 - FORMAZIONI SCHIERATE");
+    expect(sections.some((s) => s.includes("ANALISI DATI"))).toBe(false);
     expect(sections).toContain("AS Roma – Genoa 2-1");
     expect(flat(bs).some((b) => b.type === "fields" && b.items.some((f) => f.label === "Marcatori" && f.text.includes("Dovbyk")))).toBe(true);
     // Substitutions with a real arrow.
@@ -435,6 +436,25 @@ describe("composizione dei blocchi", () => {
     expect(header.lines[0]).toBe("Stagione 2026-27 · Serie A – 12ª giornata");
     // Without pre-analysis: the ESPN formation, said so.
     expect(bs.some((b) => b.type === "columns" && JSON.stringify(b).includes("formazione iniziale ESPN"))).toBe(true);
+  });
+
+  it("niente riquadri vuoti: sezioni, mappe, righe e campi senza dati restano fuori", () => {
+    const d = doc({ overview: { ...doc().overview!, injured: "", suspended: "", doubts: "Dybala" }, comments: {} });
+    const zero = { kind: "table" as const, id: "corner_against", title: "CORNER", columns: ["Da sinistra"], rows: [{ label: "A UOMO", cells: [""] }, { label: "LETTI", cells: ["0"] }] };
+    const some = { ...zero, id: "corner", title: "Corner a favore", rows: [{ label: "A UOMO", cells: [" "] }, { label: "LETTI", cells: ["3"] }] };
+    const only = { for: [{ kind: "text" as const, id: "jumpers", title: "Saltatori", text: "5 NDICKA (192)" }], against: [zero] };
+    // The suggested jumpers alone do not make a section; written by the analyst, they do.
+    expect(printedSections({ doc: d, computed: null, setPieces: only })).toEqual(["rosa", "overview", "formazioni"]);
+    expect(printedSections({ doc: { ...d, set_pieces: only }, computed: null, setPieces: only })).toContain("inattive");
+    expect(printedSections({ doc: { ...d, comments: { cross: "Tanti cross da destra." } }, computed: null, setPieces: null })).toContain("dati");
+    const bs = flat(blocks({ doc: d, computed: null, images: {}, setPieces: { for: [some], against: [zero] }, today: "2026-11-14" }));
+    const grids = bs.filter((b): b is Extract<ReportBlock, { type: "table" }> => b.type === "table" && b.style === "grid");
+    expect(grids.map((t) => t.rows)).toEqual([[["LETTI", "3"]]]);
+    expect(bs.some((b) => b.type === "heading" && b.text === "CONTRO")).toBe(false);
+    const labels = bs.flatMap((b) => (b.type === "fields" ? b.items.map((f) => f.label) : []));
+    expect(labels).toContain("Dubbi");
+    expect(labels).not.toContain("Infortunati");
+    expect(JSON.stringify(bs)).not.toMatch(/Nessun episodio|Nessun dato/);
   });
 
   it("le sezioni tolte non entrano; commenti sotto i blocchi", () => {
@@ -458,9 +478,16 @@ describe("composizione dei blocchi", () => {
     expect(longDay("2026-11-22")).toBe("Domenica 22 novembre 2026");
   });
 
+  it("la colonna del piede c'è solo se qualcuno ce l'ha", () => {
+    const t = squadTable([row("Che Adams", { foot: "" })], "2026-11-22") as Extract<ReportBlock, { type: "table" }>;
+    expect(t.columns).not.toContain("Piede");
+    expect(t.rows[0]).toHaveLength(t.columns.length);
+    expect(t.widths!.reduce((x, y) => x + y, 0)).toBeCloseTo(1, 1);
+  });
+
   it("marcatori con autogol e rigori; intestazione senza prossima partita", () => {
     const s = sheet();
-    s.goals.push({ minute: "80'", player: "Avversario 3", side: "away", own: true, penalty: false });
+    s.goals.push({ minute: "80'", player: "Avversario 3", side: "home", own: true, penalty: false });
     expect(scorersLine(s)).toBe("25° Dovbyk (R), 33° 9 (G), 60° Dybala [r] (R), 80° a.g. 3 (R)");
     expect(headerLines(doc({ next: null }))[0]).toBe("Stagione 2026-27");
   });
