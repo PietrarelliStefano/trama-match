@@ -7,6 +7,7 @@ import { Icon } from "../components/Icon";
 import { formatDateTime } from "../lib/format";
 import { candidateLine, chosenInOrder, durationText, hasNewSummary, itemDetail, KIND_LABELS, missingNote, moveItem, STATUS_LABELS, summaryText } from "./nightQueue";
 import "./NightQueueDialog.css";
+import { Select } from "../components/Select";
 
 interface Props {
   projects: ProjectSummary[];
@@ -225,14 +226,14 @@ function AddJobs({ projects, queued, onAdd, onAddMatches }: {
       <div className="nq-add-row">
         <label className="field">
           <span>Aggiungi lavori di una gara</span>
-          <select id="nq-project" className="select" value={projectId} onChange={(e) => setProjectId(e.target.value)}>
+          <Select id="nq-project" className="select" value={projectId} onChange={(value) => setProjectId(value)}>
             <option value="">Scegli la gara…</option>
             {projects.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
         {!many && (
           <button className="btn" onClick={() => setMany(true)} title="Le pre-analisi da fare di più gare, in un colpo">

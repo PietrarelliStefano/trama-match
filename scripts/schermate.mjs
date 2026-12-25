@@ -153,6 +153,19 @@ try {
     const share = await flatShare(png);
     if (share > FLAT_SHARE) problems.push(`${name}: ${Math.round(share * 1000) / 10}% dei pixel di un solo colore`);
     if (await page.locator(".page-error").count()) problems.push(`${name}: «Questa pagina ha avuto un problema»`);
+    // A6: one amber action at most in view and usable, in the top layer (the open window, if any: the page under
+    // its scrim is dimmed and out of use). A disabled one is drawn neutral, so it does not count.
+    const amber = await page.evaluate(() => {
+      const layers = document.querySelectorAll(".scrim");
+      const root = layers.length ? layers[layers.length - 1] : document.body;
+      return [...root.querySelectorAll(".btn.primary")]
+        .filter((b) => {
+          const r = b.getBoundingClientRect();
+          return !b.disabled && r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth && getComputedStyle(b).visibility !== "hidden";
+        })
+        .map((b) => (b.textContent ?? "").trim());
+    });
+    if (amber.length > 1) problems.push(`${name}: ${amber.length} azioni ambra (${amber.join(" · ")})`);
   }
   const watch = (page, suffix) => page.on("pageerror", (e) => problems.push(`${page.url().split("#")[1] ?? "/"} (${suffix}): ${e.message}`));
   const pages = [
@@ -270,6 +283,17 @@ try {
           await page.locator(".export-dialog").first().waitFor({ timeout: 10000 });
           await page.waitForTimeout(500);
           await shot(page, `06-export-finestra-${suffix}`);
+          // A6: Esc on an open Select closes its list, not the window.
+          const quality = page.locator(".export-dialog [role='combobox']").first();
+          if (await quality.count()) {
+            await quality.click();
+            await page.waitForTimeout(200);
+            if (!(await page.locator(".tsel-list").count())) problems.push(`06-export-finestra-${suffix}: il Select non apre l'elenco`);
+            await page.keyboard.press("Escape");
+            await page.waitForTimeout(200);
+            if (await page.locator(".tsel-list").count()) problems.push(`06-export-finestra-${suffix}: Esc non chiude l'elenco`);
+            if (!(await page.locator(".export-dialog").count())) problems.push(`06-export-finestra-${suffix}: Esc sul Select ha chiuso la finestra`);
+          }
           await page.keyboard.press("Escape");
         } catch (e) {
           problems.push(`06-export-finestra-${suffix}: la finestra di export non si apre (${e.message.split("\n")[0]})`);
@@ -351,6 +375,22 @@ try {
           await review.click();
           await page.waitForTimeout(600);
           await shot(page, `04-analisi-rivedere-${suffix}`);
+          // A6: the filter is the app's Select: open with the keyboard, arrows and letters move, Esc keeps the value.
+          const filter = page.locator(".rq-filter").first();
+          if (await filter.count()) {
+            const before = await filter.getAttribute("data-value");
+            await filter.focus();
+            await page.keyboard.press("ArrowDown");
+            await page.waitForTimeout(200);
+            await page.keyboard.press("ArrowDown");
+            await page.waitForTimeout(200);
+            await shot(page, `04c-rivedere-filtro-aperto-${suffix}`);
+            if (!(await page.locator(".tsel-list .tsel-option.active").count())) problems.push(`04c-rivedere-filtro-aperto-${suffix}: nessuna voce attiva`);
+            await page.keyboard.press("Escape");
+            await page.waitForTimeout(200);
+            if ((await filter.getAttribute("data-value")) !== before) problems.push(`04c-rivedere-filtro-aperto-${suffix}: Esc ha cambiato il filtro`);
+            if (await page.locator(".tsel-list").count()) problems.push(`04c-rivedere-filtro-aperto-${suffix}: Esc non chiude l'elenco`);
+          } else problems.push(`04c-rivedere-filtro-aperto-${suffix}: manca il filtro`);
           // A1: «Clip dai tag…» on the confirmed tags of the filter.
           const clips = page.getByRole("button", { name: "Clip dai tag…" }).first();
           if (await clips.count()) {

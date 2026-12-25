@@ -139,14 +139,14 @@ export function NewMatchDialog({ onCreated, onClose, initialVideo }: Props) {
           ) : (
             <>
               <p className="muted">Parti dal video: squadre, data, competizione, colori, rose e loghi si riconoscono dal nome del file e da ESPN.</p>
-              <button type="button" className="btn primary sm" onClick={() => setPicking(true)} disabled={!!busy}>Scegli il video…</button>
+              <button type="button" className="btn sm" onClick={() => setPicking(true)} disabled={!!busy}>Scegli il video…</button>
             </>
           )}
         </div>
         {video && video.guess.matches.length > 1 && (
           <div className="nm-matches">
             {video.guess.matches.map((m) => (
-              <button type="button" key={m.id} className={`btn sm${chosen?.id === m.id ? " primary" : ""}`} onClick={() => choose(m)}>
+              <button type="button" key={m.id} className={`btn sm${chosen?.id === m.id ? " on" : ""}`} aria-pressed={chosen?.id === m.id} onClick={() => choose(m)}>
                 {m.home} – {m.away} · {m.league_name}
               </button>
             ))}

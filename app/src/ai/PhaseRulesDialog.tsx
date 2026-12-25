@@ -26,6 +26,7 @@ import {
 } from "./ruleProfiles";
 import { propose } from "./proposals";
 import "./PhaseRulesDialog.css";
+import { Select } from "../components/Select";
 
 /** What the dialog gives back: the profiles of the installation and this match's choice. */
 export interface RulesChoice {
@@ -320,11 +321,11 @@ export function PhaseRulesDialog({ settings: savedSettings, match, analysis, onS
         <section className="pr-head" aria-label="Profilo delle regole">
           <label className="pr-profile-pick">
             <span className="muted">Profilo</span>
-            <select className="select" value={profile.id} onChange={(e) => chooseProfile(e.target.value)} aria-label="Profilo di questa gara">
+            <Select className="select" value={profile.id} onChange={(value) => chooseProfile(value)} aria-label="Profilo di questa gara">
               {settings.profiles.map((p) => (
                 <option key={p.id} value={p.id}>{p.name}{p.id === settings.default ? " (predefinito)" : ""}</option>
               ))}
-            </select>
+            </Select>
           </label>
           <div className="pr-scope" role="group" aria-label="Dove valgono le modifiche">
             <button className={`btn sm${scope === "profile" ? " on" : ""}`} aria-pressed={scope === "profile"} onClick={() => setScope("profile")}

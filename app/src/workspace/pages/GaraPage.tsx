@@ -18,6 +18,7 @@ import { isReady, prepareItems, primaryItem, summaryParts, type PrepareAction, t
 import type { GaraTab } from "../../screens/workStatus";
 import { TramaPanel } from "./TramaPanel";
 import { RosterPanel } from "./RosterPanel";
+import { Select } from "../../components/Select";
 
 interface Props {
   project: Project;
@@ -475,12 +476,12 @@ function VideoRow({
   return (
     <div className={`video-row${selected ? " selected" : ""}`} onClick={onSelect}>
       <div className="video-row-top">
-        <select
+        <Select
           id={`part-${video.id}`}
           className="select part-select"
           value={video.part}
           onClick={(e) => e.stopPropagation()}
-          onChange={(e) => onPart(e.target.value as Part)}
+          onChange={(value) => onPart(value as Part)}
           aria-label="Parte di gara"
         >
           {PART_ORDER.map((p) => (
@@ -488,7 +489,7 @@ function VideoRow({
               {PART_LABELS[p]}
             </option>
           ))}
-        </select>
+        </Select>
         <VideoStatus video={video} onRetry={onRetry} />
         <button
           className="btn ghost sm video-remove"

@@ -33,14 +33,15 @@ import { FileBrowser } from "../../components/FileBrowser";
 import { ExportDialog } from "../../editor/ExportDialog";
 import { useExportRequest } from "../../lib/exportRequest";
 import { formatTime } from "../../lib/format";
-import { isTyping } from "../../lib/keys";
+import { isSelect, isTyping } from "../../lib/keys";
 import "../../editor/Editor.css";
+import { Select } from "../../components/Select";
 
 
 /** Arrow keys on a slider or a list move that control, not the playhead. */
 function ownsArrows(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null;
-  return !!el && (el.tagName === "SELECT" || (el.tagName === "INPUT" && (el as HTMLInputElement).type === "range"));
+  return !!el && (isSelect(el) || (el.tagName === "INPUT" && (el as HTMLInputElement).type === "range"));
 }
 
 /** One undo step for repeated changes of the same properties of the same thing. */
@@ -645,16 +646,16 @@ export function EditorPage({ project }: { project: Project }) {
                 </div>
               )}
             </div>
-            <select
+            <Select
               id="editor-format"
               className="select sm"
               value={seq.doc.format ?? "16:9"}
               title="Forma del video esportato: orizzontale, verticale per reel e storie, quadrato"
               aria-label="Formato"
-              onChange={(e) => seq.edit((doc) => setFormat(doc, e.target.value as VideoFormat), { label: "Formato" })}
+              onChange={(value) => seq.edit((doc) => setFormat(doc, value as VideoFormat), { label: "Formato" })}
             >
               {FORMATS.map((f) => <option key={f.id} value={f.id}>{`${f.label} · ${f.hint}`}</option>)}
-            </select>
+            </Select>
             {isVertical(seq.doc.format) && (
               <button id="editor-as-output" className={`btn sm${asOutput ? " on" : ""}`} aria-pressed={asOutput} onClick={() => setAsOutput((v) => !v)} title="Mostra solo la parte che esce nel video">
                 Come uscirà
@@ -671,14 +672,14 @@ export function EditorPage({ project }: { project: Project }) {
           {linked && !presenting && (
             <div className="editor-banner">
               <span>Far seguire i giocatori a questi pallini? Può richiedere un po' di tempo; nel frattempo puoi continuare a lavorare.</span>
-              <button id="link-track" className="btn sm primary" onClick={() => void autoTrack(linked, true)}>Traccia i giocatori</button>
+              <button id="link-track" className="btn sm" onClick={() => void autoTrack(linked, true)}>Traccia i giocatori</button>
               <button className="btn sm" onClick={() => setLinked(null)}>Lascia fissi</button>
             </div>
           )}
           {offered && !linked && !trackBusy && !presenting && (
             <div className="editor-banner" id="follow-offer">
               <span>Far seguire il giocatore a questo {GRAPHIC_LABELS[offered.graphic.type].toLowerCase()}? Usa la pre-analisi AI; nel frattempo puoi continuare a lavorare.</span>
-              <button id="follow-track" className="btn sm primary" onClick={() => { setFollowOffer(null); void autoTrack([offered.graphic.id], true); }}>Segui il giocatore</button>
+              <button id="follow-track" className="btn sm" onClick={() => { setFollowOffer(null); void autoTrack([offered.graphic.id], true); }}>Segui il giocatore</button>
               <button className="btn sm" onClick={() => setFollowOffer(null)}>Lascia fermo</button>
             </div>
           )}
@@ -850,9 +851,9 @@ export function EditorPage({ project }: { project: Project }) {
 
       <section className="editor-timeline panel">
         <div className="editor-seqbar">
-          <select id="seq-select" className="select seq-select" value={seq.currentId ?? ""} onChange={(e) => seq.select(e.target.value)} aria-label="Montaggio">
+          <Select id="seq-select" className="select seq-select" value={seq.currentId ?? ""} onChange={(value) => seq.select(value)} aria-label="Montaggio">
             {seq.list.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-          </select>
+          </Select>
           {renaming !== null ? (
             <form className="seq-rename" onSubmit={(e) => { e.preventDefault(); if (renaming.trim()) void seq.rename(renaming.trim()); setRenaming(null); }}>
               <input id="seq-name" className="input" value={renaming} onChange={(e) => setRenaming(e.target.value)} autoFocus onBlur={() => setRenaming(null)} />

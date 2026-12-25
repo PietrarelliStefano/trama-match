@@ -124,6 +124,12 @@ h1, h2, h3 { margin: 0; text-wrap: balance; font-weight: 600; }
 .btn.primary:focus-visible { outline-color: var(--primary-ink); outline-offset: -4px; }
 .btn.primary:hover:not(:disabled) { background: var(--primary-hover); border-color: var(--primary-hover); }
 .btn.primary:active:not(:disabled) { background: var(--primary-active); border-color: var(--primary-active); }
+/* A6: un'azione principale disattivata non è ambra (una sola ambra per schermata, e mai su ciò che non si può fare). */
+.btn.primary:disabled {
+  background: var(--panel-2); border-color: var(--line); color: var(--fg); font-weight: 500;
+  border-radius: var(--r-control); padding-right: 12px; clip-path: none;
+}
+.btn.primary.sm:disabled { padding-right: 8px; }
 .btn.danger { color: var(--danger); }
 .btn.danger.solid { background: var(--danger-strong); border-color: var(--danger-strong); color: var(--danger-ink); font-weight: 600; }
 .btn.danger.solid:hover:not(:disabled) { background: var(--danger-strong); opacity: 0.9; }

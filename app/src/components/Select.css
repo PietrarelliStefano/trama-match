@@ -1,0 +1,28 @@
+/* Select dell'app (A6): chiuso come un campo (.select), aperto come i menu della suite (tu-command, EM3):
+   elenco a spigolo vivo, gruppi come intestazioni, voce attiva con fondo più chiaro e segno color testo a sinistra. */
+.tsel {
+  display: inline-flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0;
+  text-align: left; cursor: pointer; color: var(--fg);
+}
+.tsel.select { padding-right: 6px; }
+.tsel:disabled { cursor: default; opacity: .55; }
+.tsel-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tsel-value.placeholder { color: var(--muted); }
+.tsel-chevron { flex: none; color: var(--muted); }
+.tsel[aria-expanded="true"] { border-color: var(--focus); }
+
+.tsel-list {
+  position: fixed; z-index: 1000; overflow: auto; padding: 4px 0;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 0; box-shadow: var(--shadow-lg);
+  font-size: var(--fs-sm);
+}
+.tsel-group { padding: 8px 10px 3px; color: var(--muted); font-size: var(--fs-xs); font-weight: 600; }
+.tsel-option {
+  display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 12px 0 6px;
+  cursor: pointer; white-space: nowrap; color: var(--fg);
+}
+.tsel-option.active { background: var(--panel-3); box-shadow: inset 2px 0 0 var(--fg); }
+.tsel-option.disabled { color: var(--muted); opacity: .55; cursor: default; }
+.tsel-check { flex: none; width: 14px; display: inline-flex; color: var(--fg); }
+.tsel-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tsel-empty { padding: 8px 12px; }

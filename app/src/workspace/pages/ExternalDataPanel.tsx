@@ -3,6 +3,7 @@ import { api, ApiError } from "../../api/client";
 import type { ExternalImport, ExternalJob, ExternalProvider, ExternalSummary, Project } from "../../api/types";
 import { FileBrowser } from "../../components/FileBrowser";
 import { SportscodeImport } from "./SportscodeImport";
+import { Select } from "../../components/Select";
 
 interface Props {
   project: Project;
@@ -144,13 +145,13 @@ export function ExternalDataPanel({ project, onImported }: Props) {
         <div className="external-body">
           <label className="field">
             <span>Fornitore e formato</span>
-            <select className="select" value={form.provider} onChange={(e) => setForm({ ...form, provider: e.target.value, files: {} })}>
+            <Select className="select" value={form.provider} onChange={(value) => setForm({ ...form, provider: value, files: {} })}>
               {providers.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.label}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
           {provider?.files.map((f) => (
             <div key={f.role} className="external-file">
@@ -176,11 +177,11 @@ export function ExternalDataPanel({ project, onImported }: Props) {
           </label>
           <label className="field">
             <span>Eventi</span>
-            <select className="select" value={form.events} onChange={(e) => setForm({ ...form, events: e.target.value as ExternalImport["events"] })}>
+            <Select className="select" value={form.events} onChange={(value) => setForm({ ...form, events: value as ExternalImport["events"] })}>
               <option value="proposed">Da rivedere, tra le proposte (Analisi › Rivedere)</option>
               <option value="confirmed">Già confermati come tag</option>
               <option value="none">Non importare</option>
-            </select>
+            </Select>
           </label>
           <p className="muted external-help">
             I dati vengono messi sul video con il calcio d'inizio e l'inizio del 2° tempo segnati qui sopra: segnali prima di importare.

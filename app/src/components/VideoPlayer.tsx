@@ -2,8 +2,9 @@ import { Pause, Play, StepBack, StepForward } from "lucide-react";
 import { Icon } from "./Icon";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { formatTime } from "../lib/format";
-import { isTyping } from "../lib/keys";
+import { isSelect, isTyping } from "../lib/keys";
 import "./VideoPlayer.css";
+import { Select } from "./Select";
 
 const SPEEDS = [0.25, 0.5, 0.75, 1, 1.5, 2, 4];
 
@@ -133,7 +134,7 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
       if (isTyping(e.target) || e.metaKey || e.ctrlKey || e.altKey || document.querySelector(".scrim")) return;
       // Arrows on a slider or a list move that control.
       const el = e.target as HTMLElement | null;
-      if (e.code.startsWith("Arrow") && el && (el.tagName === "SELECT" || (el as HTMLInputElement).type === "range")) return;
+      if (e.code.startsWith("Arrow") && el && (isSelect(el) || (el as HTMLInputElement).type === "range")) return;
       const handled = () => e.preventDefault();
       switch (e.code) {
         case "Space": handled(); toggle(); break;
@@ -224,18 +225,18 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
           <span className="muted"> / {formatTime(duration)}</span>
         </div>
         <div className="player-buttons">
-          <select
+          <Select
             id="player-speed"
             className="select player-speed"
             value={speed}
-            onChange={(e) => setSpeed(Number(e.target.value))}
+            onChange={(value) => setSpeed(Number(value))}
             aria-label="Velocità"
             title="Velocità (↑ ↓)"
           >
             {SPEEDS.map((s) => (
               <option key={s} value={s}>{String(s).replace(".", ",")}×</option>
             ))}
-          </select>
+          </Select>
           <button className="btn ghost sm" onClick={() => setMuted((m) => !m)} disabled={!src} aria-pressed={!muted} title={muted ? "Riattiva l'audio" : "Togli l'audio"}>
             {muted ? "Muto" : "Audio"}
           </button>

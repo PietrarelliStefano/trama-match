@@ -18,6 +18,7 @@ import { FileBrowser } from "../../components/FileBrowser";
 import { notify } from "../../lib/notify";
 import { navigate } from "../../lib/router";
 import "./SportscodeImport.css";
+import { Select } from "../../components/Select";
 
 interface Props {
   project: Project;
@@ -334,19 +335,19 @@ function MappingDialog({ project, file, onClose, onDone }: DialogProps) {
           : `con ${r.with.join(", ")}`}
       </span>
       <span role="cell">
-        <select className="select" aria-label={`Tipo di ${r.text}`} value={r.target.kind} onChange={(e) => setKind(r, e.target.value as SportscodeLabelKind)}>
+        <Select className="select" aria-label={`Tipo di ${r.text}`} value={r.target.kind} onChange={(value) => setKind(r, value as SportscodeLabelKind)}>
           {LABEL_KINDS.map((k) => (
             <option key={k.id} value={k.id}>{k.name}</option>
           ))}
-        </select>
+        </Select>
       </span>
       <span role="cell">
         {r.target.kind === "phase" && (
-          <select
+          <Select
             className="select"
             aria-label={`Codice per ${r.text}`}
             value={r.target.code ?? ""}
-            onChange={(e) => setLabel(r.key, { kind: "phase", ...(e.target.value ? { code: e.target.value } : {}) })}
+            onChange={(value) => setLabel(r.key, { kind: "phase", ...(value ? { code: value } : {}) })}
           >
             <option value="">— da abbinare —</option>
             {phaseGroups.map((g) => (
@@ -356,22 +357,22 @@ function MappingDialog({ project, file, onClose, onDone }: DialogProps) {
                 ))}
               </optgroup>
             ))}
-          </select>
+          </Select>
         )}
         {r.target.kind === "outcome" && (
-          <select
+          <Select
             className="select"
             aria-label={`Esito per ${r.text}`}
             value={`${r.target.outcome}:${r.target.team}`}
-            onChange={(e) => {
-              const [outcome, team] = e.target.value.split(":");
+            onChange={(value) => {
+              const [outcome, team] = value.split(":");
               setLabel(r.key, { kind: "outcome", outcome, team: team as "us" | "them" });
             }}
           >
             {OUTCOMES.flatMap((o) => (["us", "them"] as const).map((t) => (
               <option key={`${o.id}:${t}`} value={`${o.id}:${t}`}>{o[t]}</option>
             )))}
-          </select>
+          </Select>
         )}
         {r.target.kind === "player" && <span className="muted">{r.playerId ? `nella rosa: ${rosterName(r)}` : `non nella rosa di ${usName}`}</span>}
         {r.target.kind === "note" && <span className="muted">resta scritta nella nota del tag</span>}
@@ -410,7 +411,7 @@ function MappingDialog({ project, file, onClose, onDone }: DialogProps) {
               <span>= {s.ball === "us" ? <><strong>{usName}</strong> in possesso</> : <><strong>{usName}</strong> non in possesso (palla a {themName})</>}</span>
               <label className="sc-side-fallback">
                 <span className="muted">Clip senza fase:</span>
-                <select className="select" aria-label={`Clip di ${s.xml} senza fase`} value={s.fallback} onChange={(e) => setSide(s.key, { fallback: e.target.value })}>
+                <Select className="select" aria-label={`Clip di ${s.xml} senza fase`} value={s.fallback} onChange={(value) => setSide(s.key, { fallback: value })}>
                   <option value="">non importarle</option>
                   {phaseGroups.map((g) => (
                     <optgroup key={g.group} label={g.group}>
@@ -419,7 +420,7 @@ function MappingDialog({ project, file, onClose, onDone }: DialogProps) {
                       ))}
                     </optgroup>
                   ))}
-                </select>
+                </Select>
               </label>
             </div>
           ))}
@@ -450,13 +451,13 @@ function MappingDialog({ project, file, onClose, onDone }: DialogProps) {
       <div className="sc-sync">
         <label className="field">
           <span>Video</span>
-          <select className="select" value={videoId} onChange={(e) => { setVideoId(e.target.value); setFound(null); }}>
+          <Select className="select" value={videoId} onChange={(value) => { setVideoId(value); setFound(null); }}>
             {project.videos.map((v) => (
               <option key={v.id} value={v.id}>
                 {PART_LABELS[v.part]} · {v.file_name}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
         <label className="field sc-offset">
           <span>Spostamento (s)</span>
@@ -525,11 +526,11 @@ function MappingDialog({ project, file, onClose, onDone }: DialogProps) {
               </span>
               <span role="cell" className="mono">{r.count}</span>
               <span role="cell">
-                <select
+                <Select
                   className="select"
                   aria-label={`Codice per ${r.xml}`}
                   value={r.target?.ignore ? "__ignore" : r.target?.code ?? ""}
-                  onChange={(e) => setTarget(r.key, e.target.value === "__ignore" ? "ignore" : e.target.value ? { code: e.target.value } : "none")}
+                  onChange={(value) => setTarget(r.key, value === "__ignore" ? "ignore" : value ? { code: value } : "none")}
                 >
                   <option value="">— da abbinare —</option>
                   <option value="__ignore">Ignora</option>
@@ -542,22 +543,22 @@ function MappingDialog({ project, file, onClose, onDone }: DialogProps) {
                       ))}
                     </optgroup>
                   ))}
-                </select>
+                </Select>
               </span>
               <span role="cell">
-                <select
+                <Select
                   className="select"
                   aria-label={`Squadra per ${r.xml}`}
                   disabled={!r.target?.code}
                   value={r.target?.team ?? "us"}
-                  onChange={(e) => setTarget(r.key, { team: e.target.value as SportscodeTeam })}
+                  onChange={(value) => setTarget(r.key, { team: value as SportscodeTeam })}
                 >
                   <option value="us">Noi ({usName})</option>
                   <option value="them">Avversari ({themName})</option>
                   <option value="home">Casa</option>
                   <option value="away">Ospiti</option>
                   <option value="auto">Dal codice o dall'etichetta Squadra</option>
-                </select>
+                </Select>
               </span>
               <span role="cell" className="sc-reads">
                 {r.target?.ignore ? (

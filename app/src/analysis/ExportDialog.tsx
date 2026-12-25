@@ -4,6 +4,7 @@ import { Dialog } from "../components/Dialog";
 import type { Codebook, Team } from "./codebook";
 import { notify } from "../lib/notify";
 import { download, safeFileName, toCsv, toSportscodeXml } from "./exporters";
+import { Select } from "../components/Select";
 
 interface Props {
   project: Project;
@@ -65,11 +66,11 @@ export function ExportDialog({ project, events, team, book, players, currentVide
       {format === "xml" && (
         <label className="field">
           <span>Video</span>
-          <select id="exp-video" className="select" value={videoId} onChange={(e) => setVideoId(e.target.value)}>
+          <Select id="exp-video" className="select" value={videoId} onChange={(value) => setVideoId(value)}>
             {project.videos.map((v) => (
               <option key={v.id} value={v.id}>{PART_LABELS[v.part]} · {v.file_name}</option>
             ))}
-          </select>
+          </Select>
         </label>
       )}
     </Dialog>

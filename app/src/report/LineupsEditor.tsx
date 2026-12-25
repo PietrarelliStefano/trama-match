@@ -7,6 +7,7 @@ import { dateIt, score } from "./compose";
 import type { Computed } from "./compute";
 import { findRow, placeRole } from "./formations";
 import { drawingOrder, emptySheet, MIN_STARTERS, placePlayer, setOpponentFormation, setSheetFormation, sourceLabel, starters } from "./sheets";
+import { Select } from "../components/Select";
 
 interface Props {
   doc: ReportDoc;
@@ -46,16 +47,16 @@ export function LineupsEditor({ doc, computed, onChange }: Props) {
               <>
                 <div className="report-actions">
                   <label className="field"><span>Modulo</span>
-                    <select className="select sm" value={sheet.formation} onChange={(e) => edit(i, (s) => setSheetFormation(s, e.target.value))}>
+                    <Select className="select sm" value={sheet.formation} onChange={(value) => edit(i, (s) => setSheetFormation(s, value))}>
                       {!sheet.formation && <option value="">–</option>}
                       {withCurrent(sheet.formation).map((f) => <option key={f} value={f}>1-{f}</option>)}
-                    </select>
+                    </Select>
                   </label>
                   <label className="field"><span>Modulo avversario</span>
-                    <select className="select sm" value={sheet.opp_formation} onChange={(e) => edit(i, (s) => setOpponentFormation(s, e.target.value))}>
+                    <Select className="select sm" value={sheet.opp_formation} onChange={(value) => edit(i, (s) => setOpponentFormation(s, value))}>
                       <option value="">–</option>
                       {withCurrent(sheet.opp_formation).map((f) => <option key={f} value={f}>1-{f}</option>)}
-                    </select>
+                    </Select>
                   </label>
                   <button className="btn sm" aria-expanded={open === i} onClick={() => setOpen(open === i ? null : i)}>{open === i ? "Chiudi l'undici" : "Modifica l'undici"}</button>
                   {sheet.edited && (

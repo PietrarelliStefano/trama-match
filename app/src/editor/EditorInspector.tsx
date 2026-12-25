@@ -9,6 +9,7 @@ import { dominantColor, isHex, type Side, type StudioLook, type StudioTheme } fr
 import { addToBench, editPlayer, FORMATIONS, LINEUP_LABEL, removeFromBench, setFormation, swapPlayers, toBench, toEleven, type LineupCard, type LineupPlayer } from "./lineupCard";
 import { isVertical, type Crop, type CropFollow, type VideoFormat } from "./crop";
 import { ANIM_PRESETS, FREEZE_PRESETS, itemLength, keyframeCount, SPEEDS, straightenArrow, titleLabel, type BannerInfo, type BannerSettings, type CardItem, type ClipItem, type TitleCard, type Graphic, type Item } from "./model";
+import { Select, selectValue } from "../components/Select";
 
 interface Props {
   item: Item | null;
@@ -192,8 +193,8 @@ function LineupRow({ card, player, starter, onLineup }: { card: LineupCard; play
         }} />
       <input className="input" value={player.name} aria-label="Cognome" placeholder="Cognome"
         onChange={(e) => onLineup(editPlayer(card, player.id, { name: e.target.value }), `name:${player.id}`)} />
-      <select className="select ei-lineup-swap" value="" aria-label={`Scambia ${playerName(player)} con…`} title="Scambia di posto con…"
-        onChange={(e) => e.target.value && onLineup(swapPlayers(card, player.id, e.target.value))}>
+      <Select className="select ei-lineup-swap" value="" aria-label={`Scambia ${playerName(player)} con…`} title="Scambia di posto con…"
+        onChange={(value) => value && onLineup(swapPlayers(card, player.id, value))}>
         <option value="">⇄</option>
         <optgroup label="Titolari">
           {others.filter((p) => card.starters.some((x) => x.id === p.id)).map((p) => <option key={p.id} value={p.id}>{playerName(p)}</option>)}
@@ -201,7 +202,7 @@ function LineupRow({ card, player, starter, onLineup }: { card: LineupCard; play
         <optgroup label="Panchina">
           {others.filter((p) => card.bench.some((x) => x.id === p.id)).map((p) => <option key={p.id} value={p.id}>{playerName(p)}</option>)}
         </optgroup>
-      </select>
+      </Select>
       {starter ? (
         <button className="btn sm" onClick={() => onLineup(toBench(card, player.id))} title="Manda in panchina (il posto resta vuoto)" aria-label={`Manda ${playerName(player)} in panchina`}><Icon icon={ArrowDown} /></button>
       ) : card.starters.length < 11 ? (
@@ -245,10 +246,10 @@ function LineupFields({ card, teams, look, hasRoster, onLineup, onLineupReset }:
       <div className="field">
         <span>Modulo</span>
         <div className="ei-row">
-          <select id="ei-lineup-formation" className="select" value={listed ? card.formation : ""} aria-label="Modulo" onChange={(e) => e.target.value && onLineup(setFormation(card, e.target.value))}>
+          <Select id="ei-lineup-formation" className="select" value={listed ? card.formation : ""} aria-label="Modulo" onChange={(value) => value && onLineup(setFormation(card, value))}>
             {!listed && <option value="">Altro…</option>}
             {FORMATIONS.map((f) => <option key={f} value={f}>{f}</option>)}
-          </select>
+          </Select>
           <input id="ei-lineup-formation-text" className="input mono" key={card.formation} defaultValue={card.formation} spellCheck={false} aria-label="Modulo, scritto a mano" placeholder="es. 4-3-3"
             onBlur={(e) => onLineup(setFormation(card, e.target.value))}
             onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />
@@ -322,10 +323,10 @@ function StudioLookFields({ look, theme, teams, onTheme }: Props) {
       <h4>Logo e colori (banner e cartelli)</h4>
       <label className="field">
         <span>Squadra</span>
-        <select id="ei-look-side" className="select" value={look.side} onChange={(e) => onTheme({ side: e.target.value as Side, logo: undefined, logoAccent: undefined, noLogo: undefined, accent: undefined, background: undefined })}>
+        <Select id="ei-look-side" className="select" value={look.side} onChange={(value) => onTheme({ side: value as Side, logo: undefined, logoAccent: undefined, noLogo: undefined, accent: undefined, background: undefined })}>
           <option value="home">{teams.home}</option>
           <option value="away">{teams.away}</option>
-        </select>
+        </Select>
       </label>
       <div className="field">
         <span>Logo</span>
@@ -480,9 +481,9 @@ function ItemPanel(props: Props & { item: Item }) {
           </div>
           <label className="field">
             <span>Velocità</span>
-            <select id="ei-speed" className="select" value={clip.speed} onChange={(e) => onItem({ speed: Number(e.target.value) } as Partial<ClipItem>)}>
+            <Select id="ei-speed" className="select" value={clip.speed} onChange={(value) => onItem({ speed: Number(value) } as Partial<ClipItem>)}>
               {SPEEDS.map((s) => <option key={s} value={s}>{s === 1 ? "Normale" : `${String(s).replace(".", ",")}× ${s < 1 ? "(rallenty)" : ""}`}</option>)}
-            </select>
+            </Select>
           </label>
           {stale && sourceEvent && (
             <div className="notice ei-stale">
@@ -513,10 +514,10 @@ function ItemPanel(props: Props & { item: Item }) {
       <div className="ei-row">
         <label className="field">
           <span>Ingresso</span>
-          <select id="ei-transition" className="select" value={item.transition} disabled={isFirst} onChange={(e) => onItem({ transition: e.target.value as Item["transition"] })}>
+          <Select id="ei-transition" className="select" value={item.transition} disabled={isFirst} onChange={(value) => onItem({ transition: value as Item["transition"] })}>
             <option value="cut">Stacco</option>
             <option value="dissolve">Dissolvenza</option>
-          </select>
+          </Select>
         </label>
         <label className="field">
           <span>Durata (s)</span>
@@ -624,7 +625,7 @@ function GraphicPanel(props: Props & { graphic: Graphic; item: Item }) {
       {(has("auto") || has("manual")) && (
         <div className="ei-buttons">
           {has("auto") && (
-            <button id="eg-follow" className={`btn sm${keys === 0 && !tracking ? " primary" : ""}`} disabled={trackBusy} onClick={() => onAutoTrack([g.id], true)}
+            <button id="eg-follow" className="btn sm" disabled={trackBusy} onClick={() => onAutoTrack([g.id], true)}
               title="Segue il giocatore dal fotogramma in cui è stata disegnata fino a quando sparisce: con la pre-analisi AI se c'è, altrimenti sull'immagine">
               {trackBusy ? "Tracciamento in corso…" : keys > 0 ? "Segui di nuovo" : "Segui il giocatore"}
             </button>
@@ -707,10 +708,10 @@ function GraphicPanel(props: Props & { graphic: Graphic; item: Item }) {
         <div className="ei-listrow">
           <Check id="eg-glow" label="Luce che ruota" checked={!!g.glow} onChange={(on) => onGraphic({ glow: on ? "white" : undefined })} />
           {g.glow && (
-            <select id="eg-glowc" className="select" value={g.glow} onChange={(e) => onGraphic({ glow: e.target.value as Graphic["glow"] })} aria-label="Colore della luce">
+            <Select id="eg-glowc" className="select" value={g.glow} onChange={(value) => onGraphic({ glow: value as Graphic["glow"] })} aria-label="Colore della luce">
               <option value="white">Bianca</option>
               <option value="match">Colore dell'anello</option>
-            </select>
+            </Select>
           )}
         </div>
       )}
@@ -848,8 +849,8 @@ function GroupPanel({ graphic: g, item, onSelectGraphic, onOther, onOthers, onDe
   // The size of the marker selected, or of the first when a line is selected.
   const model = sizeOf(g.type === "circle" ? g : markers[0]);
   const connect = () => {
-    const a = (document.getElementById("eg-link-a") as HTMLSelectElement).value;
-    const b = (document.getElementById("eg-link-b") as HTMLSelectElement).value;
+    const a = selectValue("eg-link-a");
+    const b = selectValue("eg-link-b");
     onConnect(a, b);
   };
   return (
@@ -873,7 +874,7 @@ function GroupPanel({ graphic: g, item, onSelectGraphic, onOther, onOthers, onDe
           <span><button className="btn ghost sm" onClick={() => onSelectGraphic(m.id)}>Pallino {i + 1}{m.id === g.id ? " ●" : ""}</button></span>
           <button className="btn sm" onClick={() => onOther(m.id, { points: resize(m, 0.85).points })} title="Rimpicciolisci">−</button>
           <button className="btn sm" onClick={() => onOther(m.id, { points: resize(m, 1.18).points })} title="Ingrandisci">+</button>
-          <button className={`btn sm${trackingId === m.id ? " primary" : ""}`} onClick={() => { onSelectGraphic(m.id); onTrackMode(trackingId === m.id ? null : m.id); }}>{m.tracks ? <>Segue <Icon icon={CheckIcon} size={14} /></> : "Segui"}</button>
+          <button className={`btn sm${trackingId === m.id ? " on" : ""}`} aria-pressed={trackingId === m.id} onClick={() => { onSelectGraphic(m.id); onTrackMode(trackingId === m.id ? null : m.id); }}>{m.tracks ? <>Segue <Icon icon={CheckIcon} size={14} /></> : "Segui"}</button>
         </div>
       ))}
       <button id="eg-trackall" className="btn sm" disabled={trackBusy || item.kind !== "clip"} onClick={() => onAutoTrack(markers.map((m) => m.id), true)}>
@@ -888,8 +889,8 @@ function GroupPanel({ graphic: g, item, onSelectGraphic, onOther, onOthers, onDe
       {markers.length > 1 && (
         <div className="ei-listrow">
           <span>Collega</span>
-          <select id="eg-link-a" className="select" aria-label="Primo pallino" defaultValue={markers[markers.length - 1].id}>{markers.map((m, i) => <option key={m.id} value={m.id}>{i + 1}</option>)}</select>
-          <select id="eg-link-b" className="select" aria-label="Secondo pallino" defaultValue={markers[0].id}>{markers.map((m, i) => <option key={m.id} value={m.id}>{i + 1}</option>)}</select>
+          <Select id="eg-link-a" className="select" aria-label="Primo pallino" defaultValue={markers[markers.length - 1].id}>{markers.map((m, i) => <option key={m.id} value={m.id}>{i + 1}</option>)}</Select>
+          <Select id="eg-link-b" className="select" aria-label="Secondo pallino" defaultValue={markers[0].id}>{markers.map((m, i) => <option key={m.id} value={m.id}>{i + 1}</option>)}</Select>
           <button className="btn sm" onClick={connect}>+</button>
         </div>
       )}

@@ -1054,3 +1054,86 @@ In sintesi:
 2. Segnaposto (M) solo in Completa? Il piano non lo elenca in Essenziale. Proposta: sì, il tasto resta attivo.
 3. Livello predefinito per tutti Essenziale, anche per chi tagga già da tempo (un clic per tornare a Completa, e resta). Proposta: sì.
 4. In «Ultimi tag» le sottofasi in vista solo sulla riga più recente, sulle altre dietro un clic. Proposta: sì (sei sottofasi di FP su cinque righe affollerebbero il riquadro).
+
+### 14.A6 Coerenza con `@trama/ui`: Select e una sola azione ambra (corsia 1, 17/12/2026)
+
+**Obiettivo.** Le scelte da un elenco si comportano allo stesso modo in tutta l'app e come nella suite, e ogni schermata ha una sola azione principale ambra. Oggi ci sono 46 `<select>` nativi in 19 file: nella finestra del Mac aprono il menu di sistema (altro aspetto, nessun gruppo con lo stile dell'app, ricerca per lettera diversa da Chrome) e non si possono rendere uguali alla paletta e ai menu della suite. L'ambra è già una sola nelle pagine (controllo di A2 su Prepara), ma la misura su tutte le schermate dello script dà 2 o 3 pulsanti ambra in vista in sei casi:
+
+| Schermata | Ambra in vista oggi |
+|---|---|
+| Nuova gara | «Nuova gara» (pagina sotto), «Scegli il video…», «Crea gara» (disattivato) |
+| Esporta / Importa una gara, Coda › Più gare | «Nuova gara» (pagina sotto) + il pulsante della finestra (anche disattivato) |
+| Montaggio › finestra Esporta | «Esporta…» (pagina sotto) + «Esporta» |
+| Report | «Esporta PDF» + «Carica da ESPN…» (disattivato) |
+
+Nel codice altri casi che lo script non fotografa: Montaggio («Traccia i giocatori» / «Segui il giocatore» negli avvisi accanto a «Esporta…»), Rose («Cerca» e «Aggiungi» dell'incolla), Trama (salva il collegamento e invia il riepilogo nella stessa scheda), Rivedere («Accetta (A)» della proposta accanto ad altri pulsanti principali), Impostazioni AI.
+
+**Requisiti.**
+
+1. *Componente `Select`* (`components/Select.tsx`, stile in `components/Select.css`) sulla specifica di `@trama/ui` per i menu (come la paletta `tu-command` già fatta in EM3):
+   - Chiuso: un pulsante con l'aspetto dei campi (`--panel-2`, bordo `--line`, `--r-control`, altezze 30/26 px con `sm`), il testo della voce scelta e un'icona `ChevronDown` di lucide a destra.
+   - Aperto: un elenco sotto il pulsante (sopra se sotto non c'è posto), largo almeno quanto il pulsante, alto al massimo 320 px con scorrimento, a spigolo vivo, fondo `--panel`, bordo `--line`; voce attiva `--panel-3` con il segno color testo a sinistra (come la paletta), voce scelta con l'icona `Check`; gruppi come intestazioni piccole in `--muted` (gli `<optgroup>` di oggi); voci disattivate in `--faint`, saltate dalla tastiera. Sta in un portale sul `body`, così non lo taglia una finestra o un pannello che scorre.
+   - Tastiera (accessibilità come la «select-only combobox» di WAI-ARIA, `role="combobox"` + `role="listbox"` / `option`):
+     - chiuso: Invio, Spazio, ↓, ↑, ⌥↓ aprono sulla voce scelta; una lettera (o più lettere scritte di fila, entro 0,5 s) sceglie la prima voce che comincia così, senza aprire, come il menu del Mac;
+     - aperto: ↑ ↓ spostano la voce attiva, Home / Fine la prima e l'ultima, Pag↑ / Pag↓ di dieci; le lettere cercano allo stesso modo (ripetendo la stessa lettera si passa alla voce successiva con quell'iniziale); Invio o Spazio scelgono e chiudono; Esc chiude senza cambiare (e non chiude la finestra sotto); Tab sceglie la voce attiva e va avanti; un clic fuori chiude senza cambiare.
+     - La voce attiva resta sempre in vista mentre si scorre; il fuoco torna al pulsante alla chiusura.
+   - Interfaccia: `<Select value onChange options size? disabled? aria-label? id? title? placeholder?>` con `options` = voci `{ value, label, disabled?, title? }` o gruppi `{ group, options }`; `value` è una stringa (chi usa numeri converte, come oggi con `e.target.value`). Una voce non tra le opzioni mostra `placeholder` (o «—»).
+   - Logica pura e testata in `components/selectModel.ts`: voci in ordine piatto, voce successiva / precedente saltando le disattivate, ricerca per lettere (con ripetizione), pagina.
+2. *I 46 `<select>` diventano `Select`*, con le stesse voci, gli stessi valori e le stesse etichette; le `<label>` che li nominano restano collegate (`id` / `aria-labelledby`).
+3. *Mai `<select>` nativo*: regola ESLint (`no-restricted-syntax` su `JSXOpeningElement[name.name='select']`) in tutto `app/src`, tranne `components/Select.tsx` se gli serve; messaggio: «Usa components/Select.tsx».
+4. *Tasti globali*: con l'elenco aperto le lettere e le frecce vanno al `Select`, non alla pulsantiera, al player (J K L, frecce) o all'editor: `lib/keys.isTyping` considera «si sta scrivendo» anche il `Select` aperto o con la ricerca per lettere in corso, e la pulsantiera (che ascolta in fase di cattura su `window`) lo rispetta.
+5. *Una sola azione ambra in vista per schermata*:
+   - Un pulsante ambra **disattivato non è ambra**: regola globale in `global.css` (`.btn.primary:disabled` con l'aspetto di `.btn` disattivato, niente taglio «Regia»). Vale per «Esporta…», «Crea gara», «Carica da ESPN…» e ogni altro.
+   - Con una finestra aperta conta solo la finestra: la pagina sotto è oscurata e non si usa (vedi la domanda 1).
+   - Nuova gara: resta ambra solo «Crea gara»; «Scegli il video…» e la partita scelta tra i candidati diventano neutri (la partita scelta con `.on`, bordo color testo, come nella suite).
+   - Report: «Carica da ESPN…» è ambra solo finché non ci sono dati (quando «Esporta PDF» è disattivato); dopo è neutro.
+   - Montaggio: «Traccia i giocatori» e «Segui il giocatore» negli avvisi sono neutri (l'ambra resta a «Esporta…»).
+   - Rose: «Cerca» neutro; nell'incolla «Aggiungi» resta ambra solo dentro quel riquadro mentre è aperto, e l'altro torna neutro.
+   - Trama: ambra solo il passo da fare (collegare finché non c'è collegamento, poi «Invia il riepilogo»).
+   - Rivedere: «Accetta (A)» resta l'unica ambra della proposta aperta; «Proponi i tag» / «Impostazioni AI…» della coda vuota sono ambra solo quando la coda è vuota (già così: lo controllo).
+   - Impostazioni AI: ambra solo il primo passo che manca (pre-analisi, poi proposte), come oggi; lo controllo.
+6. *Controllo nello script delle schermate*: per ogni schermata conta i `.btn.primary` in vista e attivi nello strato in alto (la finestra aperta, se c'è, altrimenti la pagina) e fallisce sopra 1, con nome della schermata e testi dei pulsanti. Sostituisce il controllo di A2 limitato a Prepara. In più una schermata con un `Select` aperto (filtro di «Rivedere») a 1280 e 1440.
+7. *Documenti*: `CLAUDE.md` (regola: `Select`, mai `<select>`, una sola ambra, disattivato non ambra), `GLOSSARIO.md` se cambia una parola (no, credo), `PROVA_MAC.md` (prova 14e: tastiera del `Select` nella finestra del Mac, dove oggi c'è il menu di sistema).
+
+**Modello dati.** Nessuno: nessuna migrazione, nessuna preferenza nuova.
+
+**API.** Nessuna rotta nuova.
+
+**Casi limite.**
+- Elenchi lunghi (giocatori nel montaggio, codici di Sportscode con gruppi, regole): ricerca per lettere e voce attiva sempre in vista; il primo gruppo non perde l'intestazione scorrendo.
+- `Select` dentro una finestra (`Dialog`) o in un pannello che scorre: l'elenco sta nel portale e si chiude se la pagina scorre o la finestra si ridimensiona.
+- Esc con l'elenco aperto dentro una finestra con modifiche non salvate (`useCloseGuard`): chiude solo l'elenco.
+- Voci con segni dentro il testo (⇧, ⌘, «×»): restano testo come nelle `<option>` di oggi.
+- Valore che non è tra le voci (gara vecchia, codice tolto): mostra il segnaposto e non cambia nulla finché l'analista non sceglie.
+- `Select` disattivato: non si apre, nessuna lettera lo cambia.
+- Velocità del player (1×) e scelte che cambiano mentre il video va: la scelta non ferma il video e i tasti del player tornano a funzionare appena l'elenco si chiude.
+- Finestra del Mac (WKWebView) e Chromium danno lo stesso comportamento (niente API di una sola delle due).
+- Una schermata senza nessuna azione ambra va bene (il controllo vuole al massimo una).
+
+**Criteri di accettazione.**
+- Zero `<select` in `app/src` (la regola ESLint fallisce se ne torna uno).
+- Controllo dell'ambra verde su tutte le schermate dello script, a 1280, 1440 e 390 px.
+- Test di `selectModel` (frecce che saltano le disattivate, Home/Fine, pagina, ricerca per lettere con ripetizione e tempo) e del componente (apertura, scelta con Invio, Esc senza cambiare, Tab, lettere a elenco chiuso, gruppi, valore fuori elenco); test di `isTyping` con il `Select` aperto.
+- Schermate prima/dopo delle pagine con `Select` (Rivedere, Montaggio, Prepara › Rose e Dati esterni, Report, finestra Esporta) e dei sei casi della tabella, a 1280 e 1440.
+- Lint, test, build, `pytest`, `ruff`, `npm audit` verdi; nessun test di `ai/`, `editor/` (logica), `report/` (calcolo) cambiato.
+
+**Prima → dopo.**
+
+| Funzione | Prima | Dopo |
+|---|---|---|
+| 46 scelte da elenco (filtri, velocità, formato, squadra, giocatore, codici, regole…) | `<select>` nativo, menu di sistema | `Select` dell'app, stesse voci, tastiera completa e ricerca per lettere |
+| Pulsante ambra disattivato | ambra sbiadito | neutro disattivato |
+| «Scegli il video…» e partita scelta in Nuova gara | ambra | neutri (la scelta con il bordo color testo) |
+| «Carica da ESPN…» nel Report | sempre ambra | ambra solo senza dati |
+| «Traccia i giocatori», «Segui il giocatore» | ambra | neutri |
+| «Cerca» nelle Rose, passo già fatto in Trama | ambra | neutri |
+| Controllo dell'ambra nello script | solo Prepara | tutte le schermate, finestra aperta compresa |
+
+Nessuna funzione tolta.
+
+**Note dell'implementazione.** Il `Select` accetta le voci anche come figli `<option>` / `<optgroup>`, così ogni `<select>` è diventato un `Select` con le stesse righe; nelle Rose «Aggiungi» dell'incolla resta ambra come da specifica (il riquadro non è fotografato dallo script).
+
+**Da decidere con l'analista (il piano non lo dice).** Approvate il 17/12/2026 con le proposte.
+1. Con una finestra aperta (Nuova gara, Esporta, Coda…) conta solo la finestra, e l'ambra della pagina sotto resta così com'è (oscurata dallo sfondo della finestra). Proposta: sì. L'alternativa è spegnere l'ambra della pagina mentre la finestra è aperta, ma la pagina sotto non si usa comunque.
+2. La specifica dei menu di `@trama/ui` sta nel repo `trama`, che da questa sessione non posso leggere: il `Select` sopra segue la paletta già portata in EM3 e lo standard WAI-ARIA. Proposta: va bene così; se vuoi che sia identico a un componente preciso della suite, incollami la sua specifica (o il file `Select` di `@trama/ui`) e la seguo.
+3. Lettere a elenco chiuso: scelgono subito la voce (come il menu del Mac e i `<select>` di oggi). Proposta: sì. L'alternativa è che aprano l'elenco sulla voce trovata, senza sceglierla.

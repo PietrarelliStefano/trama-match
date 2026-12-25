@@ -21,6 +21,7 @@ import { NightQueueDialog } from "./NightQueueDialog";
 import { hasNewSummary, pendingCount, summaryText } from "./nightQueue";
 import { nextStep, workChips, workStage, type NextStep } from "./workStatus";
 import "./ProjectsScreen.css";
+import { Select } from "../components/Select";
 
 export type SortKey = "recent" | "date" | "name" | "work";
 
@@ -218,11 +219,11 @@ export function ProjectsScreen() {
                 onChange={(e) => setQuery(e.target.value)}
                 aria-label="Cerca tra le gare"
               />
-              <select
+              <Select
                 id="projects-sort"
                 className="select projects-sort"
                 value={sort}
-                onChange={(e) => changeSort(e.target.value as SortKey)}
+                onChange={(value) => changeSort(value as SortKey)}
                 aria-label="Ordina le gare"
               >
                 {(Object.keys(SORTS) as SortKey[]).map((k) => (
@@ -230,7 +231,7 @@ export function ProjectsScreen() {
                     {SORTS[k]}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
           )}
         </div>
