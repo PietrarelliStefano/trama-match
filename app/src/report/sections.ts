@@ -77,7 +77,7 @@ export function sectionStatus(id: EditorSection, { doc, computed, setPieces }: S
     }
     case "overview": {
       const sheets = doc.matches.some((m) => m.sheet);
-      if (!sheets && !doc.overview?.slots?.length) return { state: "missing", text: "servono le distinte ESPN" };
+      if (!sheets && !doc.overview?.slots?.length) return { state: "missing", text: "servono le formazioni" };
       return commentStatus(doc, "overview", STATE_LABEL.ok);
     }
     case "dati": {
@@ -87,6 +87,8 @@ export function sectionStatus(id: EditorSection, { doc, computed, setPieces }: S
     case "formazioni": {
       const shown = doc.matches.filter((m) => m.sheet || (m.project_id && computed?.shapes[m.project_id]?.anonymous)).length;
       if (!shown) return { state: "missing", text: "nessuna distinta" };
+      const lacking = doc.matches.length - shown;
+      if (lacking) return { state: "todo", text: lacking === 1 ? "manca in 1 gara" : `manca in ${lacking} gare` };
       return commentStatus(doc, "formazioni", plural(shown, "gara", "gare"));
     }
     case "inattive": {

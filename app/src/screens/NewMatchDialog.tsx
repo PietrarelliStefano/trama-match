@@ -4,7 +4,7 @@ import type { Project, ProjectInput, VideoGuess } from "../api/types";
 import { DateField } from "../components/DateField";
 import { Dialog } from "../components/Dialog";
 import { FileBrowser } from "../components/FileBrowser";
-import { todayIso } from "../lib/dates";
+import { notify } from "../lib/notify";
 import { field } from "../../../vendor/trama/tokens";
 
 interface Props {
@@ -29,7 +29,8 @@ export function NewMatchDialog({ onCreated, onClose, initialVideo }: Props) {
     home_name: "",
     away_name: "",
     competition: "",
-    match_date: todayIso(),
+    // Empty until known: today's date, left there by mistake, hid the match from the search for the rosters.
+    match_date: "",
     venue: "",
     home_color: field.teamA,
     away_color: field.teamB,
@@ -92,8 +93,9 @@ export function NewMatchDialog({ onCreated, onClose, initialVideo }: Props) {
         setBusy("Scarico rose, cambi e loghi da ESPN…");
         try {
           project = (await api.importEspn(project.id, { league: chosen.league, event_id: chosen.id, swapped: false })).project;
-        } catch {
-          // The match is created anyway: rosters can be searched again from the Gara page.
+        } catch (e) {
+          // The match is created anyway: the analyst is told, and rosters are searched again from Prepara.
+          notify(`Gara creata, ma senza rose: ${(e as Error).message} Le trovi in Prepara › Partita e rose › Cerca formazioni.`, { ms: 12000 });
         }
       }
       onCreated(await api.getProject(project.id));

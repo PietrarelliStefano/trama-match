@@ -58,6 +58,11 @@ const LEAGUES: [string, string][] = [
   ["europa", "Europa League"], ["conference", "Conference League"],
 ];
 
+/** Matches more than two days from the match's date: found in the season, to be checked before importing. */
+export function farFromDate(matches: Pick<EspnMatch, "date">[], day: string): boolean {
+  return !!day && matches.length > 0 && matches.every((m) => Math.abs(Date.parse(m.date) - Date.parse(day)) > 2 * 86_400_000);
+}
+
 /** "↑58'" for who came on, "↓74'" for who went off. */
 function subText(p: Draft): string {
   return [p.sub_in != null ? `↑${p.sub_in}'` : "", p.sub_out != null ? `↓${p.sub_out}'` : ""].filter(Boolean).join(" ");
@@ -112,7 +117,7 @@ export function RosterPanel({ project, onChange, side, finder: withFinder = true
     setBusy(true);
     setFinderError("");
     try {
-      const { project: updated, players, formations: f } = await api.importEspn(project.id, { league, event_id: m.id, swapped: m.swapped });
+      const { project: updated, players, formations: f, date_changed } = await api.importEspn(project.id, { league: m.league || league, event_id: m.id, swapped: m.swapped });
       onChange?.(updated);
       setFormations(f);
       setAll(players);
@@ -123,7 +128,7 @@ export function RosterPanel({ project, onChange, side, finder: withFinder = true
       // The outcome at the top of the window, wherever the page is scrolled.
       const n = (t: TeamSide) => players.filter((p) => p.team === t).length;
       const shape = (t: TeamSide) => (f?.[t] ? ` (${f[t]})` : "");
-      notify(`Rose importate da ESPN: ${updated.home_name} ${n("home")} giocatori${shape("home")}, ${updated.away_name} ${n("away")}${shape("away")}, con cambi, minuti e loghi.`, { tone: "ok", ms: 9000 });
+      notify(`Rose importate da ESPN: ${updated.home_name} ${n("home")} giocatori${shape("home")}, ${updated.away_name} ${n("away")}${shape("away")}, con cambi, minuti e loghi.${date_changed ? ` Data della gara corretta: ${formatItalianDate(updated.match_date)}.` : ""}`, { tone: "ok", ms: 9000 });
       onImported?.();
     } catch (e) {
       setFinderError(e instanceof Error ? e.message : String(e));
@@ -224,20 +229,23 @@ export function RosterPanel({ project, onChange, side, finder: withFinder = true
           <div className="lineup-finder">
             <p className="muted">
               Rose da ESPN: numeri di maglia, ruoli, titolari, panchina, cambi e minuti giocati, più i loghi delle squadre. Cerca la
-              partita tra {project.home_name} e {project.away_name}{project.match_date ? " vicino alla data della gara" : " in questa stagione"}.
+              partita tra {project.home_name} e {project.away_name}{project.match_date ? " vicino alla data della gara e, se non c'è, in tutta la stagione" : " in questa stagione"}.
             </p>
             <div className="roster-actions">
               <select className="select" value={league} onChange={(e) => setLeague(e.target.value)} aria-label="Competizione">
-                <option value="">Competizione…</option>
+                <option value="">Tutte le competizioni</option>
                 {LEAGUES.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
               </select>
-              <button className="btn sm primary" disabled={!league || busy} onClick={() => void search()}>{busy && !found ? "Cerco…" : "Cerca"}</button>
+              <button className="btn sm primary" disabled={busy} onClick={() => void search()}>{busy && !found ? "Cerco…" : "Cerca"}</button>
             </div>
-            {found && !found.length && <p className="muted">Nessuna partita giocata tra queste squadre. Controlla i nomi, la data o la competizione.</p>}
+            {found && !found.length && <p className="muted">Nessuna partita giocata tra {project.home_name} e {project.away_name} nella stagione, in nessuna competizione. Controlla come sono scritti i nomi delle squadre, oppure incolla l'elenco dei giocatori.</p>}
+            {found && farFromDate(found, project.match_date) && (
+              <p className="muted">Nessuna partita vicino al {formatItalianDate(project.match_date)}: ecco quelle della stagione. Importando, la gara prende la data vera della partita.</p>
+            )}
             {found?.map((m) => (
               <div key={m.id} className="lineup-match">
                 <span className="tabular">{formatItalianDate(m.date) || m.date}</span>
-                <span>{m.home} – {m.away} <b className="tabular">{m.home_goals}-{m.away_goals}</b></span>
+                <span>{m.home} – {m.away} <b className="tabular">{m.home_goals}-{m.away_goals}</b>{m.league_name ? <span className="muted"> · {m.league_name}</span> : null}</span>
                 <button className="btn sm" disabled={busy} onClick={() => void importMatch(m)}>
                   {all.length ? "Importa (sostituisce le rose)" : "Importa"}
                 </button>

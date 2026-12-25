@@ -3,7 +3,7 @@
 Il punto della situazione per chi riprende il progetto (una nuova sessione di Claude o l'analista).
 `CLAUDE.md` dice com'è fatto il programma, `PROGETTAZIONE.md` perché; qui: a che punto siamo,
 come si lavora con l'analista, cosa è stato tarato e con quali numeri, cosa resta aperto.
-Aggiornato al **7 dicembre 2026**: tienilo aggiornato alla fine di ogni blocco di lavoro.
+Aggiornato al **25 dicembre 2026**: tienilo aggiornato alla fine di ogni blocco di lavoro.
 
 ## Trama Match 3 (piano in `docs/PIANO_MATCH_3.md`)
 
@@ -13,6 +13,22 @@ Aggiornato al **7 dicembre 2026**: tienilo aggiornato alla fine di ogni blocco d
 - **A0 fatto (17/12/2026, PR #65)**: la schermata nera del Report era la pagina che si rompeva, non lo script. Un report salvato senza squadra arrivava all'interfaccia con `team: null`, il confronto dei nomi lanciava un errore e React smontava tutta l'app. Ora nome e squadra sono sempre testo (motore e interfaccia) e ogni pagina della gara ha un confine d'errore con «Riprova» (`components/PageErrorBoundary.tsx`). `scripts/schermate.mjs` apre il report con la gara di prova collegata (modulo e anteprima, senza rete), fotografa tutte le pagine anche a 1440 px e fallisce su errori di pagina o schermate con oltre il 99,5% dei pixel di un colore. Schermate in `docs/screenshots/a0/`.
 - Da sistemare fuori dalla corsia 1: durante `pytest -q engine` un test prova a chiamare ESPN (passa lo stesso, ma il piano vieta la rete nei test). Area della corsia 2.
 - PR #64 (`claude/fasi-minime`) unita in `main` il 17/12/2026 con la CI verde: la CI di GitHub è tornata a funzionare.
+
+## Rose da ESPN e ultime formazioni nel report (25 dicembre 2026)
+
+Richiesta dell'analista: le rose di Torino – Lazio non si recuperavano, e il report serve per l'esame di gennaio con
+le ultime formazioni come disposizioni e moduli. La gara vera sta sul Mac e non è stata vista: le cause sono state
+trovate nel codice.
+
+- **Cause**: la data della nuova gara era oggi se non scritta, e la ricerca guardava solo ±2 giorni; una partita letta
+  prima che ESPN pubblicasse le formazioni restava in cache senza rose per sempre; l'errore dell'importazione alla
+  creazione non si vedeva; una risposta senza giocatori sostituiva la rosa con niente.
+- **Ora**: `espn.search` cerca prima vicino alla data, poi in tutta la stagione e nella precedente, in una competizione
+  o in tutte («Tutte le competizioni»); una partita finita senza formazioni si richiede di nuovo (dopo 2 minuti);
+  l'importazione corregge la data della gara se era sbagliata, e senza formazioni dice perché senza toccare la rosa.
+- **Report, sezione 4**: si apre con «Ultime formazioni: moduli e disposizioni» (tabella, moduli usati, linea difensiva,
+  sempre titolari, un campo per gara), poi le gare senza pre-analisi con inizio e fine gara, due per pagina. In
+  `LineupsEditor.tsx` modulo e undici si correggono o si scrivono a mano; logica in `report/sheets.ts`.
 
 ## Come si lavora
 

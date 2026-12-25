@@ -249,6 +249,13 @@ Per queste prove apri un montaggio della gara A (o creane uno nuovo con tre o qu
 
 ---
 
+### 14e. Rose di Torino – Lazio e ultime formazioni
+
+1. Apri la gara Torino – Lazio, Prepara › «Partita e rose» › «Cerca formazioni», scegli «Tutte le competizioni» e importa.
+   **Atteso**: la partita compare anche se la data della gara era sbagliata (l'app la corregge e lo dice), rose complete.
+2. Report › Squadra e partite: carica le ultime 5 partite; Formazioni: cambia un modulo e un giocatore di una gara.
+   **Atteso**: anteprima e PDF con la pagina «Ultime formazioni: moduli e disposizioni» e la correzione fatta.
+
 ## La notte
 
 ### 15. Coda delle gare (F7)
@@ -326,5 +333,6 @@ Copiala in un messaggio e riempila; per ogni ❌ aggiungi quello che chiede la p
 | 14b | I quattro passi e l'export | | |
 | 14c | Prepara | | |
 | 14d | Pulsantiera Essenziale e Completa | | |
+| 14e | Rose e ultime formazioni | | |
 | 15 | Coda della notte | | |
 | 16–20 | Script (facoltativi) | | |

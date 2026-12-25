@@ -88,13 +88,13 @@ const KEEPER = 1;
 
 function asPlayers(list: SheetPlayer[], team: TeamSide): Player[] {
   return list.map((p, k) => ({
-    id: `${team}-${k}`, team, number: p.number, name: p.name, role: p.role, starter: p.starter, position: k, pos: p.pos,
+    id: `${team}-${k}`, team, number: p.number, name: p.name, role: p.role, starter: p.starter, position: k, pos: p.pos, slot_x: p.slot_x, slot_y: p.slot_y,
   }));
 }
 
 /** ESPN layout (the team attacking right) → vertical pitch points. */
 function layoutPoints(players: Player[], formation: string): { points: ShapePoint[]; formation: string; ids: string[] } {
-  const lu = layoutLineup(players, formation, true);
+  const lu = layoutLineup(players, formation, true, true);
   return {
     formation: lu.formation,
     ids: lu.spots.map((s) => s.player.id),
@@ -409,7 +409,9 @@ export function roleOf(pos: string | null | undefined, role = ""): string {
 
 /** A team's line-up after the substitutions done before a moment. */
 function lineupAt(players: Player[], formation: string, subs: Substitution[]): { points: ShapePoint[]; formation: string } {
-  const lu = layoutLineup(players, formation, true);
+  const lu = layoutLineup(players, formation, true, true);
+  // The keeper first, whatever order the places came in: who draws and who measures count on it.
+  lu.spots.sort((a, b) => Number(b.player.role === "P") - Number(a.player.role === "P"));
   const spots = applySubstitutions(lu.spots, players, subs);
   return {
     formation: lu.formation,
@@ -478,6 +480,12 @@ export function matchShapes(sheet: MatchSheet, analyses: ZoneInputAnalysis[], vi
   return { stretches, analysed };
 }
 
+/** The team as it ended the match: whoever came on stands where the player he replaced stood, and is marked. */
+export function finalLineup(sheet: MatchSheet): ShapePoint[] {
+  const { points } = lineupAt(asPlayers(sheet.players, sheet.side), sheet.formation, subsOf(sheet, sheet.side, Infinity));
+  return points;
+}
+
 // ---------------------------------------------------------------------------
 // Probable formation (Team overview)
 
@@ -503,7 +511,7 @@ export function playerLine(name: string, squad: SquadRow[], number?: number | nu
  * the others who started there or came on for him.
  */
 export function probableXI(sheets: MatchSheet[], squad: SquadRow[], formation = ""): { formation: string; slots: OverviewSlot[] } | null {
-  const usable = sheets.filter((s) => s.players.filter((p) => p.starter).length >= 10);
+  const usable = sheets.filter((s) => s.players.filter((p) => p.starter && p.name.trim()).length >= 10);
   if (!usable.length) return null;
   const counts = new Map<string, number>();
   for (const s of usable) if (s.formation) counts.set(s.formation, (counts.get(s.formation) ?? 0) + 1);

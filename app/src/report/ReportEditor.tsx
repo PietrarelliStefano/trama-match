@@ -2,10 +2,12 @@ import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import { Icon } from "../components/Icon";
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError } from "../api/client";
-import type { ClaudeStatus, Project, ProjectSummary, ReportDoc, ReportMatch, ReportSection, SetPieceDoc, SetPieceItem, SquadRow } from "../api/types";
+import type { ClaudeStatus, MatchSheet, Project, ProjectSummary, ReportDoc, ReportMatch, ReportSection, SetPieceDoc, SetPieceItem, SquadRow } from "../api/types";
 import { blocks as buildBlocks, COMMENT_BLOCKS, dateIt, facts, score, type ComposeInput, type ReportImages } from "./compose";
 import type { Computed } from "./compute";
 import { probableXI, playerLine } from "./formations";
+import { LineupsEditor } from "./LineupsEditor";
+import { keepEdited, sheetFromRoster } from "./sheets";
 import { reportImages } from "./images";
 import { dayAfter, findProject, matchesFromProjects, sideOf } from "./inputs";
 import { DEFAULT_SPLIT, MIN_FORM, MIN_PREVIEW, NARROW_WIDTH, splitAt } from "./layout";
@@ -155,12 +157,15 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
   const setComment = useCallback((id: string, text: string) => patch((d) => ({ comments: { ...d.comments, [id]: text } })), [patch]);
   const changeSquad: SquadChange = useCallback((change) => patch((d) => ({ squad: change(d.squad ?? []) })), [patch]);
 
+  const changeMatch = useCallback((index: number, change: (m: ReportMatch) => ReportMatch) =>
+    patch((d) => ({ matches: d.matches.map((m, k) => (k === index ? change(m) : m)) })), [patch]);
+
   // Everything derived from the document (maps, pictures, states, preview) follows a moment later: typing comes first.
   const slow = useDeferredValue(doc);
 
   // Linked matches → maps, shapes, figures and set plays (worker).
   const linked = doc.matches.filter((m) => m.project_id && m.side);
-  const linkKey = linked.map((m) => `${m.project_id}:${m.side}:${m.sheet ? 1 : 0}`).join(",");
+  const linkKey = linked.map((m) => `${m.project_id}:${m.side}:${m.sheet ? sheetKey(m.sheet) : 0}`).join(",");
   useEffect(() => {
     let live = true;
     if (!linked.length) {
@@ -177,6 +182,23 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [linkKey, compute]);
+
+  // A linked match without ESPN's sheet: the line-up of its own roster (Prepara › Partita e rose), read once per match.
+  const rosterRead = useRef(new Set<string>());
+  const lacking = linked.filter((m) => !m.sheet).map((m) => `${m.project_id}:${m.side}`).join(",");
+  useEffect(() => {
+    for (const key of lacking.split(",").filter(Boolean)) {
+      if (rosterRead.current.has(key)) continue;
+      rosterRead.current.add(key);
+      const [id, side] = key.split(":") as [string, "home" | "away"];
+      Promise.all([api.getProject(id), api.listPlayers(id)])
+        .then(([p, players]) => {
+          const sheet = sheetFromRoster(p, players, side);
+          if (sheet && alive.current) patch((d) => ({ matches: d.matches.map((m) => (m.project_id === id && m.side === side && !m.sheet ? { ...m, sheet } : m)) }));
+        })
+        .catch(() => rosterRead.current.delete(key));   // tried again when the matches change
+    }
+  }, [lacking, patch]);
 
   // What is shown when the analyst has not edited it: the probable formation and the set pieces from the data.
   const sheets = useMemo(() => slow.matches.flatMap((m) => (m.sheet ? [{ ...m.sheet, side: m.side ?? m.sheet.side }] : [])), [slow.matches]);
@@ -238,7 +260,7 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
       if (!form.matches.length) setError(`Nessuna partita giocata di ${form.team} in ${form.league_name}${doc.until ? ` fino al ${dateIt(doc.until)}` : ""}.`);
       patch((d) => {
         const p: Partial<ReportDoc> = {
-          matches: link(form.matches), warnings: [...form.warnings, ...(squad?.warnings ?? [])], sources: form.sources,
+          matches: link(keepEdited(form.matches, d.matches)), warnings: [...form.warnings, ...(squad?.warnings ?? [])], sources: form.sources,
           league: form.league_name, logo: form.logo || squad?.logo, players: form.players, formations: form.formations, formation: form.formation, source_team: "",
         };
         if (squad) {
@@ -407,7 +429,7 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
                   <td>
                     <select className="select sm" value={m.project_id ?? ""} onChange={(e) => {
                       const p = projects.find((x) => x.id === e.target.value);
-                      patch((d) => ({ matches: d.matches.map((x, k) => (k === i ? { ...x, project_id: p?.id ?? null, side: p ? sideOf(p, d.team) : null } : x)) }));
+                      patch((d) => ({ matches: d.matches.map((x, k) => (k === i ? relink(x, p?.id ?? null, p ? sideOf(p, d.team) : null) : x)) }));
                     }}>
                       <option value="">— solo dati ESPN</option>
                       {teamProjects.map((p) => <option key={p.id} value={p.id}>{p.home_name} – {p.away_name}{p.match_date ? ` · ${dateIt(p.match_date)}` : ""}</option>)}
@@ -471,20 +493,8 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
   } else if (section === "formazioni") {
     body = (
       <>
-        <ul className="report-matchlist">
-          {doc.matches.map((m, i) => {
-            const sh = m.project_id ? computed?.shapes[m.project_id] : undefined;
-            return (
-              <li key={i}>
-                {m.sheet ? `${m.sheet.home} – ${m.sheet.away}` : m.opponent} · {dateIt(m.date)}:{" "}
-                <span className="muted">
-                  {!m.sheet ? "senza distinta ESPN (non entra)" : sh?.analysed ? `posizioni medie FP/FNP in ${sh.stretches.length} tratti tra i cambi` : m.project_id ? "gara senza pre-analisi: formazione iniziale ESPN" : "non collegata: formazione iniziale ESPN"}
-                </span>
-              </li>
-            );
-          })}
-        </ul>
-        {!doc.matches.length && <p className="muted">Nessuna partita: caricale in «Squadra e partite».</p>}
+        <p className="muted">Nel PDF: una pagina con gli ultimi undici, i moduli e le novità da una gara all'altra, poi ogni partita. Moduli e giocatori si possono correggere: ricaricando da ESPN le tue modifiche restano.</p>
+        <LineupsEditor doc={doc} computed={computed} onChange={changeMatch} />
         {comment("formazioni", "Commento")}
       </>
     );
@@ -588,6 +598,13 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
 }
 
 const EMPTY_SQUAD: SquadRow[] = [];
+
+/** Another project for a match: the line-up read from the old one's roster goes with it. */
+const relink = (m: ReportMatch, id: string | null, side: ReportMatch["side"]): ReportMatch =>
+  ({ ...m, project_id: id, side, ...(m.sheet?.source === "rosa" && !m.sheet.edited ? { sheet: null } : {}) });
+
+/** What of a sheet the shapes depend on: another formation or eleven, and the worker computes them again. */
+const sheetKey = (s: MatchSheet) => `${s.formation}/${s.opp_formation}/${s.players.map((p) => `${p.starter ? "*" : ""}${p.pos}${p.number ?? ""}${p.name}`).join("|")}`;
 
 /** The fixed index: every part of the report with its state; one is open at a time. */
 const SectionIndex = memo(function SectionIndex({ current, statuses, computing, onOpen }: { current: EditorSection; statuses: Record<EditorSection, SectionStatus>; computing: boolean; onOpen: (id: EditorSection) => void }) {

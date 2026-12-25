@@ -54,7 +54,13 @@ def register(app: FastAPI, ctx: Context) -> None:
 
     @app.patch("/api/projects/{project_id}")
     def update_project(project_id: str, body: ProjectPatch) -> dict[str, Any]:
-        return store.update_project(project_id, body.model_dump(exclude_unset=True))
+        changes = body.model_dump(exclude_unset=True)
+        if changes.keys() & {"match_date", "home_name", "away_name"}:
+            before = store.get_project(project_id, with_videos=False)
+            if before.get("fotmob_event") == "none" and any(changes.get(k, before.get(k)) != before.get(k)
+                                                            for k in ("match_date", "home_name", "away_name")):
+                changes["fotmob_event"] = ""   # not found with the old date or names: worth asking again
+        return store.update_project(project_id, changes)
 
     @app.delete("/api/projects/{project_id}", status_code=204)
     def delete_project(project_id: str) -> None:

@@ -7,6 +7,7 @@ import type { MatchSheet, ReportBlock, ReportDoc, ReportMatch, SetPieceItem, Squ
 import { shortName } from "../analysis/lineupLayout";
 import { METRIC_INFO, METRICS } from "../ai/teamMetrics";
 import type { Computed } from "./compute";
+import { alwaysStarters, backLines, lineupRows, MIN_STARTERS, sourceLabel, starters } from "./sheets";
 import { SECTIONS, seasonOf } from "./model";
 import { grid, lanes, sourceText, ATTACK_GRID, BOX_GRID, BUILD_GRID, type Collected } from "./zones";
 
@@ -139,7 +140,9 @@ const HALF_MAP_H = 48;
 const WIDE_MAP_H = 56;
 /** Formation pictures: three stretches a page; a match with four keeps its four on one page, smaller. */
 const shapeHeight = (stretches: number) => (stretches === 4 ? 50 : 70);
-const LINEUP_H = 128;
+const LINEUP_H = 90;
+/** The small line-ups of «Ultime formazioni»: two rows of three on one page, with the table above. */
+const MINI_H = 68;
 
 /**
  * A map of «Analisi dati» as the model has it: its title, the pitch (two pitches side by side when there are
@@ -276,7 +279,7 @@ export function blocks({ doc, computed, images, setPieces, today }: ComposeInput
       ],
     });
     if (images.overview) out.push({ type: "image", src: images.overview, width: 0.86, ref: "field:overview:slots" });
-    else out.push({ type: "note", text: "Probabile formazione: servono le distinte ESPN delle partite (Carica le ultime 5)." });
+    else out.push({ type: "note", text: "Probabile formazione: servono le formazioni delle partite (Carica le ultime 5, oppure scrivile in «Formazioni»)." });
     out.push({ type: "fields", ref: "field:overview:absences", items: [{ label: "Infortunati", text: ov.injured }, { label: "Squalificati", text: ov.suspended }, { label: "Dubbi", text: ov.doubts }] });
   }
 
@@ -338,7 +341,7 @@ export function blocks({ doc, computed, images, setPieces, today }: ComposeInput
   if (on("formazioni")) {
     // Matches with an ESPN sheet, and linked matches with tracking but no sheet (anonymous shapes).
     const shapesOf = (m: ReportMatch) => (m.project_id ? computed?.shapes[m.project_id] : undefined);
-    const linked = doc.matches.map((m, mi) => ({ m, mi })).filter(({ m }) => m.sheet || shapesOf(m)?.anonymous);
+    const linked = doc.matches.map((m, mi) => ({ m, mi })).filter(({ m }) => starters(m.sheet).length >= MIN_STARTERS || shapesOf(m)?.anonymous);
     const sheetOf = (m: ReportMatch): MatchSheet => {
       const home = m.venue === "trasferta" ? m.opponent : doc.team;
       return m.sheet ?? { home, away: home === doc.team ? m.opponent : doc.team, side: m.side ?? "home", formation: "", opp_formation: "", players: [], opponents: [], subs: [], goals: [] };
@@ -350,7 +353,7 @@ export function blocks({ doc, computed, images, setPieces, today }: ComposeInput
       const ag = m.venue === "casa" ? m.goals_against : m.goals_for;
       return [
         { type: "section", text: `${sheet.home} – ${sheet.away}${hg != null && ag != null ? ` ${hg}-${ag}` : ""}`, color: "#c0262d" },
-        { type: "subheading", text: [`${doc.league || n?.competition || ""}${m.matchday ? ` – ${matchdayText(m.matchday, false)}` : ""} (${dateIt(m.date)})`, sheet.formation ? `S.d.g.: 1-${sheet.formation}${coachText}` : "senza distinta ESPN: giocatori senza nome, moduli letti dalla pre-analisi"].join(" - ") },
+        { type: "subheading", text: [`${doc.league || n?.competition || ""}${m.matchday ? ` – ${matchdayText(m.matchday, false)}` : ""} (${dateIt(m.date)})`, sheet.formation ? `S.d.g.: 1-${sheet.formation}${coachText}` : "senza distinta: giocatori senza nome, moduli letti dalla pre-analisi"].join(" - ") },
       ];
     };
     const scorers = (m: ReportMatch): ReportBlock[] => {
@@ -366,6 +369,38 @@ export function blocks({ doc, computed, images, setPieces, today }: ComposeInput
       if (first) out.push(sectionTitle("formazioni"));
       first = false;
     };
+    // First of all the last line-ups together: formations, places, what changed from one match to the next.
+    const rows = lineupRows(doc.matches);
+    if (rows.length) {
+      open();
+      out.push({ type: "subheading", text: `Ultime formazioni: moduli e disposizioni (${rows.length} gar${rows.length === 1 ? "a" : "e"})` });
+      out.push({
+        type: "table", style: "model", size: 8, ref: "field:formazioni:moduli",
+        columns: ["Data", "Partita", "Ris.", "Modulo", "Avversario", "Novità nell'undici rispetto alla gara prima"],
+        widths: [0.1, 0.25, 0.08, 0.11, 0.11, 0.35], align: ["center", "left", "center", "center", "center", "left"], bold: [3],
+        rows: rows.map((r) => {
+          const m = doc.matches[r.index];
+          return [
+            dateIt(m.date), `${m.opponent}${m.venue ? ` (${m.venue})` : ""}`, `${score(m)} ${m.result}`.trim(), r.formation ? `1-${r.formation}` : "–", r.oppFormation ? `1-${r.oppFormation}` : "–",
+            r.changes == null ? "–" : r.changes.length ? `${r.changes.length}: ${r.changes.join(", ")}` : "stesso undici",
+          ];
+        }),
+      });
+      const used = rows.map((r) => r.formation).filter(Boolean);
+      const always = alwaysStarters(doc.matches);
+      const summary = [
+        ...(used.length ? [{ label: "Moduli usati", text: formationsText(used) }, { label: "Linea difensiva", text: backLines(used) }] : []),
+        ...(always.length ? [{ label: "Sempre titolari", text: always.join(", ") }] : []),
+      ];
+      if (summary.length) out.push({ type: "fields", items: summary });
+      out.push(...comment(doc, "formazioni"));
+      const minis = rows.flatMap((r) => (images[`mini:${r.index}`] ? [{ src: images[`mini:${r.index}`]! }] : []));
+      for (let k = 0; k < minis.length; k += 3) {
+        const line = minis.slice(k, k + 3);
+        out.push({ type: "images", items: line, width: line.length / 3, max_height: MINI_H });
+      }
+      out.push({ type: "note", text: "Undici iniziali, dalla gara più recente; la squadra attacca verso l'alto. Nella maglia il ruolo del posto, sotto numero e cognome." });
+    }
     // With pre-analysis: FP and FNP of every stretch between substitutions, three stretches a page.
     analysed.forEach(({ m, mi }) => {
       const shapes = shapesOf(m)!;
@@ -397,28 +432,35 @@ export function blocks({ doc, computed, images, setPieces, today }: ComposeInput
       });
       out.push(...scorers(m));
     });
-    // Without pre-analysis: the ESPN line-up, two matches a page, side by side.
-    const card = ({ m, mi }: { m: ReportMatch; mi: number }): ReportBlock[] => {
+    // Without pre-analysis: how the team started and how it ended, one match under the other, two a page.
+    plain.forEach(({ m, mi }, k) => {
+      if (k % 2 === 0) open();
       const sheet = sheetOf(m);
-      const lu = images[`lineup:${mi}`];
       const own = sheet.subs.filter((s) => s.side === sheet.side);
-      return [
-        ...heading(m),
-        lu ? { type: "image", src: lu, max_height: LINEUP_H } : { type: "note", text: "Formazione non disponibile" },
-        ...(own.length ? [{ type: "fields" as const, items: [{ label: "Cambi", text: own.map((s) => `${s.minute.replace(/'/g, "")}° ${subLine(s)}`).join(" · ") }] }] : []),
-        ...scorers(m),
-        { type: "note", text: m.project_id ? "Gara senza pre-analisi AI: formazione iniziale ESPN, senza posizioni medie." : "Partita non collegata a una gara di Trama Match: formazione iniziale ESPN." },
-      ];
-    };
-    for (let k = 0; k < plain.length; k += 2) {
-      open();
-      out.push(plain[k + 1] ? sideBySide(card(plain[k]), card(plain[k + 1])) : sideBySide(card(plain[k]), comment(doc, "formazioni").length ? [{ type: "subheading", text: "Commento" }, ...comment(doc, "formazioni")] : [{ type: "spacer", height: 1 }]));
-    }
+      const start = images[`lineup:${mi}`];
+      const end = images[`lineup_end:${mi}`];
+      out.push(...heading(m), {
+        type: "columns", border: true, valign: "middle", ref: `field:formazioni:match-${mi}`,
+        ...(end ? { widths: [0.37, 0.37, 0.26], backgrounds: [null, null, "#eaf4fa"] } : { widths: [0.37, 0.63], backgrounds: [null, "#eaf4fa"] }),
+        items: [
+          [start ? { type: "image", src: start, max_height: LINEUP_H } : { type: "note", text: "Formazione non disponibile" }],
+          ...(end ? [[{ type: "image" as const, src: end, max_height: LINEUP_H }]] : []),
+          [
+            { type: "fields", items: [
+              ...(sheet.formation ? [{ label: "Modulo", text: `1-${sheet.formation}` }] : []),
+              ...(sheet.opp_formation ? [{ label: "Modulo avversario", text: `1-${sheet.opp_formation}` }] : []),
+              ...(own.length ? [{ label: "Cambi", text: own.map((s) => `${s.minute.replace(/'/g, "")}° ${subLine(s)}`).join("\n") }] : []),
+            ] },
+            { type: "note", text: `Fonte: ${sourceLabel(sheet)}${m.project_id ? ", gara senza pre-analisi AI" : ""}.${own.length ? " A fine gara chi entra è disegnato al posto di chi esce (riquadro rosso): il modulo è quello iniziale." : ""}` },
+          ],
+        ],
+      }, ...scorers(m));
+    });
     if (linked.length) {
-      if (plain.length % 2 === 0) out.push(...comment(doc, "formazioni"));
+      if (!rows.length) out.push(...comment(doc, "formazioni"));
       if (analysed.length) out.push({ type: "note", text: "FP = fase di possesso, FNP = fase di non possesso. Posizioni medie per posto, dalla pre-analisi, nel tratto tra un cambio e l'altro: la pre-analisi vede posizioni, non giocatori, quindi ogni maglia è un posto della formazione ESPN di quel tratto (con il ruolo: P, DC, TS/TD, ES/ED, MED, CC, TRQ, AS/AD, ATT) e porta numero e cognome solo dove il posto resta stabilmente dello stesso giocatore. I pallini scuri sono gli avversari, il riquadro rosso un subentrato. I moduli sono letti dalle linee delle posizioni medie." });
     } else {
-      out.push({ type: "pagebreak" }, sectionTitle("formazioni"), { type: "note", text: "Nessuna distinta ESPN: carica le ultime 5 partite da ESPN." });
+      out.push({ type: "pagebreak" }, sectionTitle("formazioni"), { type: "note", text: "Nessuna formazione: carica le ultime 5 partite da ESPN, collega le gare o scrivi gli undici in «Formazioni»." });
     }
   }
 
@@ -464,6 +506,7 @@ export function facts(doc: ReportDoc, computed: Computed | null): Record<string,
     partite: doc.matches.map((m) => ({
       data: m.date, avversario: m.opponent, campo: m.venue, risultato: `${score(m)} ${m.result}`.trim(), modulo: m.sheet?.formation || m.formation || undefined,
       marcatori: m.sheet ? scorersLine(m.sheet) : undefined,
+      undici: m.sheet ? starters(m.sheet).map((p) => p.name).filter(Boolean) : undefined,
       cambi: m.sheet?.subs.filter((s) => s.side === m.sheet!.side).map((s) => `${s.minute} ${s.in} per ${s.out}`),
       moduli_letti_dal_video: m.project_id && computed?.shapes[m.project_id]?.stretches.map((st) => ({ dal: st.from, fp: st.fp?.formation, fnp: st.fnp?.formation })),
     })),
