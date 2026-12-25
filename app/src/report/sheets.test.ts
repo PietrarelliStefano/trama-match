@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { MatchSheet, Player, ReportBlock, ReportDoc, ReportMatch, TeamSide } from "../api/types";
 import { FORMATIONS } from "../editor/lineupCard";
 import { blocks } from "./compose";
-import { finalLineup, matchShapes, probableXI, roleOf } from "./formations";
+import { finalLineup, matchShapes, probableXI, roleOf, placeRole } from "./formations";
 import { normalizeDoc } from "./model";
 import { alwaysStarters, backLines, drawingOrder, emptySheet, keepEdited, lineupRows, placePlayer, positionsFor, setSheetFormation, sheetFromRoster, starters } from "./sheets";
 
@@ -122,5 +122,14 @@ describe("ultime formazioni", () => {
     // The comment once, with the page that sums the section up; the hand-made line-up is said to be so.
     expect(flat(bs).filter((b) => b.type === "comment")).toHaveLength(1);
     expect(JSON.stringify(bs)).toContain("corretta a mano");
+  });
+});
+
+describe("placeRole", () => {
+  it("names the place from the formation, whatever ESPN calls the player's position", () => {
+    const roles = (f: string) => Array.from({ length: 11 }, (_, j) => placeRole(f, j, { pos: "CF-L", role: "A" }));
+    expect(roles("3-5-2")).toEqual(["P", "DC", "DC", "DC", "ES", "CC", "CC", "CC", "ED", "ATT", "ATT"]);
+    expect(roles("4-2-3-1")).toEqual(["P", "TS", "DC", "DC", "TD", "CC", "CC", "AS", "TRQ", "AD", "ATT"]);
+    expect(placeRole("", 3, { pos: "CD-L" })).toBe("DC");
   });
 });

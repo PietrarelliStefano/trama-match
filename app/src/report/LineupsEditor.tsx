@@ -5,7 +5,7 @@ import { Icon } from "../components/Icon";
 import { FORMATIONS } from "../editor/lineupCard";
 import { dateIt, score } from "./compose";
 import type { Computed } from "./compute";
-import { findRow, roleOf } from "./formations";
+import { findRow, placeRole } from "./formations";
 import { drawingOrder, emptySheet, MIN_STARTERS, placePlayer, setOpponentFormation, setSheetFormation, sourceLabel, starters } from "./sheets";
 
 interface Props {
@@ -73,10 +73,10 @@ export function LineupsEditor({ doc, computed, onChange }: Props) {
                   <table className="report-table report-edit">
                     <thead><tr><th className="report-lineup-place">Posto</th><th className="report-lineup-place">N.</th><th>Giocatore</th></tr></thead>
                     <tbody>
-                      {drawingOrder(sheet).map((k) => {
+                      {drawingOrder(sheet).map((k, j, order) => {
                         const p = sheet.players[k];
                         return (
-                          <PlaceRow key={k} role={roleOf(p.pos, p.role)} name={p.name} number={p.number} sheet={sheet} index={k} squad={squad} onEdit={(change) => edit(i, change)} />
+                          <PlaceRow key={k} role={placeRole(order.length === 11 ? sheet.formation : "", j, p)} name={p.name} number={p.number} sheet={sheet} index={k} squad={squad} onEdit={(change) => edit(i, change)} />
                         );
                       })}
                     </tbody>

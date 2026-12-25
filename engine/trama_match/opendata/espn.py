@@ -403,6 +403,14 @@ _KEY_KINDS = {"goal": "gol", "own-goal": "gol", "penalty---scored": "gol", "yell
               "substitution": "cambio"}
 _SHOT_KINDS = {"shot-on-target": "tiro_porta", "shot-off-target": "tiro_fuori", "shot-blocked": "tiro_respinto",
                "goal": "gol", "corner-awarded": "corner", "offside": "fuorigioco"}
+
+
+def _play_type(play: dict[str, Any]) -> str:
+    """ESPN's type of a play; "goal---header", "goal---volley", "goal---free-kick"… are all goals."""
+    kind = (play.get("type") or {}).get("type") or ""
+    return "goal" if kind.startswith("goal---") else kind
+
+
 PERIOD_START_S = {1: 0, 2: 2700, 3: 5400, 4: 6300}
 PERIOD_END_MIN = {1: 45, 2: 90, 3: 105, 4: 120}
 
@@ -433,7 +441,7 @@ def match_events(doc: dict[str, Any], home: dict[str, str]) -> list[dict[str, An
         return ""
 
     def add(source: str, kinds: dict[str, str], item: dict[str, Any], play: dict[str, Any]) -> None:
-        kind = kinds.get(play.get("type", {}).get("type", ""))
+        kind = kinds.get(_play_type(play))
         if not kind:
             return
         period = int(play.get("period", {}).get("number") or 0)
@@ -823,7 +831,7 @@ def match_sheet(doc: dict[str, Any], side: str) -> dict[str, Any]:
                     figures[name] = _player_stats(p)
     subs, goals = [], []
     for k in doc.get("keyEvents") or []:
-        kind = (k.get("type") or {}).get("type", "")
+        kind = _play_type(k)
         team = k.get("team") or {}
         who = "home" if str(team.get("id", "")) == home["id"] else "away" if team else ""
         names = [p["athlete"]["displayName"] for p in k.get("participants") or [] if p.get("athlete", {}).get("displayName")]

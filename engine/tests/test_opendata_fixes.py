@@ -160,7 +160,11 @@ def test_espn_candidates_survive_a_day_that_cannot_be_read(tmp_path, monkeypatch
             return [espn._match(_event("9", True))]
         return []
 
+    def offline(*_args, **_kwargs):
+        raise opendata.SourceError("offline")
+
     monkeypatch.setattr(espn, "scoreboard", fake_scoreboard)
+    monkeypatch.setattr(espn, "_get", offline)   # the season search must not reach the network
     found = espn.candidates("serie_a", "Frosinone", "Sassuolo", "2026-10-16", tmp_path)
     assert [m["id"] for m in found] == ["9"]
 
@@ -219,6 +223,7 @@ def test_espn_team_form_keeps_a_match_without_lineups(tmp_path, monkeypatch):
         return _summary()
 
     monkeypatch.setattr(espn, "summary", fake_summary)
+    monkeypatch.setattr(espn, "fixtures", lambda *a: [])
     form = espn.team_form("serie_a", "Frosinone", None, tmp_path)
     # All three stay, with their results: the analyst can write the formation ESPN does not have.
     assert [x["event_id"] for x in form["matches"]] == ["3", "2", "1"]

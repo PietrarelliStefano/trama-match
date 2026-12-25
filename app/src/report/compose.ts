@@ -59,7 +59,7 @@ export function score(m: ReportMatch): string {
 export function formationsText(list: string[]): string {
   const counts = new Map<string, number>();
   for (const f of list) if (f) counts.set(f, (counts.get(f) ?? 0) + 1);
-  return [...counts].sort((a, b) => b[1] - a[1]).map(([f, n]) => (list.length > 1 ? `${f} (${n})` : f)).join(", ");
+  return [...counts].sort((a, b) => b[1] - a[1]).map(([f, n]) => (list.length > 1 ? `1-${f} (${n})` : `1-${f}`)).join(", ");
 }
 
 /** Comment boxes of the report (ids shared with engine/trama_match/claude.py SECTIONS), with the block they follow. */
@@ -451,7 +451,7 @@ export function blocks({ doc, computed, images, setPieces, today }: ComposeInput
               ...(sheet.opp_formation ? [{ label: "Modulo avversario", text: `1-${sheet.opp_formation}` }] : []),
               ...(own.length ? [{ label: "Cambi", text: own.map((s) => `${s.minute.replace(/'/g, "")}° ${subLine(s)}`).join("\n") }] : []),
             ] },
-            { type: "note", text: `Fonte: ${sourceLabel(sheet)}${m.project_id ? ", gara senza pre-analisi AI" : ""}.${own.length ? " A fine gara chi entra è disegnato al posto di chi esce (riquadro rosso): il modulo è quello iniziale." : ""}` },
+            { type: "note", text: `Fonte: ${sourceLabel(sheet)}${m.project_id ? ", gara senza pre-analisi AI" : ""}.${own.length ? " Nei cambi: chi entra → chi esce. A fine gara chi entra è disegnato al posto di chi esce (riquadro rosso): il modulo è quello iniziale." : ""}` },
           ],
         ],
       }, ...scorers(m));

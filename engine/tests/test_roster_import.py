@@ -165,3 +165,15 @@ def test_day_of_the_match_in_italian_time():
     assert espn.match_day({}) == ""
     assert espn.same_day("2026-12-13", "2026-12-14") and not espn.same_day("", "2026-12-14")
     assert date.fromisoformat(espn.match_day(_doc()))
+
+
+def test_headers_volleys_and_free_kicks_are_goals():
+    """ESPN has a type for each kind of goal: a 1-2 with two headers must list three scorers."""
+    def play(kind, team, name, value):
+        return {"type": {"type": kind}, "period": {"number": 1}, "clock": {"value": value, "displayValue": f"{value // 60}'"},
+                "team": {"id": team}, "participants": [{"athlete": {"displayName": name}}]}
+    doc = _doc(True)
+    doc["keyEvents"] = [play("goal---header", "239", "Uno", 600), play("goal---free-kick", "112", "Due", 1200),
+                        play("goal", "112", "Tre", 1800)]
+    assert [g["player"] for g in espn.match_sheet(doc, "home")["goals"]] == ["Uno", "Due", "Tre"]
+    assert [e["kind"] for e in espn.match_events(doc, espn.home_team(doc))] == ["gol"] * 3

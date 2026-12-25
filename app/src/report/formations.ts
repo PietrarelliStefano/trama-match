@@ -17,6 +17,7 @@ import { attackDirection, PITCH_LENGTH, PITCH_WIDTH, sideOf } from "../ai/ai";
 import { possessions, type Possession } from "../ai/proposals";
 import type { PhaseRules } from "../ai/rules";
 import { assignRoles, hungarian } from "../ai/patterns";
+import { positionsFor } from "./sheets";
 import { frame, type ZoneInputAnalysis } from "./zones";
 
 type Pt = [number, number];
@@ -407,17 +408,28 @@ export function roleOf(pos: string | null | undefined, role = ""): string {
   return { P: "P", D: "DIF", C: "CEN", A: "ATT" }[role] ?? "";
 }
 
+/**
+ * Role of the j-th place of a formation (keeper first, then from the back and from the left). It comes from the
+ * formation, not from the source's position of the player: ESPN gives a 3-5-2 two CF-L / CF-R and a double pivot LM and RM.
+ */
+export function placeRole(formation: string, j: number, player?: { pos?: string | null; role?: string }): string {
+  return roleOf(positionsFor(formation)?.[j] ?? player?.pos, player?.role);
+}
+
 /** A team's line-up after the substitutions done before a moment. */
 function lineupAt(players: Player[], formation: string, subs: Substitution[]): { points: ShapePoint[]; formation: string } {
   const lu = layoutLineup(players, formation, true, true);
   // The keeper first, whatever order the places came in: who draws and who measures count on it.
   lu.spots.sort((a, b) => Number(b.player.role === "P") - Number(a.player.role === "P"));
   const spots = applySubstitutions(lu.spots, players, subs);
+  // FotMob's places come in the source's order: line by line only once sorted.
+  const sorted = lu.spots.every((s) => s.player.slot_x != null) ? [...lu.spots].sort((a, b) => a.x - b.x || a.y - b.y) : lu.spots;
+  const full = lu.spots.length === 11;
   return {
     formation: lu.formation,
     points: spots.map((s, j) => ({
       x: s.y, y: Math.min(0.95, (s.x / 0.5) * 0.92 + 0.02), number: s.player.number, name: s.player.name,
-      role: roleOf(lu.spots[j]?.player.pos, lu.spots[j]?.player.role), ...(s.sub ? { changed: true } : {}),
+      role: lu.spots[j] ? placeRole(full ? lu.formation : "", sorted.indexOf(lu.spots[j]), lu.spots[j].player) : "", ...(s.sub ? { changed: true } : {}),
     })),
   };
 }
