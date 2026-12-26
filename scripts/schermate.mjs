@@ -11,7 +11,7 @@
 // o se una schermata è quasi tutta di un colore (PROGETTAZIONE.md §14.A0): le schermate si scrivono comunque.
 // Trama Match ha solo il tema scuro: le schermate sono tutte in quello.
 import { spawn, execFileSync } from "node:child_process";
-import { copyFileSync, mkdtempSync, mkdirSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -401,6 +401,120 @@ try {
           } else problems.push(`04b-rivedere-clip-dai-tag-${suffix}: manca «Clip dai tag…»`);
         }
       }
+    }
+    await ctx.close();
+  }
+
+  // A5: «Disegna», end to end. A clip in the montage, F opens Disegna on the freeze frame, ⇧A and five arrows in a
+  // row, Esc (tool), Esc (out): the saved montage has the five arrows on the freeze, then a test export makes the file.
+  const arrowsOnFreeze = async () => {
+    const seqs = await api("GET", `/api/projects/${project.id}/sequences`);
+    const freezes = seqs.flatMap((q) => q.doc?.items ?? []).filter((it) => it.kind === "freeze");
+    return freezes.map((f) => (f.graphics ?? []).filter((g) => g.type === "arrow").length);
+  };
+  const drawArrows = async (page, n) => {
+    const box = await page.locator(".editor-viewer canvas").last().boundingBox();
+    for (let i = 0; i < n; i++) {
+      const y = box.y + box.height * (0.25 + i * 0.1);
+      await page.mouse.move(box.x + box.width * 0.3, y);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width * 0.5, y + 10, { steps: 6 });
+      await page.mouse.move(box.x + box.width * 0.6, y + 20, { steps: 6 });
+      await page.mouse.up();
+      await page.waitForTimeout(150);
+    }
+    return box;
+  };
+  for (const [width, height, suffix] of [[1280, 800, "1280"], [1440, 900, "1440"]]) {
+    const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 });
+    const page = await ctx.newPage();
+    watch(page, suffix);
+    const tag = (s) => `08-disegna-${suffix}: ${s}`;
+    try {
+      await page.goto(`${base}/#/p/${project.id}/editor`);
+      await page.waitForLoadState("networkidle");
+      await page.waitForTimeout(800);
+      if (suffix === "1280") {
+        await page.locator(".bin-list:not(.bin-list-external) .bin-row button.icon").first().click();
+        await page.waitForTimeout(800);
+      }
+      await page.evaluate(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined));
+      await page.keyboard.press("f");
+      await page.waitForTimeout(600);
+      if (!(await page.locator(".editor.drawing").count())) problems.push(tag("dopo F non si apre Disegna"));
+      const before = (await arrowsOnFreeze()).reduce((a, b) => a + b, 0);
+      await page.keyboard.press("Shift+A");
+      const box = await drawArrows(page, suffix === "1280" ? 5 : 1);
+      await page.waitForTimeout(500);
+      await shot(page, `08-disegna-${suffix}`);
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(200);
+      if (!(await page.locator(".editor.drawing").count())) problems.push(tag("il primo Esc è uscito da Disegna invece di lasciare lo strumento"));
+      // The last arrow: its quick bar, then «Dettagli».
+      const y = box.y + box.height * (0.25 + (suffix === "1280" ? 4 : 0) * 0.1);
+      await page.mouse.click(box.x + box.width * 0.45, y + 8);
+      await page.waitForTimeout(400);
+      if (await page.locator(".gbar").count()) await shot(page, `08b-disegna-barra-${suffix}`);
+      else problems.push(tag("cliccando la freccia non compare la barra rapida"));
+      await page.keyboard.press("Control+i");
+      await page.waitForTimeout(400);
+      if (!(await page.locator(".editor.drawing.details .editor-inspector").isVisible())) {
+        const details = page.locator("#draw-details");
+        if (await details.count()) await details.click();
+        await page.waitForTimeout(300);
+      }
+      if (await page.locator(".editor.drawing.details .editor-inspector").isVisible()) await shot(page, `08c-disegna-dettagli-${suffix}`);
+      else problems.push(tag("«Dettagli» non si apre"));
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(200);
+      if (await page.locator(".editor.details").count()) problems.push(tag("Esc non chiude «Dettagli»"));
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(300);
+      if (await page.locator(".editor.drawing").count()) problems.push(tag("Esc non esce da Disegna"));
+      // Saved: the arrows are on a freeze frame.
+      await page.getByText("Salvato", { exact: true }).first().waitFor({ timeout: 10000 }).catch(() => {});
+      await page.waitForTimeout(1500);
+      const after = (await arrowsOnFreeze()).reduce((a, b) => a + b, 0);
+      const want = suffix === "1280" ? 5 : 1;
+      if (after - before !== want) problems.push(tag(`nel montaggio salvato ${after - before} frecce nuove sui fermi immagine invece di ${want}`));
+      if (suffix === "1280") {
+        // The test export, light quality, into the script's temporary folder.
+        const folder = path.join(home, "export-prova");
+        mkdirSync(folder, { recursive: true });
+        await page.getByRole("button", { name: /^Esporta…/ }).first().click();
+        await page.locator(".export-dialog").first().waitFor({ timeout: 10000 });
+        await page.locator("#ex-q").click();
+        await page.locator(".tsel-list .tsel-option", { hasText: /^Leggera/ }).first().click();
+        await page.locator("#ex-folder").fill(folder);
+        const known = new Set((await api("GET", "/api/exports?recent_s=600")).map((j) => j.id));
+        await page.locator(".export-go").click();
+        let job = null;
+        for (let i = 0; i < 240; i++) {
+          await page.waitForTimeout(500);
+          const jobs = await api("GET", "/api/exports?recent_s=600");
+          job = jobs.find((j) => !known.has(j.id) && (j.status === "done" || j.status === "error")) ?? null;
+          if (job) break;
+        }
+        if (!job) problems.push(tag("l'export di prova non finisce"));
+        else if (job.status !== "done") problems.push(tag(`l'export di prova è fallito: ${job.error}`));
+        else if (!(job.outputs ?? []).some((f) => existsSync(f))) problems.push(tag("l'export di prova non ha scritto il file"));
+      } else {
+        // 9:16: the crop window is there in Disegna too.
+        await page.locator("#editor-format").click();
+        await page.locator(".tsel-list .tsel-option", { hasText: /^9:16/ }).first().click();
+        await page.waitForTimeout(400);
+        await page.evaluate(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined));
+        await page.keyboard.press("d");
+        await page.waitForTimeout(600);
+        if (await page.locator(".editor.drawing").count()) await shot(page, `08d-disegna-9x16-${suffix}`);
+        else problems.push(tag("D non apre Disegna"));
+        await page.keyboard.press("Escape");
+        await page.locator("#editor-format").click();
+        await page.locator(".tsel-list .tsel-option", { hasText: /^16:9/ }).first().click();
+        await page.waitForTimeout(800);
+      }
+    } catch (e) {
+      problems.push(tag(e.message.split("\n")[0]));
     }
     await ctx.close();
   }

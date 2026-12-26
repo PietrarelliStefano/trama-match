@@ -264,6 +264,16 @@ Per queste prove apri un montaggio della gara A (o creane uno nuovo con tre o qu
 - **Deve succedere**: Esc chiude solo l'elenco e la finestra resta aperta; mentre l'elenco è aperto le lettere non taggano nulla; in «Nuova gara» l'unico pulsante ambra è «Crea gara», e solo quando si può premere.
 - **Se va storto**: schermata della pagina.
 
+### 14g. Disegna nel Montaggio (A5)
+- **File**: la gara di sempre, con un montaggio che ha almeno una clip.
+- **Passi**:
+  1. Porta la testina su un'azione e premi F: si apre Disegna con il fermo immagine.
+  2. Premi ⇧A e disegna cinque frecce di fila, poi Esc.
+  3. Clicca una freccia: sopra compare la barra rapida; prova «Sotto ai giocatori», poi «Dettagli» (o ⌘I) e chiudilo.
+  4. Premi Esc per uscire.
+- **Deve succedere**: in Disegna niente bin, inspector e timeline; le cinque frecce restano sul fermo per tutta la sua durata; uscendo la testina è dov'era e le frecce sono nella timeline; ⌘Z le toglie una alla volta.
+- **Se va storto**: schermata della pagina.
+
 ---
 
 ## La notte
@@ -345,5 +355,6 @@ Copiala in un messaggio e riempila; per ogni ❌ aggiungi quello che chiede la p
 | 14d | Pulsantiera Essenziale e Completa | | |
 | 14e | Rose e ultime formazioni | | |
 | 14f | Elenchi e azione ambra | | |
+| 14g | Disegna nel Montaggio | | |
 | 15 | Coda della notte | | |
 | 16–20 | Script (facoltativi) | | |

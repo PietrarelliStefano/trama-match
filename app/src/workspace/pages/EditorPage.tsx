@@ -1,4 +1,4 @@
-import { ChevronDown, CircleHelp, Pause, Play, Redo2, Undo2 } from "lucide-react";
+import { ChevronDown, CircleHelp, Info, Pause, PenLine, Play, Redo2, Undo2, X } from "lucide-react";
 import { Icon } from "../../components/Icon";
 import { isConfirmed } from "../../analysis/tagging";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -36,6 +36,7 @@ import { formatTime } from "../../lib/format";
 import { isSelect, isTyping } from "../../lib/keys";
 import "../../editor/Editor.css";
 import { Select } from "../../components/Select";
+import { canDraw, drawingWhere, escapeStep } from "../../editor/drawMode";
 
 
 /** Arrow keys on a slider or a list move that control, not the playhead. */
@@ -74,6 +75,9 @@ export function EditorPage({ project }: { project: Project }) {
   // Where the last click was: on the picture the arrow keys move the selected graphic, on the timeline the playhead.
   const [arrowsOn, setArrowsOn] = useState<"viewer" | "timeline">("timeline");
   const [presenting, setPresenting] = useState(false);
+  // «Disegna» (A5): the video large, the tools and the quick bar; the full inspector over it with «Dettagli».
+  const [drawing, setDrawing] = useState(false);
+  const [details, setDetails] = useState(false);
   // Vertical and square formats (F6): «Come uscirà», and the player being chosen for the window to follow.
   const [asOutput, setAsOutput] = useState(false);
   const [pickingCrop, setPickingCrop] = useState(false);
@@ -200,6 +204,23 @@ export function EditorPage({ project }: { project: Project }) {
     setTool(null);
     setToolLocked(false);
   }, []);
+  const drawingRef = useRef(drawing);
+  drawingRef.current = drawing;
+  const detailsRef = useRef(details);
+  detailsRef.current = details;
+  const enterDraw = useCallback(() => {
+    if (!canDraw({ items: docRef.current.items.length, presenting })) return;
+    viewer.current?.pause();
+    setDrawing(true);
+  }, [presenting]);
+  const leaveDraw = useCallback(() => {
+    setDrawing(false);
+    setDetails(false);
+  }, []);
+  // An empty montage (⌘Z took the last element away) has nothing to draw on.
+  useEffect(() => {
+    if (drawing && !seq.doc.items.length) leaveDraw();
+  }, [drawing, seq.doc.items.length, leaveDraw]);
 
   const look = useMemo(() => studioLook(seq.doc.theme, project), [seq.doc.theme, project]);
   const banners = useMemo(() => bannerInfos(seq.doc, look), [seq.doc, look]);
@@ -289,6 +310,9 @@ export function EditorPage({ project }: { project: Project }) {
       setSelectedGraphicId(null);
       // Inside the freeze: what is drawn next is drawn on it, not on the clip before.
       setLandOn(id);
+      // A5: a freeze frame is made to be drawn on.
+      viewer.current?.pause();
+      setDrawing(true);
     }
   }, [seq, getTime]);
 
@@ -485,7 +509,17 @@ export function EditorPage({ project }: { project: Project }) {
         else seq.undo();
         return;
       }
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.code === "KeyI" && drawingRef.current) {
+        e.preventDefault();
+        setDetails((on) => !on);
+        return;
+      }
       if (e.metaKey || e.ctrlKey || e.altKey || !v) return;
+      if (e.code === "KeyD" && !e.shiftKey && !e.repeat) {
+        e.preventDefault();
+        enterDraw();
+        return;
+      }
       const letter = toolOfCode(e.code);
       if (letter && !e.repeat) {
         if (!docRef.current.items.length || presenting) return;
@@ -518,20 +552,25 @@ export function EditorPage({ project }: { project: Project }) {
         case "Delete":
         case "Backspace": e.preventDefault(); deleteSelected(); break;
         case "Escape":
-          if (presenting) setPresenting(false);
-          else if (cardMenu) setCardMenu(false);
-          else if (trackingId) setTrackingId(null);
-          else if (tool) leaveTool();
-          else {
-            setSelectedGraphicId(null);
-            setSelectedItemId(null);
+          switch (escapeStep({ drawing: drawingRef.current, details: detailsRef.current, tool: !!tool, presenting, cardMenu, tracking: !!trackingId })) {
+            case "present": setPresenting(false); break;
+            case "cardMenu": setCardMenu(false); break;
+            case "tracking": setTrackingId(null); break;
+            case "details": setDetails(false); break;
+            case "tool": leaveTool(); break;
+            // Out of Disegna: the playhead stays where it is, and so does the selection (the inspector shows it).
+            case "leave": leaveDraw(); break;
+            case "deselect":
+              setSelectedGraphicId(null);
+              setSelectedItemId(null);
+              break;
           }
           break;
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [seq, split, freeze, deleteSelected, tool, presenting, trackingId, pickTool, leaveTool, cardMenu, nudge, nudgeable]);
+  }, [seq, split, freeze, deleteSelected, tool, presenting, trackingId, pickTool, leaveTool, cardMenu, nudge, nudgeable, enterDraw, leaveDraw]);
 
   // The same from the menu bar and the command palette (Montaggio).
   useCommands({
@@ -575,7 +614,7 @@ export function EditorPage({ project }: { project: Project }) {
   const itemIndex = selectedItem ? seq.doc.items.indexOf(selectedItem) : -1;
 
   return (
-    <div className="editor">
+    <div className={`editor${drawing ? " drawing" : ""}${drawing && details ? " details" : ""}`}>
       <aside className="editor-bin panel">
         <Bin
           entries={entries}
@@ -599,6 +638,14 @@ export function EditorPage({ project }: { project: Project }) {
           </Dialog>
         )}
         <div className="editor-toolbar">
+          {drawing && (
+            <>
+              <button id="draw-exit" className="btn sm" onClick={leaveDraw} title="Torna al montaggio con bin, inspector e timeline; la testina resta dov'è (Esc)">
+                <Icon icon={X} /> Esci (Esc)
+              </button>
+              <DrawWhere placed={placed} getTime={getTime} />
+            </>
+          )}
           <div className="editor-transport">
             <button className="btn sm editor-play" onClick={() => viewer.current?.toggle()} title="Riproduci/pausa (spazio)" aria-label={playing ? "Pausa (spazio)" : "Riproduci (spazio)"} disabled={!total}>
               {playing ? <Icon icon={Pause} /> : <Icon icon={Play} />}
@@ -621,9 +668,20 @@ export function EditorPage({ project }: { project: Project }) {
             })}
           </div>
           {!total && <span className="muted editor-hint">Aggiungi una clip per disegnare</span>}
+          {drawing ? (
+            <div className="editor-edit">
+              <button className="btn ghost bordered sm icon" onClick={seq.undo} disabled={!seq.canUndo} title={`Annulla${seq.undoLabel ? `: ${seq.undoLabel}` : ""} (⌘Z)`} aria-label={`Annulla${seq.undoLabel ? `: ${seq.undoLabel}` : ""} (⌘Z)`}><Icon icon={Undo2} /></button>
+              <button className="btn ghost bordered sm icon" onClick={seq.redo} disabled={!seq.canRedo} title={`Ripeti${seq.redoLabel ? `: ${seq.redoLabel}` : ""} (⇧⌘Z)`} aria-label={`Ripeti${seq.redoLabel ? `: ${seq.redoLabel}` : ""} (⇧⌘Z)`}><Icon icon={Redo2} /></button>
+              <button className="btn sm" onClick={freeze} title="Un altro fermo immagine di 3 s alla testina (F)">Fermo immagine</button>
+              <button id="draw-details" className={`btn sm${details ? " on" : ""}`} aria-pressed={details} onClick={() => setDetails((on) => !on)} title="Tutte le impostazioni della grafica selezionata, o dell'elemento (⌘I)">
+                <Icon icon={Info} /> Dettagli
+              </button>
+            </div>
+          ) : (
           <div className="editor-edit">
+            <button id="editor-draw" className="btn sm" onClick={enterDraw} disabled={!total} title="Il video grande con gli strumenti e la barra rapida; Esc per tornare (D)"><Icon icon={PenLine} /> Disegna</button>
             <button className="btn sm" onClick={split} disabled={!total} title="Taglia la clip alla testina (S)">Taglia</button>
-            <button className="btn sm" onClick={freeze} disabled={!total} title="Fermo immagine di 3 s alla testina (F)">Fermo immagine</button>
+            <button className="btn sm" onClick={freeze} disabled={!total} title="Fermo immagine di 3 s alla testina: si apre Disegna (F)">Fermo immagine</button>
             <div className="editor-menu">
               <button id="editor-cards" className={`btn sm${cardMenu ? " on" : ""}`} aria-haspopup="menu" aria-expanded={cardMenu} onClick={() => setCardMenu((on) => !on)}
                 title="Titolo d'apertura, cartello vuoto o formazione">Cartello <Icon icon={ChevronDown} /></button>
@@ -667,6 +725,7 @@ export function EditorPage({ project }: { project: Project }) {
               <Icon icon={CircleHelp} />
             </button>
           </div>
+          )}
         </div>
         <div className={`editor-viewer${presenting ? " presenting" : ""}`}>
           {linked && !presenting && (
@@ -727,6 +786,7 @@ export function EditorPage({ project }: { project: Project }) {
                 onGraphic={(patch) => seq.edit((doc) => patchGraphic(doc, found.graphic.id, patch), coalesce(`g:${found.graphic.id}`, patch, "Modifica grafica"))}
                 onFollow={() => { setFollowOffer(null); void autoTrack([found.graphic.id], true); }}
                 onDelete={deleteSelected}
+                onDetails={drawing ? () => setDetails(true) : undefined}
               />
             ) : null}
             onUpdateGraphic={(id, patch) => seq.edit((doc) => updateGraphic(doc, id, patch), { label: "Modifica grafica" })}
@@ -751,7 +811,13 @@ export function EditorPage({ project }: { project: Project }) {
         </div>
       </section>
 
-      <aside className="editor-inspector panel">
+      <aside className="editor-inspector panel" aria-label={drawing ? "Dettagli" : undefined}>
+        {drawing && (
+          <div className="editor-details-head">
+            <span className="editor-details-title">Dettagli</span>
+            <button className="btn ghost sm icon" onClick={() => setDetails(false)} title="Chiudi (⌘I o Esc)" aria-label="Chiudi i dettagli"><Icon icon={X} /></button>
+          </div>
+        )}
         <EditorInspector
           empty={!seq.doc.items.length}
           banner={seq.doc.banner}
@@ -926,6 +992,27 @@ export function EditorPage({ project }: { project: Project }) {
       )}
     </div>
   );
+}
+
+/** «Fermo immagine 2 · 00:02»: where the next drawing goes, kept in step with the playhead (A5). */
+function DrawWhere({ placed, getTime }: { placed: { item: Item; start: number; end: number }[]; getTime: () => number }) {
+  const el = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    let raf = 0;
+    let last = "";
+    const tick = () => {
+      const t = getTime();
+      const i = placed.findIndex((p) => t >= p.start && t < p.end);
+      const at = i >= 0 ? placed[i] : placed[placed.length - 1];
+      const index = i >= 0 ? i : placed.length - 1;
+      const text = drawingWhere(at?.item ?? null, index, at ? Math.min(t, at.end) - at.start : null);
+      if (text !== last && el.current) el.current.textContent = last = text;
+      raf = requestAnimationFrame(tick);
+    };
+    tick();
+    return () => cancelAnimationFrame(raf);
+  }, [placed, getTime]);
+  return <span ref={el} className="draw-where muted" aria-live="off" />;
 }
 
 function LiveTime({ getTime, total }: { getTime: () => number; total: number }) {
