@@ -1299,3 +1299,106 @@ Nessuna funzione tolta e nessun valore cambiato.
 - `AiPanel` è diviso in tre parti (`start`, `status`, `advanced`) e `AiSettings` le dispone. `AiViews` non c'è più: «Metriche di squadra» è un interruttore e tiene la stessa chiave di prima (`trama-match.aiView`).
 - In Prepara la voce porta al pannello nuovo «Regole AI» (`GaraTab` `regole`). «Apri le regole…» passa da `requestAnalisiView("rules")`.
 - L'istantanea dei predefiniti (`ai/defaultsSnapshot.test.ts`) prende `DEFAULT_RULES` da `rules.ts` e `RANKING_DEFAULTS` da `patterns.ts`. Nessuno dei due file è cambiato in questo blocco.
+
+### 14.A7 Report modificabile sull'anteprima (corsia 1, 26/12/2026)
+
+**Obiettivo.** Si lavora sul report guardando la pagina vera: un clic su un blocco dell'anteprima apre accanto i soli campi di quel blocco. Il modulo completo resta, ma non è più la vista di base.
+
+**Cosa c'è oggi (verificato nel codice).**
+- `ReportEditor`: a sinistra l'indice delle sezioni con lo stato (`sections.ts`); al centro il modulo della sezione aperta; a destra l'anteprima vera (`PagedPreview`, pagine dalle rotte `…/preview`).
+- Divisore trascinabile tra modulo e anteprima (`layout.ts`, `DEFAULT_SPLIT` 0,64 al modulo); sotto 1200 px le schede «Modifica / Anteprima»; «Nascondi anteprima».
+- Il clic sull'anteprima porta già il modulo sul campo giusto (`PdfResult.marks` → `pageMap.targetOf` → `data-field`), ma il modulo intero resta aperto.
+- I blocchi con un `ref` sono:
+  - titoli di sezione e copertina;
+  - commenti (13, `COMMENT_BLOCKS`);
+  - tabella della rosa;
+  - allenatore e sistema, probabile formazione, assenze;
+  - moduli e ogni gara delle formazioni;
+  - ogni palla inattiva;
+  - note.
+- Un commento vuoto non va nel PDF, quindi oggi nell'anteprima non c'è niente da cliccare.
+- «Proponi i commenti vuoti con Claude» riempie tutti i commenti vuoti con una sola chiamata (`claude.summarize`, uno schema con tutti i blocchi).
+
+**Requisiti.**
+
+1. *Disposizione*:
+   - a sinistra l'indice delle sezioni (come oggi);
+   - al centro l'anteprima, la parte più larga;
+   - a destra il **pannello**, che mostra il blocco scelto o la sezione.
+
+   Divisore trascinabile tra anteprima e pannello: si ricorda, ← → con il fuoco, doppio clic per tornare all'inizio. All'inizio il pannello ha 380 px e l'anteprima il resto.
+2. *Clic su un blocco* dell'anteprima: il pannello mostra i soli campi di quel blocco, con il titolo del blocco e il nome della sezione.
+
+   | Blocco | Nel pannello |
+   |---|---|
+   | commento | il testo, più «Scrivi con Claude» (requisito 5) |
+   | allenatore e sistema | allenatore, sistema e modulo |
+   | probabile formazione | modulo e posti della probabile formazione (la tabella di oggi, che sta nei 380 px) |
+   | assenze | infortunati, squalificati, dubbi |
+   | una palla inattiva | quella sola voce (`Item` di `SetPieceEditor`) |
+   | una gara delle formazioni | quella sola gara (modulo e giocatori, da `LineupsEditor` limitato a una gara) |
+   | note | il testo |
+   | titolo di sezione | lo stato della sezione, «nel PDF» e l'elenco dei suoi blocchi (un clic li apre) |
+   | copertina | stagione, allenatore, colore, prossima partita |
+   | tabella della rosa | vedi la domanda 2 |
+3. *«Tutti i campi»*: un pulsante nel pannello apre il modulo completo della sezione, quello di oggi, nello spazio del pannello allargato. Il divisore si sposta al 64% e torna dov'era chiudendolo. Le sezioni che non sono nel PDF («Gare e dati») si aprono sempre così.
+4. *Indice*: un clic su una sezione porta l'anteprima a quella sezione e apre nel pannello il titolo di sezione (requisito 2).
+5. *Scrivi con Claude per un blocco*: nel pannello di un commento.
+   - Con il commento vuoto lo scrive.
+   - Con un testo, il pulsante dice «Riscrivi con Claude»: lo sostituisce e l'avviso offre «Annulla», che rimette il testo di prima (niente `confirm()`).
+   - Il motore riceve `only: [<id>]` e chiede a Claude solo quel blocco (schema ridotto a quel campo): costa meno e non tocca gli altri commenti.
+   - «Proponi i commenti vuoti con Claude» resta com'è, nella sezione 3 e in «Tutti i campi».
+6. *Segnaposto*: nell'anteprima, e mai nel PDF esportato, un commento vuoto compare come riga tenue in corsivo, «Commento vuoto: clic per scriverlo», con il suo `ref`. Lo stesso vale per la probabile formazione e per le note vuote.
+   - `compose.blocks(input, { placeholders: true })` li aggiunge solo per l'anteprima.
+   - `report_pdf` disegna un blocco `comment` con `placeholder: true` in grigio corsivo.
+   - L'export chiama `blocks(input)` come oggi.
+7. *Sotto 1200 px*: le schede «Modifica / Anteprima» di oggi. Un clic su un blocco porta su «Modifica» con quel blocco; «Anteprima» torna alla pagina.
+8. *Il focus resta*: mentre si scrive nel pannello, l'anteprima che si rigenera non toglie il fuoco al campo e non sposta la pagina in vista.
+9. *Documenti*: `GLOSSARIO.md` («Pannello del blocco», «Tutti i campi»), `CLAUDE.md`, `PROVA_MAC.md` (prova 14i), `STATO.md`.
+
+**Modello dati.**
+- Nessun campo nuovo nel documento del report: `normalizeDoc` e `reports.normalize` non cambiano, e i report vecchi si aprono come oggi.
+- In `compose`, un'opzione `placeholders` e il campo `placeholder?: true` del blocco `comment`.
+- Logica pura in `report/blockPanel.ts`: da un `ref` a cosa mostra il pannello (`panelOf(ref, doc)` → tipo e campi), più l'elenco dei blocchi di una sezione. Ha i suoi test.
+
+**API.**
+- `POST /api/reports/{id}/summary` accetta `only` (elenco di id di `COMMENT_BLOCKS`, facoltativo). Senza `only` risponde come oggi; con `only` lo schema e la risposta hanno solo quei blocchi, e un id sconosciuto dà 422.
+- Nessuna rotta nuova.
+
+**Casi limite.**
+- *Blocco senza dati*: il segnaposto cliccabile, se è un commento, la probabile formazione o le note. Una mappa che manca (nessun dato) non ha un blocco: si arriva alla sezione dall'indice.
+- *Report vecchi*: si aprono con `normalizeDoc` come oggi; i `ref` sconosciuti non aprono niente (`targetOf` → null).
+- *Anteprima che si rigenera mentre si scrive*: il pannello non perde il fuoco (requisito 8). Se il blocco cliccato sparisce dall'anteprima, ad esempio perché la sezione è stata tolta dal PDF, il pannello resta aperto sui suoi campi.
+- *Blocco cliccato in una sezione tolta dal PDF*: non succede, perché non è nell'anteprima. Dall'indice il pannello mostra «nel PDF» spento.
+- *Claude senza chiave o senza dati*: «Scrivi con Claude» è disattivato e spiega perché, come il pulsante di oggi.
+- *Senza dati*: nessuna anteprima. Il pannello mostra «Gare e dati» con «Carica i dati», come oggi.
+
+**Criteri di accettazione.**
+- *PDF identico.* Un test fissa i blocchi dell'export su un report di prova completo: l'istantanea di `blocks(input)` è scritta prima delle modifiche e resta uguale. Un test del motore controlla che un `comment` con `placeholder` non arrivi mai da `blocks(input)` senza l'opzione.
+- *Prova nello script delle schermate* sulla gara di prova:
+  1. apre il report e clicca il commento della sezione 2 nell'anteprima, che è un segnaposto;
+  2. scrive nel pannello e aspetta la rigenerazione: il campo ha ancora il fuoco e il testo compare nella pagina;
+  3. clicca la probabile formazione e cambia un modulo;
+  4. il documento salvato ha i due cambiamenti, senza mai aver aperto «Tutti i campi».
+- Test di `blockPanel`, di `compose` con e senza segnaposto, della rotta `summary` con `only` (Claude finto, nessuna rete).
+- Schermate a 1280 e 1440: report con un commento aperto nel pannello, con la probabile formazione, con «Tutti i campi»; 1100 px con le schede.
+- Una sola azione ambra in vista (controllo di A6).
+- Lint, test, build, `pytest`, `ruff`, `npm audit` verdi.
+
+**Prima → dopo.**
+
+| Funzione | Prima | Dopo |
+|---|---|---|
+| Modulo della sezione | colonna centrale, sempre aperto | «Tutti i campi» nel pannello |
+| Anteprima | colonna destra | al centro, la parte più larga |
+| Clic sull'anteprima | apre il modulo intero sul campo | apre i soli campi del blocco nel pannello |
+| Commento vuoto | non si vede nell'anteprima | segnaposto cliccabile (solo nell'anteprima) |
+| Claude | «Proponi i commenti vuoti» (tutti insieme) | uguale, più «Scrivi / Riscrivi con Claude» per un blocco |
+| Divisore | tra modulo e anteprima | tra anteprima e pannello |
+| Schede sotto 1200 px | «Modifica / Anteprima» | uguali |
+| «Nascondi anteprima» | pulsante nell'intestazione | vedi la domanda 1 |
+
+**Da decidere con l'analista.**
+1. **«Nascondi anteprima».** Con l'anteprima al centro, nasconderla vuol dire lavorare solo sul modulo. Proposta: il pulsante diventa «Solo i campi», che apre «Tutti i campi» a tutta larghezza; non sparisce nessuna funzione. L'alternativa è toglierlo, visto che il divisore può già stringere l'anteprima.
+2. **Tabella della rosa.** È larga (numero, nome, ruolo, età, piede, presenze, minuti, gol…) e non sta in 380 px. Proposta: un clic sulla rosa apre direttamente «Tutti i campi» della sezione 1, con la tabella. L'alternativa è un pannello largo solo per questo blocco.
+3. **«Scrivi con Claude» per un blocco** aggiunge al motore il parametro `only` della rotta `summary` (requisito 5). Proposta: sì, perché scrivere un commento non deve toccare gli altri né costare come tutti. L'alternativa, senza toccare il motore, è la chiamata di oggi tenendo solo quel blocco: costa come scriverli tutti.
