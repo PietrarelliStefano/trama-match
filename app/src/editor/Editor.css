@@ -37,7 +37,7 @@
 .tool-btn:hover:not(:disabled) { background: var(--raise); color: var(--fg); }
 .tool-btn.on { background: var(--accent); color: var(--accent-ink); }
 .tool-btn:disabled { opacity: 0.35; cursor: default; }
-.editor-edit { margin-left: auto; display: flex; gap: 4px; flex-wrap: nowrap; }
+.editor-edit { margin-left: auto; display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; min-width: 0; max-width: 100%; }
 .editor-menu { position: relative; }
 .editor-menu-list {
   position: absolute; right: 0; top: calc(100% + 4px); z-index: 1200; width: 300px; display: grid; gap: 2px; padding: 4px;
@@ -171,3 +171,19 @@
   }
   .editor-bin { max-height: 420px; }
 }
+
+/* «Disegna» (A5): solo il video e la barra degli strumenti; bin, inspector e timeline nascosti.
+   «Dettagli» porta l'inspector sopra il video, a destra. */
+.editor.drawing { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); grid-template-areas: "center"; position: relative; }
+.editor.drawing .editor-bin, .editor.drawing .editor-timeline { display: none; }
+.editor.drawing .editor-inspector { display: none; }
+.editor.drawing.details .editor-inspector {
+  display: block; position: absolute; z-index: 30; top: 52px; right: max(16px, env(safe-area-inset-right, 0px)); bottom: 10px;
+  width: clamp(260px, 24vw, 320px); box-shadow: var(--shadow-lg);
+}
+.editor-details-head { display: flex; align-items: center; justify-content: space-between; margin: -4px 0 8px; }
+.editor-details-title { font: var(--font-section); }
+.editor.drawing .editor-viewer { min-height: 0; }
+/* Gli avvisi (traccia i giocatori, segui il giocatore) in basso sul video, non sopra la grafica. */
+.editor.drawing .editor-banner { position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: 6; }
+.draw-where { font-size: var(--fs-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }

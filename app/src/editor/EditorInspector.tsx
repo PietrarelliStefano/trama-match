@@ -98,6 +98,7 @@ export function EditorHelp() {
         <li>Aggiungi clip dal pannello a sinistra (+ o doppio clic), anche esterne al tagging.</li>
         <li>Trascina le clip nella timeline per riordinarle, tira i bordi per accorciarle.</li>
         <li><kbd>S</kbd> taglia alla testina · <kbd>F</kbd> fermo immagine di 3 s · <kbd>P</kbd> presenta.</li>
+        <li><kbd>D</kbd> (o «Disegna») mostra solo il video, gli strumenti e la barra sopra il disegno; dopo un fermo immagine si apre da sé. <kbd>⌘I</kbd> o «Dettagli» apre tutte le impostazioni, <kbd>Esc</kbd> torna al montaggio con la testina dov'era.</li>
         <li>Scegli uno strumento sopra il video (ognuno ha la sua lettera: <kbd>A</kbd> freccia, <kbd>C</kbd> cerchio, <kbd>T</kbd> testo…) e disegna sul fotogramma; scorri con due dita sul video per cercare il fotogramma.</li>
         <li><kbd>⇧</kbd> + lettera, ⇧-clic o doppio clic tengono lo strumento attivo per più disegni di fila; <kbd>Esc</kbd> lo lascia.</li>
         <li>Clicca un disegno per spostarlo; il pallino bianco curva la freccia, la rotazione è qui a destra.</li>

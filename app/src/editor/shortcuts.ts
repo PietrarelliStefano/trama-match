@@ -11,7 +11,7 @@ export type Tool = GraphicType | "link";
 export const TOOLS: Tool[] = ["arrow", "curve", "line", "disc", "rect", "circle", "zone", "link", "spotlight", "lens", "freehand", "text", "timer"];
 
 /**
- * One letter per tool. Not S, F, P (cut, freeze frame, present) nor J, K, L (player),
+ * One letter per tool. Not S, F, P, D (cut, freeze frame, present, Disegna) nor J, K, L (player),
  * so «Linea» is I, «Faretto» is O (occhio di bue) and «Lente» is E.
  */
 export const TOOL_KEYS: Record<Tool, string> = {
@@ -48,7 +48,7 @@ export const TOOL_NAMES: Record<Tool, { full: string }> = {
 };
 
 /** Letters the Editor uses for something else than a tool, and those of the player. */
-export const RESERVED_KEYS = ["S", "F", "P", "J", "K", "L"];
+export const RESERVED_KEYS = ["S", "F", "P", "D", "J", "K", "L"];
 
 /** `KeyboardEvent.code` → tool. */
 export function toolOfCode(code: string): Tool | null {
@@ -74,12 +74,14 @@ export const EDITOR_SHORTCUTS: ShortcutSection = {
     ["← → ↑ ↓", "Con una grafica selezionata sul video: la spostano (⇧ = passo grande). Dopo un clic sulla timeline, o Esc, ← → tornano alla testina"],
     [", .", "Un fotogramma indietro / avanti"],
     ["S", "Taglia la clip alla testina"],
-    ["F", "Fermo immagine alla testina"],
+    ["F", "Fermo immagine alla testina: si apre Disegna"],
+    ["D", "Disegna: il video grande con strumenti e barra rapida"],
+    ["⌘I", "In Disegna: Dettagli (tutte le impostazioni della grafica)"],
     ["P", "Presenta a tutta finestra"],
     ...TOOLS.map((t): [string, string] => [TOOL_KEYS[t], `Strumento ${TOOL_NAMES[t].full}`]),
     ["⇧ + lettera", "Strumento bloccato: resta attivo dopo ogni disegno"],
     ["Invio", "Chiude la zona o i pallini in corso"],
-    ["Esc", "Lascia lo strumento, poi la selezione"],
+    ["Esc", "Lascia lo strumento, poi la selezione; in Disegna: chiude Dettagli, lascia lo strumento, poi esce"],
     ["Canc", "Elimina la clip o la grafica selezionata"],
     ["⌘Z · ⇧⌘Z", "Annulla · ripeti"],
   ],

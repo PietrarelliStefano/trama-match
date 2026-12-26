@@ -1137,3 +1137,65 @@ Nessuna funzione tolta.
 1. Con una finestra aperta (Nuova gara, Esporta, Coda…) conta solo la finestra, e l'ambra della pagina sotto resta così com'è (oscurata dallo sfondo della finestra). Proposta: sì. L'alternativa è spegnere l'ambra della pagina mentre la finestra è aperta, ma la pagina sotto non si usa comunque.
 2. La specifica dei menu di `@trama/ui` sta nel repo `trama`, che da questa sessione non posso leggere: il `Select` sopra segue la paletta già portata in EM3 e lo standard WAI-ARIA. Proposta: va bene così; se vuoi che sia identico a un componente preciso della suite, incollami la sua specifica (o il file `Select` di `@trama/ui`) e la seguo.
 3. Lettere a elenco chiuso: scelgono subito la voce (come il menu del Mac e i `<select>` di oggi). Proposta: sì. L'alternativa è che aprano l'elenco sulla voce trovata, senza sceglierla.
+
+### 14.A5 Modalità «Disegna» nel Montaggio (corsia 1, 25/12/2026)
+
+**Obiettivo.** Si disegna su un fermo immagine guardando solo il video: niente bin, inspector e timeline intorno, gli strumenti a portata di tasto e le poche modifiche subito sopra il disegno. Assorbe U6, U9 e U17 di `ANALISI_UX_ALGORITMO.md`.
+
+**Cosa c'è già (verificato nel codice di oggi).** Molto del piano è arrivato con i blocchi precedenti; qui lo si controlla e lo si fissa con un test:
+- tasti degli strumenti (`editor/shortcuts.ts`, `TOOL_KEYS`), strumento bloccato con ⇧ + lettera o doppio clic fino a Esc (`toolLocked`, lucchetto sul pulsante);
+- maniglie da 12 px con presa da 22 px (`Viewer.tsx`, `HANDLE_HALF_PX` / `HANDLE_GRAB_PX`) e cursore secondo cosa c'è sotto (`cursorAt`);
+- dopo «Fermo immagine» (F) la testina va dentro il fermo (`setLandOn`) e una grafica nuova sul fermo dura tutto il fermo (`graphics.newTiming`);
+- barra rapida sopra la grafica selezionata (`GraphicBar.tsx`: colore, spessore, segui, «Tutto il fermo» / «Fino a qui», elimina).
+
+**Requisiti.**
+
+1. *Entrare in Disegna*: tasto **D**, pulsante «Disegna» nella barra degli strumenti, e da sé dopo «Fermo immagine» (F o pulsante). Entrando il video si ferma e la testina resta dov'è. Con il montaggio vuoto, o durante «Presenta», non si entra.
+2. *Cosa si vede in Disegna*: il video a tutta larghezza e altezza della pagina; a sinistra (o sopra, sotto 1280 px) la striscia degli strumenti con Annulla / Ripeti, «Dettagli» ed «Esci (Esc)»; sopra la grafica selezionata la barra rapida di oggi con in più **«Sotto i giocatori»** (interruttore, come nell'inspector) e **«Dettagli»**. Bin, colonna destra (inspector), timeline, avvisi di tracciamento in alto restano nascosti (gli avvisi «Traccia i giocatori» / «Segui il giocatore» compaiono in basso sul video). In alto a sinistra una riga piccola dice dove si sta disegnando: «Fermo immagine 2 · 0:03» o «Clip 4 · 1:12».
+3. *Dettagli*: «Dettagli» (o il tasto, vedi domanda 1) apre l'inspector completo della grafica selezionata come pannello a destra sopra il video; si chiude con lo stesso tasto, con «Chiudi» o con Esc. Senza grafica selezionata mostra l'elemento (fermo o clip), come la colonna destra di oggi.
+4. *Esc*, in quest'ordine: chiude «Dettagli» se aperto → lascia lo strumento (anche bloccato) → esce da Disegna. La testina resta dov'era e la grafica selezionata resta selezionata, così fuori da Disegna l'inspector la mostra.
+5. *Disegnare su una clip in movimento*: consentito; il video resta fermo mentre si disegna e la grafica nasce con la durata di oggi su una clip (`newTiming`, 4 s).
+6. *Formato 9:16 e 1:1*: la finestra di ritaglio si vede in Disegna come nell'anteprima normale.
+7. *Annulla e Ripeti* identici dentro e fuori Disegna (stessi passi, stesse etichette); entrare e uscire da Disegna non è un passo da annullare.
+8. *Barre delle grafiche sulla timeline* da 22–24 px senza testo troncato (resto di U17), fuori da Disegna.
+9. *Documenti*: `EDITOR_SHORTCUTS` (D, il tasto di «Dettagli», ordine di Esc) e quindi la guida delle scorciatoie; `EditorHelp` (il «?» del montaggio); `GLOSSARIO.md` («Disegna», «Dettagli»); `CLAUDE.md`; `PROVA_MAC.md` (prova 14g).
+
+**Modello dati.** Nessuno: Disegna è uno stato dell'interfaccia (`EditorPage`, non salvato, non nel documento del montaggio). Logica pura in `editor/drawMode.ts`: chi gestisce Esc (`escapeStep(state)` → `details | tool | leave | deselect`), se si può entrare (`canDraw`), la riga «dove si disegna» (`drawingWhere(item, index, local)`); test.
+
+**API.** Nessuna rotta nuova.
+
+**Casi limite.**
+- D con il fuoco in un campo di testo (nome del montaggio, testo di una grafica): scrive la lettera, non entra.
+- D durante il tracciamento in corso o la scelta dei punti da seguire: si entra, l'avviso resta in basso sul video.
+- Fermo immagine dentro Disegna (F): ne inserisce un altro, la testina ci va dentro, si resta in Disegna.
+- Strumento Testo in Disegna: il campo di scrittura sopra il video riceve le lettere (D e gli strumenti non scattano mentre si scrive).
+- Cartello (titolo, formazione) sotto la testina: si entra, si disegna sul cartello come oggi.
+- Finestra stretta (390 px): la striscia degli strumenti va in alto e scorre in orizzontale; la barra rapida va a capo.
+- Elemento eliminato mentre si è in Disegna (⌘Z che toglie il fermo): si resta in Disegna sull'elemento che ora sta sotto la testina; se il montaggio diventa vuoto si esce.
+- Export durante Disegna (⇧⌘E): apre la finestra Esporta come oggi; chiudendola si torna a Disegna.
+
+**Criteri di accettazione.**
+- Prova nello script delle schermate (l'«e2e» del piano, con Playwright sulla gara di prova): aggiunge una clip al montaggio, F (entra in Disegna da sé), ⇧A, cinque frecce di fila senza toccare la barra, Esc (lascia lo strumento), Esc (esce): il montaggio salvato (`GET …/sequences/{id}`) ha cinque frecce sul fermo, testina dentro il fermo; poi export di prova in qualità «leggera» dalla finestra Esporta e controllo che il lavoro finisca con il file (lavoro e file nella cartella temporanea dello script).
+- Test di `drawMode` (ordine di Esc, quando si entra, riga «dove si disegna») e di `newTiming` sul fermo (dura tutto il fermo); test che D non sia la lettera di uno strumento né riservata (`shortcuts.test`).
+- Schermate a 1280 e 1440: Disegna su un fermo con una freccia selezionata (barra rapida), con «Dettagli» aperto, e con il formato 9:16; Montaggio normale prima/dopo (pulsante «Disegna», barre della timeline).
+- Una sola azione ambra in vista anche in Disegna (controllo di A6).
+- Lint, test, build, `pytest`, `ruff`, `npm audit` verdi; nessun test di `editor/graphics`, `plan`, `render` cambiato (Disegna non tocca il disegno né l'export).
+
+**Prima → dopo.**
+
+| Funzione | Prima | Dopo |
+|---|---|---|
+| Disegnare su un fermo | nel Montaggio con bin, inspector e timeline intorno | anche in Disegna (D, o da sé dopo F): video grande, strumenti e barra rapida |
+| «Sotto i giocatori» | solo nell'inspector | anche nella barra rapida |
+| Inspector della grafica | sempre nella colonna destra | fuori da Disegna come oggi; in Disegna con «Dettagli» |
+| Avvisi «Traccia i giocatori» / «Segui il giocatore» | in alto sul video | uguali; in Disegna in basso sul video |
+| Esc | lascia lo strumento, poi toglie la selezione | uguale fuori da Disegna; in Disegna: Dettagli → strumento → esce |
+| Barre delle grafiche sulla timeline | 18 px, testo troncato | 22–24 px |
+
+Nessuna funzione tolta: bin, timeline e inspector restano dove sono fuori da Disegna.
+
+**Da decidere con l'analista (il piano non lo dice, o lo dice in modo che non si può fare).**
+1. Il piano apre l'inspector completo con **I**, ma I è già lo strumento **Linea** (`TOOL_KEYS`). Proposta: «Dettagli» con **⌘I** (come «Informazioni» sul Mac), senza voce nel menu; I resta Linea. L'alternativa è spostare Linea su un'altra lettera, ma cambierebbe un tasto che usi già.
+2. Esc in Disegna con una grafica selezionata e nessuno strumento: esce da Disegna lasciando la selezione (proposta), invece di togliere prima la selezione e uscire al secondo Esc.
+3. «Fermo immagine» porta sempre in Disegna, anche dal pulsante fuori dalla barra degli strumenti. Proposta: sì, come dice il piano; chi vuole solo inserire fermi esce con Esc.
+4. L'export di prova dell'accettazione gira nello script delle schermate (dura qualche secondo in più, su un montaggio di 3 s). Proposta: sì, così si prova anche che le grafiche fatte in Disegna arrivano nel file.

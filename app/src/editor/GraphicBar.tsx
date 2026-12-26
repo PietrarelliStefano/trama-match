@@ -1,6 +1,6 @@
-import { Check } from "lucide-react";
+import { Check, Info, Layers } from "lucide-react";
 import { Icon } from "../components/Icon";
-import { PALETTE } from "./graphics";
+import { canGoUnder, PALETTE } from "./graphics";
 import { durationEdit, isAttached, thicknessStep } from "./inspectorModel";
 import { keyframeCount, type Graphic, type Item } from "./model";
 
@@ -16,13 +16,15 @@ interface Props {
   onGraphic: (patch: Partial<Graphic>) => void;
   onFollow: () => void;
   onDelete: () => void;
+  /** In Disegna (A5): opens the full inspector over the video. */
+  onDetails?: () => void;
 }
 
 /**
  * The few edits made right after drawing, beside the drawing itself: colour, thickness, follow the player,
- * how long it stays, delete. Everything else is in the inspector on the right. Preview only: nothing of it is exported.
+ * how long it stays, under the players, delete. Everything else is in the inspector on the right (in Disegna: «Dettagli»). Preview only: nothing of it is exported.
  */
-export function GraphicBar({ graphic: g, item, length, localTime, arrows, trackBusy, onGraphic, onFollow, onDelete }: Props) {
+export function GraphicBar({ graphic: g, item, length, localTime, arrows, trackBusy, onGraphic, onFollow, onDelete, onDetails }: Props) {
   const thinner = thicknessStep(g, -1);
   const thicker = thicknessStep(g, 1);
   const can = (patch: Partial<Graphic> | null) => !!patch && Object.entries(patch).some(([k, v]) => g[k as keyof Graphic] !== v);
@@ -57,6 +59,17 @@ export function GraphicBar({ graphic: g, item, length, localTime, arrows, trackB
         <button id="gbar-whole" className={`gbar-btn text${whole ? "" : " on"}`} aria-pressed={!whole} onClick={() => whole && onGraphic(whole)} title="Resta dall'inizio alla fine">{wholeLabel}</button>
         <button id="gbar-until" className="gbar-btn text" onClick={untilHere} title="Sparisce alla testina">Fino a qui</button>
       </div>
+      {canGoUnder(g.type) && item.kind !== "card" && (
+        <button id="gbar-under" className={`gbar-btn text${g.under ? " on" : ""}`} aria-pressed={!!g.under} onClick={() => onGraphic({ under: !g.under })}
+          title={g.under ? "Disegnata sotto ai giocatori: clic per metterla sopra" : "Sopra ai giocatori: clic per disegnarla sotto"}>
+          <Icon icon={Layers} size={14} /> Sotto ai giocatori
+        </button>
+      )}
+      {onDetails && (
+        <button id="gbar-details" className="gbar-btn text" onClick={onDetails} title="Tutte le impostazioni della grafica (⌘I)">
+          <Icon icon={Info} size={14} /> Dettagli
+        </button>
+      )}
       <button id="gbar-delete" className="gbar-btn danger" onClick={onDelete} title="Elimina (Canc)" aria-label="Elimina la grafica">
         <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5M6.8 7v4M9.2 7v4" /></svg>
       </button>
