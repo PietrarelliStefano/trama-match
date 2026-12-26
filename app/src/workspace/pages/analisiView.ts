@@ -1,10 +1,10 @@
 /**
- * Asks the Analisi page to show a view («Taggare», «Rivedere» or «Impostazioni AI») from outside: the «next step»
- * of a match. The request waits until the page is there (it may still be opening) and is used once.
+ * Asks the Analisi page to show a view («Taggare», «Rivedere», «Impostazioni AI» or the Regole window) from outside:
+ * the «next step» of a match, Prepara › «Regole dell'AI». The request waits until the page is there (it may still be opening) and is used once.
  */
 import { useEffect, useRef } from "react";
 
-export type AnalisiView = "tag" | "review" | "ai";
+export type AnalisiView = "tag" | "review" | "ai" | "rules";
 
 let pending: AnalisiView | null = null;
 const listeners = new Set<() => void>();

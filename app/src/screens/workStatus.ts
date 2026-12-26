@@ -87,7 +87,7 @@ export function workStage(work: ProjectWork | undefined): number {
   return 1;
 }
 
-export type GaraTab = "video" | "rose" | "aspetto" | "dati" | "trama";
+export type GaraTab = "video" | "rose" | "aspetto" | "regole" | "dati" | "trama";
 
 export interface NextStep {
   key: "video" | "kickoff" | "analysis" | "analysing" | "proposals" | "tag" | "montage" | "export" | "report";

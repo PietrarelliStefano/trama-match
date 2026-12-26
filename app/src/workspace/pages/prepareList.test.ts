@@ -14,9 +14,9 @@ const full = { home: 25, away: 23 };
 const byId = (items: ReturnType<typeof prepareItems>) => Object.fromEntries(items.map((i) => [i.id, i]));
 
 describe("lista di preparazione (A2)", () => {
-  it("le voci sono sempre cinque, in ordine; bloccano solo video e calcio d'inizio", () => {
+  it("le voci sono sempre sei, in ordine; bloccano solo video e calcio d'inizio", () => {
     const items = prepareItems(project([]), null, none);
-    expect(items.map((i) => i.id)).toEqual(["video", "kickoff", "match", "look", "extra"]);
+    expect(items.map((i) => i.id)).toEqual(["video", "kickoff", "match", "look", "rules", "extra"]);
     expect(items.filter((i) => i.blocking).map((i) => i.id)).toEqual(["video", "kickoff"]);
   });
 
@@ -78,5 +78,11 @@ describe("lista di preparazione (A2)", () => {
     const p = project([video("a"), video("b", { part: "2T", kickoff_offset: 1 })], { espn_event: "1" });
     expect(isReady(prepareItems(p, full, none))).toBe(true);
     expect(summaryParts(p, full, none)).toEqual({ text: "2 video · calcio d'inizio 00:02.12 · rose 25 + 23 · ESPN", warn: "" });
+  });
+
+  it("«Regole dell'AI» dice il profilo della gara e non blocca (A4)", () => {
+    const item = byId(prepareItems(project([]), null, { ...none, rules: "Femminile · 2 valori di questa gara" })).rules;
+    expect(item).toMatchObject({ title: "Regole dell'AI", state: "info", blocking: false, tab: "regole", line: "Profilo: Femminile · 2 valori di questa gara" });
+    expect(byId(prepareItems(project([]), null, none)).rules.line).toBe("Profilo: …");
   });
 });

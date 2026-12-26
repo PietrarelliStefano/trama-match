@@ -4,7 +4,7 @@
  * Hover = minute and values, click = the video goes there; goals and substitutions of the match and half time are
  * marked, stretches with too few players seen are shaded («dati scarsi»).
  */
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import type { Project, TeamSide } from "../api/types";
 import { matchMinute, type PlacedMatchEvent } from "../analysis/derive";
 import { formatTime } from "../lib/format";
@@ -15,7 +15,6 @@ import "./MetricsPanel.css";
 
 type Video = Project["videos"][number];
 
-const VIEW_KEY = "trama-match.aiView";
 const PHASE_KEY = "trama-match.metricsPhase";
 
 function stored<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
@@ -32,28 +31,6 @@ function store(key: string, value: string) {
   } catch {
     /* private window: not remembered */
   }
-}
-
-/** The AI tab: the pre-analysis panel, or the team metrics (when a pre-analysis exists). */
-export function AiViews({ children, metrics }: { children: ReactNode; metrics: ReactNode | null }) {
-  const [view, setView] = useState<"pre" | "metrics">(() => stored(VIEW_KEY, ["pre", "metrics"] as const, "pre"));
-  const choose = (v: "pre" | "metrics") => {
-    setView(v);
-    store(VIEW_KEY, v);
-  };
-  if (!metrics) return <>{children}</>;
-  return (
-    <div className="ai-views">
-      <div className="view-mode ai-views-switch" role="tablist" aria-label="Vista AI">
-        {([["pre", "Pre-analisi"], ["metrics", "Metriche di squadra"]] as const).map(([v, label]) => (
-          <button key={v} role="tab" aria-selected={view === v} className={view === v ? "active" : ""} onClick={() => choose(v)}>
-            {label}
-          </button>
-        ))}
-      </div>
-      {view === "pre" ? children : metrics}
-    </div>
-  );
 }
 
 interface Props {

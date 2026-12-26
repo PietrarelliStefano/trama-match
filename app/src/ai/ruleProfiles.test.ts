@@ -9,7 +9,9 @@ import {
   parseOverrides,
   profileFile,
   profileFileName,
+  profileLine,
   readProfileFile,
+  startingProfile,
   readRulesSettings,
   ruleSource,
   uniqueName,
@@ -136,5 +138,42 @@ describe("profilo come file", () => {
     expect(profile).toEqual({ id: "serie-c-2", name: "Serie C (2)", values: { buildUpEndM: 33 } });
     expect(next.profiles).toHaveLength(4);
     expect(next.default).toBe("serie-c");
+  });
+});
+
+describe("profili di partenza (A4)", () => {
+  const settings = readRulesSettings({
+    version: 2, default: "predefinito", starters: 1,
+    profiles: [
+      { id: "predefinito", name: "Predefinito", values: {} },
+      { id: "professionisti", name: "Professionisti", values: {} },
+      { id: "femminile", name: "Femminile", values: {} },
+      { id: "dilettanti", name: "Dilettanti", values: {} },
+    ],
+  });
+
+  it("nascono con i valori di oggi: stesse regole del Predefinito", () => {
+    for (const id of ["professionisti", "femminile", "dilettanti"])
+      expect(effectiveRules(settings, { rules_profile: id }).rules).toEqual(DEFAULT_RULES);
+  });
+
+  it("una gara femminile parte da «Femminile», le altre dal profilo dell'installazione", () => {
+    expect(startingProfile("women", settings)).toBe("femminile");
+    expect(startingProfile("men", settings)).toBe("");
+    expect(startingProfile("", settings)).toBe("");
+    const renamed = { ...settings, profiles: settings.profiles.map((p) => (p.id === "femminile" ? { ...p, id: "mio", name: "femminile" } : p)) };
+    expect(startingProfile("women", renamed)).toBe("mio");
+    const gone = { ...settings, profiles: settings.profiles.filter((p) => p.id !== "femminile") };
+    expect(startingProfile("women", gone)).toBe("");
+    expect(startingProfile("women", { ...settings, default: "femminile" })).toBe("");
+  });
+
+  it("riga del profilo di una gara", () => {
+    expect(profileLine(settings, { rules_profile: "dilettanti" })).toBe("Dilettanti");
+    expect(profileLine(settings, null)).toBe("Predefinito");
+    const key = Object.keys(DEFAULT_RULES)[0] as keyof typeof DEFAULT_RULES;
+    const v = DEFAULT_RULES[key];
+    const other = typeof v === "boolean" ? !v : (v as number) + 1;
+    expect(profileLine(settings, { rules_profile: "femminile", rules_overrides: JSON.stringify({ [key]: other }) })).toBe("Femminile · 1 valore di questa gara");
   });
 });

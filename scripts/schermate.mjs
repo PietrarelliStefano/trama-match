@@ -224,6 +224,29 @@ try {
         await page.getByRole("button", { name: "Rose", exact: true }).first().click().catch(() => {});
         await page.waitForTimeout(500);
         await shot(page, `02f-prepara-rose-${suffix}`);
+        // A4: «Regole AI» says the profile of the match and lets it change.
+        await page.getByRole("button", { name: "Regole AI", exact: true }).first().click().catch(() => {});
+        await page.waitForTimeout(500);
+        if (await page.locator("#prep-profile").count()) {
+          await shot(page, `02g-prepara-regole-${suffix}`);
+          await page.locator("#prep-profile").click();
+          await page.waitForTimeout(300);
+          const names = await page.locator(".tsel-list .tsel-option").allTextContents();
+          for (const want of ["Professionisti", "Femminile", "Dilettanti"])
+            if (!names.includes(want)) problems.push(`02-gara-${suffix}: manca il profilo di partenza «${want}» (${names.join(", ")})`);
+          await shot(page, `02h-prepara-profili-${suffix}`);
+          await page.keyboard.press("Escape");
+          if (suffix === "1280") {
+            await page.getByRole("button", { name: "Apri le regole…" }).click();
+            await page.waitForTimeout(1200);
+            if (!(await page.locator(".scrim").count())) problems.push(`02-gara-${suffix}: «Apri le regole…» non apre la finestra Regole in Analisi`);
+            await page.keyboard.press("Escape");
+            await page.goto(`${base}/#/p/${project.id}/gara`);
+            await page.waitForLoadState("networkidle");
+            await page.waitForTimeout(500);
+          }
+        } else problems.push(`02-gara-${suffix}: in «Regole AI» manca il profilo della gara`);
+        await page.getByRole("button", { name: "Rose", exact: true }).first().click().catch(() => {});
         const calendar = page.getByRole("button", { name: /Scegli dal calendario/ }).first();
         if (await calendar.count()) {
           await calendar.click();
@@ -326,6 +349,31 @@ try {
         }
       }
       if (name === "03-analisi") {
+        // A4: «Impostazioni AI» with «Avanzate» closed shows at most six commands; «Avanzate» is remembered.
+        const settings = page.getByRole("button", { name: /^Impostazioni AI/ }).first();
+        const commands = () => page.evaluate(() => [...document.querySelectorAll(".ai-commands button, .ai-commands [role=combobox]")]
+          .filter((b) => b.getBoundingClientRect().width > 0 && !b.closest(".tsel-list")).map((b) => b.textContent.trim()));
+        if (await settings.count()) {
+          await settings.click();
+          await page.waitForTimeout(500);
+          const advanced = page.locator("#ai-advanced");
+          if ((await advanced.getAttribute("aria-expanded")) !== "false") problems.push(`03-analisi-${suffix}: «Avanzate» non parte chiuso`);
+          const shown = await commands();
+          if (shown.length > 6) problems.push(`03-analisi-${suffix}: ${shown.length} comandi in «Impostazioni AI» senza Avanzate (${shown.join(" | ")})`);
+          await shot(page, `03e-impostazioni-ai-${suffix}`);
+          await advanced.click();
+          await page.waitForTimeout(400);
+          await shot(page, `03f-impostazioni-ai-avanzate-${suffix}`);
+          await page.reload();
+          await page.waitForLoadState("networkidle");
+          await page.waitForTimeout(800);
+          await page.getByRole("button", { name: /^Impostazioni AI/ }).first().click();
+          await page.waitForTimeout(400);
+          if ((await page.locator("#ai-advanced").getAttribute("aria-expanded")) !== "true") problems.push(`03-analisi-${suffix}: «Avanzate» non resta aperto dopo il riavvio`);
+          await page.locator("#ai-advanced").click();
+          await page.keyboard.press("Escape");
+          await page.waitForTimeout(300);
+        } else problems.push(`03-analisi-${suffix}: manca «Impostazioni AI»`);
         // A3: the pad in «Essenziale» is all in view with the formations open, and no name is cut.
         const lineups = page.locator("button[aria-expanded='false']", { hasText: "Formazioni" }).first();
         if (await lineups.count()) {

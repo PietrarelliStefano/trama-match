@@ -1293,3 +1293,9 @@ Nessuna funzione tolta e nessun valore cambiato.
 1. **Profilo dell'installazione.** Proposta: resta «Predefinito»; «Professionisti» nasce uguale e serve da punto di partenza per la taratura. L'alternativa è fare di «Professionisti» il profilo dell'installazione e lasciare «Predefinito» solo per le gare che lo hanno già.
 2. **Squadre per maglia e porte del campo piccolo.** Il piano non le nomina. Proposta: stanno in Avanzate. Quando la pre-analisi ha appena finito e le porte non sono confermate, in alto compare un avviso, «Controlla squadre e porte», che apre Avanzate su quel punto.
 3. **«Femminile» in automatico.** D2 non è ancora su `main`. Proposta: A4 si chiude senza collegamento, con `startingProfile` pronta e testata. Il collegamento, una riga in «Nuova gara», lo faccio subito dopo che D2 è unito, come piccola PR mia. Se preferisci, lo lascio alla corsia 2 dentro D3.
+
+**Note di implementazione (26/12/2026).**
+- Decisioni approvate: «Predefinito» resta il profilo dell'installazione; squadre per maglia e porte in Avanzate, con l'avviso «Controlla squadre e porte» in alto finché la direzione d'attacco non è confermata; `startingProfile` pronta, collegamento a «Nuova gara» dopo D2.
+- `AiPanel` è diviso in tre parti (`start`, `status`, `advanced`) e `AiSettings` le dispone. `AiViews` non c'è più: «Metriche di squadra» è un interruttore e tiene la stessa chiave di prima (`trama-match.aiView`).
+- In Prepara la voce porta al pannello nuovo «Regole AI» (`GaraTab` `regole`). «Apri le regole…» passa da `requestAnalisiView("rules")`.
+- L'istantanea dei predefiniti (`ai/defaultsSnapshot.test.ts`) prende `DEFAULT_RULES` da `rules.ts` e `RANKING_DEFAULTS` da `patterns.ts`. Nessuno dei due file è cambiato in questo blocco.

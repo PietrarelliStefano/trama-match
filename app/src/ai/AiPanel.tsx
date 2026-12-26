@@ -1,10 +1,11 @@
-import { ArrowLeftRight, ArrowRight, Check, X } from "lucide-react";
+import { ArrowLeftRight, ArrowRight, Check, ChevronDown, ChevronUp, X } from "lucide-react";
 import { Icon } from "../components/Icon";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { AnalysisData, AnalysisInfo, AnalysisObject, AnalysisSample, Project, TagEvent, TeamSide } from "../api/types";
 import type { Codebook } from "../analysis/codebook";
 import { isTyping } from "../lib/keys";
 import { QualityDialog } from "./QualityDialog";
+import { advancedOpen, metricsShown, setAdvancedOpen, setMetricsShown } from "./aiSettingsView";
 import type { BenchmarkRow } from "./quality";
 import { attackDirection, clusterColor, PITCH_LENGTH, PITCH_WIDTH, reliability, sampleAt } from "./ai";
 import { cssToken, drawPitch, drawPlayers, fitPitch } from "./pitchCanvas";
@@ -12,6 +13,7 @@ import type { VideoAnalysis } from "./useVideoAnalysis";
 import "./Ai.css";
 
 interface Props {
+  part: "start" | "status" | "advanced";
   project: Project;
   analysis: VideoAnalysis;
   overlay: boolean;
@@ -31,63 +33,72 @@ export function teamColors(project: Project): Record<TeamSide, string> {
   return { home: project.home_color, away: project.away_color };
 }
 
-export function AiPanel({ project, analysis, overlay, onOverlay, teamRight, onTeamRight, teamName, onHeatmap, getTime, secondHalf }: Props) {
+/**
+ * The pre-analysis in «Impostazioni AI» (A4), in three parts: `start` (Avvia / Rifai, one of the commands on top),
+ * `status` (models to install, progress, errors, reliability: under the commands) and `advanced` (re-link the tracks,
+ * shirts, detections, top view, ends, heat map: under «Avanzate»). Every control is the one of before, moved.
+ */
+export function AiPanel({ part, project, analysis, overlay, onOverlay, teamRight, onTeamRight, teamName, onHeatmap, getTime, secondHalf }: Props) {
   const { ai, info, data, error } = analysis;
   const running = info?.status === "pending" || info?.status === "running";
+  const noModels = !!ai && !ai.installed && !info?.has_data;
 
-  if (ai && !ai.installed && !info?.has_data) {
+  if (part === "start") {
+    if (running) return null;
+    return (
+      <button id="ai-start" className={`btn sm${info || noModels ? "" : " primary"}`} onClick={() => void analysis.start()} disabled={!ai?.installed}
+        title={info ? "Rifà la pre-analisi del video: campo, giocatori, arbitro e pallone" : "Riconosce campo, giocatori, arbitro e pallone e li posiziona sul campo"}>
+        {info ? "Rifai la pre-analisi" : "Avvia la pre-analisi"}
+      </button>
+    );
+  }
+
+  if (part === "status") {
+    if (noModels) {
+      return (
+        <div className="ai-panel">
+          <p className="muted">
+            Per riconoscere giocatori, pallone e campo Trama Match deve scaricare i modelli AI. Si fa una volta sola, con
+            internet (circa 15 minuti); poi la pre-analisi funziona anche offline.
+          </p>
+          <ol className="ai-steps muted">
+            <li>Apri l'app <b>Terminale</b> del Mac.</li>
+            <li>Trascina nella finestra la cartella di Trama Match («Programma») dopo aver scritto <span className="mono">cd </span> e premi Invio.</li>
+            <li>Incolla questo comando e premi Invio; quando ha finito, riapri Trama Match.</li>
+          </ol>
+          <pre className="ai-cmd mono">./scripts/install-ai.sh</pre>
+          <p className="muted ai-note">Cartella dei modelli: <span className="mono">{ai.folder}</span></p>
+        </div>
+      );
+    }
     return (
       <div className="ai-panel">
-        <h3>Pre-analisi AI</h3>
-        <p className="muted">
-          Per riconoscere giocatori, pallone e campo Trama Match deve scaricare i modelli AI. Si fa una volta sola, con
-          internet (circa 15 minuti); poi la pre-analisi funziona anche offline.
-        </p>
-        <ol className="ai-steps muted">
-          <li>Apri l'app <b>Terminale</b> del Mac.</li>
-          <li>Trascina nella finestra la cartella di Trama Match («Programma») dopo aver scritto <span className="mono">cd </span> e premi Invio.</li>
-          <li>Incolla questo comando e premi Invio; quando ha finito, riapri Trama Match.</li>
-        </ol>
-        <pre className="ai-cmd mono">./scripts/install-ai.sh</pre>
-        <p className="muted ai-note">Cartella dei modelli: <span className="mono">{ai.folder}</span></p>
+        {!running && !ai?.installed && (
+          <p className="hint muted">{ai ? <>Per rifarla servono i modelli AI, che su questo computer non ci sono: si scaricano una volta dal Terminale, nella cartella di Trama Match, con <span className="mono">./scripts/install-ai.sh</span>.</> : "Stato dell'AI non disponibile: controlla che il motore sia avviato."}</p>
+        )}
+        {!info && !running && (
+          <p className="muted">
+            Riconosce campo, giocatori, arbitro e pallone, e li posiziona sul campo 105×68. Gira in background: puoi continuare
+            a taggare. Per una partita intera servono circa 10–15 minuti.
+          </p>
+        )}
+        {running && info && (
+          <div className="ai-progress">
+            <div className="progress"><i style={{ width: pct(info.progress) }} /></div>
+            <span className="muted tabular">
+              {info.status === "pending" ? "In coda…" : `Analisi in corso · ${pct(info.progress)}`}
+            </span>
+          </div>
+        )}
+        {info?.status === "error" && <p className="ai-error">Analisi non riuscita: {info.error}</p>}
+        {error && <p className="ai-error">{error}</p>}
+        {info?.status === "done" && <Reliability info={info} />}
       </div>
     );
   }
 
   return (
     <div className="ai-panel">
-      <div className="ai-head">
-        <h3>Pre-analisi AI</h3>
-        {!running && (
-          <button className={`btn sm${info ? "" : " primary"}`} onClick={() => void analysis.start()} disabled={!ai?.installed}>
-            {info ? "Rifai" : "Avvia"}
-          </button>
-        )}
-      </div>
-      {!running && !ai?.installed && (
-        <p className="hint muted">{ai ? <>Per rifarla servono i modelli AI, che su questo computer non ci sono: si scaricano una volta dal Terminale, nella cartella di Trama Match, con <span className="mono">./scripts/install-ai.sh</span>.</> : "Stato dell'AI non disponibile: controlla che il motore sia avviato."}</p>
-      )}
-
-      {!info && !running && (
-        <p className="muted">
-          Riconosce campo, giocatori, arbitro e pallone, e li posiziona sul campo 105×68. Gira in background: puoi continuare
-          a taggare. Per una partita intera servono circa 10–15 minuti.
-        </p>
-      )}
-
-      {running && info && (
-        <div className="ai-progress">
-          <div className="progress"><i style={{ width: pct(info.progress) }} /></div>
-          <span className="muted tabular">
-            {info.status === "pending" ? "In coda…" : `Analisi in corso · ${pct(info.progress)}`}
-          </span>
-        </div>
-      )}
-
-      {info?.status === "error" && <p className="ai-error">Analisi non riuscita: {info.error}</p>}
-      {error && <p className="ai-error">{error}</p>}
-
-      {info?.status === "done" && <Reliability info={info} />}
       {info?.status === "done" && info.has_data && !info.stats.relinked && (
         <div className="notice ai-relink">
           <span>Pre-analisi fatta prima del ricollegamento delle tracce: i giocatori persi per un attimo risultano persone diverse. Ricollegarle rende più lunghe le tracce (vista dall'alto, «Segui il giocatore», proposte).</span>
@@ -96,8 +107,7 @@ export function AiPanel({ project, analysis, overlay, onOverlay, teamRight, onTe
           </button>
         </div>
       )}
-
-      {data && info && (
+      {data && info ? (
         <>
           <TeamMapping project={project} data={data} info={info} onChange={(m) => void analysis.setTeamMap(m)} />
           <label className="ai-toggle">
@@ -111,6 +121,8 @@ export function AiPanel({ project, analysis, overlay, onOverlay, teamRight, onTe
           <MiniPitch project={project} data={data} info={info} getTime={getTime} secondHalf={secondHalf ?? null} onChange={(m) => void analysis.setTeamMap(m)} />
           <button className="btn" onClick={onHeatmap}>Heat map…</button>
         </>
+      ) : (
+        <p className="muted ai-note">Squadre per maglia, porte, rilevamenti e heat map compaiono con la pre-analisi.</p>
       )}
     </div>
   );
@@ -262,17 +274,47 @@ interface SettingsProps {
   book: Codebook;
   /** The AI's events against imported ones, computed once when the quality window opens. */
   benchmark?: () => Promise<BenchmarkRow[] | null> | BenchmarkRow[] | null;
-  /** The pre-analysis panel and the team metrics (AiViews). */
-  children: ReactNode;
+  /** The rules profile of the match (ProfileSelect). */
+  profile: ReactNode;
+  /** The profile changed while AI proposals were waiting: they were made with the other one. */
+  profileChanged: boolean;
+  /** Avvia / Rifai la pre-analisi (AiPanel part="start"); null while it runs. */
+  start: ReactNode;
+  /** Progress, errors, reliability (AiPanel part="status"). */
+  status: ReactNode;
+  /** The rest of the pre-analysis (AiPanel part="advanced"). */
+  advanced: ReactNode;
+  /** The team metrics, when a pre-analysis exists. */
+  metrics: ReactNode | null;
+  /** A finished pre-analysis whose ends were never confirmed: «Controlla squadre e porte». */
+  checkEnds: boolean;
 }
 
 /**
- * «Impostazioni AI»: a panel over the right column of Analisi, from both modes. The proposals (make them again,
- * rules, weights of the importance, quality), then the pre-analysis (start, reliability, shirts, overlay, heat map)
- * and the team metrics. Esc or ✕ closes it; the pulsantiera keys keep tagging meanwhile.
+ * «Impostazioni AI» (A4): a panel over the right column of Analisi, from both modes. On top at most six commands
+ * (profile, pre-analysis, proposals, quality, metrics, «Avanzate»), then the state of the pre-analysis; rules,
+ * weights and the controls of the pre-analysis under «Avanzate», closed at first and remembered. Esc or ✕ closes it;
+ * the pulsantiera keys keep tagging meanwhile.
  */
-export function AiSettings({ onClose, canPropose, proposing, hasProposals, onPropose, onRules, onWeights, events, team, book, benchmark, children }: SettingsProps) {
+export function AiSettings({ onClose, canPropose, proposing, hasProposals, onPropose, onRules, onWeights, events, team, book, benchmark, profile, profileChanged, start, status, advanced, metrics, checkEnds }: SettingsProps) {
   const [showQuality, setShowQuality] = useState(false);
+  const [open, setOpen] = useState(advancedOpen);
+  const [showMetrics, setShowMetrics] = useState(metricsShown);
+  const advancedRef = useRef<HTMLElement>(null);
+  const toggleAdvanced = (on = !open) => {
+    setOpen(on);
+    setAdvancedOpen(on);
+  };
+  const toggleMetrics = () => {
+    setShowMetrics(!showMetrics);
+    setMetricsShown(!showMetrics);
+  };
+  const metricsOn = showMetrics && !!metrics;
+  const showEnds = () => {
+    toggleAdvanced(true);
+    if (metricsOn) toggleMetrics();
+    requestAnimationFrame(() => advancedRef.current?.querySelector(".ai-minipitch, .ai-teams")?.scrollIntoView({ block: "nearest" }));
+  };
   // The comparison with imported data is computed once per opening of the window, not at every render.
   const [bench, setBench] = useState<{ rows: BenchmarkRow[] | null; loading: boolean }>({ rows: null, loading: false });
   const opened = useRef(0);
@@ -302,6 +344,12 @@ export function AiSettings({ onClose, canPropose, proposing, hasProposals, onPro
     return () => window.removeEventListener("keydown", onKey, true);
   }, []);
 
+  const proposeButton = (label: string, primary: boolean) => (
+    <button className={`btn sm${primary ? " primary" : ""}`} onClick={onPropose} disabled={!canPropose || proposing} title={canPropose ? "Le proposte dell'AI in attesa vengono rifatte; accettate, scartate e importate restano" : "Serve prima la pre-analisi AI"}>
+      {proposing ? "Calcolo le proposte…" : label}
+    </button>
+  );
+
   return (
     <div className="ai-settings" role="region" aria-label="Impostazioni AI">
       {showQuality && (
@@ -311,25 +359,58 @@ export function AiSettings({ onClose, canPropose, proposing, hasProposals, onPro
         <h3>Impostazioni AI</h3>
         <button className="btn ghost sm icon" onClick={onClose} title="Chiudi (Esc)" aria-label="Chiudi le impostazioni AI"><Icon icon={X} /></button>
       </div>
-      <section className="ai-settings-section">
-        <h4>Proposte</h4>
-        <div className="ai-settings-row">
-          <button className={`btn sm${hasProposals ? "" : " primary"}`} onClick={onPropose} disabled={!canPropose || proposing} title={canPropose ? "Le proposte dell'AI in attesa vengono rifatte; accettate, scartate e importate restano" : "Serve prima la pre-analisi AI (qui sotto)"}>
-            {proposing ? "Calcolo le proposte…" : hasProposals ? "Rifai le proposte" : "Proponi i tag"}
-          </button>
-          <button className="btn ghost bordered sm" onClick={onRules} title="Altezze, zone e durate con cui l'AI decide le fasi: le regole del profilo o di questa gara">
-            Regole…
-          </button>
-          <button className="btn ghost bordered sm" onClick={onWeights} title="Pesi dell'ordine per importanza dei tag importati: quanto contano esito, progressione, somiglianza tra clip…">
-            Pesi…
-          </button>
-          <button className="btn ghost bordered sm" onClick={openQuality} title="Quante proposte erano giuste, per tipo, e il confronto con gli eventi importati o ESPN">
-            Qualità AI…
-          </button>
+      <div className="ai-commands" aria-label="Comandi dell'AI">
+        <div className="ai-profile">
+          <span className="muted">Profilo</span>
+          {profile}
         </div>
-        {!canPropose && <p className="muted ai-note">Le proposte dell'AI nascono dalla pre-analisi: avviala qui sotto.</p>}
-      </section>
-      <section className="ai-settings-section">{children}</section>
+        {start}
+        {proposeButton(hasProposals ? "Rifai le proposte" : "Proponi i tag", !hasProposals && !profileChanged)}
+        <button className="btn ghost bordered sm" onClick={openQuality} title="Quante proposte erano giuste, per tipo, e il confronto con gli eventi importati o ESPN">
+          Qualità AI…
+        </button>
+        {metrics && (
+          <button id="ai-metrics" className={`btn ghost bordered sm${metricsOn ? " on" : ""}`} aria-pressed={metricsOn} onClick={toggleMetrics} title="La forma delle due squadre lungo la partita: altezza, ampiezza, compattezza">
+            Metriche di squadra
+          </button>
+        )}
+        <button id="ai-advanced" className={`btn ghost bordered sm${open ? " on" : ""}`} aria-expanded={open} aria-controls="ai-advanced-body" onClick={() => toggleAdvanced()} title="Regole, pesi, squadre per maglia, porte, rilevamenti, heat map">
+          Avanzate <Icon icon={open ? ChevronUp : ChevronDown} size={14} />
+        </button>
+      </div>
+      {profileChanged && hasProposals && (
+        <div className="notice ai-notice">
+          <span>Profilo cambiato: le proposte in attesa sono state fatte con le regole di prima.</span>
+          {proposeButton("Rifai le proposte", false)}
+        </div>
+      )}
+      {checkEnds && (
+        <div className="notice ai-notice">
+          <span className="warn-icon">Controlla squadre e porte: le maglie e la direzione d'attacco sono stimate.</span>
+          <button className="btn sm" onClick={showEnds}>Controlla</button>
+        </div>
+      )}
+      {!canPropose && <p className="muted ai-note">Le proposte dell'AI nascono dalla pre-analisi.</p>}
+      {metricsOn ? (
+        <section className="ai-settings-section">{metrics}</section>
+      ) : (
+        <>
+          <section className="ai-settings-section">{status}</section>
+          {open && (
+            <section id="ai-advanced-body" ref={advancedRef} className="ai-settings-section ai-advanced" aria-label="Avanzate">
+              <div className="ai-settings-row">
+                <button className="btn ghost bordered sm" onClick={onRules} title="Altezze, zone e durate con cui l'AI decide le fasi: le regole del profilo o di questa gara">
+                  Regole…
+                </button>
+                <button className="btn ghost bordered sm" onClick={onWeights} title="Pesi dell'ordine per importanza dei tag importati: quanto contano esito, progressione, somiglianza tra clip…">
+                  Pesi…
+                </button>
+              </div>
+              {advanced}
+            </section>
+          )}
+        </>
+      )}
     </div>
   );
 }
