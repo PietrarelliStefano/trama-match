@@ -52,8 +52,11 @@ def register(app: FastAPI, ctx: Context) -> None:
     @app.post("/api/reports/{report_id}/summary")
     def report_summary(report_id: str, body: SummaryIn) -> dict[str, Any]:
         _report(report_id)
+        unknown = [b for b in body.only or [] if b not in claude.SECTIONS]
+        if unknown:
+            raise HTTPException(422, f"Blocco del report sconosciuto: {unknown[0]}")
         try:
-            return claude.summarize(settings.home, body.facts)
+            return claude.summarize(settings.home, body.facts, only=body.only)
         except claude.ClaudeError as exc:
             raise HTTPException(502, str(exc)) from exc
 

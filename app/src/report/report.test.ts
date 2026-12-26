@@ -502,3 +502,36 @@ describe("composizione dei blocchi", () => {
     expect((f.analisi_dati as Record<string, unknown>).con_pre_analisi).toBe(1);
   });
 });
+
+// A7: the PDF stays the same for the same data. Written before A7 touched compose; the preview-only placeholders
+// must never reach these blocks.
+describe("blocchi dell'export (istantanea)", () => {
+  it("report di prova completo", () => {
+    const d = doc({ comments: { rosa: "Rosa giovane.", overview: "Pressa alto.", formazioni: "Sempre 4-3-3." }, notes: "Da rivedere i cross." });
+    const sps = defaultSetPieces({ plays: [], tags: [] }, d.squad!, []);
+    expect(blocks({ doc: d, computed: null, images: { logo: "data:image/png;base64,AA" }, setPieces: sps, today: "2026-11-14" })).toMatchSnapshot();
+  });
+  it("report senza commenti né note", () => {
+    const d = doc({ comments: {}, notes: "" });
+    expect(blocks({ doc: d, computed: null, images: {}, setPieces: null, today: "2026-11-14" })).toMatchSnapshot();
+  });
+});
+
+describe("segnaposto dell'anteprima (A7)", () => {
+  const flatAll = (bs: ReportBlock[]): ReportBlock[] => bs.flatMap((b) => (b.type === "columns" ? [b, ...b.items.flatMap(flatAll)] : b.type === "box" ? [b, ...flatAll(b.items)] : [b]));
+  it("solo con l'opzione: commenti e note vuoti diventano righe da cliccare, mai nell'export", () => {
+    const d = doc({ comments: { rosa: "Rosa giovane." }, notes: "" });
+    const input = { doc: d, computed: null, images: {}, setPieces: null, today: "2026-11-14" };
+    const plain = flatAll(blocks(input));
+    expect(plain.some((b) => b.type === "comment" && b.placeholder)).toBe(false);
+    const shown = flatAll(blocks(input, { placeholders: true }));
+    const refs = shown.filter((b) => b.type === "comment" && b.placeholder).map((b) => b.ref);
+    expect(refs).toContain("comment:overview");
+    expect(refs).toContain("comment:formazioni");
+    expect(refs).toContain("field:note:notes");
+    expect(refs).not.toContain("comment:rosa");
+    expect(shown.some((b) => b.type === "note" && b.ref === "field:overview:slots")).toBe(true);
+    // The export after a preview is still the plain one (the option does not stay on).
+    expect(flatAll(blocks(input))).toEqual(plain);
+  });
+});

@@ -1,0 +1,658 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`blocchi dell'export (istantanea) > report di prova completo 1`] = `
+[
+  {
+    "away": "AS Roma",
+    "away_color": "#123a5a",
+    "away_logo": undefined,
+    "home": "Parma",
+    "home_color": "",
+    "home_logo": undefined,
+    "lines": [
+      "Stagione 2026-27 · Serie A – 12ª giornata",
+      "Sabato 21 novembre 2026 – h.18.00",
+      "Stadio «Ennio Tardini», Parma",
+    ],
+    "type": "header",
+  },
+  {
+    "coach": "",
+    "color": "#123a5a",
+    "competition": "Serie A",
+    "logo": "data:image/png;base64,AA",
+    "matchday": "12ª Giornata",
+    "ref": "section:cover",
+    "season": "Stagione 2026-27",
+    "sections": [
+      {
+        "color": "#e8231f",
+        "label": "1 – ROSA E STATISTICHE",
+      },
+      {
+        "color": "#e46c0a",
+        "label": "2 – TEAM OVERVIEW",
+      },
+      {
+        "color": "#1fa04a",
+        "label": "3 – FORMAZIONI SCHIERATE",
+      },
+    ],
+    "stadium": "Stadio «Ennio Tardini», Parma",
+    "team": "AS Roma",
+    "title": "Team Report",
+    "type": "cover",
+    "when": "Sabato 21 novembre 2026 – h.18.00",
+  },
+  {
+    "color": "#e8231f",
+    "ref": "section:rosa",
+    "text": "1 - LA ROSA – 2026-27",
+    "type": "section",
+  },
+  {
+    "align": [
+      "center",
+      "left",
+      "center",
+      "center",
+      "center",
+      "center",
+      "center",
+      "center",
+      "center",
+      "center",
+      "center",
+      "center",
+    ],
+    "bold": [
+      1,
+    ],
+    "columns": [
+      "#",
+      "Giocatori",
+      "Nato il",
+      "Naz",
+      "Altezza",
+      "Piede",
+      "Pres",
+      "Gol",
+      "Min",
+      "Tiri p90",
+      "Assist p90",
+      "Falli sub. p90",
+    ],
+    "numbered": true,
+    "ref": "field:rosa:squad",
+    "rows": [
+      [
+        "99",
+        "Mile Svilar
+Portiere",
+        "27/ago/1999
+(27)",
+        "",
+        "1,88m",
+        "destro",
+        "10",
+        "0",
+        "900",
+        "0,00",
+        "0,00",
+        "0,00",
+      ],
+      [
+        "11",
+        "Artem Dovbyk
+Punta centrale",
+        "21/giu/1997
+(29)",
+        "",
+        "1,89m",
+        "sinistro",
+        "9",
+        "5",
+        "700",
+        "2,70",
+        "0,13",
+        "0,90",
+      ],
+    ],
+    "size": 8,
+    "style": "model",
+    "type": "table",
+    "widths": [
+      0.045,
+      0.2,
+      0.105,
+      0.06,
+      0.07,
+      0.075,
+      0.05,
+      0.05,
+      0.06,
+      0.085,
+      0.095,
+      0.105,
+    ],
+  },
+  {
+    "text": "Presenze, gol, minuti e valori per 90' nel campionato; per 90' solo con almeno 90 minuti. Fonti: ESPN.",
+    "type": "note",
+  },
+  {
+    "ref": "comment:rosa",
+    "text": "Rosa giovane.",
+    "type": "comment",
+  },
+  {
+    "type": "pagebreak",
+  },
+  {
+    "color": "#e46c0a",
+    "ref": "section:overview",
+    "text": "2 - TEAM OVERVIEW",
+    "type": "section",
+  },
+  {
+    "border": true,
+    "items": [
+      [
+        {
+          "items": [
+            {
+              "label": "Moduli (ultime gare)",
+              "text": "1-4-3-3",
+            },
+          ],
+          "ref": "field:overview:formation",
+          "type": "fields",
+        },
+      ],
+      [
+        {
+          "ref": "comment:overview",
+          "text": "Pressa alto.",
+          "type": "comment",
+        },
+      ],
+    ],
+    "type": "columns",
+    "widths": [
+      0.32,
+      0.68,
+    ],
+  },
+  {
+    "text": "Probabile formazione: servono le formazioni delle partite (Carica le ultime 5, oppure scrivile in «Formazioni»).",
+    "type": "note",
+  },
+  {
+    "type": "pagebreak",
+  },
+  {
+    "color": "#1fa04a",
+    "ref": "section:formazioni",
+    "text": "3 - FORMAZIONI SCHIERATE",
+    "type": "section",
+  },
+  {
+    "text": "Ultime formazioni: moduli e disposizioni (1 gara)",
+    "type": "subheading",
+  },
+  {
+    "align": [
+      "center",
+      "left",
+      "center",
+      "center",
+      "center",
+      "left",
+    ],
+    "bold": [
+      3,
+    ],
+    "columns": [
+      "Data",
+      "Partita",
+      "Ris.",
+      "Modulo",
+      "Avversario",
+      "Novità nell'undici rispetto alla gara prima",
+    ],
+    "ref": "field:formazioni:moduli",
+    "rows": [
+      [
+        "07/11/2026",
+        "Genoa (casa)",
+        "2-1 V",
+        "1-4-3-3",
+        "1-4-4-2",
+        "–",
+      ],
+    ],
+    "size": 8,
+    "style": "model",
+    "type": "table",
+    "widths": [
+      0.1,
+      0.25,
+      0.08,
+      0.11,
+      0.11,
+      0.35,
+    ],
+  },
+  {
+    "items": [
+      {
+        "label": "Moduli usati",
+        "text": "1-4-3-3",
+      },
+      {
+        "label": "Linea difensiva",
+        "text": "A 4 in 1 gara",
+      },
+    ],
+    "type": "fields",
+  },
+  {
+    "ref": "comment:formazioni",
+    "text": "Sempre 4-3-3.",
+    "type": "comment",
+  },
+  {
+    "text": "Undici iniziali, dalla gara più recente; la squadra attacca verso l'alto. Nella maglia il ruolo del posto, sotto numero e cognome.",
+    "type": "note",
+  },
+  {
+    "type": "pagebreak",
+  },
+  {
+    "color": "#c0262d",
+    "text": "AS Roma – Genoa 2-1",
+    "type": "section",
+  },
+  {
+    "text": "Serie A – 11ª giornata (07/11/2026) - S.d.g.: 1-4-3-3",
+    "type": "subheading",
+  },
+  {
+    "backgrounds": [
+      null,
+      "#eaf4fa",
+    ],
+    "border": true,
+    "items": [
+      [
+        {
+          "text": "Formazione non disponibile",
+          "type": "note",
+        },
+      ],
+      [
+        {
+          "items": [
+            {
+              "label": "Modulo",
+              "text": "1-4-3-3",
+            },
+            {
+              "label": "Modulo avversario",
+              "text": "1-4-4-2",
+            },
+            {
+              "label": "Cambi",
+              "text": "60° Shomurodov → Dovbyk
+62° Pellegrini → Dybala",
+            },
+          ],
+          "type": "fields",
+        },
+        {
+          "text": "Fonte: formazione iniziale ESPN. Nei cambi: chi entra → chi esce. A fine gara chi entra è disegnato al posto di chi esce (riquadro rosso): il modulo è quello iniziale.",
+          "type": "note",
+        },
+      ],
+    ],
+    "ref": "field:formazioni:match-0",
+    "type": "columns",
+    "valign": "middle",
+    "widths": [
+      0.37,
+      0.63,
+    ],
+  },
+  {
+    "items": [
+      {
+        "label": "Marcatori",
+        "text": "25° Dovbyk (R), 33° 9 (G), 60° Dybala [r] (R)",
+      },
+    ],
+    "type": "fields",
+  },
+  {
+    "text": "Note dell'analista",
+    "type": "subheading",
+  },
+  {
+    "ref": "field:note:notes",
+    "text": "Da rivedere i cross.",
+    "type": "paragraph",
+  },
+  {
+    "text": "Report del 14/11/2026. Fonti: ESPN.",
+    "type": "note",
+  },
+]
+`;
+
+exports[`blocchi dell'export (istantanea) > report senza commenti né note 1`] = `
+[
+  {
+    "away": "AS Roma",
+    "away_color": "#123a5a",
+    "away_logo": undefined,
+    "home": "Parma",
+    "home_color": "",
+    "home_logo": undefined,
+    "lines": [
+      "Stagione 2026-27 · Serie A – 12ª giornata",
+      "Sabato 21 novembre 2026 – h.18.00",
+      "Stadio «Ennio Tardini», Parma",
+    ],
+    "type": "header",
+  },
+  {
+    "coach": "",
+    "color": "#123a5a",
+    "competition": "Serie A",
+    "matchday": "12ª Giornata",
+    "ref": "section:cover",
+    "season": "Stagione 2026-27",
+    "sections": [
+      {
+        "color": "#e8231f",
+        "label": "1 – ROSA E STATISTICHE",
+      },
+      {
+        "color": "#e46c0a",
+        "label": "2 – TEAM OVERVIEW",
+      },
+      {
+        "color": "#1fa04a",
+        "label": "3 – FORMAZIONI SCHIERATE",
+      },
+    ],
+    "stadium": "Stadio «Ennio Tardini», Parma",
+    "team": "AS Roma",
+    "title": "Team Report",
+    "type": "cover",
+    "when": "Sabato 21 novembre 2026 – h.18.00",
+  },
+  {
+    "color": "#e8231f",
+    "ref": "section:rosa",
+    "text": "1 - LA ROSA – 2026-27",
+    "type": "section",
+  },
+  {
+    "align": [
+      "center",
+      "left",
+      "center",
+      "center",
+      "center",
+      "center",
+      "center",
+      "center",
+      "center",
+      "center",
+      "center",
+      "center",
+    ],
+    "bold": [
+      1,
+    ],
+    "columns": [
+      "#",
+      "Giocatori",
+      "Nato il",
+      "Naz",
+      "Altezza",
+      "Piede",
+      "Pres",
+      "Gol",
+      "Min",
+      "Tiri p90",
+      "Assist p90",
+      "Falli sub. p90",
+    ],
+    "numbered": true,
+    "ref": "field:rosa:squad",
+    "rows": [
+      [
+        "99",
+        "Mile Svilar
+Portiere",
+        "27/ago/1999
+(27)",
+        "",
+        "1,88m",
+        "destro",
+        "10",
+        "0",
+        "900",
+        "0,00",
+        "0,00",
+        "0,00",
+      ],
+      [
+        "11",
+        "Artem Dovbyk
+Punta centrale",
+        "21/giu/1997
+(29)",
+        "",
+        "1,89m",
+        "sinistro",
+        "9",
+        "5",
+        "700",
+        "2,70",
+        "0,13",
+        "0,90",
+      ],
+    ],
+    "size": 8,
+    "style": "model",
+    "type": "table",
+    "widths": [
+      0.045,
+      0.2,
+      0.105,
+      0.06,
+      0.07,
+      0.075,
+      0.05,
+      0.05,
+      0.06,
+      0.085,
+      0.095,
+      0.105,
+    ],
+  },
+  {
+    "text": "Presenze, gol, minuti e valori per 90' nel campionato; per 90' solo con almeno 90 minuti. Fonti: ESPN.",
+    "type": "note",
+  },
+  {
+    "type": "pagebreak",
+  },
+  {
+    "color": "#e46c0a",
+    "ref": "section:overview",
+    "text": "2 - TEAM OVERVIEW",
+    "type": "section",
+  },
+  {
+    "items": [
+      {
+        "label": "Moduli (ultime gare)",
+        "text": "1-4-3-3",
+      },
+    ],
+    "ref": "field:overview:formation",
+    "type": "fields",
+  },
+  {
+    "text": "Probabile formazione: servono le formazioni delle partite (Carica le ultime 5, oppure scrivile in «Formazioni»).",
+    "type": "note",
+  },
+  {
+    "type": "pagebreak",
+  },
+  {
+    "color": "#1fa04a",
+    "ref": "section:formazioni",
+    "text": "3 - FORMAZIONI SCHIERATE",
+    "type": "section",
+  },
+  {
+    "text": "Ultime formazioni: moduli e disposizioni (1 gara)",
+    "type": "subheading",
+  },
+  {
+    "align": [
+      "center",
+      "left",
+      "center",
+      "center",
+      "center",
+      "left",
+    ],
+    "bold": [
+      3,
+    ],
+    "columns": [
+      "Data",
+      "Partita",
+      "Ris.",
+      "Modulo",
+      "Avversario",
+      "Novità nell'undici rispetto alla gara prima",
+    ],
+    "ref": "field:formazioni:moduli",
+    "rows": [
+      [
+        "07/11/2026",
+        "Genoa (casa)",
+        "2-1 V",
+        "1-4-3-3",
+        "1-4-4-2",
+        "–",
+      ],
+    ],
+    "size": 8,
+    "style": "model",
+    "type": "table",
+    "widths": [
+      0.1,
+      0.25,
+      0.08,
+      0.11,
+      0.11,
+      0.35,
+    ],
+  },
+  {
+    "items": [
+      {
+        "label": "Moduli usati",
+        "text": "1-4-3-3",
+      },
+      {
+        "label": "Linea difensiva",
+        "text": "A 4 in 1 gara",
+      },
+    ],
+    "type": "fields",
+  },
+  {
+    "text": "Undici iniziali, dalla gara più recente; la squadra attacca verso l'alto. Nella maglia il ruolo del posto, sotto numero e cognome.",
+    "type": "note",
+  },
+  {
+    "type": "pagebreak",
+  },
+  {
+    "color": "#c0262d",
+    "text": "AS Roma – Genoa 2-1",
+    "type": "section",
+  },
+  {
+    "text": "Serie A – 11ª giornata (07/11/2026) - S.d.g.: 1-4-3-3",
+    "type": "subheading",
+  },
+  {
+    "backgrounds": [
+      null,
+      "#eaf4fa",
+    ],
+    "border": true,
+    "items": [
+      [
+        {
+          "text": "Formazione non disponibile",
+          "type": "note",
+        },
+      ],
+      [
+        {
+          "items": [
+            {
+              "label": "Modulo",
+              "text": "1-4-3-3",
+            },
+            {
+              "label": "Modulo avversario",
+              "text": "1-4-4-2",
+            },
+            {
+              "label": "Cambi",
+              "text": "60° Shomurodov → Dovbyk
+62° Pellegrini → Dybala",
+            },
+          ],
+          "type": "fields",
+        },
+        {
+          "text": "Fonte: formazione iniziale ESPN. Nei cambi: chi entra → chi esce. A fine gara chi entra è disegnato al posto di chi esce (riquadro rosso): il modulo è quello iniziale.",
+          "type": "note",
+        },
+      ],
+    ],
+    "ref": "field:formazioni:match-0",
+    "type": "columns",
+    "valign": "middle",
+    "widths": [
+      0.37,
+      0.63,
+    ],
+  },
+  {
+    "items": [
+      {
+        "label": "Marcatori",
+        "text": "25° Dovbyk (R), 33° 9 (G), 60° Dybala [r] (R)",
+      },
+    ],
+    "type": "fields",
+  },
+  {
+    "text": "Report del 14/11/2026. Fonti: ESPN.",
+    "type": "note",
+  },
+]
+`;

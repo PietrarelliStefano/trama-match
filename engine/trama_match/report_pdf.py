@@ -179,6 +179,8 @@ def _make_styles() -> dict[str, ParagraphStyle]:
                                      keepWithNext=1),
         "paragraph": ParagraphStyle("paragraph", parent=base, spaceAfter=6),
         "comment": ParagraphStyle("comment", parent=base, fontSize=f(10), leading=13.5, spaceBefore=3, spaceAfter=8),
+        # A7: an empty comment in the preview only (never sent by the export): grey, to be clicked.
+        "placeholder": ParagraphStyle("placeholder", parent=base, fontSize=f(9), leading=12, spaceBefore=3, spaceAfter=8, textColor=MUTED),
         # Notes and captions never under 7 pt.
         "note": ParagraphStyle("note", parent=base, fontSize=max(7.0, f(8)), leading=10, textColor=MUTED, spaceAfter=4),
         "cell": ParagraphStyle("cell", parent=base, fontSize=f(8.5), leading=10.5),
@@ -666,7 +668,7 @@ def _block(b: dict[str, Any], out: list[Any], avail: float, what: str, marks: li
             out.append(SubHeading(b["text"]))
     elif kind in ("heading", "paragraph", "note", "comment"):
         if b.get("text"):
-            out.append(_p(b["text"], kind))
+            out.append(_p(b["text"], "placeholder" if kind == "comment" and b.get("placeholder") else kind))
     elif kind == "fields":
         for item in b.get("items") or []:
             if isinstance(item, dict) and item.get("label"):

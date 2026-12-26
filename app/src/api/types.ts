@@ -717,7 +717,9 @@ type ReportBlockBody =
   | { type: "cover"; title: string; matchday: string; season: string; competition: string; logo?: string; team: string; color: string; coach: string; when: string; stadium: string; sections: { label: string; color: string }[] }
   | { type: "section"; text: string; color?: string }
   | { type: "band"; text: string; color?: string; width?: number }
-  | { type: "subheading" | "comment"; text: string }
+  | { type: "subheading"; text: string }
+  /** `placeholder`: an empty comment shown in the preview only (A7), never in the exported PDF. */
+  | { type: "comment"; text: string; placeholder?: boolean }
   | { type: "fields"; items: { label: string; text: string }[] }
   | { type: "table"; columns: string[]; rows: string[][]; widths?: number[]; style?: "model" | "plain" | "grid"; numbered?: boolean; align?: ("left" | "center" | "right")[]; size?: number; shade?: (string | null)[][]; bold?: number[] }
   | { type: "columns"; widths?: number[]; items: ReportBlock[][]; border?: boolean; backgrounds?: (string | null)[]; valign?: "top" | "middle" }

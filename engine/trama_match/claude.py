@@ -34,12 +34,13 @@ SECTIONS = {
     "inattive_contro": "Palle inattive contro: marcatura sui corner e sulle punizioni.",
 }
 
-SCHEMA = {
-    "type": "object",
-    "properties": {k: {"type": "string"} for k in SECTIONS},
-    "required": list(SECTIONS),
-    "additionalProperties": False,
-}
+def schema(only: list[str] | None = None) -> dict[str, Any]:
+    """The answer's JSON schema: every block, or only those asked (A7: one comment at a time)."""
+    keys = [k for k in SECTIONS if not only or k in only]
+    return {"type": "object", "properties": {k: {"type": "string"} for k in keys}, "required": keys, "additionalProperties": False}
+
+
+SCHEMA = schema()
 
 SYSTEM = """Sei l'assistente di un match analyst di calcio. Scrivi i commenti brevi che accompagnano le mappe e le tabelle di un report di squadra per lo staff tecnico (la squadra può essere quella dell'analista o un avversario), in italiano, con il lessico e il tono dell'analista: frasi dirette e concrete, come «Sviluppo dal basso parte principalmente da sinistra, dove il braccetto è spesso coinvolto per giocare poi in verticale» o «La squadra appare più vulnerabile sul proprio lato sinistro difensivo, sia nella progressione che negli ingressi in area concessi».
 
@@ -158,8 +159,9 @@ def key_status(home: Path) -> dict[str, Any]:
             "warning": FILE_WARNING if storage == "file" else ""}
 
 
-def summarize(home: Path, facts: dict[str, Any]) -> dict[str, Any]:
-    """One comment per block of the report (SECTIONS), from the facts the interface collected."""
+def summarize(home: Path, facts: dict[str, Any], only: list[str] | None = None) -> dict[str, Any]:
+    """One comment per block of the report (SECTIONS), or only for the blocks in `only`, from the facts the
+    interface collected."""
     key = get_key(home)
     if not key:
         raise ClaudeError("Chiave API di Anthropic non impostata: aggiungila nella pagina Report.")
@@ -169,8 +171,8 @@ def summarize(home: Path, facts: dict[str, Any]) -> dict[str, Any]:
     prompt = (
         "Dati del report di squadra (JSON):\n\n"
         + json.dumps(facts, ensure_ascii=False, indent=1)
-        + "\n\nScrivi un commento per ciascun blocco. "
-        + " ".join(f"{k}: {v}" for k, v in SECTIONS.items())
+        + ("\n\nScrivi un commento per ciascun blocco. " if not only else "\n\nScrivi il commento solo per questo blocco. ")
+        + " ".join(f"{k}: {v}" for k, v in SECTIONS.items() if not only or k in only)
     )
     try:
         with client.beta.messages.stream(
@@ -178,7 +180,7 @@ def summarize(home: Path, facts: dict[str, Any]) -> dict[str, Any]:
             max_tokens=16000,
             system=SYSTEM,
             messages=[{"role": "user", "content": prompt}],
-            output_config={"effort": "high", "format": {"type": "json_schema", "schema": SCHEMA}},
+            output_config={"effort": "high", "format": {"type": "json_schema", "schema": schema(only)}},
             # If the request is declined, Anthropic re-runs it on its recommended fallback model.
             betas=["server-side-fallback-2026-07-01"],
             fallbacks="default",

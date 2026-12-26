@@ -90,6 +90,7 @@ export function Select({ value, defaultValue, onChange, options, children, place
   stateRef.current = state;
   const button = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const opened = useRef<{ top: number; left: number } | null>(null);
   const [place, setPlace] = useState<CSSProperties>({});
   const base = useId();
   const listId = `${base}-list`;
@@ -109,6 +110,7 @@ export function Select({ value, defaultValue, onChange, options, children, place
   useLayoutEffect(() => {
     if (!state.open || !button.current) return;
     const r = button.current.getBoundingClientRect();
+    opened.current = { top: r.top, left: r.left };
     const below = window.innerHeight - r.bottom - 8;
     const above = r.top - 8;
     const want = Math.min(LIST_MAX, (list.current?.scrollHeight ?? LIST_MAX) + 2);
@@ -124,15 +126,21 @@ export function Select({ value, defaultValue, onChange, options, children, place
     document.getElementById(optionId(state.active))?.scrollIntoView({ block: "nearest" });
   });
 
-  // Click outside, scroll of the page or resize: closed without a change.
+  // Click outside, scroll of what holds it or resize: closed without a change.
   useEffect(() => {
     if (!state.open) return;
     const outside = (e: PointerEvent) => {
       const t = e.target as Node;
       if (!button.current?.contains(t) && !list.current?.contains(t)) close();
     };
+    // Only a scroll that moves the button closes it: a list beside it scrolling (the report's preview) does not.
     const scrolled = (e: Event) => {
-      if (!list.current?.contains(e.target as Node)) close();
+      const t = e.target;
+      if (list.current?.contains(t as Node)) return;
+      if (!(t === document || (t instanceof Node && button.current && t.contains(button.current)))) return;
+      // A scroll that leaves the button where it was (the list's own focus, a nudge of a pixel) keeps it open.
+      const r = button.current?.getBoundingClientRect();
+      if (!r || !opened.current || Math.abs(r.top - opened.current.top) > 1 || Math.abs(r.left - opened.current.left) > 1) close();
     };
     document.addEventListener("pointerdown", outside, true);
     window.addEventListener("scroll", scrolled, true);

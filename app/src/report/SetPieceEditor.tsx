@@ -8,7 +8,7 @@ type Side = "for" | "against";
 /** One item of a side after a change (stable callback: only the edited table is drawn again). */
 export type SetPieceChange = (side: Side, id: string, change: (it: SetPieceItem) => SetPieceItem) => void;
 
-const Item = memo(function Item({ it, side, hint, onChange }: { it: SetPieceItem; side: Side; hint: string; onChange: SetPieceChange }) {
+export const SetPieceItemEditor = memo(function Item({ it, side, hint, onChange }: { it: SetPieceItem; side: Side; hint: string; onChange: SetPieceChange }) {
   // Row headers are labels, read whole; the pencil turns one into a field to rename it.
   const [renaming, setRenaming] = useState<number | null>(null);
   const put = (change: (x: SetPieceItem) => SetPieceItem) => onChange(side, it.id, change);
@@ -68,7 +68,7 @@ export const SetPieceColumn = memo(function SetPieceColumn({ title, side, items,
   return (
     <div className="report-sp-col">
       <h4>{title}</h4>
-      {items.map((it) => <Item key={it.id} it={it} side={side} hint={it.id === "jumpers" && !hasSquad ? "Carica la rosa per i suggerimenti" : ""} onChange={onChange} />)}
+      {items.map((it) => <SetPieceItemEditor key={it.id} it={it} side={side} hint={it.id === "jumpers" && !hasSquad ? "Carica la rosa per i suggerimenti" : ""} onChange={onChange} />)}
     </div>
   );
 });

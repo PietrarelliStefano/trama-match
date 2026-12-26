@@ -106,6 +106,14 @@ def test_summary_without_key_and_with_a_fake_client(client, monkeypatch):
     assert sent["model"] == "claude-opus-5-5" and sent["fallbacks"] == "default"
     assert sent["output_config"]["format"]["type"] == "json_schema"
     assert "Napoli" in sent["messages"][0]["content"]
+    # A7: one comment at a time, only that block in the schema and in the request.
+    answer = {"overview": "Sistema fisso."}
+    out = client.post(f"/api/reports/{rid}/summary", json={"facts": {"squadra": "Napoli"}, "only": ["overview"]}).json()
+    assert out["overview"] == "Sistema fisso." and "rosa" not in out
+    assert sent["output_config"]["format"]["schema"]["required"] == ["overview"]
+    assert "rosa:" not in sent["messages"][0]["content"] and "overview:" in sent["messages"][0]["content"]
+    bad = client.post(f"/api/reports/{rid}/summary", json={"facts": {}, "only": ["nessuno"]})
+    assert bad.status_code == 422 and "sconosciuto" in bad.json()["detail"]
 
 
 def test_report_list_tells_reports_apart_and_preview_pages(client):
@@ -131,3 +139,12 @@ def test_report_list_tells_reports_apart_and_preview_pages(client):
     assert client.post("/api/reports/nope/preview", json={"blocks": []}).status_code == 404
     # The preview file goes away with the report.
     assert client.delete(f"/api/reports/{rid}").status_code == 204
+
+
+def test_placeholder_comment_is_drawn_grey_only_when_marked(tmp_path):
+    """A7: the preview's empty comments ("placeholder") use their own style; a normal comment is unchanged."""
+    from trama_match import report_pdf
+
+    flows = report_pdf.flowables([{"type": "comment", "text": "Commento vuoto: clic per scriverlo", "placeholder": True},
+                                  {"type": "comment", "text": "Pressa alto."}])
+    assert [f.style.name for f in flows] == ["placeholder", "comment"]

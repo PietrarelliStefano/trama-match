@@ -27,6 +27,8 @@ Chi scrive un'etichetta, un avviso o un titolo usa queste; il codice resta in in
 | **Prepara**, **Analisi**, **Montaggio**, **Report** | Gara (come pagina), Editor, Export | I quattro passi di una gara (A1, ⌘1…⌘4). «Gara» resta l'oggetto; la sua pagina iniziale è «Prepara» («in Prepara», «Prepara › Dati esterni»). |
 | **Disegna** / **Dettagli** | modalità disegno, editor grafico, proprietà | «Disegna» nel Montaggio: video grande, strumenti e barra rapida (A5). «Dettagli» apre lì tutte le impostazioni della grafica. |
 | **Profilo** (delle regole) | preset, configurazione, modello | Insieme di valori delle Regole dell'AI con un nome: «Predefinito», «Professionisti», «Femminile», «Dilettanti» o uno fatto dall'analista. Ogni gara ne usa uno (A4). |
+| **Pannello del blocco** | inspector, proprietà, scheda | Nel report, a destra dell'anteprima: i pochi campi del blocco cliccato (un commento, la probabile formazione, una voce delle palle inattive…) o l'elenco dei blocchi della sezione (A7). |
+| **Tutti i campi** / **Solo i campi** | modulo completo, modifica avanzata | «Tutti i campi»: il modulo intero della sezione al posto del pannello. «Solo i campi»: lo stesso a tutta larghezza, senza anteprima (A7). |
 | **Avanzate** | esperto, opzioni, altro | In «Impostazioni AI», ciò che serve per tarare: Regole, Pesi e i controlli della pre-analisi. Chiuso di base (A4). |
 | **Essenziale** / **Completa** | base/avanzata, semplice/esperto | I due livelli della pulsantiera (A3). I tasti funzionano in entrambi. |
 | **sottofase** | sotto-codice, variante | Riaggressione, Blocco medio…: si sceglie nella clip o in «Ultimi tag» («sottofase da scegliere»). |

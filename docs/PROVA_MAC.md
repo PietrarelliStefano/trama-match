@@ -285,6 +285,19 @@ Per queste prove apri un montaggio della gara A (o creane uno nuovo con tre o qu
 - **Deve succedere**: in `Dati/fasi.json` ci sono i tre profili di partenza, senza valori; le proposte rifatte con «Femminile» sono uguali a quelle del profilo di base.
 - **Se va storto**: schermata e il file `Dati/fasi.json`.
 
+### 14i. Report modificabile sull'anteprima (A7)
+- **File**: un report con le ultime partite caricate (anche senza rosa).
+- **Passi**:
+  1. Apri il report: indice a sinistra, anteprima al centro, pannello a destra.
+  2. Nella pagina della sezione 2 clicca «Commento vuoto: clic per scriverlo» e scrivi una frase: il campo resta attivo mentre la pagina si rigenera e la frase compare nella pagina.
+  3. Clicca la probabile formazione e cambia il sistema: la pagina si aggiorna con il nuovo sistema.
+  4. Con la chiave di Anthropic: «Scrivi con Claude» sul commento della sezione 3; poi «Riscrivi con Claude» e «Annulla» nell'avviso: torna il testo di prima.
+  5. «Tutti i campi», poi «Solo i campi» nell'intestazione: il modulo completo a tutta larghezza; «Mostra anteprima» torna come prima.
+  6. Restringi la finestra sotto i 1200 px: le schede «Modifica / Anteprima»; un clic su un blocco porta a «Modifica».
+  7. Esporta il PDF.
+- **Deve succedere**: il PDF esportato non ha segnaposto («Commento vuoto…»); trascinando il divisore la larghezza del pannello resta alla riapertura.
+- **Se va storto**: schermata, il PDF e `trama-match.log`.
+
 ---
 
 ## La notte
@@ -368,5 +381,6 @@ Copiala in un messaggio e riempila; per ogni ❌ aggiungi quello che chiede la p
 | 14f | Elenchi e azione ambra | | |
 | 14g | Disegna nel Montaggio | | |
 | 14h | Impostazioni AI e profili | | |
+| 14i | Report modificabile sull'anteprima | | |
 | 15 | Coda della notte | | |
 | 16–20 | Script (facoltativi) | | |

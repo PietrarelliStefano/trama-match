@@ -14,12 +14,14 @@ interface Props {
   computed: Computed | null;
   /** A change to one match of the report. */
   onChange: (index: number, change: (m: ReportMatch) => ReportMatch) => void;
+  /** A7: only this match (the panel of a block clicked in the preview). */
+  only?: number;
 }
 
 const withCurrent = (current: string) => (current && !FORMATIONS.includes(current) ? [current, ...FORMATIONS] : FORMATIONS);
 
 /** «Formazioni» of the report: per match the formation, the opponents' one and the eleven, all to be corrected or written by hand. */
-export function LineupsEditor({ doc, computed, onChange }: Props) {
+export function LineupsEditor({ doc, computed, onChange, only }: Props) {
   const [open, setOpen] = useState<number | null>(null);
   const squad = doc.squad ?? [];
   if (!doc.matches.length) return <p className="muted">Nessuna partita: caricale in «Squadra e partite».</p>;
@@ -33,6 +35,7 @@ export function LineupsEditor({ doc, computed, onChange }: Props) {
   return (
     <div className="report-lineups" data-field="moduli">
       {doc.matches.map((m, i) => {
+        if (only != null && i !== only) return null;
         const sheet = m.sheet;
         const shapes = m.project_id ? computed?.shapes[m.project_id] : undefined;
         const has = !!sheet && starters(sheet).length >= MIN_STARTERS;
