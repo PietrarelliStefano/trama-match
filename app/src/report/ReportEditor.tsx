@@ -10,7 +10,7 @@ import { LineupsEditor } from "./LineupsEditor";
 import { keepEdited, sheetFromRoster } from "./sheets";
 import { reportImages } from "./images";
 import { dayAfter, findProject, matchesFromProjects, sideOf } from "./inputs";
-import { DEFAULT_SPLIT, MIN_FORM, MIN_PREVIEW, NARROW_WIDTH, splitAt } from "./layout";
+import { DEFAULT_SPLIT, MIN_FORM, MIN_PREVIEW, NARROW_WIDTH, PANEL_WIDTH, panelWidthAt, splitAt } from "./layout";
 import { autoName, isAutoName, withAutoName } from "./listing";
 import { mergeSquad, seasonOf } from "./model";
 import { sameTeam as sameName } from "./names";
@@ -18,7 +18,9 @@ import type { Target } from "./pageMap";
 import { PagedPreview, pdfTexts } from "./PagedPreview";
 import { EDITOR_SECTIONS, missingAdvice, neighbour, sectionStatuses, STATE_LABEL, type EditorSection, type SectionStatus } from "./sections";
 import { defaultSetPieces } from "./setPieces";
-import { SetPieceColumn, type SetPieceChange } from "./SetPieceEditor";
+import { SetPieceColumn, SetPieceItemEditor, type SetPieceChange } from "./SetPieceEditor";
+import { panelKey, panelOf, sectionBlocks, sectionPanel, type BlockPanel } from "./blockPanel";
+import { notify } from "../lib/notify";
 import { SquadEditor, type SquadChange } from "./SquadEditor";
 import type { WorkerIn, WorkerOut } from "./report.worker";
 import { DateField } from "../components/DateField";
@@ -38,6 +40,7 @@ const write = (key: string, value: string) => {
 };
 const SPLIT_KEY = "trama-match.report.split";
 const HIDDEN_KEY = "trama-match.report.previewHidden";
+const PANEL_KEY = "trama-match.report.panelWidth";
 
 interface EditorProps {
   initial: ReportDoc;
@@ -99,6 +102,9 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
   const [espnLeagues, setEspnLeagues] = useState<{ id: string; name: string }[]>([]);
   // One part of the report open at a time; the preview follows it, and a click on a page comes back here.
   const [section, setSection] = useState<EditorSection>(() => (initial.matches.length || initial.squad?.length ? "cover" : "setup"));
+  // A7: what the panel beside the preview shows (a block, a section's list, or «Tutti i campi»).
+  const [panel, setPanel] = useState<BlockPanel>(() => sectionPanel(initial.matches.length || initial.squad?.length ? "cover" : "setup"));
+  const [panelPx, setPanelPx] = useState(() => Number(read(PANEL_KEY)) || PANEL_WIDTH);
   const [follow, setFollow] = useState(0);
   const [focus, setFocus] = useState<{ field?: string; n: number } | null>(null);
   const [split, setSplit] = useState(() => Number(read(SPLIT_KEY)) || DEFAULT_SPLIT);
@@ -302,6 +308,27 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
     }
   };
 
+  /** A7: Claude writes one comment only; over a text, «Annulla» in the notice puts the old one back. */
+  const writeOne = async (id: string) => {
+    setBusy(`claude:${id}`);
+    setError("");
+    const before = doc.comments?.[id] ?? "";
+    try {
+      const out = (await api.reportSummary(doc.id, facts(view, computed), [id])) as unknown as Record<string, unknown>;
+      const text = typeof out[id] === "string" ? (out[id] as string).trim() : "";
+      if (!text) {
+        notify("Claude non ha trovato abbastanza dati per questo commento.");
+        return;
+      }
+      patch((d) => ({ comments: { ...d.comments, [id]: text }, summary_at: new Date().toISOString() }));
+      if (before.trim()) notify("Commento riscritto da Claude", { action: { label: "Annulla", run: () => patch((d) => ({ comments: { ...d.comments, [id]: before } })) } });
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy("");
+    }
+  };
+
   const exportPdf = async () => {
     setBusy("pdf");
     setError("");
@@ -330,16 +357,23 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
   // Index → the preview goes to that part. A page of the preview → the form opens the part, on the field clicked.
   const open = useCallback((id: EditorSection) => {
     setSection(id);
+    setPanel(sectionPanel(id));
     setFollow((n) => n + 1);
     setFocus((f) => ({ n: (f?.n ?? 0) + 1 }));
+  }, []);
+  /** A block chosen from a section's list (or clicked): its fields, focused. */
+  const choose = useCallback((p: BlockPanel, field?: string) => {
+    setSection(p.section);
+    // The same block again keeps the panel as it is: what is being written stays.
+    setPanel((old) => (panelKey(old) === panelKey(p) ? old : p));
+    setFocus((f) => ({ field, n: (f?.n ?? 0) + 1 }));
   }, []);
   const narrowRef = useRef(narrow);
   narrowRef.current = narrow;
   const onPick = useCallback((t: Target) => {
-    setSection(t.section);
     if (narrowRef.current) setTab("edit");
-    setFocus((f) => ({ field: t.field, n: (f?.n ?? 0) + 1 }));
-  }, []);
+    choose(panelOf(t), t.field);
+  }, [choose]);
   useEffect(() => {
     if (!focus) return;
     const form = formRef.current;
@@ -352,7 +386,9 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
       const at = form.querySelector<HTMLElement>(`[data-field="${focus.field.replace(/"/g, "")}"]`);
       if (!at) return;
       const control = at.matches("input, textarea, select") ? at : at.querySelector<HTMLElement>("input:not([type=checkbox]), textarea, select") ?? at;
-      at.scrollIntoView({ block: "center" });
+      // In the panel of a block the fields start at the top: scrolled only as much as needed, so the controls above
+      // the one focused stay where a click finds them.
+      at.scrollIntoView({ block: form.classList.contains("report-block") ? "nearest" : "center" });
       control.focus({ preventScroll: true });
       at.classList.add("report-flash");
       setTimeout(() => at.classList.remove("report-flash"), 1400);
@@ -361,13 +397,20 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
   }, [focus, tab]);
 
   // The divider between form and preview: dragged, or ← → when it has the focus; double click = back to the start.
+  // A7: the panel is on the right, so its width is what lies right of the divider.
   const dragTo = (clientX: number) => {
     const r = paneRef.current?.getBoundingClientRect();
-    if (r) setSplit(splitAt(clientX - r.left, r.width));
+    if (!r) return;
+    if (allFields) setSplit(splitAt(r.right - clientX, r.width));
+    else setPanelPx(panelWidthAt(r.right - clientX, r.width));
   };
   const keepSplit = (v: number) => {
     setSplit(v);
     write(SPLIT_KEY, String(v));
+  };
+  const keepPanel = (v: number) => {
+    setPanelPx(v);
+    write(PANEL_KEY, String(v));
   };
 
   const gameTeams = [project.home_name, project.away_name].filter(Boolean);
@@ -377,6 +420,8 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
   hasDataRef.current = hasData;
   const showForm = !narrow || tab === "edit";
   const showPreview = narrow ? tab === "preview" : !hidden;
+  // «Tutti i campi»: the whole form of the section (also «Solo i campi», the preview hidden).
+  const allFields = panel.kind === "all" || (!narrow && hidden);
   const meta = EDITOR_SECTIONS.find((s) => s.id === section)!;
   const advice = computing ? "" : missingAdvice(section, { doc, computed, setPieces: shownSetPieces });
   const inPdf = (["rosa", "overview", "dati", "formazioni", "inattive"] as string[]).includes(section) ? (section as ReportSection) : null;
@@ -525,6 +570,108 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
     );
   }
 
+  const form = (
+    <div className="report-form" ref={formRef}>
+      {allFields && panel.kind !== "all" ? null : allFields && !["setup", "cover"].includes(section) && (
+        <div className="report-all-bar">
+          <span className="muted">Tutti i campi</span>
+          <button className="btn ghost sm" onClick={() => setPanel(sectionPanel(section))} title="Torna ai blocchi della sezione">Chiudi tutti i campi</button>
+        </div>
+      )}
+      <section className="report-sec report-panel" aria-label={meta.title}>
+        <header className="report-panel-head">
+          <h3>{meta.number ? `${meta.number} · ` : ""}{meta.title}</h3>
+          <span className={`report-state ${statuses[section].state}${statuses[section].state === "todo" ? " warn-icon" : ""}`}>{statuses[section].text}</span>
+          {inPdf && (
+            <label className="report-include">
+              <input type="checkbox" checked={doc.sections?.[inPdf] !== false} onChange={(e) => patch((d) => ({ sections: { ...d.sections!, [inPdf]: e.target.checked } }))} /> nel PDF
+            </label>
+          )}
+        </header>
+        {body}
+      </section>
+      <div className="report-step">
+        {prev ? <button className="btn ghost bordered sm" onClick={() => open(prev)}><Icon icon={ChevronLeft} /> {EDITOR_SECTIONS.find((s) => s.id === prev)!.label}</button> : <span />}
+        {next && <button className="btn ghost bordered sm" onClick={() => open(next)}>{EDITOR_SECTIONS.find((s) => s.id === next)!.label} <Icon icon={ChevronRight} /></button>}
+      </div>
+    </div>
+  );
+
+  // A7: the few fields of the block clicked in the preview, or the list of a section's blocks.
+  let blockFields: React.ReactNode = null;
+  if (panel.kind === "comment") {
+    const id = panel.id;
+    const has = !!doc.comments?.[id]?.trim();
+    const why = !claude?.configured ? "Serve la chiave API di Anthropic (sezione 3, Analisi dati)" : !doc.matches.length ? "Carica prima le gare" : "";
+    blockFields = (
+      <>
+        {comment(id, panel.label)}
+        <div className="report-actions">
+          <button className="btn sm" onClick={() => void writeOne(id)} disabled={!!why || busy.startsWith("claude")} title={why || "A Claude vanno solo conteggi e numeri, mai i video"}>
+            {busy === `claude:${id}` ? "Claude sta scrivendo…" : has ? "Riscrivi con Claude" : "Scrivi con Claude"}
+          </button>
+          {why && <span className="muted">{why}</span>}
+        </div>
+      </>
+    );
+  } else if (panel.kind === "xi" || panel.kind === "absences") {
+    blockFields = <OverviewEditor doc={doc} auto={autoXI} onChange={(overview) => patch({ overview })} part={panel.kind} />;
+  } else if (panel.kind === "setpiece") {
+    const it = shownSetPieces?.[panel.side].find((x) => x.id === panel.id);
+    blockFields = it
+      ? <SetPieceItemEditor it={it} side={panel.side} hint={it.id === "jumpers" && !doc.squad?.length ? "Carica la rosa per i suggerimenti" : ""} onChange={changeSetPiece} />
+      : <p className="muted">Questa voce non c'è più: apri tutti i campi della sezione.</p>;
+  } else if (panel.kind === "match") {
+    blockFields = <LineupsEditor doc={doc} computed={computed} onChange={changeMatch} only={panel.index} />;
+  } else if (panel.kind === "notes") {
+    blockFields = (
+      <textarea className="input report-notes" data-field="notes" value={doc.notes} onChange={(e) => patch({ notes: e.target.value })} placeholder="Osservazioni tue: entrano in fondo al PDF e Claude le tiene in conto." />
+    );
+  } else if (panel.kind === "section") {
+    const list = sectionBlocks(section, doc, shownSetPieces);
+    blockFields = (
+      <>
+        {advice && <p className="notice">{advice}</p>}
+        <p className="muted">Clicca un blocco nell'anteprima, o scegli qui.</p>
+        <ul className="report-block-list">
+          {list.map((b) => (
+            <li key={panelKey(b)}>
+              <button className="btn ghost sm report-block-item" onClick={() => (b.kind === "all" ? setPanel(b) : choose(b))}>
+                {b.label}{b.kind === "comment" && !doc.comments?.[b.id]?.trim() && <span className="muted"> · vuoto</span>}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </>
+    );
+  }
+  const blockPanelView = (
+    <div className="report-form report-block" ref={formRef} key={panelKey(panel)}>
+      <section className="report-panel" aria-label={panel.label}>
+        <header className="report-panel-head">
+          <h3>{panel.kind === "section" ? `${meta.number ? `${meta.number} · ` : ""}${meta.title}` : panel.label}</h3>
+          {panel.kind === "section" ? (
+            <span className={`report-state ${statuses[section].state}${statuses[section].state === "todo" ? " warn-icon" : ""}`}>{statuses[section].text}</span>
+          ) : (
+            <span className="muted">{meta.number ? `${meta.number} · ` : ""}{meta.title}</span>
+          )}
+          {panel.kind === "section" && inPdf && (
+            <label className="report-include">
+              <input type="checkbox" checked={doc.sections?.[inPdf] !== false} onChange={(e) => patch((d) => ({ sections: { ...d.sections!, [inPdf]: e.target.checked } }))} /> nel PDF
+            </label>
+          )}
+        </header>
+        <div className="report-block-body">{blockFields}</div>
+      </section>
+      <div className="report-step">
+        {panel.kind !== "section" ? <button className="btn ghost bordered sm" onClick={() => setPanel(sectionPanel(section))}><Icon icon={ChevronLeft} /> {meta.label}</button> : <span />}
+        <button id="report-all-fields" className="btn ghost bordered sm" onClick={() => setPanel({ kind: "all", section, label: meta.title })} title="Il modulo completo della sezione">Tutti i campi</button>
+      </div>
+    </div>
+  );
+  const right = allFields ? form : blockPanelView;
+  const rightWidth = allFields ? `clamp(${MIN_FORM}px, ${split * 100}%, calc(100% - ${MIN_PREVIEW}px - 10px))` : `${panelPx}px`;
+
   return (
     <div className="report-main">
       <div className="report-head">
@@ -537,8 +684,9 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
             <button role="tab" aria-selected={tab === "preview"} className={`btn sm${tab === "preview" ? " on" : ""}`} onClick={() => { setTab("preview"); setFollow((n) => n + 1); }}>Anteprima</button>
           </div>
         ) : (
-          <button className="btn ghost bordered sm" aria-pressed={hidden} onClick={() => { setHidden(!hidden); write(HIDDEN_KEY, hidden ? "0" : "1"); if (hidden) setFollow((n) => n + 1); }}>
-            {hidden ? "Mostra anteprima" : "Nascondi anteprima"}
+          <button className={`btn ghost bordered sm${hidden ? " on" : ""}`} aria-pressed={hidden} onClick={() => { setHidden(!hidden); write(HIDDEN_KEY, hidden ? "0" : "1"); if (hidden) setFollow((n) => n + 1); }}
+            title={hidden ? "Torna all'anteprima con il pannello del blocco" : "Tutti i campi della sezione a tutta larghezza, senza anteprima"}>
+            {hidden ? "Mostra anteprima" : "Solo i campi"}
           </button>
         )}
         {!hasData && <span className="hint report-reason">Carica prima i dati.</span>}
@@ -550,43 +698,7 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
 
       <div className="report-body">
         <SectionIndex current={section} statuses={statuses} computing={computing} onOpen={open} />
-        <div className={`report-pane${showForm && showPreview ? "" : " single"}`} ref={paneRef} style={{ ["--split" as string]: `${split * 100}%`, ["--min-form" as string]: `${MIN_FORM}px`, ["--min-preview" as string]: `${MIN_PREVIEW}px` }}>
-          {showForm && (
-            <div className="report-form" ref={formRef}>
-              <section className="report-sec report-panel" aria-label={meta.title}>
-                <header className="report-panel-head">
-                  <h3>{meta.number ? `${meta.number} · ` : ""}{meta.title}</h3>
-                  <span className={`report-state ${statuses[section].state}${statuses[section].state === "todo" ? " warn-icon" : ""}`}>{statuses[section].text}</span>
-                  {inPdf && (
-                    <label className="report-include">
-                      <input type="checkbox" checked={doc.sections?.[inPdf] !== false} onChange={(e) => patch((d) => ({ sections: { ...d.sections!, [inPdf]: e.target.checked } }))} /> nel PDF
-                    </label>
-                  )}
-                </header>
-                {body}
-              </section>
-              <div className="report-step">
-                {prev ? <button className="btn ghost bordered sm" onClick={() => open(prev)}><Icon icon={ChevronLeft} /> {EDITOR_SECTIONS.find((s) => s.id === prev)!.label}</button> : <span />}
-                {next && <button className="btn ghost bordered sm" onClick={() => open(next)}>{EDITOR_SECTIONS.find((s) => s.id === next)!.label} <Icon icon={ChevronRight} /></button>}
-              </div>
-            </div>
-          )}
-          {showForm && showPreview && (
-            <div
-              className="report-divider" role="separator" aria-orientation="vertical" aria-label="Larghezza di modulo e anteprima" tabIndex={0}
-              title="Trascina per allargare il modulo o l'anteprima (doppio clic: torna all'inizio)"
-              onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); e.preventDefault(); }}
-              onPointerMove={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) dragTo(e.clientX); }}
-              onPointerUp={(e) => { e.currentTarget.releasePointerCapture(e.pointerId); write(SPLIT_KEY, String(split)); }}
-              onDoubleClick={() => keepSplit(DEFAULT_SPLIT)}
-              onKeyDown={(e) => {
-                const r = paneRef.current?.getBoundingClientRect();
-                if (!r || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
-                e.preventDefault();
-                keepSplit(splitAt(split * r.width + (e.key === "ArrowLeft" ? -24 : 24), r.width));
-              }}
-            />
-          )}
+        <div className={`report-pane${showForm && showPreview ? "" : " single"}`} ref={paneRef} style={{ ["--right" as string]: rightWidth }}>
           {showPreview && (hasData ? (
             <PagedPreview reportId={doc.id} input={input} section={section} follow={follow} onPick={onPick} />
           ) : (
@@ -595,6 +707,25 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
               <span>Qui compare il report pagina per pagina, come sarà nel PDF.</span>
             </div>
           ))}
+          {showForm && showPreview && (
+            <div
+              className="report-divider" role="separator" aria-orientation="vertical" aria-label="Larghezza di anteprima e pannello" tabIndex={0}
+              title="Trascina per allargare l'anteprima o il pannello (doppio clic: torna all'inizio)"
+              onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); e.preventDefault(); }}
+              onPointerMove={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) dragTo(e.clientX); }}
+              onPointerUp={(e) => { e.currentTarget.releasePointerCapture(e.pointerId); if (allFields) write(SPLIT_KEY, String(split)); else write(PANEL_KEY, String(panelPx)); }}
+              onDoubleClick={() => (allFields ? keepSplit(DEFAULT_SPLIT) : keepPanel(PANEL_WIDTH))}
+              onKeyDown={(e) => {
+                const r = paneRef.current?.getBoundingClientRect();
+                if (!r || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
+                e.preventDefault();
+                const step = e.key === "ArrowLeft" ? 24 : -24;
+                if (allFields) keepSplit(splitAt(split * r.width + step, r.width));
+                else keepPanel(panelWidthAt(panelPx + step, r.width));
+              }}
+            />
+          )}
+          {showForm && right}
         </div>
       </div>
     </div>
@@ -654,7 +785,8 @@ function NextMatchEditor({ doc, onChange }: { doc: ReportDoc; onChange: (n: Repo
   );
 }
 
-function OverviewEditor({ doc, auto, onChange }: { doc: ReportDoc; auto: ReturnType<typeof probableXI>; onChange: (o: NonNullable<ReportDoc["overview"]>) => void }) {
+/** The overview's fields; `part` (A7, the panel of a block) shows only the probable eleven or only the absences. */
+function OverviewEditor({ doc, auto, onChange, part }: { doc: ReportDoc; auto: ReturnType<typeof probableXI>; onChange: (o: NonNullable<ReportDoc["overview"]>) => void; part?: "xi" | "absences" }) {
   const ov = doc.overview!;
   const slots = ov.slots ?? auto?.slots ?? [];
   const squad = doc.squad ?? [];
@@ -663,6 +795,7 @@ function OverviewEditor({ doc, auto, onChange }: { doc: ReportDoc; auto: ReturnT
   const formations = [...new Set([auto?.formation, ...FORMATIONS].filter((x): x is string => !!x))];
   return (
     <div className="report-overview">
+      {part !== "absences" && <>
       <div className="report-actions" data-field="formation">
         <label className="field"><span>Sistema</span>
           <Select className="select sm" value={ov.formation || auto?.formation || ""} onChange={(value) => patch({ formation: value, slots: null })}>
@@ -691,11 +824,14 @@ function OverviewEditor({ doc, auto, onChange }: { doc: ReportDoc; auto: ReturnT
         </table>
       )}
       <datalist id="report-squad-names">{squad.map((r) => <option key={r.name} value={r.name} />)}</datalist>
-      <div className="report-grid three" data-field="absences">
+      </>}
+      {part !== "xi" && (
+      <div className={`report-grid${part ? "" : " three"}`} data-field="absences">
         <label className="field"><span>Infortunati</span><textarea className="input" rows={2} value={ov.injured} onChange={(e) => patch({ injured: e.target.value })} /></label>
         <label className="field"><span>Squalificati</span><textarea className="input" rows={2} value={ov.suspended} onChange={(e) => patch({ suspended: e.target.value })} /></label>
         <label className="field"><span>Dubbi</span><textarea className="input" rows={2} value={ov.doubts} onChange={(e) => patch({ doubts: e.target.value })} /></label>
       </div>
+      )}
     </div>
   );
 }

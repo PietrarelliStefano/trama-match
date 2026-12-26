@@ -325,7 +325,7 @@ export const api = {
     return data as ReportPreviewInfo;
   },
   reportPreviewPageUrl: (id: string, page: number, version: string, width = 1240) => `/api/reports/${enc(id)}/preview/${page}?width=${width}&v=${enc(version)}`,
-  reportSummary: (id: string, facts: unknown) => request<ReportSummary>("POST", `/api/reports/${enc(id)}/summary`, { facts }),
+  reportSummary: (id: string, facts: unknown, only?: string[]) => request<ReportSummary>("POST", `/api/reports/${enc(id)}/summary`, { facts, ...(only ? { only } : {}) }),
 
   browse: (path?: string, kind: "video" | "data" | "archive" = "video") =>
     request<FsListing>("GET", `/api/fs?kind=${kind}${path ? `&path=${enc(path)}` : ""}`),

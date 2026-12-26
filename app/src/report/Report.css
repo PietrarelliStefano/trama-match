@@ -174,7 +174,8 @@
 .report-state.missing { color: var(--danger); }
 
 /* Form | divider | preview: the form takes its share (--split), both keep a usable width. */
-.report-pane { display: grid; grid-template-columns: clamp(min(var(--min-form), 100%), var(--split), max(var(--min-form), 100% - var(--min-preview) - 10px)) 10px minmax(0, 1fr); min-height: 0; min-width: 0; }
+/* A7: the preview in the middle, the panel (a block, a section, or «Tutti i campi») on the right. */
+.report-pane { display: grid; grid-template-columns: minmax(0, 1fr) 10px var(--right, 380px); min-height: 0; min-width: 0; }
 .report-pane.single { grid-template-columns: minmax(0, 1fr); }
 .report-form { overflow: auto; min-height: 0; min-width: 0; display: grid; gap: 8px; align-content: start; padding-right: 4px; }
 .report-panel { min-width: 0; }
@@ -242,3 +243,10 @@
 .report-lineup-note { margin: 0; font-size: var(--fs-sm); }
 .report-lineup-place { width: 4.5em; }
 .report-lineup .report-lineup-num { width: 4em; min-width: 0; }
+
+/* A7: the panel of a block. */
+.report-block .report-panel-head h3 { font: var(--font-section); }
+.report-block-body { display: grid; gap: 10px; min-width: 0; }
+.report-block-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.report-block-item { width: 100%; justify-content: flex-start; text-align: left; }
+.report-all-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

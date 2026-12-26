@@ -40,6 +40,9 @@ export const PagedPreview = memo(function PagedPreview({ reportId, input, sectio
   const [width, setWidth] = useState(0);
   const scroller = useRef<HTMLDivElement>(null);
   const hasInfo = useRef(false);
+  // A7: the place in view (page and height on it), kept when the column changes width (the panel beside it opens,
+  // closes, is dragged): the same scroll offset on taller pages would show another place.
+  const anchor = useRef<{ page: number; frac: number } | null>(null);
 
   useEffect(() => {
     if (fallback) return;
@@ -47,7 +50,7 @@ export const PagedPreview = memo(function PagedPreview({ reportId, input, sectio
     setPending(true);
     const timer = setTimeout(async () => {
       try {
-        const res = await api.reportPreview(reportId, { blocks: buildBlocks(input), ...pdfTexts(input.doc.team) }, control.signal);
+        const res = await api.reportPreview(reportId, { blocks: buildBlocks(input, { placeholders: true }), ...pdfTexts(input.doc.team) }, control.signal);
         if (control.signal.aborted) return;
         hasInfo.current = true;
         setInfo(res);
@@ -73,7 +76,15 @@ export const PagedPreview = memo(function PagedPreview({ reportId, input, sectio
     if (!el) return;
     const measure = () => setWidth(Math.min(1800, Math.max(600, Math.ceil((Math.min(el.clientWidth, 900) * (window.devicePixelRatio || 1)) / 300) * 300)));
     measure();
-    const ro = new ResizeObserver(measure);
+    let lastWidth = el.clientWidth;
+    const ro = new ResizeObserver(() => {
+      if (el.clientWidth !== lastWidth && anchor.current) {
+        const page = el.querySelector<HTMLElement>(`[data-page="${anchor.current.page}"]`);
+        if (page) el.scrollTop = page.offsetTop + anchor.current.frac * page.offsetHeight;
+      }
+      lastWidth = el.clientWidth;
+      measure();
+    });
     ro.observe(el);
     return () => ro.disconnect();
   }, [fallback]);
@@ -107,6 +118,8 @@ export const PagedPreview = memo(function PagedPreview({ reportId, input, sectio
     let page = 1;
     for (const p of el.querySelectorAll<HTMLElement>("[data-page]")) if (p.offsetTop <= line) page = Number(p.dataset.page);
     setCurrent(page);
+    const top = el.querySelector<HTMLElement>(`[data-page="${page}"]`);
+    if (top && top.offsetHeight) anchor.current = { page, frac: (el.scrollTop - top.offsetTop) / top.offsetHeight };
   }, []);
 
   const busy = useCallback((on: boolean) => setLoading((n) => Math.max(0, n + (on ? 1 : -1))), []);
@@ -115,7 +128,7 @@ export const PagedPreview = memo(function PagedPreview({ reportId, input, sectio
     if (target) onPick(target);
   }, [marks, onPick]);
 
-  const fallbackBlocks = useMemo(() => (fallback ? buildBlocks(input) : null), [fallback, input]);
+  const fallbackBlocks = useMemo(() => (fallback ? buildBlocks(input, { placeholders: true }) : null), [fallback, input]);
   if (fallbackBlocks) {
     return (
       <div className="report-pages-col">

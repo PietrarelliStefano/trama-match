@@ -38,6 +38,20 @@ async function api(method, url, body) {
   return res.status === 204 ? null : res.json();
 }
 
+// A7: the marks of the last report preview of each page (where the blocks are drawn), and how many came.
+const previewsOf = new WeakMap();
+function watchPreviews(page) {
+  const seen = { marks: [], count: 0 };
+  previewsOf.set(page, seen);
+  page.on("response", async (res) => {
+    if (res.request().method() !== "POST" || !res.ok() || !/\/api\/reports\/[^/]+\/preview$/.test(new URL(res.url()).pathname)) return;
+    try {
+      seen.marks = (await res.json()).marks ?? seen.marks;
+      seen.count++;
+    } catch { /* the page went away */ }
+  });
+}
+
 async function ready() {
   for (let i = 0; i < 100; i++) {
     try {
@@ -182,6 +196,7 @@ try {
     const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 });
     const page = await ctx.newPage();
     watch(page, suffix);
+    watchPreviews(page);
     for (const [name, hash] of pages) {
       await page.goto(`${base}/${hash}`);
       await page.waitForLoadState("networkidle");
@@ -202,6 +217,68 @@ try {
         }
       }
       await shot(page, `${name}-${suffix}`);
+      if (name === "07-report" && width >= 1280) {
+        // A7: the comment of section 2 and the probable eleven changed from the preview, never opening «Tutti i campi».
+        const tag = (t) => `07-report-${suffix}: ${t}`;
+        try {
+          const report = (await api("GET", "/api/reports")).find((r) => r.matches?.length) ?? (await api("GET", "/api/reports"))[0];
+          const seen = previewsOf.get(page);
+          const clickRef = async (ref) => {
+            for (let i = 0; i < 40 && !seen.marks.some((m) => m.ref === ref); i++) {
+              // The marks come with the next preview: nudge it by opening the section from the index.
+              if (i === 0) await page.locator(".report-index-item", { hasText: "Team overview" }).first().click();
+              await page.waitForTimeout(250);
+            }
+            const m = seen.marks.find((k) => k.ref === ref);
+            if (!m) throw new Error(`nell'anteprima manca il blocco ${ref}`);
+            const img = page.locator(`img[alt="Pagina ${m.page} del report"]`);
+            await img.scrollIntoViewIfNeeded();
+            const box = await img.boundingBox();
+            await page.mouse.click(box.x + box.width * (m.x + m.w / 2), box.y + box.height * (m.y + m.h / 2));
+            await page.waitForTimeout(400);
+          };
+          const text = `Pressa alto con la punta (${suffix}).`;
+          await clickRef("comment:overview");
+          const area = page.locator('.report-block textarea[data-field="comment:overview"]');
+          if (!(await area.count())) throw new Error("il clic sul commento non apre il pannello del blocco");
+          await area.fill("");
+          await area.focus();
+          const before = seen.count;
+          await page.keyboard.type(text, { delay: 15 });
+          for (let i = 0; i < 40 && seen.count === before; i++) await page.waitForTimeout(250);
+          await page.waitForTimeout(800);
+          const kept = await page.evaluate(() => document.activeElement?.getAttribute("data-field"));
+          if (seen.count === before) problems.push(tag("l'anteprima non si rigenera dopo il commento"));
+          if (kept !== "comment:overview") problems.push(tag(`l'anteprima che si rigenera toglie il fuoco al commento (${kept})`));
+          if ((await area.inputValue()) !== text) problems.push(tag("il testo del commento si è perso mentre l'anteprima si rigenerava"));
+          await shot(page, `07c-report-commento-${suffix}`);
+          const want = suffix === "1280" ? "4-4-2" : "3-5-2";
+          await clickRef("field:overview:slots");
+          const system = page.locator('.report-block [data-field="formation"] [role=combobox]').first();
+          if (!(await system.count())) throw new Error("il clic sulla probabile formazione non apre i suoi campi");
+          await system.click();
+          await page.locator(".tsel-list .tsel-option", { hasText: `1-${want}` }).first().click();
+          await page.waitForTimeout(600);
+          await shot(page, `07d-report-formazione-${suffix}`);
+          if (await page.locator(".report-all-bar").count()) problems.push(tag("si è aperto «Tutti i campi»"));
+          await page.getByText("Salvato", { exact: true }).first().waitFor({ timeout: 10000 }).catch(() => {});
+          await page.waitForTimeout(1200);
+          const saved = await api("GET", `/api/reports/${report.id}`);
+          if (saved.comments?.overview !== text) problems.push(tag("il commento della sezione 2 non è nel report salvato"));
+          if (saved.overview?.formation !== want) problems.push(tag(`la probabile formazione salvata è «${saved.overview?.formation}» invece di «${want}»`));
+          await page.locator("#report-all-fields").click();
+          await page.waitForTimeout(500);
+          await shot(page, `07e-report-tutti-i-campi-${suffix}`);
+          if (suffix === "1280") {
+            await page.setViewportSize({ width: 1100, height: 800 });
+            await page.waitForTimeout(600);
+            await shot(page, `07f-report-schede-1100`);
+            await page.setViewportSize({ width, height });
+          }
+        } catch (e) {
+          problems.push(tag(e.message.split("\n")[0]));
+        }
+      }
       if (name.startsWith("02")) {
         // A2: one amber action at most, and the list (or the summary) with the player without scrolling.
         const check = await page.evaluate(() => {

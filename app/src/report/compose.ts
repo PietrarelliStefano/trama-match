@@ -122,9 +122,14 @@ export function squadTable(rows: SquadRow[], day: string): ReportBlock {
   return { ...table, columns: without(table.columns), widths: without(table.widths!).map((w) => w / scale), align: without(table.align!), rows: table.rows.map(without) };
 }
 
+/** A7: while `blocks` composes the preview with placeholders (never for the export). */
+let placeholders = false;
+export const PLACEHOLDER_TEXT = "Commento vuoto: clic per scriverlo";
+
 function comment(doc: ReportDoc, id: string): ReportBlock[] {
   const text = doc.comments?.[id]?.trim();
-  return text ? [{ type: "comment", text, ref: `comment:${id}` }] : [];
+  if (text) return [{ type: "comment", text, ref: `comment:${id}` }];
+  return placeholders ? [{ type: "comment", text: PLACEHOLDER_TEXT, ref: `comment:${id}`, placeholder: true }] : [];
 }
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
@@ -265,7 +270,21 @@ export function headerLines(doc: ReportDoc): string[] {
   ].filter(Boolean);
 }
 
-export function blocks({ doc, computed, images, setPieces, today }: ComposeInput): ReportBlock[] {
+/**
+ * The blocks of the report. With `placeholders` (the preview only, A7) an empty comment, the missing probable
+ * eleven and empty notes become grey lines with their `ref`, to be clicked; the export never asks for them, so the
+ * PDF is the same as before for the same data.
+ */
+export function blocks(input: ComposeInput, opts: { placeholders?: boolean } = {}): ReportBlock[] {
+  placeholders = !!opts.placeholders;
+  try {
+    return composeBlocks(input);
+  } finally {
+    placeholders = false;
+  }
+}
+
+function composeBlocks({ doc, computed, images, setPieces, today }: ComposeInput): ReportBlock[] {
   const printed = printedSections({ doc, computed, images, setPieces });
   const on = (id: ReportSection) => printed.includes(id);
   // Numbered as printed: a section left out does not leave a hole in the index.
@@ -322,7 +341,7 @@ export function blocks({ doc, computed, images, setPieces, today }: ComposeInput
     if (words.length) out.push({ type: "columns", widths: [0.32, 0.68], border: true, items: [[system], words] });
     else if (system.items.length) out.push(system);
     if (images.overview) out.push({ type: "image", src: images.overview, width: 0.86, ref: "field:overview:slots" });
-    else out.push({ type: "note", text: "Probabile formazione: servono le formazioni delle partite (Carica le ultime 5, oppure scrivile in «Formazioni»)." });
+    else out.push({ type: "note", text: "Probabile formazione: servono le formazioni delle partite (Carica le ultime 5, oppure scrivile in «Formazioni»).", ...(placeholders ? { ref: "field:overview:slots" } : {}) });
     const absences = [{ label: "Infortunati", text: ov.injured }, { label: "Squalificati", text: ov.suspended }, { label: "Dubbi", text: ov.doubts }].filter((f) => f.text?.trim());
     if (absences.length) out.push({ type: "fields", ref: "field:overview:absences", items: absences });
   }
@@ -529,6 +548,7 @@ export function blocks({ doc, computed, images, setPieces, today }: ComposeInput
     }
   }
   if (doc.notes?.trim()) out.push({ type: "subheading", text: "Note dell'analista" }, { type: "paragraph", text: doc.notes, ref: "field:note:notes" });
+  else if (placeholders) out.push({ type: "comment", text: "Note dell'analista: clic per scriverle", ref: "field:note:notes", placeholder: true });
   const sources = [...new Set([...(doc.sources ?? []), ...(doc.squad_info?.sources ?? [])])];
   out.push({ type: "note", text: `Report del ${dateIt(today)}. Fonti: ${sources.join(", ") || "–"}${z?.analysed ? `; video: ${z.analysed} gar${z.analysed === 1 ? "a" : "e"} con pre-analisi AI` : ""}.${Object.keys(doc.comments ?? {}).length && doc.summary_at ? " Commenti proposti da Claude (Anthropic) e rivisti dall'analista." : ""}` });
   return out;

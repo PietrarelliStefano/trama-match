@@ -243,6 +243,8 @@ class LineupImportIn(BaseModel):
 
 class SummaryIn(BaseModel):
     facts: dict[str, Any]
+    # A7: only these blocks (ids of claude.SECTIONS), for «Scrivi con Claude» on one comment; None = all.
+    only: list[str] | None = Field(default=None, max_length=20)
 
 
 class PdfIn(BaseModel):
