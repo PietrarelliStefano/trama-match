@@ -8,6 +8,10 @@ project.rules_overrides).
 File format (version 2):
     {"version": 2, "default": "<id>", "profiles": [{"id": "<id>", "name": "<nome>", "values": {...}}]}
 The first format was the differences alone, flat ({"lineLowM": 30}): read as one profile «Predefinito».
+
+Starting profiles (A4): «Professionisti», «Femminile», «Dilettanti», all with the defaults (`values: {}`), added
+once on the first read without `"starters": 1`; from then on they are profiles like the others (renamed, deleted,
+never added again).
 """
 
 from __future__ import annotations
@@ -27,6 +31,7 @@ MAX_VALUES = 60
 MAX_PROFILES = 50
 MAX_NAME = 60
 ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
+STARTERS = (("professionisti", "Professionisti"), ("femminile", "Femminile"), ("dilettanti", "Dilettanti"))
 
 
 class RulesError(ValueError):
@@ -77,7 +82,10 @@ def normalize(raw: Any) -> tuple[dict[str, Any], bool]:
         default = raw.get("default")
         if default not in seen_ids:
             default = profiles[0]["id"]
-        return {"version": VERSION, "default": default, "profiles": profiles}, False
+        out = {"version": VERSION, "default": default, "profiles": profiles}
+        if raw.get("starters"):
+            out["starters"] = 1
+        return out, False
     if isinstance(raw, dict):
         # The first format: the differences of the one set of rules of the installation.
         try:
@@ -121,7 +129,22 @@ def validate(doc: Any) -> dict[str, Any]:
     default = doc.get("default")
     if default not in ids:
         raise RulesError("Il profilo predefinito non esiste")
-    return {"version": VERSION, "default": default, "profiles": out}
+    # Whatever the interface sent, the starting profiles were added already (it read them before saving).
+    return {"version": VERSION, "default": default, "profiles": out, "starters": 1}
+
+
+def with_starters(doc: dict[str, Any]) -> dict[str, Any]:
+    """The starting profiles that are missing (by id or name), as many as fit, and the mark that they were added."""
+    ids = {p["id"] for p in doc["profiles"]}
+    names = {p["name"].casefold() for p in doc["profiles"]}
+    for pid, name in STARTERS:
+        if len(doc["profiles"]) >= MAX_PROFILES:
+            break
+        if pid in ids or name.casefold() in names:
+            continue
+        doc["profiles"].append({"id": pid, "name": name, "values": {}})
+    doc["starters"] = 1
+    return doc
 
 
 class ProfileStore:
@@ -142,8 +165,11 @@ class ProfileStore:
         except (FileNotFoundError, json.JSONDecodeError, UnicodeDecodeError):
             raw = None
         doc, old = normalize(raw)
+        if not doc.get("starters"):
+            doc = with_starters(doc)
+            old = True
         if old:
-            # Migrated once, on the first read: from now on the file is in the new format.
+            # Migrated once, on the first read: from now on the file is in the new format, with the starting profiles.
             try:
                 self._write(doc)
             except OSError:

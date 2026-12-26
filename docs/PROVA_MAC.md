@@ -274,6 +274,17 @@ Per queste prove apri un montaggio della gara A (o creane uno nuovo con tre o qu
 - **Deve succedere**: in Disegna niente bin, inspector e timeline; le cinque frecce restano sul fermo per tutta la sua durata; uscendo la testina è dov'era e le frecce sono nella timeline; ⌘Z le toglie una alla volta.
 - **Se va storto**: schermata della pagina.
 
+### 14h. Impostazioni AI e profili (A4)
+- **File**: la gara di sempre, con la pre-analisi fatta.
+- **Passi**:
+  1. In Analisi apri «Impostazioni AI»: in alto profilo, pre-analisi, proposte, Qualità AI, Metriche e «Avanzate».
+  2. Apri «Avanzate», chiudi Trama Match e riaprilo: «Avanzate» è ancora aperto.
+  3. Scegli il profilo «Femminile»: compare l'avviso per rifare le proposte.
+  4. In Prepara apri «Regole AI»: dice «Femminile»; «Apri le regole…» porta alla finestra Regole.
+  5. Rimetti il profilo di prima.
+- **Deve succedere**: in `Dati/fasi.json` ci sono i tre profili di partenza, senza valori; le proposte rifatte con «Femminile» sono uguali a quelle del profilo di base.
+- **Se va storto**: schermata e il file `Dati/fasi.json`.
+
 ---
 
 ## La notte
@@ -356,5 +367,6 @@ Copiala in un messaggio e riempila; per ogni ❌ aggiungi quello che chiede la p
 | 14e | Rose e ultime formazioni | | |
 | 14f | Elenchi e azione ambra | | |
 | 14g | Disegna nel Montaggio | | |
+| 14h | Impostazioni AI e profili | | |
 | 15 | Coda della notte | | |
 | 16–20 | Script (facoltativi) | | |

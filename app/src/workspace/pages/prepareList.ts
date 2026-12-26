@@ -7,13 +7,13 @@
  *   primaryItem(items)      // the item whose action is the one amber button of the page
  *
  * Only «Video» and «Calcio d'inizio» block: without them there is nothing to analyse. Rosters missing are a
- * warning, logos and colours and the optional data only say what is there.
+ * warning, logos and colours, the rules profile of the AI and the optional data only say what is there.
  */
 import { PART_LABELS, type Project, type Video } from "../../api/types";
 import { formatTime } from "../../lib/format";
 import type { GaraTab } from "../../screens/workStatus";
 
-export type PrepareId = "video" | "kickoff" | "match" | "look" | "extra";
+export type PrepareId = "video" | "kickoff" | "match" | "look" | "rules" | "extra";
 /** `todo`: blocking and missing; `warn`: missing without blocking; `info`: only says what is there. */
 export type PrepareState = "done" | "todo" | "running" | "warn" | "info";
 export type PrepareActionKind = "add-video" | "find-video" | "retry-video" | "set-kickoff" | "open-video" | "find-match";
@@ -48,6 +48,8 @@ export interface PrepareExtras {
   imports: string[];
   /** The link to the Trama suite: null while not known. */
   trama: boolean | null;
+  /** A4: the rules profile of the match in one line (`profileLine`); null while not read. */
+  rules?: string | null;
 }
 
 type MatchVideo = Pick<Video, "id" | "part" | "ready" | "missing" | "proxy_status" | "proxy_progress" | "kickoff_offset" | "second_half" | "fps">;
@@ -135,6 +137,11 @@ export function lookItem(project: MatchProject): PrepareItem {
   };
 }
 
+/** A4: which rules the AI proposes with on this match. Only says it: «Predefinito» is a fine answer. */
+export function rulesItem(extras: PrepareExtras): PrepareItem {
+  return { id: "rules", title: "Regole dell'AI", blocking: false, tab: "regole", state: "info", line: `Profilo: ${extras.rules ?? "…"}` };
+}
+
 export function extraItem(extras: PrepareExtras): PrepareItem {
   const data = extras.imports.length ? `Dati esterni: ${extras.imports.join(", ")}` : "Nessun dato esterno";
   const trama = extras.trama == null ? "" : extras.trama ? " · Trama collegata" : " · Trama non collegata";
@@ -147,6 +154,7 @@ export function prepareItems(project: MatchProject, rosters: Rosters, extras: Pr
     kickoffItem(project.videos, openVideoId),
     matchItem(project, rosters, extras),
     lookItem(project),
+    rulesItem(extras),
     extraItem(extras),
   ];
 }

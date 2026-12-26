@@ -37,25 +37,57 @@ def two_profiles() -> dict:
     }
 
 
+STARTERS = [{"id": "professionisti", "name": "Professionisti", "values": {}},
+            {"id": "femminile", "name": "Femminile", "values": {}},
+            {"id": "dilettanti", "name": "Dilettanti", "values": {}}]
+
+
+def stored(doc: dict) -> dict:
+    """What a saved set of profiles reads back as: the starting profiles were added already."""
+    return {**doc, "starters": 1}
+
+
 def test_old_flat_file_becomes_one_profile_and_is_rewritten(client, home: Path):
     (home / "fasi.json").write_text(json.dumps({"lineLowM": 31, "minScore": 0.6}), encoding="utf-8")
     doc = client.get("/api/settings/phase-profiles").json()
     assert doc == {"version": 2, "default": "predefinito",
-                   "profiles": [{"id": "predefinito", "name": "Predefinito", "values": {"lineLowM": 31, "minScore": 0.6}}]}
+                   "profiles": [{"id": "predefinito", "name": "Predefinito", "values": {"lineLowM": 31, "minScore": 0.6}}, *STARTERS],
+                   "starters": 1}
     assert json.loads((home / "fasi.json").read_text(encoding="utf-8")) == doc   # migrated on the first read
     # The first route still answers with the default profile's differences, for an older interface still open.
     assert client.get("/api/settings/phases").json() == {"lineLowM": 31, "minScore": 0.6}
 
 
-def test_without_a_file_there_is_one_empty_profile(client):
+def test_without_a_file_there_is_the_default_and_the_starting_profiles(client):
     assert client.get("/api/settings/phase-profiles").json() == {
-        "version": 2, "default": "predefinito", "profiles": [{"id": "predefinito", "name": "Predefinito", "values": {}}]}
+        "version": 2, "default": "predefinito", "profiles": [{"id": "predefinito", "name": "Predefinito", "values": {}}, *STARTERS],
+        "starters": 1}
+
+
+def test_starting_profiles_come_once_and_a_deleted_one_never_comes_back(client, home: Path):
+    first = client.get("/api/settings/phase-profiles").json()
+    assert [p["id"] for p in first["profiles"]] == ["predefinito", "professionisti", "femminile", "dilettanti"]
+    first["profiles"] = [p for p in first["profiles"] if p["id"] != "femminile"]
+    first["profiles"][1]["name"] = "Serie B"
+    assert client.put("/api/settings/phase-profiles", json=first).status_code == 200
+    again = client.get("/api/settings/phase-profiles").json()
+    assert [p["name"] for p in again["profiles"]] == ["Predefinito", "Serie B", "Dilettanti"]
+    assert again["starters"] == 1
+
+
+def test_a_profile_with_a_starting_name_is_kept_as_it_is(client, home: Path):
+    home.mkdir(parents=True, exist_ok=True)
+    (home / "fasi.json").write_text(json.dumps({"version": 2, "default": "mio", "profiles": [
+        {"id": "mio", "name": "femminile", "values": {"lineLowM": 28}}]}), encoding="utf-8")
+    doc = client.get("/api/settings/phase-profiles").json()
+    assert doc["profiles"] == [{"id": "mio", "name": "femminile", "values": {"lineLowM": 28}}, STARTERS[0], STARTERS[2]]
+    assert json.loads((home / "fasi.json").read_text(encoding="utf-8"))["starters"] == 1
 
 
 def test_profiles_round_trip_and_old_route_writes_the_default_profile(client, home: Path):
     doc = two_profiles()
-    assert client.put("/api/settings/phase-profiles", json=doc).json() == doc
-    assert client.get("/api/settings/phase-profiles").json() == doc
+    assert client.put("/api/settings/phase-profiles", json=doc).json() == stored(doc)
+    assert client.get("/api/settings/phase-profiles").json() == stored(doc)
     assert client.get("/api/settings/phases").json() == {"lineHighM": 50, "fillLabels": False}
     assert client.put("/api/settings/phases", json={"lineHighM": 52}).json() == {"lineHighM": 52}
     saved = client.get("/api/settings/phase-profiles").json()
@@ -79,7 +111,7 @@ def test_bad_profiles_are_refused_and_change_nothing(client, change, message):
     change(bad)
     answer = client.put("/api/settings/phase-profiles", json=bad)
     assert answer.status_code == 422 and message in answer.json()["detail"]
-    assert client.get("/api/settings/phase-profiles").json() == two_profiles()
+    assert client.get("/api/settings/phase-profiles").json() == stored(two_profiles())
     with pytest.raises(RulesError):
         validate(bad)
 

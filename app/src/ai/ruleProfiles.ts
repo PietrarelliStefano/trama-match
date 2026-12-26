@@ -243,3 +243,21 @@ export function withImported(settings: RulesSettings, name: string, values: Part
   const profile: RulesProfile = { id: newProfileId(settings, unique), name: unique, values };
   return { settings: { ...settings, profiles: [...settings.profiles, profile] }, profile };
 }
+
+/**
+ * The profile a new match starts from (A4): a women's competition starts from «Femminile», if the analyst kept it
+ * (by id, or a profile with that name), everything else from the installation's default (""). Wired to «Nuova gara»
+ * once the competitions know their gender (D2).
+ */
+export function startingProfile(gender: "men" | "women" | "" | undefined, settings: RulesSettings): string {
+  if (gender !== "women") return "";
+  const women = settings.profiles.find((p) => p.id === "femminile") ?? settings.profiles.find((p) => sameName(p.name, "Femminile"));
+  return women && women.id !== settings.default ? women.id : "";
+}
+
+/** «Professionisti» or «Professionisti · 2 valori di questa gara»: what a match uses, in one line (Prepara, AI). */
+export function profileLine(settings: RulesSettings, match: MatchRules | null | undefined): string {
+  const eff = effectiveRules(settings, match);
+  const n = Object.keys(eff.overrides).length;
+  return n ? `${eff.profile.name} · ${n === 1 ? "1 valore" : `${n} valori`} di questa gara` : eff.profile.name;
+}

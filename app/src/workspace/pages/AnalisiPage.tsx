@@ -24,7 +24,8 @@ import { isConfirmed, keyForCode, openMoment, pressEvent, pressMoment, resize, t
 import { Timeline } from "../../analysis/Timeline";
 import { VideoPlayer, type PlayerHandle } from "../../components/VideoPlayer";
 import { AiPanel, AiSettings, teamColors } from "../../ai/AiPanel";
-import { AiViews, MetricsPanel } from "../../ai/MetricsPanel";
+import { MetricsPanel } from "../../ai/MetricsPanel";
+import { ProfileSelect } from "../../ai/ProfileSelect";
 import { DetectionOverlay } from "../../ai/DetectionOverlay";
 import { HeatmapDialog } from "../../ai/HeatmapDialog";
 import { useVideoAnalysis } from "../../ai/useVideoAnalysis";
@@ -148,7 +149,14 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
     setAiOpen(false);
   }, [setMode]);
   // The «next step» of the match can ask for a view (e.g. «Rivedere» when there are proposals waiting).
-  useAnalisiView((view) => (view === "ai" ? setAiOpen(true) : chooseMode(view)));
+  useAnalisiView((view) => {
+    if (view === "ai") setAiOpen(true);
+    else if (view === "rules") {
+      // Prepara › «Regole dell'AI» › «Apri le regole…».
+      setAiOpen(true);
+      setDialog("rules");
+    } else chooseMode(view);
+  });
   // Tags made in this session, oldest first: the «Ultimi tag» of «Taggare».
   const recent = useRef<string[]>([]);
   const [proposalId, setProposalId] = useState<string | null>(null);
@@ -161,6 +169,8 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
   // The rules of the proposals: profiles of the installation (Dati/fasi.json) + this match's choice (project.rules_*).
   // Everything that proposes on this match uses `rules` (effectiveRules), never a profile alone.
   const [ruleSettings, setRuleSettings] = useState<RulesSettings>(emptySettings);
+  // A4: the profile was changed from «Impostazioni AI» while AI proposals were waiting (they used the other one).
+  const [profileChanged, setProfileChanged] = useState(false);
   const rules = useMemo(() => effectiveRules(ruleSettings, project).rules, [ruleSettings, project.rules_profile, project.rules_overrides]); // eslint-disable-line react-hooks/exhaustive-deps
   const [showDetections, setShowDetections] = useState(false);
   const [view, setView] = useState<"video" | "top" | "side">("video");
@@ -548,6 +558,7 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
   const [proposing, setProposing] = useState(false);
   const proposeRun = useRef(0);
   const makeProposals = async (withRules: PhaseRules = rules) => {
+    setProfileChanged(false);
     if (!proposalInput) return;
     const run = ++proposeRun.current;
     const forVideo = video.id;
@@ -618,6 +629,18 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
     a.href = url;
     a.download = `${project.home_name}-${project.away_name}_${formatTime(t).replace(/:/g, "-")}.png`.replace(/\s+/g, "_");
     a.click();
+  };
+  const aiPanelProps = {
+    project,
+    analysis,
+    overlay: showDetections,
+    onOverlay: setShowDetections,
+    teamRight,
+    onTeamRight: setTeamRight,
+    teamName: teamNames[team],
+    onHeatmap: () => setDialog("heatmap"),
+    getTime,
+    secondHalf: video.second_half,
   };
   const switchTeam = async () => onChange(await api.updateProject(project.id, { analysis_team: opponent }));
   // The menu bar (Analisi).
@@ -788,26 +811,26 @@ function Tagger({ project, team, video, ready, onVideo, onChange }: TaggerProps)
               team={team}
               book={book}
               benchmark={benchmarkImported}
-            >
-              <AiViews
-                metrics={proposalInput && (
-                  <MetricsPanel source={proposalInput} load={readMetrics} rules={rules} video={video} team={team} names={teamNames} colors={colors} events={matchEvents} getTime={getTime} onSeek={(t) => player.current?.seek(t)} />
-                )}
-              >
-                <AiPanel
-                  project={project}
-                  analysis={analysis}
-                  overlay={showDetections}
-                  onOverlay={setShowDetections}
-                  teamRight={teamRight}
-                  onTeamRight={setTeamRight}
-                  teamName={teamNames[team]}
-                  onHeatmap={() => setDialog("heatmap")}
-                  getTime={getTime}
-                  secondHalf={video.second_half}
+              profile={
+                <ProfileSelect
+                  id="ai-profile"
+                  settings={ruleSettings}
+                  match={project}
+                  onChange={async (profile) => {
+                    onChange(await api.updateProject(project.id, { rules_profile: profile }));
+                    setProfileChanged(true);
+                  }}
                 />
-              </AiViews>
-            </AiSettings>
+              }
+              profileChanged={profileChanged}
+              start={<AiPanel part="start" {...aiPanelProps} />}
+              status={<AiPanel part="status" {...aiPanelProps} />}
+              advanced={<AiPanel part="advanced" {...aiPanelProps} />}
+              metrics={proposalInput ? (
+                <MetricsPanel source={proposalInput} load={readMetrics} rules={rules} video={video} team={team} names={teamNames} colors={colors} events={matchEvents} getTime={getTime} onSeek={(t) => player.current?.seek(t)} />
+              ) : null}
+              checkEnds={analysis.info?.status === "done" && !!analysis.data && !analysis.info.team_map.home_attacks}
+            />
           ) : mode === "review" ? (
             <ReviewQueue
               events={reviewEvents}

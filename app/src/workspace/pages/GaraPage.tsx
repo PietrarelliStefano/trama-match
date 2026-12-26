@@ -19,6 +19,10 @@ import type { GaraTab } from "../../screens/workStatus";
 import { TramaPanel } from "./TramaPanel";
 import { RosterPanel } from "./RosterPanel";
 import { Select } from "../../components/Select";
+import { ProfileSelect } from "../../ai/ProfileSelect";
+import { profileLine, readRulesSettings, type RulesSettings } from "../../ai/ruleProfiles";
+import { navigate } from "../../lib/router";
+import { requestAnalisiView } from "./analisiView";
 
 interface Props {
   project: Project;
@@ -50,11 +54,14 @@ export function GaraPage({ project, onChange, reload, dataVersion = 0 }: Props) 
   const [rosters, setRosters] = useState<Rosters>(null);
   const [extras, setExtras] = useState<PrepareExtras>({ imports: [], trama: null });
   const [editing, setEditing] = useState(false);
+  // A4: the rules profiles, to say which one the match uses.
+  const [ruleSettings, setRuleSettings] = useState<RulesSettings | null>(null);
   const [helping, setHelping] = useState(false);
   const player = useRef<PlayerHandle>(null);
 
   const selected = project.videos.find((v) => v.id === selectedId) ?? project.videos[0] ?? null;
-  const items = prepareItems(project, rosters, extras, selected?.ready ? selected.id : null);
+  const prepExtras: PrepareExtras = { ...extras, rules: ruleSettings ? profileLine(ruleSettings, project) : null };
+  const items = prepareItems(project, rosters, prepExtras, selected?.ready ? selected.id : null);
   const ready = isReady(items);
   const primary = primaryItem(items);
   const showList = !ready || editing;
@@ -81,6 +88,12 @@ export function GaraPage({ project, onChange, reload, dataVersion = 0 }: Props) 
       .catch(() => undefined);
     return () => void (alive = false);
   }, [project.id, project.espn_event, rosterKey, dataVersion, tab]);
+
+  useEffect(() => {
+    let alive = true;
+    api.getRuleProfiles().then((r) => alive && setRuleSettings(readRulesSettings(r))).catch(() => undefined);
+    return () => void (alive = false);
+  }, [tab]);
 
   useEffect(() => {
     let alive = true;
@@ -296,6 +309,24 @@ export function GaraPage({ project, onChange, reload, dataVersion = 0 }: Props) 
           <div className="prep-look">
             <MatchInfo project={project} onSaved={onChange} part="look" />
           </div>
+        )}
+
+        {tab === "regole" && (
+          <section className="prep-rules" aria-label="Regole dell'AI">
+            <h3 className="prep-rules-title">Regole dell'AI</h3>
+            <p className="muted">Il profilo delle regole con cui l'AI propone i tag su questa gara: altezze, zone e durate. I profili di partenza nascono con gli stessi valori del profilo di base; si tarano nella finestra Regole.</p>
+            {ruleSettings ? (
+              <div className="prep-rules-row">
+                <ProfileSelect id="prep-profile" settings={ruleSettings} match={project} onChange={async (profile) => onChange(await api.updateProject(project.id, { rules_profile: profile }))} />
+                <button className="btn ghost bordered sm" onClick={() => {
+                  requestAnalisiView("rules");
+                  navigate({ screen: "project", projectId: project.id, page: "analisi" });
+                }} title="Apre Analisi con la finestra Regole: valori del profilo o di questa gara">Apri le regole…</button>
+              </div>
+            ) : (
+              <p className="muted">Lettura dei profili…</p>
+            )}
+          </section>
         )}
 
         {(tab === "dati" || tab === "trama") && (

@@ -170,3 +170,12 @@
 .ai-settings-section { display: grid; gap: 8px; min-width: 0; padding-top: 10px; border-top: 1px solid var(--line); }
 .ai-settings-section h4 { margin: 0; font-size: var(--fs-xs); font-weight: 600; color: var(--muted); letter-spacing: 0.04em; text-transform: uppercase; }
 .ai-settings-row { display: flex; gap: 6px; flex-wrap: wrap; }
+
+/* A4: at most six commands on top, then the state; «Avanzate» below. */
+.ai-commands { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.ai-profile { display: flex; align-items: center; gap: 6px; flex: 1 0 100%; min-width: 0; }
+.ai-profile > .muted { font-size: var(--fs-xs); }
+.profile-select { display: inline-flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+.profile-own { font-size: var(--fs-xs); }
+.ai-notice { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.ai-advanced { gap: 10px; }

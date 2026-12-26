@@ -1,6 +1,4 @@
 /* «Metriche di squadra» (MetricsPanel.tsx): small line charts over the match, in the AI tab of Analisi. */
-.ai-views { display: grid; gap: 10px; align-content: start; min-width: 0; }
-.ai-views-switch { justify-self: start; }
 
 .mx { display: grid; gap: 8px; min-width: 0; }
 .mx-wait { display: flex; align-items: center; gap: 8px; font-size: var(--fs-sm); }

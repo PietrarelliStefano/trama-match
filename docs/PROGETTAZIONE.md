@@ -1199,3 +1199,103 @@ Nessuna funzione tolta: bin, timeline e inspector restano dove sono fuori da Dis
 2. Esc in Disegna con una grafica selezionata e nessuno strumento: esce da Disegna lasciando la selezione (proposta), invece di togliere prima la selezione e uscire al secondo Esc.
 3. «Fermo immagine» porta sempre in Disegna, anche dal pulsante fuori dalla barra degli strumenti. Proposta: sì, come dice il piano; chi vuole solo inserire fermi esce con Esc.
 4. L'export di prova dell'accettazione gira nello script delle schermate (dura qualche secondo in più, su un montaggio di 3 s). Proposta: sì, così si prova anche che le grafiche fatte in Disegna arrivano nel file.
+
+### 14.A4 Impostazioni AI con profili pronti (corsia 1, 26/12/2026)
+
+**Obiettivo.** Chi non tara nulla apre «Impostazioni AI» e vede pochi comandi: il profilo della gara e le azioni d'uso. Regole, pesi e controlli della pre-analisi restano tutti, sotto «Avanzate».
+
+**Cosa c'è oggi (verificato nel codice).**
+- `AiSettings` (`ai/AiPanel.tsx`), dalla colonna di Analisi:
+  - sezione «Proposte» con Proponi / Rifai le proposte, Regole…, Pesi… e Qualità AI…;
+  - sotto, `AiViews` con le due schede «Pre-analisi» e «Metriche di squadra».
+- In «Pre-analisi» ci sono: Avvia / Rifai, avanzamento, affidabilità, «Ricollega le tracce», squadre per maglia («Scambia»), «Mostra i rilevamenti sul video», «Vista dall'alto: … attacca verso destra», il campo piccolo con le porte («Conferma») e Heat map…. In tutto sono 13 comandi.
+- I profili delle regole esistono già: `Dati/fasi.json` versione 2 (`phase_profiles.py`, `ai/ruleProfiles.ts`). Il profilo di una gara è in `project.rules_profile`, i suoi valori in `rules_overrides`. Si sceglie solo dentro la finestra Regole.
+- Le Regole sono 31, di cui 7 «essenziali» dopo la PR #64:
+  - costruzione bassa fino a;
+  - sviluppo alto da;
+  - possesso: palla entro;
+  - contropiede: palla avanti di;
+  - contropiede: entro;
+  - cambio di zona più breve di;
+  - clip più corta di.
+
+  Le ho riviste e restano queste: sono le uniche che spostano molte proposte su una gara qualunque.
+- La fase D non c'è ancora su `main`: nessuna gara sa se la sua competizione è femminile (D2 aggiunge `gender` e `project.competition`).
+
+**Requisiti.**
+
+1. *Parte alta di «Impostazioni AI»*: al massimo 6 comandi, in quest'ordine.
+   1. **Profilo** (`Select`): Predefinito, i profili di partenza e quelli salvati. Cambia il profilo di questa gara (`project.rules_profile`) e lo salva subito. Accanto c'è una riga piccola, «Con N valori di questa gara», quando la gara ha valori suoi.
+   2. **Pre-analisi**: Avvia o Rifai, con l'avanzamento e la riga dell'affidabilità di oggi.
+   3. **Proponi i tag** / **Rifai le proposte**.
+   4. **Qualità AI…**.
+   5. **Metriche di squadra**: interruttore che mostra le metriche al posto del resto, come la scheda di oggi.
+   6. **Avanzate**: interruttore che apre o chiude il resto.
+
+   Gli avvisi non contano come comandi: modelli mancanti, errore della pre-analisi, «Rifai le proposte per usare il nuovo profilo».
+2. *Avanzate* (chiuso di base, stato ricordato in `localStorage`, `trama-match.ai.advanced`): Regole…, Pesi…, Ricollega le tracce (quando serve), squadre per maglia, rilevamenti sul video, vista dall'alto verso destra, porte sul campo piccolo, Heat map…. Ogni controllo resta uguale a oggi: si sposta, non cambia.
+3. *Profili di partenza*: «Professionisti», «Femminile» e «Dilettanti», tutti con i **valori predefiniti di oggi** (nessun valore cambiato).
+   - Il motore li aggiunge una volta sola a `Dati/fasi.json`.
+   - Dopo, si possono rinominare o eliminare come gli altri, e un profilo eliminato non torna.
+   - «Predefinito» resta il profilo dell'installazione: le gare che non ne hanno scelto uno restano come oggi.
+4. *Prepara*: una voce nuova, informativa e non bloccante, «Regole dell'AI», dopo «Loghi e colori».
+   - La riga dice «Profilo: Professionisti», con «· 2 valori di questa gara» se ce ne sono.
+   - Il pannello della voce ha lo stesso `Select` del profilo e il collegamento «Apri le regole…», che apre la finestra Regole in Analisi.
+   - Nel riepilogo «Pronta» c'è il collegamento «Regole AI».
+5. *Femminile in automatico*: una gara di una competizione femminile parte dal profilo «Femminile». Il piano lo vuole **solo dopo D2**. In A4 preparo la funzione pura `startingProfile(gender, settings)` con i suoi test; il collegamento alla gara nuova si fa quando D2 è su `main` (vedi la domanda 3).
+6. *Documenti*: `GLOSSARIO.md` («Profilo», «Avanzate»), `CLAUDE.md`, `PROVA_MAC.md` (prova 14h), `STATO.md`.
+
+**Modello dati.**
+- `Dati/fasi.json` versione 2 con un campo in più, `"starters": 1`: i profili di partenza sono già stati aggiunti.
+  - Senza il campo, alla lettura `ProfileStore.read` aggiunge quelli che mancano: id `professionisti`, `femminile`, `dilettanti`, `values: {}`. Un profilo con lo stesso nome già esistente si salta. Poi scrive il campo.
+  - `validate` e l'interfaccia (`readRulesSettings`, salvataggio) lo conservano.
+- Nessuna migrazione (le aggiunge solo la corsia 2).
+- `rules_profile` e `rules_overrides` restano come sono.
+
+**API.** Nessuna rotta nuova. Il profilo della gara si salva con `PATCH /api/projects/{id}` (`rules_profile`), come fa già la finestra Regole.
+
+**Casi limite.**
+- *File di oggi con un profilo «Femminile» fatto a mano*: non si duplica e i suoi valori restano.
+- *Troppi profili (50)*: si aggiungono solo quelli che ci stanno.
+- *Profilo della gara eliminato*: il `Select` mostra il profilo dell'installazione, come fa già `profileOf`.
+- *Cambio di profilo con proposte AI in attesa*: niente ricalcolo da sé. Compare l'avviso «Profilo cambiato: Rifai le proposte per usarlo» con il pulsante. I tag accettati e le importate non si toccano, come oggi.
+- *Senza pre-analisi o senza modelli*: la parte alta mostra l'avviso di oggi. Avanzate si apre lo stesso: Regole e Pesi servono anche prima.
+- *Finestra stretta (390 px)*: i 6 comandi vanno a capo; Avanzate resta in fondo.
+- *Valori della gara*: restano sopra al profilo, come oggi (`effectiveRules`). Cambiare il profilo non li cancella.
+
+**Criteri di accettazione.**
+- Test a istantanea di `DEFAULT_RULES` e `RANKING_DEFAULTS`, scritto **prima** delle modifiche e invariato alla fine. I profili di partenza hanno `values: {}`, quindi `effectiveRules` dà gli stessi numeri del Predefinito (test).
+- Test del motore:
+  - aggiunta dei profili di partenza una volta sola;
+  - un profilo eliminato non torna;
+  - un nome già esistente si salta;
+  - `starters` resta dopo un PUT.
+- Test di `startingProfile`.
+- Lo script delle schermate apre «Impostazioni AI» con Avanzate chiuso, conta i comandi in vista (al massimo 6) e fotografa a 1280 e 1440. Poi apre Avanzate, ricarica la pagina e controlla che resti aperto. Fotografa anche la voce «Regole dell'AI» in Prepara.
+- Una sola azione ambra in vista (controllo di A6).
+- Lint, test, build, `pytest`, `ruff` e `npm audit` verdi.
+
+**Prima → dopo.**
+
+| Funzione | Prima | Dopo |
+|---|---|---|
+| Scelta del profilo della gara | solo nella finestra Regole | anche in cima a «Impostazioni AI» e in Prepara › «Regole dell'AI» (e nella finestra Regole, come oggi) |
+| Proponi / Rifai le proposte, Qualità AI… | sezione «Proposte» | in alto |
+| Avvia / Rifai la pre-analisi, affidabilità | scheda «Pre-analisi» | in alto |
+| Metriche di squadra | scheda accanto a «Pre-analisi» | interruttore in alto |
+| Regole…, Pesi… | sezione «Proposte» | Avanzate |
+| Ricollega le tracce, squadre per maglia, rilevamenti, vista dall'alto, porte, Heat map… | scheda «Pre-analisi» | Avanzate |
+| Profili | solo «Predefinito» e quelli fatti a mano | in più «Professionisti», «Femminile», «Dilettanti», con i valori di oggi |
+
+Nessuna funzione tolta e nessun valore cambiato.
+
+**Da decidere con l'analista.**
+1. **Profilo dell'installazione.** Proposta: resta «Predefinito»; «Professionisti» nasce uguale e serve da punto di partenza per la taratura. L'alternativa è fare di «Professionisti» il profilo dell'installazione e lasciare «Predefinito» solo per le gare che lo hanno già.
+2. **Squadre per maglia e porte del campo piccolo.** Il piano non le nomina. Proposta: stanno in Avanzate. Quando la pre-analisi ha appena finito e le porte non sono confermate, in alto compare un avviso, «Controlla squadre e porte», che apre Avanzate su quel punto.
+3. **«Femminile» in automatico.** D2 non è ancora su `main`. Proposta: A4 si chiude senza collegamento, con `startingProfile` pronta e testata. Il collegamento, una riga in «Nuova gara», lo faccio subito dopo che D2 è unito, come piccola PR mia. Se preferisci, lo lascio alla corsia 2 dentro D3.
+
+**Note di implementazione (26/12/2026).**
+- Decisioni approvate: «Predefinito» resta il profilo dell'installazione; squadre per maglia e porte in Avanzate, con l'avviso «Controlla squadre e porte» in alto finché la direzione d'attacco non è confermata; `startingProfile` pronta, collegamento a «Nuova gara» dopo D2.
+- `AiPanel` è diviso in tre parti (`start`, `status`, `advanced`) e `AiSettings` le dispone. `AiViews` non c'è più: «Metriche di squadra» è un interruttore e tiene la stessa chiave di prima (`trama-match.aiView`).
+- In Prepara la voce porta al pannello nuovo «Regole AI» (`GaraTab` `regole`). «Apri le regole…» passa da `requestAnalisiView("rules")`.
+- L'istantanea dei predefiniti (`ai/defaultsSnapshot.test.ts`) prende `DEFAULT_RULES` da `rules.ts` e `RANKING_DEFAULTS` da `patterns.ts`. Nessuno dei due file è cambiato in questo blocco.

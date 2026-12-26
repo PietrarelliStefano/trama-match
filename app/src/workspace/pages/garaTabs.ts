@@ -1,5 +1,5 @@
 /**
- * The panels of Prepara («Video · Rose · Colori · Dati esterni · Trama»): the last one opened is remembered between
+ * The panels of Prepara («Video · Rose · Colori · Regole AI · Dati esterni · Trama»): the last one opened is remembered between
  * launches. A2: the items of the preparation list open them, and the summary of a ready match links to them.
  */
 import { useSyncExternalStore } from "react";
@@ -9,6 +9,7 @@ export const GARA_TABS: { id: GaraTab; label: string }[] = [
   { id: "video", label: "Video" },
   { id: "rose", label: "Rose" },
   { id: "aspetto", label: "Colori" },
+  { id: "regole", label: "Regole AI" },
   { id: "dati", label: "Dati esterni" },
   { id: "trama", label: "Trama" },
 ];
