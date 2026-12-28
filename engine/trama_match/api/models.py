@@ -263,7 +263,8 @@ class TeamMapIn(BaseModel):
 
 class ExportIn(BaseModel):
     name: str = Field(min_length=1, max_length=120)
-    mode: Literal["sequence", "clips"]
+    # "still" (F10a): one freeze frame written as a PNG.
+    mode: Literal["sequence", "clips", "still"]
     folder: str = ""
     output: OutputIn = OutputIn()
     items: list[ExportItemIn] = Field(min_length=1, max_length=500)
@@ -273,3 +274,9 @@ class ExportIn(BaseModel):
     layers: str = ""
     # «Metti in coda» (F7): prepared now, rendered by the night queue.
     queue: bool = False
+
+    @model_validator(mode="after")
+    def _still_is_one_freeze(self) -> "ExportIn":
+        if self.mode == "still" and (len(self.items) != 1 or self.items[0].kind != "freeze"):
+            raise ValueError("Un'immagine si salva da un solo fermo immagine")
+        return self

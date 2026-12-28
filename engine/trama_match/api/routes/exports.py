@@ -214,7 +214,7 @@ def register(app: FastAPI, ctx: Context) -> None:
         if index < 0 or index >= len(job["outputs"]) or not Path(job["outputs"][index]).is_file():
             raise HTTPException(404, "File non trovato")
         path = Path(job["outputs"][index])
-        return FileResponse(path, media_type="video/mp4", filename=path.name)
+        return FileResponse(path, media_type="image/png" if path.suffix == ".png" else "video/mp4", filename=path.name)
 
     @app.post("/api/projects/{project_id}/exports/{export_id}/reveal", status_code=204)
     def reveal_export(project_id: str, export_id: str) -> None:
