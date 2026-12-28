@@ -91,7 +91,7 @@ export function ToReportDialog({ project, here, events, book, onClose }: {
           <div><button className="btn" onClick={() => void newReport()} disabled={busy}>Nuovo report su {teamName}</button></div>
         </div>
       ) : (
-        <div className="form-grid">
+        <div className="to-report-fields">
           <label className="field"><span>Report</span>
             <Select value={reportId} onChange={setReportId}
               options={list.map((e) => ({ value: e.report.id, label: `${e.report.name || "Senza nome"} · ${e.report.team}` }))} />

@@ -417,7 +417,8 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
   const gameTeams = [project.home_name, project.away_name].filter(Boolean);
   const espnReason = !doc.espn_league ? "Scegli la competizione ESPN." : !doc.team.trim() ? "Scrivi il nome della squadra." : "";
   const comment = (id: string, label: string) => <CommentField key={id} id={id} label={label} value={doc.comments?.[id] ?? ""} onChange={setComment} />;
-  const hasData = doc.matches.length > 0 || (doc.squad?.length ?? 0) > 0;
+  // Key moments alone make a report too (F10b): preview and PDF with them only.
+  const hasData = doc.matches.length > 0 || (doc.squad?.length ?? 0) > 0 || (doc.moments?.length ?? 0) > 0;
   hasDataRef.current = hasData;
   const showForm = !narrow || tab === "edit";
   const showPreview = narrow ? tab === "preview" : !hidden;

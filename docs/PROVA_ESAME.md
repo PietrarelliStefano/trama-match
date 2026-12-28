@@ -129,6 +129,20 @@ Serve alle mappe di squadra e alle posizioni FP/FNP del report, e alle proposte 
   - Piede e allenatore si scrivono a mano nella rosa.
   - Se le FP/FNP non hanno senso, correggi moduli e undici a mano nelle formazioni della sezione 4 e descrivi l'assetto nel commento. La casella «nel PDF» toglie la sezione intera, quindi usala solo per una sezione che non vuoi proprio.
 
+## E6bis. Momenti chiave (facoltativo, F10)
+
+- **Passi**:
+  1. Nel **Montaggio** porta la testina su un fermo immagine con una freccia o un cerchio.
+  2. Premi il pulsante con l'immagine accanto a «Fermo immagine» («Salva il fermo come immagine»): il PNG va nella cartella degli export.
+  3. Premi il pulsante accanto («Aggiungi il fermo al report…»), scegli il report della squadra analizzata e conferma il titolo.
+  4. Quando il lavoro finisce, in **Report** apri «Momenti chiave», scrivi osservazione e implicazione, ed esporta il PDF.
+- **Deve succedere**:
+  - Il PNG ha le grafiche del fermo per intero (non a metà dissolvenza).
+  - Nel report il fermo sta a sinistra e la vista dall'alto a destra, con la squadra del report che attacca verso destra; sopra, «titolo · minuto · risultato».
+  - Nel PDF un momento non si spezza mai tra due pagine; l'implicazione è in grassetto.
+- **Se va storto**: schermata del momento nel report e il `tail` del log.
+- **Piano B**: salva il fermo come PNG e mettilo nel commento di una sezione descrivendo il momento a parole; la vista dall'alto si può saltare (senza pre-analisi il fermo va a tutta larghezza).
+
 ## E7. Copia di sicurezza
 
 - **Passi**: in **Gare** usa «Esporta la gara…» e salva lo zip su un disco esterno o nel cloud. Fai lo stesso con il video esportato e il PDF.
@@ -149,4 +163,5 @@ Copiala in un messaggio e riempila; per ogni ❌ aggiungi quello che chiede la p
 | E4 | Rivedere | | |
 | E5 | Montaggio ed export | | |
 | E6 | Report | | |
+| E6bis | Momenti chiave (facoltativo) | | |
 | E7 | Copia di sicurezza | | |

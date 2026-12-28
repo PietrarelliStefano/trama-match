@@ -259,3 +259,4 @@
 .report-moment-pics img { width: 100%; height: auto; display: block; }
 .report-moment-pics img:only-child { grid-column: 1 / -1; }
 .report-moment-where { margin: 0; }
+.report-moment textarea.input { height: auto; min-height: 4.5em; resize: vertical; padding-block: 6px; }
