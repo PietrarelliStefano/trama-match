@@ -9,7 +9,9 @@ on reading (`normalize`), so they still open; the interface does the same.
 
 from __future__ import annotations
 
+import base64
 import json
+import re
 import secrets
 from datetime import datetime, timezone
 from pathlib import Path
@@ -17,7 +19,51 @@ from typing import Any
 
 
 VERSION = 2
-SECTIONS = ("rosa", "overview", "dati", "formazioni", "inattive")
+SECTIONS = ("rosa", "overview", "dati", "formazioni", "inattive", "momenti")
+
+# Key moments (F10b): pictures kept next to report.json, flat in the folder (`delete` does not recurse).
+MAX_MOMENTS = 12
+MAX_FILE_BYTES = 4 * 1024 * 1024
+MOMENT_ID = re.compile(r"[a-z0-9]{1,24}")
+MOMENT_FILE = re.compile(r"moment-([a-z0-9]{1,24})-(fermo|campo)\.jpg")
+_JPEG = b"\xff\xd8\xff"
+_TEXT_FIELDS = (("project_id", 64), ("video_id", 64), ("match", 200), ("date", 20), ("minute", 12), ("title", 120),
+                ("observation", 2000), ("implication", 1000))
+
+
+class ReportFileError(ValueError):
+    """A picture or a moment refused, in Italian for the analyst."""
+
+
+def _moment(raw: Any) -> dict[str, Any] | None:
+    """One key moment with every field, or None if it cannot be one (no id, no picture of its own)."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("id"), str) or not MOMENT_ID.fullmatch(raw["id"]):
+        return None
+    mid = raw["id"]
+    out: dict[str, Any] = {"id": mid}
+    for key, limit in _TEXT_FIELDS:
+        value = raw.get(key)
+        out[key] = value[:limit] if isinstance(value, str) else ""
+    t = raw.get("t")
+    out["t"] = float(t) if isinstance(t, (int, float)) and not isinstance(t, bool) else 0.0
+    score = raw.get("score")
+    out["score"] = score[:12] if isinstance(score, str) and score else None
+    if raw.get("still") != f"moment-{mid}-fermo.jpg":
+        return None
+    out["still"] = raw["still"]
+    out["field"] = raw["field"] if raw.get("field") == f"moment-{mid}-campo.jpg" else None
+    return out
+
+
+def _moments(raw: Any) -> list[dict[str, Any]]:
+    seen: set[str] = set()
+    out = []
+    for item in raw if isinstance(raw, list) else []:
+        moment = _moment(item)
+        if moment and moment["id"] not in seen:
+            seen.add(moment["id"])
+            out.append(moment)
+    return out[:MAX_MOMENTS]
 
 
 def normalize(doc: dict[str, Any]) -> dict[str, Any]:
@@ -36,6 +82,7 @@ def normalize(doc: dict[str, Any]) -> dict[str, Any]:
     out["cover"] = {"season": "", "coach": "", "color": "", **cover}
     overview = out.get("overview") if isinstance(out.get("overview"), dict) else {}
     out["overview"] = {"formation": "", "slots": None, "injured": "", "suspended": "", "doubts": "", **overview}
+    out["moments"] = _moments(out.get("moments"))
     sections = out.get("sections") if isinstance(out.get("sections"), dict) else {}
     out["sections"] = {k: bool(sections.get(k, True)) for k in SECTIONS}
     # The written summary of version 1 becomes the comments of the blocks it spoke about.
@@ -87,14 +134,34 @@ class ReportStore:
         except FileNotFoundError as exc:
             raise KeyError(report_id) from exc
 
-    def save(self, report_id: str | None, doc: dict[str, Any]) -> dict[str, Any]:
+    def save(self, report_id: str | None, doc: dict[str, Any], files: dict[str, bytes] | None = None) -> dict[str, Any]:
+        """
+        Writes the document. Key moments come in only through `add_moment` (or, for a new report, with their
+        pictures in `files`: an imported match) and go out only through `remove_moment`: a save from a page that
+        had not seen a moment just added keeps it, and one that still had a moment just taken out does not bring it back.
+        """
         now = datetime.now(timezone.utc).isoformat(timespec="seconds")
         if report_id is None:
             report_id = secrets.token_hex(6)
             doc["created_at"] = now
+            stored: list[dict[str, Any]] = []
         else:
-            doc["created_at"] = self.get(report_id).get("created_at", now)
+            before = self.get(report_id)
+            doc["created_at"] = before.get("created_at", now)
+            stored = before["moments"]
         doc = normalize(doc)
+        if files is not None and not stored:
+            for name, data in files.items():
+                self._check_file(name, data)
+            doc["moments"] = [m for m in doc["moments"] if m["still"] in files]
+            self._dir(report_id).mkdir(parents=True, exist_ok=True)
+            for name, data in files.items():
+                (self._dir(report_id) / name).write_bytes(data)
+            for m in doc["moments"]:
+                if m["field"] and m["field"] not in files:
+                    m["field"] = None
+        else:
+            doc["moments"] = _merge_moments(stored, doc["moments"])
         doc["id"] = report_id
         doc["updated_at"] = now
         path = self._file(report_id)
@@ -112,9 +179,113 @@ class ReportStore:
             f.unlink()
         folder.rmdir()
 
+    # -- key moments (F10b) ---------------------------------------------------------------------
+
+    @staticmethod
+    def _check_file(name: str, data: bytes) -> None:
+        if not MOMENT_FILE.fullmatch(name):
+            raise ReportFileError("Nome di immagine non ammesso")
+        if not data.startswith(_JPEG):
+            raise ReportFileError("L'immagine deve essere un JPEG")
+        if len(data) > MAX_FILE_BYTES:
+            raise ReportFileError("Immagine troppo grande (al massimo 4 MB)")
+
+    def file_path(self, report_id: str, name: str) -> Path:
+        """Where a picture of a key moment is; only the names a moment can have, so never outside the folder."""
+        if not MOMENT_FILE.fullmatch(name):
+            raise KeyError(name)
+        self.get(report_id)
+        return self._dir(report_id) / name
+
+    def put_file(self, report_id: str, name: str, data: bytes) -> None:
+        self._check_file(name, data)
+        doc = self.get(report_id)
+        mid = MOMENT_FILE.fullmatch(name)[1]
+        if len(doc["moments"]) >= MAX_MOMENTS and all(m["id"] != mid for m in doc["moments"]):
+            raise ReportFileError(f"Il report ha già {MAX_MOMENTS} momenti chiave: togline uno prima")
+        path = self._dir(report_id) / name
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_bytes(data)
+        tmp.replace(path)
+
+    def add_moment(self, report_id: str, raw: dict[str, Any]) -> dict[str, Any]:
+        """Appends a moment whose pictures are already in the folder; returns the document."""
+        doc = self.get(report_id)
+        moment = _moment(raw)
+        if moment is None:
+            raise ReportFileError("Momento non valido")
+        if any(m["id"] == moment["id"] for m in doc["moments"]):
+            raise ReportFileError("Questo momento è già nel report")
+        if len(doc["moments"]) >= MAX_MOMENTS:
+            raise ReportFileError(f"Il report ha già {MAX_MOMENTS} momenti chiave: togline uno prima")
+        folder = self._dir(report_id)
+        if not (folder / moment["still"]).is_file():
+            raise ReportFileError("Manca l'immagine del fermo: riprova")
+        if moment["field"] and not (folder / moment["field"]).is_file():
+            moment["field"] = None
+        self._write(report_id, {**doc, "moments": [*doc["moments"], moment]})
+        return self.get(report_id)
+
+    def remove_moment(self, report_id: str, moment_id: str) -> dict[str, Any]:
+        """Takes a moment out of the report, with its pictures."""
+        doc = self.get(report_id)
+        if not MOMENT_ID.fullmatch(moment_id) or all(m["id"] != moment_id for m in doc["moments"]):
+            raise KeyError(moment_id)
+        self._write(report_id, {**doc, "moments": [m for m in doc["moments"] if m["id"] != moment_id]})
+        for kind in ("fermo", "campo"):
+            (self._dir(report_id) / f"moment-{moment_id}-{kind}.jpg").unlink(missing_ok=True)
+        return self.get(report_id)
+
+    def drop_file(self, report_id: str, name: str) -> None:
+        """A picture sent for a moment that then did not go in."""
+        if MOMENT_FILE.fullmatch(name):
+            (self._dir(report_id) / name).unlink(missing_ok=True)
+
+    def moment_files(self, report_id: str) -> list[Path]:
+        """The pictures of the report's moments that are on disk (export of a match, F8)."""
+        doc = self.get(report_id)
+        names = [n for m in doc["moments"] for n in (m["still"], m["field"]) if n]
+        return [self._dir(report_id) / n for n in names if (self._dir(report_id) / n).is_file()]
+
+    def _write(self, report_id: str, doc: dict[str, Any]) -> None:
+        doc = {**doc, "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+        path = self._file(report_id)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(path)
+
+    def folder(self, report_id: str) -> Path:
+        return self._dir(report_id)
+
     def pdf_path(self, report_id: str) -> Path:
         return self._dir(report_id) / "report.pdf"
 
     def preview_path(self, report_id: str) -> Path:
         """The PDF behind the preview pages (kept apart from the exported one)."""
         return self._dir(report_id) / "preview.pdf"
+
+
+def _merge_moments(stored: list[dict[str, Any]], incoming: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The moments after a save: the texts and the order the page sent, for the moments the engine has; the ones the
+    page has not seen yet stay, at the end. The pictures are always the engine's."""
+    have = {m["id"]: m for m in stored}
+    out = [{**m, "still": have[m["id"]]["still"], "field": have[m["id"]]["field"]} for m in incoming if m["id"] in have]
+    sent = {m["id"] for m in out}
+    return out + [m for m in stored if m["id"] not in sent]
+
+
+def resolve_files(blocks: Any, folder: Path) -> Any:
+    """The PDF's blocks with every {"report_file": name} read from the report's folder as the picture's data URL
+    (only names a moment can have; a picture that is not there is left out, the PDF then has no empty frame)."""
+    if isinstance(blocks, list):
+        return [resolve_files(b, folder) for b in blocks]
+    if not isinstance(blocks, dict):
+        return blocks
+    out = {k: resolve_files(v, folder) for k, v in blocks.items()}
+    name = out.pop("report_file", None)
+    if name is not None:
+        if not isinstance(name, str) or not MOMENT_FILE.fullmatch(name):
+            raise ReportFileError("Nome di immagine non ammesso")
+        path = folder / name
+        out["src"] = f"data:image/jpeg;base64,{base64.b64encode(path.read_bytes()).decode()}" if path.is_file() else ""
+    return out

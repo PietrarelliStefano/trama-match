@@ -18,7 +18,8 @@ Block types:
   {"type": "image", "src" (data URL), "caption"?, "width"? (0-1), "max_height"? (mm)}
   {"type": "images", "items": [image, …], "width"? (0-1, of the row), "max_height"? (mm)}
 Titles (section, band, subheading, heading) never stay alone at the foot of a page: they move with what follows.
-  {"type": "columns", "widths": [fractions], "items": [[block, …], …], "border"?} · {"type": "box", "items": [block, …]}
+  {"type": "columns", "widths": [fractions], "items": [[block, …], …], "border"?}
+  {"type": "box", "items": [block, …], "border"? (default true), "keep"? (never split across pages)}
   {"type": "spacer", "height" (mm)} · {"type": "pagebreak"}
 Any block, nested ones too, may carry "ref" (a name chosen by the interface): build_pdf() then says where it was
 drawn (`PdfResult.marks`: page and rectangle), so the preview can lead from a place on the page to its field.
@@ -51,6 +52,7 @@ from reportlab.platypus import (
     Flowable,
     Frame,
     Image,
+    KeepTogether,
     ListFlowable,
     ListItem,
     NextPageTemplate,
@@ -738,9 +740,16 @@ def _block(b: dict[str, Any], out: list[Any], avail: float, what: str, marks: li
             out.append(row)
             out.append(Spacer(1, 3))
     elif kind == "box":
-        inner = flowables([i for i in b.get("items") or [] if isinstance(i, dict)], avail - 12, f"{what}, blocco", marks)
+        border = b.get("border", True) is not False
+        inner = flowables([i for i in b.get("items") or [] if isinstance(i, dict)], avail - (12 if border else 0), f"{what}, blocco", marks)
         if inner:
-            out.append(_boxed(inner, avail))
+            if b.get("keep"):
+                # Never split across two pages (a key moment, F10b): it moves whole to the next page.
+                out.append(KeepTogether([_boxed(inner, avail)] if border else inner))
+            elif border:
+                out.append(_boxed(inner, avail))
+            else:
+                out.extend(inner)
             out.append(Spacer(1, 4))
     elif kind == "spacer":
         try:

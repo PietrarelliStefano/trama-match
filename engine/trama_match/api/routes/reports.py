@@ -7,10 +7,10 @@ import secrets
 from typing import Any
 from urllib.parse import quote
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
 
-from ... import claude, report_pdf
+from ... import claude, report_pdf, reports as report_files
 from ..context import Context
 from ..models import PdfIn, SummaryIn
 
@@ -49,6 +49,60 @@ def register(app: FastAPI, ctx: Context) -> None:
         except KeyError as exc:
             raise HTTPException(404, "Report non trovato") from exc
 
+    # -- key moments (F10b): their pictures sit next to report.json ------------------------------
+
+    @app.put("/api/reports/{report_id}/files/{name}", status_code=204)
+    async def put_report_file(report_id: str, name: str, request: Request) -> None:
+        _report(report_id)
+        if not report_files.MOMENT_FILE.fullmatch(name):
+            raise HTTPException(422, "Nome di immagine non ammesso")
+        data = b""
+        async for chunk in request.stream():
+            data += chunk
+            if len(data) > report_files.MAX_FILE_BYTES:
+                raise HTTPException(422, "Immagine troppo grande (al massimo 4 MB)")
+        try:
+            reports.put_file(report_id, name, data)
+        except report_files.ReportFileError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.get("/api/reports/{report_id}/files/{name}")
+    def get_report_file(report_id: str, name: str) -> FileResponse:
+        try:
+            path = reports.file_path(report_id, name)
+        except KeyError as exc:
+            raise HTTPException(404, "Immagine non trovata") from exc
+        if not path.is_file():
+            raise HTTPException(404, "Immagine non trovata")
+        return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/reports/{report_id}/moments", status_code=201)
+    def add_report_moment(report_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        _report(report_id)
+        try:
+            return reports.add_moment(report_id, body)
+        except report_files.ReportFileError as exc:
+            # A picture sent for a moment that does not go in is not left behind.
+            mid = body.get("id") if isinstance(body.get("id"), str) else ""
+            if report_files.MOMENT_ID.fullmatch(mid) and all(m["id"] != mid for m in reports.get(report_id)["moments"]):
+                for kind in ("fermo", "campo"):
+                    reports.drop_file(report_id, f"moment-{mid}-{kind}.jpg")
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.delete("/api/reports/{report_id}/moments/{moment_id}")
+    def remove_report_moment(report_id: str, moment_id: str) -> dict[str, Any]:
+        _report(report_id)
+        try:
+            return reports.remove_moment(report_id, moment_id)
+        except KeyError as exc:
+            raise HTTPException(404, "Momento non trovato") from exc
+
+    def _blocks(report_id: str, blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        try:
+            return report_files.resolve_files(blocks, reports.folder(report_id))
+        except report_files.ReportFileError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
     @app.post("/api/reports/{report_id}/summary")
     def report_summary(report_id: str, body: SummaryIn) -> dict[str, Any]:
         _report(report_id)
@@ -64,7 +118,8 @@ def register(app: FastAPI, ctx: Context) -> None:
     def report_pdf_export(report_id: str, body: PdfIn) -> FileResponse:
         _report(report_id)
         try:
-            result = report_pdf.build_pdf(body.blocks, reports.pdf_path(report_id), body.title, body.footer, max_pages=body.max_pages)
+            result = report_pdf.build_pdf(_blocks(report_id, body.blocks), reports.pdf_path(report_id), body.title, body.footer,
+                                          max_pages=body.max_pages)
         except report_pdf.PdfError as exc:
             raise HTTPException(422, str(exc)) from exc
         except Exception as exc:  # noqa: BLE001 - anything else from ReportLab: still a clear answer, not a 500
@@ -85,7 +140,7 @@ def register(app: FastAPI, ctx: Context) -> None:
         if not report_pdf.can_render():
             raise HTTPException(501, "Anteprima a pagine non disponibile: manca la libreria pypdfium2")
         try:
-            result = report_pdf.build_pdf(body.blocks, reports.preview_path(report_id), body.title, body.footer)
+            result = report_pdf.build_pdf(_blocks(report_id, body.blocks), reports.preview_path(report_id), body.title, body.footer)
         except report_pdf.PdfError as exc:
             raise HTTPException(422, str(exc)) from exc
         except Exception as exc:  # noqa: BLE001 - as the export

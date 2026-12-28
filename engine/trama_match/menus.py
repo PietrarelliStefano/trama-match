@@ -24,7 +24,7 @@ COMMANDS = (
     "go:gara", "go:analisi", "go:editor", "go:report",
     "analisi:propose", "analisi:rules", "analisi:team", "analisi:codebook", "analisi:export",
     "analisi:mode", "analisi:ai",
-    "editor:new", "editor:export",
+    "editor:new", "editor:export", "editor:still", "editor:to-report",
     "report:new", "report:pdf",
     "app:palette",
     "help:shortcuts", "help:sample",
@@ -96,6 +96,7 @@ def build_menu(send: Callable[[str], None], home: Path, log_file: Path | None = 
             MenuSeparator(),
             command("Esporta i tag…", "analisi:export"),
             command("Esporta il montaggio…", "editor:export"),
+            command("Salva il fermo come immagine", "editor:still"),
         ]),
         Menu("Vai", [
             command("Prepara", "go:gara", "cmd+1"),
@@ -118,6 +119,9 @@ def build_menu(send: Callable[[str], None], home: Path, log_file: Path | None = 
         Menu("Montaggio", [
             command("Nuovo montaggio", "editor:new"),
             command("Esporta il montaggio…", "editor:export", "shift+cmd+e"),
+            MenuSeparator(),
+            command("Salva il fermo come immagine", "editor:still"),
+            command("Aggiungi il fermo al report…", "editor:to-report"),
         ]),
         Menu("Report", [
             command("Nuovo report", "report:new"),
