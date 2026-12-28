@@ -214,6 +214,15 @@ def test_report_moment_files_and_moments(client):
     assert not (home / "report" / rid).exists()
 
 
+def test_a_moment_goes_in_match_and_time_order(client):
+    rid = client.post("/api/reports", json={"name": "R", "team": "Casa"}).json()["id"]
+    base = f"/api/reports/{rid}"
+    for mid, date, t in (("d1", "2026-12-20", 50.0), ("d2", "2026-12-13", 10.0), ("d3", "2026-12-20", 20.0)):
+        client.put(f"{base}/files/moment-{mid}-fermo.jpg", content=JPEG)
+        assert client.post(f"{base}/moments", json=_moment(mid, date=date, t=t)).status_code == 201
+    assert [m["id"] for m in client.get(base).json()["moments"]] == ["d2", "d3", "d1"]
+
+
 def test_normalize_keeps_moments():
     from trama_match import reports
     doc = reports.normalize({"moments": [_moment("b1"), {"id": "../x"}, _moment("b1"), _moment("b2", still="altro.jpg"), "x",

@@ -19,6 +19,7 @@ from fastapi.responses import FileResponse
 
 from ...config import Settings
 from ..context import Context
+from ...reports import MAX_MOMENTS, MOMENT_ID
 from ..models import ExportIn
 
 
@@ -165,9 +166,21 @@ def register(app: FastAPI, ctx: Context) -> None:
             for overlay in [*item.overlays, *item.under, *item.post]:
                 if overlay.file not in body.files and not (layers and (layers / overlay.file).is_file()):
                     raise HTTPException(422, f"Grafica mancante: {overlay.file}")
+        if body.report is not None:
+            # Checked now, so that a refused moment is said in the window and not after the render.
+            try:
+                report = ctx.reports.get(body.report.report_id)
+            except KeyError as exc:
+                raise HTTPException(422, "Report non trovato") from exc
+            mid = body.report.moment.get("id")
+            if not isinstance(mid, str) or not MOMENT_ID.fullmatch(mid) or body.report.moment.get("still") != f"moment-{mid}-fermo.jpg":
+                raise HTTPException(422, "Momento non valido")
+            if len(report["moments"]) >= MAX_MOMENTS:
+                raise HTTPException(422, f"Il report ha già {MAX_MOMENTS} momenti chiave: togline uno prima")
         default_folder = default_export_folder(settings, project["name"])
         folder = Path(body.folder).expanduser() if body.folder else default_folder
-        problem = export_folder_problem(folder, default_folder)
+        # A moment for a report is written to the report, not to a folder.
+        problem = export_folder_problem(folder, default_folder) if body.report is None else ""
         if problem:
             raise HTTPException(422, problem)
         # Everything checked before the job exists: a refused export must not stay in the list as "pending".

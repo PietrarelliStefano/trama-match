@@ -16,6 +16,7 @@ export const EDITOR_SECTIONS: { id: EditorSection; label: string; title: string;
   { id: "dati", number: 3, label: "Analisi dati", title: "Analisi dati" },
   { id: "formazioni", number: 4, label: "Formazioni", title: "Formazioni schierate" },
   { id: "inattive", number: 5, label: "Palle inattive", title: "Palle inattive" },
+  { id: "momenti", number: 6, label: "Momenti chiave", title: "Momenti chiave" },
   { id: "note", label: "Note", title: "Note dell'analista" },
 ];
 
@@ -92,6 +93,13 @@ export function sectionStatus(id: EditorSection, { doc, computed, setPieces }: S
     case "inattive": {
       if (!hasSetPieces(doc, setPieces)) return { state: "missing", text: "nessun dato" };
       return commentStatus(doc, "inattive", STATE_LABEL.ok);
+    }
+    case "momenti": {
+      const moments = doc.moments ?? [];
+      if (!moments.length) return { state: "none", text: "dal Montaggio" };
+      const silent = moments.filter((m) => !filled(m.observation) && !filled(m.implication)).length;
+      if (silent) return { state: "todo", text: silent === 1 ? "1 senza osservazione" : `${silent} senza osservazione` };
+      return { state: "ok", text: plural(moments.length, "momento", "momenti") };
     }
     case "note":
       return filled(doc.notes) ? { state: "ok", text: "scritte" } : { state: "none", text: "facoltative" };

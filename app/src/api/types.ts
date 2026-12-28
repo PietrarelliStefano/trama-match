@@ -264,7 +264,8 @@ export interface Sequence {
 export interface ExportJob {
   id: string;
   name: string;
-  mode: "sequence" | "clips";
+  /** "still": a freeze frame saved as a picture (F10a). */
+  mode: "sequence" | "clips" | "still";
   /** `queued`: prepared with «Metti in coda», waiting for the night queue (F7). */
   status: "queued" | "pending" | "running" | "done" | "error" | "cancelled";
   progress: number;
@@ -507,9 +508,37 @@ export interface ReportDoc {
   set_pieces?: SetPieceDoc | null;
   /** Sections included in the PDF. */
   sections?: Record<ReportSection, boolean>;
+  /**
+   * Key moments chosen in the Montaggio (F10b), at most 12, in the order of the PDF. They come in only through
+   * `POST /api/reports/{id}/moments` and go out through `DELETE …/moments/{id}`: a save changes texts and order only.
+   */
+  moments?: ReportMoment[];
 }
 
-export type ReportSection = "rosa" | "overview" | "dati" | "formazioni" | "inattive";
+export type ReportSection = "rosa" | "overview" | "dati" | "formazioni" | "inattive" | "momenti";
+
+/** A freeze frame of a montage in the report: the picture, the top-down view at the same instant and what it says. */
+export interface ReportMoment {
+  id: string;
+  project_id: string;
+  video_id: string;
+  /** Time in the video. */
+  t: number;
+  /** «Casa – Ospiti 1–2», the match's header row in the section. */
+  match: string;
+  /** Date of the match, YYYY-MM-DD. */
+  date: string;
+  /** Minute of the match («30'», «45+2'»), empty if the video has no kickoff mark. */
+  minute: string;
+  /** Score at that instant, from the ESPN goals; null without the match's events. */
+  score: string | null;
+  title: string;
+  observation: string;
+  implication: string;
+  /** File names in the report's folder (`GET /api/reports/{id}/files/{name}`). */
+  still: string;
+  field: string | null;
+}
 
 /** A player of the squad table (section 1): ESPN bio and season, FotMob foot; every cell editable. */
 export interface SquadRow {
@@ -708,9 +737,10 @@ export interface ClaudeStatus {
 export type ReportBlock = ReportBlockBody & { ref?: string };
 type ReportBlockBody =
   | { type: "title"; text: string; subtitle?: string; logo?: string }
-  | { type: "heading" | "paragraph" | "note"; text: string }
+  | { type: "heading" | "paragraph" | "note"; text: string; bold?: boolean }
   | { type: "bullets"; items: string[] }
-  | { type: "image"; src: string; caption?: string; width?: number; max_height?: number }
+  /** `report_file`: a picture of the report's folder (a key moment), read by the engine in place of `src`. */
+  | { type: "image"; src?: string; report_file?: string; caption?: string; width?: number; max_height?: number }
   | { type: "images"; items: { src: string; caption?: string }[]; width?: number; max_height?: number }
   | { type: "pagebreak" }
   | { type: "header"; home: string; away: string; home_logo?: string; away_logo?: string; home_color?: string; away_color?: string; lines: string[] }
@@ -723,7 +753,8 @@ type ReportBlockBody =
   | { type: "fields"; items: { label: string; text: string }[] }
   | { type: "table"; columns: string[]; rows: string[][]; widths?: number[]; style?: "model" | "plain" | "grid"; numbered?: boolean; align?: ("left" | "center" | "right")[]; size?: number; shade?: (string | null)[][]; bold?: number[] }
   | { type: "columns"; widths?: number[]; items: ReportBlock[][]; border?: boolean; backgrounds?: (string | null)[]; valign?: "top" | "middle" }
-  | { type: "box"; items: ReportBlock[] }
+  /** `keep`: never split across two pages; `border` defaults to true. */
+  | { type: "box"; items: ReportBlock[]; keep?: boolean; border?: boolean }
   | { type: "spacer"; height: number };
 
 // ---------------------------------------------------------------------------

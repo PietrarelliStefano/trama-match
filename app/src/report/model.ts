@@ -2,7 +2,7 @@
  * The team report document (version 2, on the analyst's model): defaults, migration of older documents,
  * the sections and their colours. Same rules as engine/trama_match/reports.py `normalize`.
  */
-import type { ReportDoc, ReportSection, SquadRow } from "../api/types";
+import type { ReportDoc, ReportMoment, ReportSection, SquadRow } from "../api/types";
 
 export const REPORT_VERSION = 2;
 
@@ -12,7 +12,40 @@ export const SECTIONS: { id: ReportSection; number: number; label: string; title
   { id: "dati", number: 3, label: "Analisi dati", title: "Analisi dati", color: "#d4ac0d" },
   { id: "formazioni", number: 4, label: "Formazioni schierate", title: "Formazioni schierate", color: "#1fa04a" },
   { id: "inattive", number: 5, label: "Palle inattive", title: "Palle inattive", color: "#2a9fd8" },
+  { id: "momenti", number: 6, label: "Momenti chiave", title: "Momenti chiave", color: "#7d3c98" },
 ];
+
+/** At most this many key moments in a report (F10b), as reports.MAX_MOMENTS. */
+export const MAX_MOMENTS = 12;
+const MOMENT_ID = /^[a-z0-9]{1,24}$/;
+const text = (v: unknown, limit: number) => (typeof v === "string" ? v.slice(0, limit) : "");
+
+/** One key moment with every field, or null if it cannot be one: the same rules as reports._moment. */
+export function normalizeMoment(raw: unknown): ReportMoment | null {
+  if (!isObj(raw) || typeof raw.id !== "string" || !MOMENT_ID.test(raw.id)) return null;
+  const id = raw.id;
+  if (raw.still !== `moment-${id}-fermo.jpg`) return null;
+  return {
+    id, project_id: text(raw.project_id, 64), video_id: text(raw.video_id, 64), t: typeof raw.t === "number" ? raw.t : 0,
+    match: text(raw.match, 200), date: text(raw.date, 20), minute: text(raw.minute, 12),
+    score: typeof raw.score === "string" && raw.score ? raw.score.slice(0, 12) : null,
+    title: text(raw.title, 120), observation: text(raw.observation, 2000), implication: text(raw.implication, 1000),
+    still: raw.still, field: raw.field === `moment-${id}-campo.jpg` ? raw.field : null,
+  };
+}
+
+function normalizeMoments(raw: unknown): ReportMoment[] {
+  const seen = new Set<string>();
+  const out: ReportMoment[] = [];
+  for (const item of Array.isArray(raw) ? raw : []) {
+    const m = normalizeMoment(item);
+    if (m && !seen.has(m.id)) {
+      seen.add(m.id);
+      out.push(m);
+    }
+  }
+  return out.slice(0, MAX_MOMENTS);
+}
 
 export function emptyRow(name = ""): SquadRow {
   return {
@@ -51,6 +84,7 @@ export function normalizeDoc(raw: ReportDoc): ReportDoc {
   }
   doc.comments = comments;
   doc.set_pieces = doc.set_pieces ?? null;
+  doc.moments = normalizeMoments(doc.moments);
   const sections = isObj(doc.sections) ? (doc.sections as Record<string, unknown>) : {};
   doc.sections = Object.fromEntries(SECTIONS.map((s) => [s.id, sections[s.id] !== false])) as Record<ReportSection, boolean>;
   doc.version = REPORT_VERSION;

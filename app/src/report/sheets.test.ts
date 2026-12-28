@@ -118,7 +118,7 @@ describe("ultime formazioni", () => {
     ]);
     const row = bs.find((b) => b.type === "images" && b.items[0].src.includes("mini")) as Extract<ReportBlock, { type: "images" }>;
     expect(row.items).toHaveLength(3);
-    expect(flat(bs).filter((b) => b.type === "image" && b.src.includes("lineup_end"))).toHaveLength(3);
+    expect(flat(bs).filter((b) => b.type === "image" && !!b.src?.includes("lineup_end"))).toHaveLength(3);
     // The comment once, with the page that sums the section up; the hand-made line-up is said to be so.
     expect(flat(bs).filter((b) => b.type === "comment")).toHaveLength(1);
     expect(JSON.stringify(bs)).toContain("corretta a mano");

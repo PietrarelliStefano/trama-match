@@ -6,7 +6,7 @@
  * full form of their section instead («Tutti i campi»).
  */
 import type { ReportDoc, SetPieceDoc } from "../api/types";
-import { COMMENT_BLOCKS } from "./compose";
+import { COMMENT_BLOCKS, momentHeading } from "./compose";
 import type { Target } from "./pageMap";
 import { EDITOR_SECTIONS, type EditorSection } from "./sections";
 
@@ -17,6 +17,7 @@ export type BlockPanel =
   | { kind: "setpiece"; section: "inattive"; side: "for" | "against"; id: string; label: string }
   | { kind: "match"; section: "formazioni"; index: number; label: string }
   | { kind: "notes"; section: "note"; label: string }
+  | { kind: "moment"; section: "momenti"; id: string; label: string }
   | { kind: "section"; section: EditorSection; label: string }
   | { kind: "all"; section: EditorSection; label: string };
 
@@ -39,6 +40,8 @@ export function panelOf(t: Target): BlockPanel {
   const match = /^match-(\d+)$/.exec(f);
   if (t.section === "formazioni" && match) return { kind: "match", section: "formazioni", index: Number(match[1]), label: "Formazione della gara" };
   if (t.section === "note") return { kind: "notes", section: "note", label: "Note dell'analista" };
+  const moment = /^moment-([a-z0-9]+)$/.exec(f);
+  if (t.section === "momenti" && moment) return { kind: "moment", section: "momenti", id: moment[1], label: "Momento chiave" };
   // The squad table, the formations' summary, cover and setup: wider than the panel.
   if (f || WIDE.includes(t.section)) return { kind: "all", section: t.section, label: f ? t.label : sectionTitle(t.section) };
   return { kind: "section", section: t.section, label: sectionTitle(t.section) };
@@ -49,7 +52,8 @@ export const sectionPanel = (section: EditorSection): BlockPanel =>
   WIDE.includes(section) ? { kind: "all", section, label: sectionTitle(section) } : section === "note" ? panelOf({ section, label: "" }) : { kind: "section", section, label: sectionTitle(section) };
 
 /** The blocks of a section, in the order of the PDF, for the list in its panel. */
-export function sectionBlocks(section: EditorSection, doc: Pick<ReportDoc, "matches" | "team">, setPieces: SetPieceDoc | null): BlockPanel[] {
+export function sectionBlocks(section: EditorSection, doc: Pick<ReportDoc, "matches" | "team" | "moments">, setPieces: SetPieceDoc | null): BlockPanel[] {
+  if (section === "momenti") return (doc.moments ?? []).map((m): BlockPanel => ({ kind: "moment", section, id: m.id, label: momentHeading(m) }));
   const comments = COMMENT_BLOCKS.filter((b) => b.section === section).map((b): BlockPanel => ({ kind: "comment", section, id: b.id, label: `Commento: ${b.label}` }));
   if (section === "rosa") return [{ kind: "all", section, label: "Tabella della rosa" }, ...comments];
   if (section === "overview") return [{ kind: "xi", section, label: "Probabile formazione" }, ...comments, { kind: "absences", section, label: "Infortunati, squalificati, dubbi" }];
@@ -68,6 +72,7 @@ export function panelKey(p: BlockPanel): string {
     case "comment": return `comment:${p.id}`;
     case "setpiece": return `sp:${p.side}:${p.id}`;
     case "match": return `match:${p.index}`;
+    case "moment": return `moment:${p.id}`;
     default: return `${p.kind}:${p.section}`;
   }
 }

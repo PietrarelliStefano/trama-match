@@ -3,7 +3,7 @@
  * the linked matches (compute.ts) and the pictures (pitchDraw.ts) to (1) the blocks of the preview and the PDF,
  * section by section, and (2) the facts sent to Claude for the comments.
  */
-import type { MatchSheet, ReportBlock, ReportDoc, ReportMatch, ReportSection, SetPieceItem, SquadRow } from "../api/types";
+import type { MatchSheet, ReportBlock, ReportDoc, ReportMatch, ReportMoment, ReportSection, SetPieceItem, SquadRow } from "../api/types";
 import { shortName } from "../analysis/lineupLayout";
 import { METRIC_INFO, METRICS } from "../ai/teamMetrics";
 import type { Computed } from "./compute";
@@ -222,6 +222,7 @@ export function printedSections({ doc, computed, images, setPieces }: Pick<Compo
     if (doc.sections?.[id] === false) return false;
     if (id === "dati") return hasTeamData(computed) || written(id);
     if (id === "inattive") return hasSetPieces(doc, setPieces) || !!images?.corner_left || !!images?.corner_right || written(id);
+    if (id === "momenti") return !!doc.moments?.length;
     return true;
   });
 }
@@ -547,10 +548,51 @@ function composeBlocks({ doc, computed, images, setPieces, today }: ComposeInput
       out.push({ type: "note", text: "Numeri dalla pre-analisi sulle palle inattive taggate (media dei giocatori in area e al limite, marcatura letta dal movimento dei difensori) e dai tag; saltatori suggeriti dalle altezze della rosa. Tutto modificabile." });
     }
   }
+  // 6 · Key moments (F10b): the freezes chosen in the Montaggio, two a page, a moment never split.
+  if (on("momenti")) out.push({ type: "pagebreak" }, title("momenti"), ...momentBlocks(doc.moments ?? []));
   if (doc.notes?.trim()) out.push({ type: "subheading", text: "Note dell'analista" }, { type: "paragraph", text: doc.notes, ref: "field:note:notes" });
   else if (placeholders) out.push({ type: "comment", text: "Note dell'analista: clic per scriverle", ref: "field:note:notes", placeholder: true });
   const sources = [...new Set([...(doc.sources ?? []), ...(doc.squad_info?.sources ?? [])])];
   out.push({ type: "note", text: `Report del ${dateIt(today)}. Fonti: ${sources.join(", ") || "–"}${z?.analysed ? `; video: ${z.analysed} gar${z.analysed === 1 ? "a" : "e"} con pre-analisi AI` : ""}.${Object.keys(doc.comments ?? {}).length && doc.summary_at ? " Commenti proposti da Claude (Anthropic) e rivisti dall'analista." : ""}` });
+  return out;
+}
+
+/** Height of a moment's pictures (mm): the freeze at 60% and the top-down view at 40% of the page, side by side. */
+export const MOMENT_H = 52;
+export const MOMENT_ALONE_H = 95;
+export const OBSERVATION_PLACEHOLDER = "Osservazione: clic per scriverla";
+export const IMPLICATION_PLACEHOLDER = "Implicazione: clic per scriverla";
+
+/** «Costruzione bassa · 30' · 0–0». */
+export const momentHeading = (m: ReportMoment): string => [m.title.trim() || "Momento", m.minute, m.score ?? ""].filter(Boolean).join(" · ");
+
+/** The moments in the order they are, a header row before those of each match; each moment one block that never splits. */
+export function momentBlocks(moments: ReportMoment[]): ReportBlock[] {
+  const out: ReportBlock[] = [];
+  moments.forEach((m, k) => {
+    const first = k === 0 || moments[k - 1].project_id !== m.project_id || moments[k - 1].date !== m.date;
+    const pictures: ReportBlock = m.field
+      ? { type: "columns", widths: [0.6, 0.4], valign: "middle", items: [
+          [{ type: "image", report_file: m.still, max_height: MOMENT_H }],
+          [{ type: "image", report_file: m.field, max_height: MOMENT_H }],
+        ] }
+      : { type: "image", report_file: m.still, max_height: MOMENT_ALONE_H };
+    const observation = m.observation.trim();
+    const implication = m.implication.trim();
+    const words: ReportBlock[] = [
+      ...(observation ? [{ type: "paragraph" as const, text: observation }] : placeholders ? [{ type: "comment" as const, text: OBSERVATION_PLACEHOLDER, placeholder: true }] : []),
+      ...(implication ? [{ type: "paragraph" as const, text: implication, bold: true }] : placeholders ? [{ type: "comment" as const, text: IMPLICATION_PLACEHOLDER, placeholder: true }] : []),
+    ];
+    out.push({
+      type: "box", keep: true, border: false, ref: `moment:${m.id}`,
+      items: [
+        ...(first ? [{ type: "band" as const, text: [m.match, dateIt(m.date)].filter(Boolean).join(" · ") }] : []),
+        { type: "subheading", text: momentHeading(m) },
+        pictures,
+        ...(words.length ? [{ type: "box" as const, items: words }] : []),
+      ],
+    });
+  });
   return out;
 }
 

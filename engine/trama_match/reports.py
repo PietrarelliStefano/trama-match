@@ -223,7 +223,10 @@ class ReportStore:
             raise ReportFileError("Manca l'immagine del fermo: riprova")
         if moment["field"] and not (folder / moment["field"]).is_file():
             moment["field"] = None
-        self._write(report_id, {**doc, "moments": [*doc["moments"], moment]})
+        # In match (date) and time order: before the first one that comes later. Moved by hand, they stay as they are.
+        later = next((k for k, m in enumerate(doc["moments"]) if (m["date"], m["t"]) > (moment["date"], moment["t"])), len(doc["moments"]))
+        moments = [*doc["moments"][:later], moment, *doc["moments"][later:]]
+        self._write(report_id, {**doc, "moments": moments})
         return self.get(report_id)
 
     def remove_moment(self, report_id: str, moment_id: str) -> dict[str, Any]:

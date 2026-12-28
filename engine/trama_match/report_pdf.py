@@ -12,6 +12,7 @@ Block types:
       "stadium", "sections": [{"label", "color"}]}  (a whole page)
   {"type": "section", "text", "color"?} · {"type": "band", "text", "color"?} · {"type": "subheading", "text"}
   {"type": "title", "text", "subtitle"?, "logo"?} · {"type": "heading" | "paragraph" | "note" | "comment", "text"}
+      (a paragraph with "bold": true is set in bold: the implication of a key moment)
   {"type": "bullets", "items"} · {"type": "fields", "items": [{"label", "text"}]}
   {"type": "table", "columns", "rows", "widths"?, "style"? ("model" | "plain" | "grid"), "numbered"?, "align"?,
       "size"?, "shade"? (cell colours, null = none), "bold"? (columns in bold)}
@@ -669,7 +670,9 @@ def _block(b: dict[str, Any], out: list[Any], avail: float, what: str, marks: li
         if b.get("text"):
             out.append(SubHeading(b["text"]))
     elif kind in ("heading", "paragraph", "note", "comment"):
-        if b.get("text"):
+        if b.get("text") and kind == "paragraph" and b.get("bold"):
+            out.append(_p("<b>" + escape(_clean(b["text"])).replace("\n", "<br/>") + "</b>", kind, markup=True))
+        elif b.get("text"):
             out.append(_p(b["text"], "placeholder" if kind == "comment" and b.get("placeholder") else kind))
     elif kind == "fields":
         for item in b.get("items") or []:

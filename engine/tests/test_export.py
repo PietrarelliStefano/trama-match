@@ -311,3 +311,33 @@ def test_still_export_job(client, media_dir: Path, tmp_path: Path):
     res = client.get(f"{base}/{done['id']}/file/0")
     assert res.status_code == 200 and res.headers["content-type"] == "image/png"
     assert res.content.startswith(b"\x89PNG")
+
+
+def test_still_for_a_report_becomes_a_moment(client, media_dir: Path, tmp_path: Path):
+    """F10b: the freeze goes to the report as a JPEG, with its moment; nothing in the export folder."""
+    project, video = _project_with_video(client, media_dir)
+    rid = client.post("/api/reports", json={"name": "R", "team": "Casa"}).json()["id"]
+    base = f"/api/projects/{project['id']}/exports"
+    moment = {"id": "k1", "project_id": project["id"], "video_id": video["id"], "t": 1.0, "title": "Pressing alto",
+              "still": "moment-k1-fermo.jpg", "field": None, "date": "2026-12-20"}
+    freeze = {"kind": "freeze", "video_id": video["id"], "at": 1.0, "duration": 0.04}
+    body = {"name": "Momento per «R»", "mode": "still", "output": {"width": 320, "height": 180, "quality": "media"},
+            "items": [freeze], "report": {"report_id": rid, "moment": moment}}
+    assert client.post(base, json={**body, "mode": "clips"}).status_code == 422
+    assert client.post(base, json={**body, "report": {"report_id": "nessuno", "moment": moment}}).status_code == 422
+    assert client.post(base, json={**body, "report": {"report_id": rid, "moment": {**moment, "id": "../x"}}}).status_code == 422
+    assert client.post(base, json=body).status_code == 202
+    done = wait_for(lambda: (j := client.get(base).json()[0])["status"] in {"done", "error"} and j, timeout=60)
+    assert done["status"] == "done", done["error"]
+    assert done["outputs"] == []
+    report = client.get(f"/api/reports/{rid}").json()
+    assert [m["id"] for m in report["moments"]] == ["k1"]
+    picture = client.get(f"/api/reports/{rid}/files/moment-k1-fermo.jpg")
+    assert picture.status_code == 200 and picture.content.startswith(b"\xff\xd8\xff")
+    import cv2
+    import numpy as np
+    assert cv2.imdecode(np.frombuffer(picture.content, np.uint8), cv2.IMREAD_COLOR).shape == (180, 320, 3)
+    # Its work folders are gone.
+    home = Path(client.get("/api/health").json()["home"])
+    work = home / "progetti" / project["id"] / "cache" / "export"
+    assert not (work.exists() and list(work.iterdir()))

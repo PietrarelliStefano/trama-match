@@ -1,4 +1,8 @@
+import { createContext, useContext } from "react";
 import type { ReportBlock } from "../api/types";
+
+/** Where a picture of the report's folder (a key moment, `report_file`) is served; none = not shown. */
+const FileUrl = createContext<((name: string) => string) | null>(null);
 
 type Header = Extract<ReportBlock, { type: "header" }>;
 type Cover = Extract<ReportBlock, { type: "cover" }>;
@@ -17,6 +21,12 @@ export function pages(blocks: ReportBlock[]): { header: Header | null; cover: Co
     out[out.length - 1].push(b);
   }
   return { header, cover, pages: out.filter((p) => p.length) };
+}
+
+function Picture({ b }: { b: Extract<ReportBlock, { type: "image" }> }) {
+  const url = useContext(FileUrl);
+  const src = b.report_file ? url?.(b.report_file) : b.src;
+  return src ? <img src={src} alt={b.caption ?? ""} style={limit(b.max_height)} /> : null;
 }
 
 function Block({ b }: { b: ReportBlock }) {
@@ -69,7 +79,7 @@ function Block({ b }: { b: ReportBlock }) {
     case "image":
       return (
         <figure style={{ width: `${(b.width ?? 1) * 100}%`, marginInline: "auto" }}>
-          <img src={b.src} alt={b.caption ?? ""} style={limit(b.max_height)} />
+          <Picture b={b} />
           {b.caption && <figcaption>{b.caption}</figcaption>}
         </figure>
       );
@@ -140,9 +150,10 @@ function CoverPage({ c }: { c: Cover }) {
 }
 
 /** The report as it will look in the PDF (same blocks), page by page. */
-export function ReportPreview({ blocks }: { blocks: ReportBlock[] }) {
+export function ReportPreview({ blocks, fileUrl }: { blocks: ReportBlock[]; fileUrl?: (name: string) => string }) {
   const p = pages(blocks);
   return (
+    <FileUrl.Provider value={fileUrl ?? null}>
     <div className="paper">
       {p.cover && <CoverPage c={p.cover} />}
       {p.pages.map((page, i) => (
@@ -152,5 +163,6 @@ export function ReportPreview({ blocks }: { blocks: ReportBlock[] }) {
         </section>
       ))}
     </div>
+    </FileUrl.Provider>
   );
 }
