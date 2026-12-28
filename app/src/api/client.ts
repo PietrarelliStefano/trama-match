@@ -15,7 +15,7 @@ import type {
   SportscodeSettings,
   MatchFile,
   MatchImport,
-  AiStatus, AnalysisData, AnalysisInfo, ClaudeStatus, LineupMatch, OpenForm, ReportBlock, ReportDoc, ReportListItem, ReportPreviewInfo, ReportSummary, TeamForm, TeamSquad, EventOps, ExportJob, MatchExportJob, FsListing, Health, Part, Player, Project, ProjectInput, ProjectSummary, ProjectWork, Sequence, TagEvent, TeamSide, Video,
+  AiStatus, AnalysisData, AnalysisInfo, ClaudeStatus, LineupMatch, OpenForm, ReportBlock, ReportDoc, ReportListItem, ReportMoment, ReportPreviewInfo, ReportSummary, TeamForm, TeamSquad, EventOps, ExportJob, MatchExportJob, FsListing, Health, Part, Player, Project, ProjectInput, ProjectSummary, ProjectWork, Sequence, TagEvent, TeamSide, Video,
 } from "./types";
 
 export class ApiError extends Error {
@@ -325,6 +325,15 @@ export const api = {
     return data as ReportPreviewInfo;
   },
   reportPreviewPageUrl: (id: string, page: number, version: string, width = 1240) => `/api/reports/${enc(id)}/preview/${page}?width=${width}&v=${enc(version)}`,
+  /** F10b: the pictures of the key moments, next to the report. */
+  reportFileUrl: (id: string, name: string) => `/api/reports/${enc(id)}/files/${enc(name)}`,
+  putReportFile: async (id: string, name: string, jpeg: Blob) => {
+    const res = await fetch(`/api/reports/${enc(id)}/files/${enc(name)}`, { method: "PUT", headers: { "Content-Type": "image/jpeg" }, body: jpeg });
+    const data = res.ok ? null : await res.json().catch(() => null);
+    if (!res.ok) throw new ApiError(errorMessage(data?.detail, "Immagine non inviata al report"), res.status);
+  },
+  addReportMoment: (id: string, moment: ReportMoment) => request<ReportDoc>("POST", `/api/reports/${enc(id)}/moments`, moment),
+  removeReportMoment: (id: string, momentId: string) => request<ReportDoc>("DELETE", `/api/reports/${enc(id)}/moments/${enc(momentId)}`),
   reportSummary: (id: string, facts: unknown, only?: string[]) => request<ReportSummary>("POST", `/api/reports/${enc(id)}/summary`, { facts, ...(only ? { only } : {}) }),
 
   browse: (path?: string, kind: "video" | "data" | "archive" = "video") =>

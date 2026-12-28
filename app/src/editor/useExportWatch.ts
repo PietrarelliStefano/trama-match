@@ -16,7 +16,8 @@ export function useExportWatch(projectId: string | null): boolean {
     if (id !== projectId || job.kind !== "export" || job.prepId) return;
     const notice = endNotice(job);
     if (!notice) return;
-    const action = job.status === "done"
+    // A freeze sent to a report (F10b) leaves no file: it is in the report.
+    const action = job.status === "done" && (job.export?.outputs.length ?? 1) > 0
       ? { label: "Mostra nel Finder", run: () => void api.revealExport(id, job.rawId).catch((e: Error) => notify(e.message, { tone: "warn", ms: 12000 })) }
       : job.status === "error" ? { label: "Apri i lavori", run: openJobsCentre } : undefined;
     notify(notice.text, { tone: notice.tone, ms: 10000, ...(action ? { action } : {}) });

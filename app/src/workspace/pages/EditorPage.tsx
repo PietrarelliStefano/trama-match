@@ -1,4 +1,4 @@
-import { ChevronDown, CircleHelp, Info, Pause, PenLine, Play, Redo2, Undo2, X } from "lucide-react";
+import { ChevronDown, CircleHelp, FilePlus2, ImageDown, Info, Pause, PenLine, Play, Redo2, Undo2, X } from "lucide-react";
 import { Icon } from "../../components/Icon";
 import { isConfirmed } from "../../analysis/tagging";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -31,6 +31,9 @@ import type { BoxSample } from "../../editor/playerMask";
 import { ConfirmDialog, Dialog } from "../../components/Dialog";
 import { FileBrowser } from "../../components/FileBrowser";
 import { ExportDialog } from "../../editor/ExportDialog";
+import { startExport } from "../../editor/exportRunner";
+import { ToReportDialog } from "../../editor/ToReportDialog";
+import { freezeHere, stillHint, stillName, type FreezeHere, type PlacedItem } from "../../editor/still";
 import { useExportRequest } from "../../lib/exportRequest";
 import { formatTime } from "../../lib/format";
 import { isSelect, isTyping } from "../../lib/keys";
@@ -66,6 +69,7 @@ export function EditorPage({ project }: { project: Project }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   // The export window (A1: once the Export page); `tags` when it starts from «Clip dai tag».
   const [exporting, setExporting] = useState<null | { source?: "tags" }>(null);
+  const [toReport, setToReport] = useState<FreezeHere | null>(null);
   const [trackingId, setTrackingId] = useState<string | null>(null);
   const [trackBusy, setTrackBusy] = useState(false);
   const [trackStatus, setTrackStatus] = useState("");
@@ -573,9 +577,34 @@ export function EditorPage({ project }: { project: Project }) {
   }, [seq, split, freeze, deleteSelected, tool, presenting, trackingId, pickTool, leaveTool, cardMenu, nudge, nudgeable, enterDraw, leaveDraw]);
 
   // The same from the menu bar and the command palette (Montaggio).
+  /** F10a: the freeze under the playhead (or selected) as a PNG, exactly as the frame of the video. */
+  const saveStill = async () => {
+    const here = freezeHere(placed, getTime(), selectedItemId);
+    if (!here) return void notify(stillHint(null));
+    await seq.flush();
+    const sequence = seq.list?.find((s) => s.id === seq.currentId);
+    try {
+      const { folder } = await api.exportFolder(project.id);
+      await startExport({
+        project, items: [here.item], sequence: sequence && { ...sequence, doc: docRef.current }, name: stillName(sequence?.name ?? "", here.number),
+        mode: "still", stillAt: here.local, folder, format: normalizeDoc(docRef.current).format, queued: false,
+        output: { width: 1920, height: 1080, fps: 25, codec: "h264", quality: "alta", audio: false },
+      });
+    } catch (e) {
+      notify(`Immagine non salvata (${(e as Error).message})`, { tone: "error", ms: 12000 });
+    }
+  };
+  /** F10b: the freeze as a key moment of a report. */
+  const openToReport = () => {
+    const here = freezeHere(placed, getTime(), selectedItemId);
+    if (!here) return void notify(stillHint(null));
+    void seq.flush().then(() => setToReport(here));
+  };
   useCommands({
     "editor:new": () => void seq.create(`Montaggio ${(seq.list?.length ?? 0) + 1}`),
     "editor:export": () => void openExport(),
+    "editor:still": () => void saveStill(),
+    "editor:to-report": openToReport,
   }, !!seq.list);
   // The old Export address, the «next step» and the menu ask for the window from outside (lib/exportRequest.ts).
   useExportRequest((request) => void openExport(request.source), !!seq.list);
@@ -673,6 +702,7 @@ export function EditorPage({ project }: { project: Project }) {
               <button className="btn ghost bordered sm icon" onClick={seq.undo} disabled={!seq.canUndo} title={`Annulla${seq.undoLabel ? `: ${seq.undoLabel}` : ""} (⌘Z)`} aria-label={`Annulla${seq.undoLabel ? `: ${seq.undoLabel}` : ""} (⌘Z)`}><Icon icon={Undo2} /></button>
               <button className="btn ghost bordered sm icon" onClick={seq.redo} disabled={!seq.canRedo} title={`Ripeti${seq.redoLabel ? `: ${seq.redoLabel}` : ""} (⇧⌘Z)`} aria-label={`Ripeti${seq.redoLabel ? `: ${seq.redoLabel}` : ""} (⇧⌘Z)`}><Icon icon={Redo2} /></button>
               <button className="btn sm" onClick={freeze} title="Un altro fermo immagine di 3 s alla testina (F)">Fermo immagine</button>
+              <StillButtons placed={placed} getTime={getTime} selectedId={selectedItemId} onStill={() => void saveStill()} onReport={openToReport} />
               <button id="draw-details" className={`btn sm${details ? " on" : ""}`} aria-pressed={details} onClick={() => setDetails((on) => !on)} title="Tutte le impostazioni della grafica selezionata, o dell'elemento (⌘I)">
                 <Icon icon={Info} /> Dettagli
               </button>
@@ -682,6 +712,7 @@ export function EditorPage({ project }: { project: Project }) {
             <button id="editor-draw" className="btn sm" onClick={enterDraw} disabled={!total} title="Il video grande con gli strumenti e la barra rapida; Esc per tornare (D)"><Icon icon={PenLine} /> Disegna</button>
             <button className="btn sm" onClick={split} disabled={!total} title="Taglia la clip alla testina (S)">Taglia</button>
             <button className="btn sm" onClick={freeze} disabled={!total} title="Fermo immagine di 3 s alla testina: si apre Disegna (F)">Fermo immagine</button>
+            <StillButtons placed={placed} getTime={getTime} selectedId={selectedItemId} onStill={() => void saveStill()} onReport={openToReport} />
             <div className="editor-menu">
               <button id="editor-cards" className={`btn sm${cardMenu ? " on" : ""}`} aria-haspopup="menu" aria-expanded={cardMenu} onClick={() => setCardMenu((on) => !on)}
                 title="Titolo d'apertura, cartello vuoto o formazione">Cartello <Icon icon={ChevronDown} /></button>
@@ -975,6 +1006,7 @@ export function EditorPage({ project }: { project: Project }) {
       {picking && <FileBrowser title="Clip esterna" onPick={(path) => void importExternal(path)} onClose={() => setPicking(false)} />}
 
       {exporting && <ExportDialog project={project} source={exporting.source} onClose={() => setExporting(null)} />}
+      {toReport && <ToReportDialog project={project} here={toReport} events={events} book={book} onClose={() => setToReport(null)} />}
 
       {confirmDelete && (
         <ConfirmDialog
@@ -995,6 +1027,31 @@ export function EditorPage({ project }: { project: Project }) {
 }
 
 /** «Fermo immagine 2 · 00:02»: where the next drawing goes, kept in step with the playhead (A5). */
+/** «Immagine» and «Al report…»: on only with the playhead on a freeze frame (or one selected), followed frame by frame. */
+function StillButtons({ placed, getTime, selectedId, onStill, onReport }: {
+  placed: PlacedItem[]; getTime: () => number; selectedId: string | null; onStill: () => void; onReport: () => void;
+}) {
+  const [on, setOn] = useState(() => !!freezeHere(placed, getTime(), selectedId));
+  useEffect(() => {
+    let raf = 0;
+    const tick = () => {
+      setOn(!!freezeHere(placed, getTime(), selectedId));
+      raf = requestAnimationFrame(tick);
+    };
+    tick();
+    return () => cancelAnimationFrame(raf);
+  }, [placed, getTime, selectedId]);
+  const hint = on ? "" : ` · ${stillHint(null)}`;
+  return (
+    <>
+      <button id="editor-still" className="btn sm icon" onClick={onStill} disabled={!on} aria-label="Salva il fermo come immagine"
+        title={`Salva il fermo come immagine PNG, come nel video${hint}`}><Icon icon={ImageDown} /></button>
+      <button id="editor-to-report" className="btn sm icon" onClick={onReport} disabled={!on} aria-label="Aggiungi il fermo al report…"
+        title={`Aggiungi il fermo al report, con la vista dall'alto nello stesso istante${hint}`}><Icon icon={FilePlus2} /></button>
+    </>
+  );
+}
+
 function DrawWhere({ placed, getTime }: { placed: { item: Item; start: number; end: number }[]; getTime: () => number }) {
   const el = useRef<HTMLSpanElement>(null);
   useEffect(() => {

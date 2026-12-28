@@ -243,3 +243,101 @@ def test_external_clip_stays_out_of_the_match_but_can_be_exported(client, media_
     wait_for(lambda: client.get(f"/api/projects/{pid}/exports").json()[0]["status"] in ("done", "error"), 60)
     finished = client.get(f"/api/projects/{pid}/exports").json()[0]
     assert finished["id"] == job["id"] and finished["status"] == "done"
+
+
+def _rgb(path: Path, x: int, y: int) -> tuple[int, int, int]:
+    import cv2
+    image = cv2.imread(str(path))
+    b, g, r = image[y, x]
+    return int(r), int(g), int(b)
+
+
+def test_still_is_the_first_frame_of_the_freeze(tmp_path: Path, source: Path):
+    """F10a: the PNG has the freeze's picture and graphics, exactly as the first frame of the same freeze as a video."""
+    import cv2
+    import numpy as np
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "g.png").write_bytes(red_png())
+    freeze = render.Item(kind="freeze", source=source, has_audio=True, at=1.0, duration=0.5,
+                         overlays=[render.Overlay(0.0, 0.5, work / "g.png")])
+    [png] = render.run_export("Montaggio – fermo 1", "still", [freeze], SMALL, tmp_path / "out", work)
+    assert png.name == "Montaggio – fermo 1.png"
+    assert not (tmp_path / "work").exists()
+    assert list((tmp_path / "out").iterdir()) == [png]
+    image = cv2.imread(str(png))
+    assert image.shape == (180, 320, 3)
+    assert _rgb(png, 160, 90)[0] > 200
+
+    # Without graphics: the same picture as the video segment's first frame.
+    plain = render.Item(kind="freeze", source=source, has_audio=True, at=1.0, duration=0.5)
+    [still] = render.run_export("Senza", "still", [plain], SMALL, tmp_path / "out", tmp_path / "w2")
+    [video] = render.run_export("Senza", "clips", [plain], SMALL, tmp_path / "vid", tmp_path / "w3")
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(video), "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"],
+                         capture_output=True, check=True).stdout
+    first = np.frombuffer(raw, np.uint8).reshape(180, 320, 3).astype(int)
+    # The video is encoded with loss: close, not identical.
+    assert np.abs(cv2.imread(str(still)).astype(int) - first).mean() < 6
+
+
+def test_still_in_a_vertical_montage_is_cut(tmp_path: Path, source: Path):
+    out = render.Output(width=320, height=180, fps=25, quality="media", crop_width=100, crop_height=180)
+    plain = render.Item(kind="freeze", source=source, has_audio=True, at=0.5, duration=0.5, crop=[0.5])
+    [png] = render.run_export("Verticale", "still", [plain], out, tmp_path / "out", tmp_path / "work")
+    import cv2
+    assert cv2.imread(str(png)).shape == (180, 100, 3)
+
+
+def test_still_needs_one_freeze(tmp_path: Path, source: Path):
+    with pytest.raises(render.MediaError):
+        render.run_export("x", "still", [clip(source, 0, 1)], SMALL, tmp_path / "out", tmp_path / "work")
+    freeze = render.Item(kind="freeze", source=source, has_audio=True, at=1.0, duration=0.5)
+    with pytest.raises(render.MediaError):
+        render.run_export("x", "still", [freeze, freeze], SMALL, tmp_path / "out", tmp_path / "work")
+
+
+def test_still_export_job(client, media_dir: Path, tmp_path: Path):
+    project, video = _project_with_video(client, media_dir)
+    base = f"/api/projects/{project['id']}/exports"
+    freeze = {"kind": "freeze", "video_id": video["id"], "at": 1.0, "duration": 3}
+    body = {"name": "Montaggio – fermo 1", "mode": "still", "folder": str(tmp_path / "Export"),
+            "output": {"width": 320, "height": 180, "quality": "media"}, "items": [freeze]}
+    assert client.post(base, json={**body, "items": [freeze, freeze]}).status_code == 422
+    assert client.post(base, json={**body, "items": [{**freeze, "kind": "clip", "src_in": 0, "src_out": 1}]}).status_code == 422
+    client.post(base, json=body)
+    done = wait_for(lambda: (j := client.get(base).json()[0])["status"] in {"done", "error"} and j, timeout=60)
+    assert done["status"] == "done", done["error"]
+    assert done["outputs"] == [str(tmp_path / "Export" / "Montaggio – fermo 1.png")]
+    res = client.get(f"{base}/{done['id']}/file/0")
+    assert res.status_code == 200 and res.headers["content-type"] == "image/png"
+    assert res.content.startswith(b"\x89PNG")
+
+
+def test_still_for_a_report_becomes_a_moment(client, media_dir: Path, tmp_path: Path):
+    """F10b: the freeze goes to the report as a JPEG, with its moment; nothing in the export folder."""
+    project, video = _project_with_video(client, media_dir)
+    rid = client.post("/api/reports", json={"name": "R", "team": "Casa"}).json()["id"]
+    base = f"/api/projects/{project['id']}/exports"
+    moment = {"id": "k1", "project_id": project["id"], "video_id": video["id"], "t": 1.0, "title": "Pressing alto",
+              "still": "moment-k1-fermo.jpg", "field": None, "date": "2026-12-20"}
+    freeze = {"kind": "freeze", "video_id": video["id"], "at": 1.0, "duration": 0.04}
+    body = {"name": "Momento per «R»", "mode": "still", "output": {"width": 320, "height": 180, "quality": "media"},
+            "items": [freeze], "report": {"report_id": rid, "moment": moment}}
+    assert client.post(base, json={**body, "mode": "clips"}).status_code == 422
+    assert client.post(base, json={**body, "report": {"report_id": "nessuno", "moment": moment}}).status_code == 422
+    assert client.post(base, json={**body, "report": {"report_id": rid, "moment": {**moment, "id": "../x"}}}).status_code == 422
+    assert client.post(base, json=body).status_code == 202
+    done = wait_for(lambda: (j := client.get(base).json()[0])["status"] in {"done", "error"} and j, timeout=60)
+    assert done["status"] == "done", done["error"]
+    assert done["outputs"] == []
+    report = client.get(f"/api/reports/{rid}").json()
+    assert [m["id"] for m in report["moments"]] == ["k1"]
+    picture = client.get(f"/api/reports/{rid}/files/moment-k1-fermo.jpg")
+    assert picture.status_code == 200 and picture.content.startswith(b"\xff\xd8\xff")
+    import cv2
+    import numpy as np
+    assert cv2.imdecode(np.frombuffer(picture.content, np.uint8), cv2.IMREAD_COLOR).shape == (180, 320, 3)
+    # Its work folders are gone.
+    home = Path(client.get("/api/health").json()["home"])
+    work = home / "progetti" / project["id"] / "cache" / "export"
+    assert not (work.exists() and list(work.iterdir()))

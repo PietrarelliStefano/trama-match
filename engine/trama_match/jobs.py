@@ -378,8 +378,18 @@ class JobRunner:
             for item in items:
                 item.models_home = self.home
             # Its own token: «Annulla» terminates the ffmpeg of this export only.
-            with media.cancel_scope(token):
-                outputs = render.run_export(plan["name"], plan["mode"], items, out, Path(job["folder"]), workdir, progress, step)
+            # A freeze for a key moment of a report (F10b): written apart, then it goes to the report, not in a folder.
+            target = plan.get("report")
+            folder = workdir.with_name(f"{workdir.name}-momento") if target else Path(job["folder"])
+            try:
+                with media.cancel_scope(token):
+                    outputs = render.run_export(plan["name"], plan["mode"], items, out, folder, workdir, progress, step)
+                if target:
+                    self._to_report(target, outputs[0])
+                    outputs = []
+            finally:
+                if target:
+                    shutil.rmtree(folder, ignore_errors=True)
             finish(status="done", progress=1, outputs=[str(p) for p in outputs])
         except NotFound:
             pass
@@ -400,6 +410,36 @@ class JobRunner:
                 self._export_steps.pop(key, None)
             # The graphics and segments of a failed export are hundreds of MB: never kept.
             shutil.rmtree(workdir, ignore_errors=True)
+
+    def _to_report(self, target: dict, png: Path) -> None:
+        """The freeze as the picture of a key moment (JPEG, 1600×900 at most) and the moment in the report."""
+        import cv2
+
+        from .reports import ReportFileError, ReportStore
+
+        if self.home is None:
+            raise media.MediaError("Report non disponibili")
+        reports = ReportStore(self.home)
+        report_id, moment = target["report_id"], target["moment"]
+        image = cv2.imread(str(png))
+        if image is None:
+            raise media.MediaError("Fermo non letto")
+        h, w = image.shape[:2]
+        scale = min(1.0, 1600 / w, 900 / h)
+        if scale < 1:
+            image = cv2.resize(image, (round(w * scale), round(h * scale)), interpolation=cv2.INTER_AREA)
+        ok, jpeg = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 88])
+        if not ok:
+            raise media.MediaError("Fermo non convertito in JPEG")
+        try:
+            reports.put_file(report_id, moment["still"], jpeg.tobytes())
+            reports.add_moment(report_id, moment)
+        except KeyError as exc:
+            raise media.MediaError("Il report non c'è più") from exc
+        except ReportFileError as exc:
+            for kind in ("fermo", "campo"):
+                reports.drop_file(report_id, f"moment-{moment['id']}-{kind}.jpg")
+            raise media.MediaError(str(exc)) from exc
 
     @staticmethod
     def _item(project_id: str, raw: dict, videos: dict, workdir: Path, analysis: Path | None = None) -> render.Item:

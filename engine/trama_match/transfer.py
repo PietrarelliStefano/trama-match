@@ -33,19 +33,23 @@ FORMAT = "trama-match-gara"
 VERSION = 1
 
 MAX_TOTAL = 4 * 1024 ** 3      # bytes, once unpacked
-MAX_FILES = 50
+MAX_FILES = 400              # the key moments of the reports bring two pictures each (F10b)
 MAX_RATIO = 100                # unpacked / packed, for the entries big enough to matter
 RATIO_FROM = 1024 * 1024       # tiny files (an almost empty database) can compress more than that honestly
 MAX_LOGOS = 20
+MAX_REPORT_PICTURE = 4 * 1024 * 1024
 
 NEWER = "Questo file viene da una versione più recente di Trama Match: aggiorna il programma."
 NOT_OURS = "Questo file non è una gara esportata da Trama Match."
 
 _ANALYSIS = re.compile(r"cache/analysis/([A-Za-z0-9]{1,64})\.json\.gz")
 _REPORT = re.compile(r"report/(\d{1,3})/report\.json")
+# The pictures of a report's key moments (F10b), next to its report.json.
+_REPORT_FILE = re.compile(r"report/(\d{1,3})/(moment-[a-z0-9]{1,24}-(?:fermo|campo)\.jpg)")
 _LOGO = re.compile(r"loghi/(espn-\d{1,12}\.png)")
 _LOGO_NAME = re.compile(r"espn-\d{1,12}\.png")
 _PNG = b"\x89PNG\r\n\x1a\n"
+_JPEG = b"\xff\xd8\xff"
 
 
 class TransferError(Exception):
@@ -98,7 +102,7 @@ def _backup(src: Path, dst: Path) -> None:
         source.close()
 
 
-def _reports_of(reports: ReportStore, project_id: str) -> list[dict[str, Any]]:
+def _reports_of(reports: ReportStore, project_id: str) -> list[tuple[Path, dict[str, Any]]]:
     out = []
     if not reports.root.is_dir():
         return out
@@ -109,7 +113,7 @@ def _reports_of(reports: ReportStore, project_id: str) -> list[dict[str, Any]]:
             continue
         matches = doc.get("matches") if isinstance(doc, dict) else None
         if any(isinstance(m, dict) and m.get("project_id") == project_id for m in matches or []):
-            out.append(doc)
+            out.append((file.parent, doc))
     return out
 
 
@@ -134,7 +138,7 @@ def export_project(store: ProjectStore, reports: ReportStore, logos_dir: Path, p
         analyses = [(v, p) for v, p in analyses if p.is_file()]
         docs = _reports_of(reports, project_id)
         logos = {name for name in (project.get("home_logo"), project.get("away_logo")) if name and _LOGO_NAME.fullmatch(name)}
-        for doc in docs:
+        for _, doc in docs:
             logos.update(_LOGO_NAME.findall(json.dumps(doc, ensure_ascii=False)))
         logos = sorted(name for name in logos if (logos_dir / name).is_file())[:MAX_LOGOS]
         manifest = {
@@ -148,8 +152,11 @@ def export_project(store: ProjectStore, reports: ReportStore, logos_dir: Path, p
             zf.write(copy, "project.db", zipfile.ZIP_DEFLATED)
             for video_id, path in analyses:   # already gzip: stored as they are
                 zf.write(path, f"cache/analysis/{video_id}.json.gz", zipfile.ZIP_STORED)
-            for n, doc in enumerate(docs, 1):
+            for n, (report_dir, doc) in enumerate(docs, 1):
                 zf.writestr(f"report/{n}/report.json", json.dumps(doc, ensure_ascii=False, indent=1), zipfile.ZIP_DEFLATED)
+                for name in _moment_files(doc):
+                    if (report_dir / name).is_file():   # JPEG already: stored as they are
+                        zf.write(report_dir / name, f"report/{n}/{name}", zipfile.ZIP_STORED)
             for name in logos:
                 zf.write(logos_dir / name, f"loghi/{name}", zipfile.ZIP_STORED)
         part.replace(target)
@@ -172,6 +179,17 @@ def _why(exc: OSError) -> str:
 # -- import -----------------------------------------------------------------------------------------
 
 
+def _moment_files(doc: dict[str, Any]) -> list[str]:
+    """The pictures a report's key moments name (checked as the report store checks them)."""
+    out = []
+    for m in doc.get("moments") or []:
+        for key in ("still", "field"):
+            name = m.get(key) if isinstance(m, dict) else None
+            if isinstance(name, str) and _REPORT_FILE.fullmatch(f"report/1/{name}"):
+                out.append(name)
+    return out
+
+
 def _check_entries(zf: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
     infos = zf.infolist()
     if len(infos) > MAX_FILES:
@@ -185,7 +203,7 @@ def _check_entries(zf: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
             raise TransferError(f"L'archivio contiene un percorso non ammesso («{name}»): importazione annullata.")
         if stat.S_ISLNK(info.external_attr >> 16):
             raise TransferError(f"L'archivio contiene un collegamento («{name}»): importazione annullata.")
-        allowed = name in ("manifest.json", "project.db") or any(p.fullmatch(name) for p in (_ANALYSIS, _REPORT, _LOGO))
+        allowed = name in ("manifest.json", "project.db") or any(p.fullmatch(name) for p in (_ANALYSIS, _REPORT, _REPORT_FILE, _LOGO))
         if not allowed or name in seen:
             raise TransferError(f"L'archivio contiene un file inatteso («{name}»): non è una gara di Trama Match.")
         seen.add(name)
@@ -310,7 +328,8 @@ def import_project(store: ProjectStore, reports: ReportStore, logos_dir: Path, z
             budget = [MAX_TOTAL]
             folder = work / new_id
             (folder / "cache" / "analysis").mkdir(parents=True)
-            report_docs: list[dict[str, Any]] = []
+            report_docs: list[tuple[str, dict[str, Any]]] = []
+            report_pictures: dict[str, dict[str, bytes]] = {}
             logos: list[tuple[str, Path]] = []
             for info in infos:
                 name = info.filename
@@ -320,7 +339,7 @@ def import_project(store: ProjectStore, reports: ReportStore, logos_dir: Path, z
                     dst = folder / "project.db"
                 elif m := _ANALYSIS.fullmatch(name):
                     dst = folder / "cache" / "analysis" / f"{m[1]}.json.gz"
-                elif _REPORT.fullmatch(name):
+                elif _REPORT.fullmatch(name) or _REPORT_FILE.fullmatch(name):
                     dst = work / "report" / name
                 else:
                     dst = work / "loghi" / _LOGO.fullmatch(name)[1]
@@ -332,7 +351,12 @@ def import_project(store: ProjectStore, reports: ReportStore, logos_dir: Path, z
                         raise TransferError(f"Un report nell'archivio è rovinato («{name}»): importazione annullata.") from exc
                     if not isinstance(doc, dict):
                         raise TransferError(f"Un report nell'archivio è rovinato («{name}»): importazione annullata.")
-                    report_docs.append(doc)
+                    report_docs.append((_REPORT.fullmatch(name)[1], doc))
+                elif m := _REPORT_FILE.fullmatch(name):
+                    data = dst.read_bytes()
+                    if not data.startswith(_JPEG) or len(data) > MAX_REPORT_PICTURE:
+                        raise TransferError(f"Un'immagine di un report nell'archivio non è valida («{name}»): importazione annullata.")
+                    report_pictures.setdefault(m[1], {})[m[2]] = data
                 elif _LOGO.fullmatch(name):
                     if dst.read_bytes()[:8] != _PNG:
                         raise TransferError(f"Un logo nell'archivio non è un'immagine PNG («{name}»): importazione annullata.")
@@ -346,12 +370,12 @@ def import_project(store: ProjectStore, reports: ReportStore, logos_dir: Path, z
         # Everything checked: the match goes in, then the reports and the logos it needs.
         os.replace(folder, store.root / new_id)
         moved = True
-        for doc in report_docs:
-            for match in doc.get("matches") or []:
+        for n, doc in report_docs:
+            for match in [*(doc.get("matches") or []), *(doc.get("moments") or [])]:
                 if isinstance(match, dict) and match.get("project_id") == old_id:
                     match["project_id"] = new_id
             doc.pop("id", None)
-            saved.append(reports.save(None, doc)["id"])
+            saved.append(reports.save(None, doc, files=report_pictures.get(n, {}))["id"])
         logos_dir.mkdir(parents=True, exist_ok=True)
         for name, path in logos:
             if not (logos_dir / name).exists():

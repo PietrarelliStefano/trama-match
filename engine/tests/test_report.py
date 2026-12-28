@@ -6,6 +6,8 @@ import stat
 import sys
 import types
 
+from pathlib import Path
+
 import cv2
 import numpy as np
 
@@ -148,3 +150,112 @@ def test_placeholder_comment_is_drawn_grey_only_when_marked(tmp_path):
     flows = report_pdf.flowables([{"type": "comment", "text": "Commento vuoto: clic per scriverlo", "placeholder": True},
                                   {"type": "comment", "text": "Pressa alto."}])
     assert [f.style.name for f in flows] == ["placeholder", "comment"]
+
+
+JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 64
+
+
+def _real_jpeg(w: int = 160, h: int = 90) -> bytes:
+    ok, buf = cv2.imencode(".jpg", np.full((h, w, 3), 90, np.uint8))
+    assert ok
+    return buf.tobytes()
+
+
+def _moment(mid: str, **extra) -> dict:
+    return {"id": mid, "project_id": "p1", "video_id": "v1", "t": 12.5, "match": "Casa – Ospite", "date": "2026-12-20",
+            "minute": "30'", "score": "0–0", "title": "Costruzione bassa", "observation": "", "implication": "",
+            "still": f"moment-{mid}-fermo.jpg", "field": f"moment-{mid}-campo.jpg", **extra}
+
+
+def test_report_moment_files_and_moments(client):
+    """F10b: pictures of the key moments next to the report, at most 12 moments, taken out with their pictures."""
+    rid = client.post("/api/reports", json={"name": "R", "team": "Casa"}).json()["id"]
+    base = f"/api/reports/{rid}"
+    assert client.get(base).json()["moments"] == []
+    # Names, content and size.
+    assert client.put(f"{base}/files/report.json", content=JPEG).status_code in (404, 422)
+    assert client.put(f"{base}/files/moment-a1-altro.jpg", content=JPEG).status_code == 422
+    assert client.put(f"{base}/files/..%2Freport.json", content=JPEG).status_code in (404, 422)
+    assert client.put(f"{base}/files/moment-a1-fermo.jpg", content=b"\x89PNG\r\n\x1a\n").status_code == 422
+    assert client.put(f"{base}/files/moment-a1-fermo.jpg", content=JPEG + b"\x00" * (4 * 1024 * 1024)).status_code == 422
+    assert client.get(f"{base}/files/report.json").status_code == 404
+    # A moment without its picture does not go in.
+    assert client.post(f"{base}/moments", json=_moment("a1")).status_code == 422
+    assert client.put(f"{base}/files/moment-a1-fermo.jpg", content=JPEG).status_code == 204
+    res = client.post(f"{base}/moments", json=_moment("a1"))
+    assert res.status_code == 201, res.text
+    [m] = res.json()["moments"]
+    assert m["field"] is None   # its top-down view was not sent
+    assert client.get(f"{base}/files/moment-a1-fermo.jpg").content == JPEG
+    assert client.post(f"{base}/moments", json=_moment("a1")).status_code == 422   # twice
+    # A save from a page that has not seen it keeps it; the texts and the order of the page win for the ones it has.
+    saved = client.put(base, json={**client.get(base).json(), "moments": []}).json()
+    assert [x["id"] for x in saved["moments"]] == ["a1"]
+    saved = client.put(base, json={**saved, "moments": [{**saved["moments"][0], "observation": "Esce dal basso", "field": "moment-a1-campo.jpg"}]}).json()
+    assert saved["moments"][0]["observation"] == "Esce dal basso"
+    assert saved["moments"][0]["field"] is None   # the pictures are always the engine's
+    # At most 12.
+    for k in range(2, 13):
+        assert client.put(f"{base}/files/moment-a{k}-fermo.jpg", content=JPEG).status_code == 204
+        assert client.post(f"{base}/moments", json=_moment(f"a{k}")).status_code == 201
+    assert client.put(f"{base}/files/moment-a13-fermo.jpg", content=JPEG).status_code == 422
+    assert len(client.get(base).json()["moments"]) == 12
+    # Taken out: the pictures go too.
+    home = Path(client.get("/api/health").json()["home"])
+    assert (home / "report" / rid / "moment-a1-fermo.jpg").is_file()
+    res = client.delete(f"{base}/moments/a1")
+    assert res.status_code == 200 and [x["id"] for x in res.json()["moments"]][0] == "a2"
+    assert not (home / "report" / rid / "moment-a1-fermo.jpg").exists()
+    assert client.delete(f"{base}/moments/a1").status_code == 404
+    # A save still holding the moment taken out does not bring it back.
+    stale = {**client.get(base).json(), "moments": [_moment("a1"), _moment("a2")]}
+    assert "a1" not in [x["id"] for x in client.put(base, json=stale).json()["moments"]]
+    assert client.delete(base).status_code == 204
+    assert not (home / "report" / rid).exists()
+
+
+def test_a_moment_goes_in_match_and_time_order(client):
+    rid = client.post("/api/reports", json={"name": "R", "team": "Casa"}).json()["id"]
+    base = f"/api/reports/{rid}"
+    for mid, date, t in (("d1", "2026-12-20", 50.0), ("d2", "2026-12-13", 10.0), ("d3", "2026-12-20", 20.0)):
+        client.put(f"{base}/files/moment-{mid}-fermo.jpg", content=JPEG)
+        assert client.post(f"{base}/moments", json=_moment(mid, date=date, t=t)).status_code == 201
+    assert [m["id"] for m in client.get(base).json()["moments"]] == ["d2", "d3", "d1"]
+
+
+def test_normalize_keeps_moments():
+    from trama_match import reports
+    doc = reports.normalize({"moments": [_moment("b1"), {"id": "../x"}, _moment("b1"), _moment("b2", still="altro.jpg"), "x",
+                                         _moment("b3", field="moment-zz-campo.jpg", score="")]})
+    assert [m["id"] for m in doc["moments"]] == ["b1", "b3"]
+    assert doc["moments"][1]["field"] is None and doc["moments"][1]["score"] is None
+    assert doc["sections"]["momenti"] is True
+    assert reports.normalize({})["moments"] == []
+
+
+def test_report_file_in_the_pdf_and_a_moment_never_split(client):
+    rid = client.post("/api/reports", json={"name": "R", "team": "Casa"}).json()["id"]
+    base = f"/api/reports/{rid}"
+    assert client.put(f"{base}/files/moment-c1-fermo.jpg", content=_real_jpeg()).status_code == 204
+    image = {"type": "image", "report_file": "moment-c1-fermo.jpg"}
+    res = client.post(f"{base}/pdf", json={"blocks": [image]})
+    assert res.status_code == 200, res.text
+    assert b"/Subtype /Image" in res.content or b"/Image" in res.content
+    assert client.post(f"{base}/pdf", json={"blocks": [{"type": "image", "report_file": "../report.json"}]}).status_code == 422
+    # A missing picture is left out, not an empty frame.
+    assert client.post(f"{base}/pdf", json={"blocks": [{"type": "image", "report_file": "moment-zz-fermo.jpg"}, {"type": "paragraph", "text": "x"}]}).status_code == 200
+
+
+def test_box_with_keep_moves_whole_to_the_next_page(tmp_path):
+    from trama_match import report_pdf
+    filler = [{"type": "paragraph", "text": "Riga di riempimento. " * 30} for _ in range(7)]
+    moment = {"type": "box", "keep": True, "border": False, "ref": "moment", "items": [
+        {"type": "subheading", "text": "Costruzione bassa · 30' · 0–0"},
+        *[{"type": "paragraph", "text": "Osservazione del momento. " * 12} for _ in range(4)],
+    ]}
+    result = report_pdf.build_pdf([*filler, moment], tmp_path / "r.pdf", "R", "")
+    pages = {m["page"] for m in result.marks if m["ref"] == "moment"}
+    assert len(pages) == 1
+    loose = {**moment, "keep": False}
+    loose_pages = {m["page"] for m in report_pdf.build_pdf([*filler, loose], tmp_path / "s.pdf", "R", "").marks if m["ref"] == "moment"}
+    assert len(loose_pages) == 2   # without keep it would have been split

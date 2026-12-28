@@ -6,7 +6,7 @@
  * The steps are those of the old Export page (`ExportPage.start`), moved here unchanged.
  */
 import { api } from "../api/client";
-import type { Project, Sequence } from "../api/types";
+import type { Project, ReportMoment, Sequence } from "../api/types";
 import { refreshJobs } from "../lib/jobs";
 import { notify } from "../lib/notify";
 import { addPreparing, forgetStopped, isStopped, removePreparing, updatePreparing, type Preparing } from "../lib/preparing";
@@ -14,7 +14,7 @@ import type { VideoFormat } from "./crop";
 import { prepProgress, prepShare, prepText, PrepCancelled, rememberShare, renderCost } from "./exportProgress";
 import { groundView, type GroundView } from "./ground";
 import { bannerInfos, normalizeDoc, type BannerInfo, type Item } from "./model";
-import { buildRequest, canvasRenderer, type OutputOptions } from "./plan";
+import { buildRequest, canvasRenderer, type ExportMode, type OutputOptions } from "./plan";
 import { studioLook } from "./theme";
 
 export interface ExportStart {
@@ -23,12 +23,16 @@ export interface ExportStart {
   /** The montage the items come from: its banner and look. None for the clips made straight from the tags. */
   sequence?: Sequence;
   name: string;
-  mode: "sequence" | "clips";
+  mode: ExportMode;
+  /** With mode "still": where the playhead is in the freeze, the instant of its graphics. */
+  stillAt?: number;
   folder: string;
   output: OutputOptions;
   format?: VideoFormat;
   /** «Metti in coda»: the night queue renders it (F7). */
   queued: boolean;
+  /** F10b: a freeze that goes to a report as a key moment, not to the folder. */
+  report?: { report_id: string; moment: ReportMoment };
 }
 
 /** The parts that talk to the outside, replaced in the tests. */
@@ -60,7 +64,7 @@ let counter = 0;
  * Resolves when the engine has the job, or when it was cancelled or failed.
  */
 export async function startExport(start: ExportStart, deps: RunnerDeps = defaults): Promise<void> {
-  const { project, items, sequence, name, mode, folder, output, format, queued } = start;
+  const { project, items, sequence, name, mode, stillAt, folder, output, format, queued, report } = start;
   const id = `prep-${++counter}`;
   addPreparing({ id, projectId: project.id, projectName: project.name, name, done: 0, total: 0, share: 0 });
   deps.refresh(project.id);
@@ -82,7 +86,7 @@ export async function startExport(start: ExportStart, deps: RunnerDeps = default
     const bannerOf = (it: Item) => banners.get(it.id) ?? null;
     const { batch } = await deps.api.createLayerBatch(project.id);
     const request = await deps.build(
-      items, { name, mode, folder, output, format }, deps.renderer(output.width, output.height, viewOf, bannerOf, look, format),
+      items, { name, mode, folder, output, format, stillAt }, deps.renderer(output.width, output.height, viewOf, bannerOf, look, format),
       (done, total) => {
         if (isStopped(id)) throw new PrepCancelled();
         updatePreparing(id, { done, total, share: prepShare(total, cost) });
@@ -93,7 +97,7 @@ export async function startExport(start: ExportStart, deps: RunnerDeps = default
     );
     if (isStopped(id)) throw new PrepCancelled();
     const layers = request.items.reduce((n, it) => n + it.overlays.length + it.under.length + (it.post?.length ?? 0), 0);
-    const job = await deps.api.createExport(project.id, { ...request, layers: batch, queue: queued });
+    const job = await deps.api.createExport(project.id, { ...request, layers: batch, queue: queued, ...(report ? { report } : {}) });
     rememberShare(job.id, prepShare(layers, cost));
     if (queued) deps.notify(`«${name}» è nella coda delle gare: parte quando la avvii da Gare › Coda.`);
   } catch (e) {

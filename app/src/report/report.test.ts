@@ -458,7 +458,7 @@ describe("composizione dei blocchi", () => {
   });
 
   it("le sezioni tolte non entrano; commenti sotto i blocchi", () => {
-    const d = doc({ sections: { rosa: true, overview: false, dati: false, formazioni: false, inattive: false }, comments: { rosa: "Rosa giovane." } });
+    const d = doc({ sections: { rosa: true, overview: false, dati: false, formazioni: false, inattive: false, momenti: false }, comments: { rosa: "Rosa giovane." } });
     const bs = blocks({ doc: d, computed: null, images: {}, setPieces: null, today: "2026-11-14" });
     const sections = bs.filter((b) => b.type === "section");
     expect(sections).toHaveLength(1);

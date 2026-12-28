@@ -12,13 +12,15 @@ Block types:
       "stadium", "sections": [{"label", "color"}]}  (a whole page)
   {"type": "section", "text", "color"?} · {"type": "band", "text", "color"?} · {"type": "subheading", "text"}
   {"type": "title", "text", "subtitle"?, "logo"?} · {"type": "heading" | "paragraph" | "note" | "comment", "text"}
+      (a paragraph with "bold": true is set in bold: the implication of a key moment)
   {"type": "bullets", "items"} · {"type": "fields", "items": [{"label", "text"}]}
   {"type": "table", "columns", "rows", "widths"?, "style"? ("model" | "plain" | "grid"), "numbered"?, "align"?,
       "size"?, "shade"? (cell colours, null = none), "bold"? (columns in bold)}
   {"type": "image", "src" (data URL), "caption"?, "width"? (0-1), "max_height"? (mm)}
   {"type": "images", "items": [image, …], "width"? (0-1, of the row), "max_height"? (mm)}
 Titles (section, band, subheading, heading) never stay alone at the foot of a page: they move with what follows.
-  {"type": "columns", "widths": [fractions], "items": [[block, …], …], "border"?} · {"type": "box", "items": [block, …]}
+  {"type": "columns", "widths": [fractions], "items": [[block, …], …], "border"?}
+  {"type": "box", "items": [block, …], "border"? (default true), "keep"? (never split across pages)}
   {"type": "spacer", "height" (mm)} · {"type": "pagebreak"}
 Any block, nested ones too, may carry "ref" (a name chosen by the interface): build_pdf() then says where it was
 drawn (`PdfResult.marks`: page and rectangle), so the preview can lead from a place on the page to its field.
@@ -51,6 +53,7 @@ from reportlab.platypus import (
     Flowable,
     Frame,
     Image,
+    KeepTogether,
     ListFlowable,
     ListItem,
     NextPageTemplate,
@@ -667,7 +670,9 @@ def _block(b: dict[str, Any], out: list[Any], avail: float, what: str, marks: li
         if b.get("text"):
             out.append(SubHeading(b["text"]))
     elif kind in ("heading", "paragraph", "note", "comment"):
-        if b.get("text"):
+        if b.get("text") and kind == "paragraph" and b.get("bold"):
+            out.append(_p("<b>" + escape(_clean(b["text"])).replace("\n", "<br/>") + "</b>", kind, markup=True))
+        elif b.get("text"):
             out.append(_p(b["text"], "placeholder" if kind == "comment" and b.get("placeholder") else kind))
     elif kind == "fields":
         for item in b.get("items") or []:
@@ -738,9 +743,16 @@ def _block(b: dict[str, Any], out: list[Any], avail: float, what: str, marks: li
             out.append(row)
             out.append(Spacer(1, 3))
     elif kind == "box":
-        inner = flowables([i for i in b.get("items") or [] if isinstance(i, dict)], avail - 12, f"{what}, blocco", marks)
+        border = b.get("border", True) is not False
+        inner = flowables([i for i in b.get("items") or [] if isinstance(i, dict)], avail - (12 if border else 0), f"{what}, blocco", marks)
         if inner:
-            out.append(_boxed(inner, avail))
+            if b.get("keep"):
+                # Never split across two pages (a key moment, F10b): it moves whole to the next page.
+                out.append(KeepTogether([_boxed(inner, avail)] if border else inner))
+            elif border:
+                out.append(_boxed(inner, avail))
+            else:
+                out.extend(inner)
             out.append(Spacer(1, 4))
     elif kind == "spacer":
         try:

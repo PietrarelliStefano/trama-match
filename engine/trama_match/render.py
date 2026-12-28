@@ -490,6 +490,45 @@ def _quote(path: Path) -> str:
 def render_segment(item: Item, out: Output, dest: Path, workdir: Path, progress: Progress | None = None) -> Path:
     """One item → one uniform segment, graphics included, exactly `item.frames(fps)` frames long."""
     length = item.frames(out.fps) / out.fps
+    inputs, filters, label, next_input, progress = _picture_graph(item, out, dest, workdir, progress)
+    if out.audio and item.kind == "clip" and item.has_audio:
+        # Padded with silence and cut by -t: the sound is as long as the picture.
+        filters.append(f"[0:a]asetpts=PTS-STARTPTS,{_atempo(item.speed)},aresample=48000,aformat=channel_layouts=stereo,"
+                       f"apad=whole_dur={length:.6f}[aud]")
+        audio_map = ["-map", "[aud]"]
+    else:
+        # Every segment carries an audio track, so segments can always be joined.
+        inputs += ["-f", "lavfi", "-t", f"{length:.6f}", "-i", "anullsrc=r=48000:cl=stereo"]
+        audio_map = ["-map", f"{next_input}:a"]
+
+    cmd = ["ffmpeg", *inputs, "-filter_complex", ";".join(filters), "-map", f"[{label}]", *audio_map,
+           "-t", f"{length:.6f}", *video_codec_args(out), "-g", str(out.fps * 2), *AUDIO_ARGS,
+           "-movflags", "+faststart", str(dest)]
+    _run(cmd, length, progress)
+    return dest
+
+
+def render_still(item: Item, out: Output, dest: Path, workdir: Path, progress: Progress | None = None) -> Path:
+    """
+    A freeze frame as a PNG (F10a): the first frame of the segment the same item would give, made by the same
+    graph (picture, graphics under the players, magnifiers, graphics, cut, banner), without encoding a video.
+    """
+    if item.kind != "freeze":
+        raise MediaError("Solo un fermo immagine si salva come immagine.")
+    inputs, filters, label, _, progress = _picture_graph(item, out, dest, workdir, progress)
+    cmd = ["ffmpeg", *inputs, "-filter_complex", ";".join(filters), "-map", f"[{label}]",
+           "-frames:v", "1", "-update", "1", "-f", "image2", "-c:v", "png", str(dest)]
+    _run(cmd, 0, progress)
+    if not dest.is_file():
+        raise MediaError("Immagine non scritta: il fermo immagine è oltre la fine del video")
+    return dest
+
+
+def _picture_graph(item: Item, out: Output, dest: Path, workdir: Path,
+                   progress: Progress | None) -> tuple[list[str], list[str], str, int, Progress | None]:
+    """The inputs and filters of an item's picture (graphics, cut and banner included), the label of what comes out,
+    the next free input and what is left of the progress bar for the last ffmpeg."""
+    length = item.frames(out.fps) / out.fps
     inputs: list[str] = []
     if item.kind == "clip":
         inputs += ["-ss", f"{item.src_in:.3f}", "-t", f"{item.src_out - item.src_in:.3f}", "-i", str(item.source)]
@@ -539,22 +578,7 @@ def render_segment(item: Item, out: Output, dest: Path, workdir: Path, progress:
             filters.append(f"[cut][{next_input}:v]overlay=0:0:eof_action=repeat[post]")
             label = "post"
             next_input += 1
-
-    if out.audio and item.kind == "clip" and item.has_audio:
-        # Padded with silence and cut by -t: the sound is as long as the picture.
-        filters.append(f"[0:a]asetpts=PTS-STARTPTS,{_atempo(item.speed)},aresample=48000,aformat=channel_layouts=stereo,"
-                       f"apad=whole_dur={length:.6f}[aud]")
-        audio_map = ["-map", "[aud]"]
-    else:
-        # Every segment carries an audio track, so segments can always be joined.
-        inputs += ["-f", "lavfi", "-t", f"{length:.6f}", "-i", "anullsrc=r=48000:cl=stereo"]
-        audio_map = ["-map", f"{next_input}:a"]
-
-    cmd = ["ffmpeg", *inputs, "-filter_complex", ";".join(filters), "-map", f"[{label}]", *audio_map,
-           "-t", f"{length:.6f}", *video_codec_args(out), "-g", str(out.fps * 2), *AUDIO_ARGS,
-           "-movflags", "+faststart", str(dest)]
-    _run(cmd, length, progress)
-    return dest
+    return inputs, filters, label, next_input, progress
 
 
 def join_segments(segments: list[Path], items: list[Item], out: Output, dest: Path, workdir: Path,
@@ -668,7 +692,7 @@ def step_text(index: int, count: int) -> str:
 JOIN_STEP = "Unisco"
 
 
-def run_export(name: str, mode: Literal["sequence", "clips"], items: list[Item], out: Output,
+def run_export(name: str, mode: Literal["sequence", "clips", "still"], items: list[Item], out: Output,
                folder: Path, workdir: Path, progress: Progress | None = None, step: Step | None = None) -> list[Path]:
     """Render a sequence (one file) or each item (one file per clip). The work folder goes in any case."""
     try:
@@ -677,13 +701,28 @@ def run_export(name: str, mode: Literal["sequence", "clips"], items: list[Item],
         shutil.rmtree(workdir, ignore_errors=True)
 
 
-def _export(name: str, mode: Literal["sequence", "clips"], items: list[Item], out: Output,
+def _export(name: str, mode: Literal["sequence", "clips", "still"], items: list[Item], out: Output,
             folder: Path, workdir: Path, progress: Progress | None, step: Step | None = None) -> list[Path]:
     if not items:
         raise MediaError("Niente da esportare: la sequenza è vuota.")
     made_folder = not folder.exists()
     folder.mkdir(parents=True, exist_ok=True)
     workdir.mkdir(parents=True, exist_ok=True)
+    if mode == "still":
+        if len(items) != 1:
+            raise MediaError("Un'immagine viene da un solo fermo immagine.")
+        dest = unique_path(folder, safe_name(name, "fermo"), ".png")
+        try:
+            with _written_as(dest) as part:
+                render_still(items[0], out, part, workdir, progress)
+        except media.Cancelled:
+            if made_folder:
+                with contextlib.suppress(OSError):
+                    folder.rmdir()
+            raise
+        if progress:
+            progress(1.0)
+        return [dest]
     weights = [item_cost(it, out.fps) for it in items]
     join_weight = join_cost(items, out.fps) if mode == "sequence" else 0.0
     total = sum(weights) + join_weight

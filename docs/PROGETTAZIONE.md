@@ -423,6 +423,44 @@ Annullamento (⌘Z) e salvataggio automatico continuo.
 - **Niente riquadri vuoti** (25/12/2026): «Analisi dati» e «Palle inattive» senza dati né commenti restano fuori dal PDF e dall'indice, e le altre si rinumerano (`compose.printedSections`); escono anche mappe senza episodi, fasi, righe e tabelle vuote, assenze non scritte, colonna del piede se nessuno ce l'ha. Cosa manca e come rimediare lo dice il pannello della sezione (`sections.missingAdvice`). I saltatori suggeriti, da soli, non fanno una sezione. Una gara con quattro tratti ne ha due per pagina, a 90 mm.
 - Calcoli pesanti in un worker (`report/report.worker.ts`), immagini disegnate su canvas a risoluzione di stampa (PNG), PDF ReportLab dagli stessi blocchi dell'anteprima (nuovi blocchi: intestazione, copertina, titolo di sezione, fascia, sottotitolo, tabella in stile modello, colonne, riquadro, campi, commento).
 - Mancano rispetto al modello, perché non ci sono nei dati gratuiti o dal video: expected threat e classifiche per giocatore, uno-due, passaggi chiave, xA da palla inattiva, foto dell'allenatore, reti di passaggi.
+#### 3.5bis Fermo come immagine e «Momenti chiave» nel report (F10, dicembre 2026)
+
+Idea presa da un report professionale visto dall'analista (28/12/2026): pagine con il fotogramma annotato, accanto la ricostruzione dall'alto e sotto l'osservazione tattica. Lì la ricostruzione è disegnata a mano («approximate positions, not tracking data»); qui viene dalla pre-analisi. Due pezzi, in quest'ordine: il secondo usa il primo.
+
+**F10a: un fermo immagine del Montaggio come immagine**
+- **Obiettivo**: salvare un fermo immagine con le sue grafiche come file PNG, uguale al fotogramma che esce nel video.
+- **Dove**: nel Montaggio, con la testina su un fermo immagine (o un fermo selezionato), comando «Salva il fermo come immagine» nel menu File (`editor:still`, in `COMMANDS` dei due lati) e nella barra del fermo. Sui tratti di clip il comando è spento con il suggerimento «Fai prima un fermo immagine (F)»: le grafiche di una clip cambiano nel tempo, il fermo ha un istante solo.
+- **Come esce**:
+  - Formato del montaggio: 1920×1080 in 16:9, ritagliato in 9:16 e 1:1 come il video (stessa finestra, stessa lente dentro la finestra di F6c). Banner compreso se è acceso: è il fotogramma del video.
+  - Nella cartella degli export della gara, con nome «<montaggio> – fermo <n>.png» (`n` = numero del fermo nel montaggio); avviso a lavoro finito con «Mostra nel Finder».
+- **Come si fa**: è un export con `mode: "still"` (`ExportIn`) e un solo elemento `freeze`. L'interfaccia prepara le grafiche come per l'export (`exportRunner`, livelli sopra, sotto, lente, `post`); il motore (`render.render_still`) compone il fotogramma con gli stessi passi del segmento del fermo (`_composite_under`, `apply_lens`, livelli, ritaglio, `post`) e scrive un PNG (`.part` poi rinomina, cartella di lavoro sempre cancellata). Passa dal `JobRunner` come ogni export, quindi si vede nel centro dei lavori, si annulla e può andare in coda. Rotta: quella degli export; la richiesta con `mode: "still"` deve avere un solo elemento, di tipo `freeze` (altrimenti 422).
+- **Accettazione**: test del motore che confronta il PNG con il primo fotogramma dello stesso fermo esportato come video (stesse grafiche, sotto ai giocatori e lente compresi; tolleranza della compressione video); test della rotta (`still` con due elementi o con una clip → 422); test dell'interfaccia che il comando è acceso solo su un fermo.
+
+**F10b: sezione «Momenti chiave» nel report**
+- **Obiettivo**: nel report della squadra, una sezione con le azioni scelte dall'analista: fermo annotato, vista dall'alto nello stesso istante, osservazione e implicazione.
+- **Da dove arriva un momento**: nel Montaggio, con la testina su un fermo, «Aggiungi al report…» (`editor:to-report`, menu File e barra del fermo). La finestra chiede:
+  - **Report**: solo quelli la cui squadra gioca in questa gara (stesso confronto dei nomi di «Squadra e partite», `matchesFromProjects`); se non ce n'è nessuno lo dice, con «Nuovo report» che lo crea per la squadra analizzata.
+  - **Titolo**: proposto dal tag confermato della squadra del report sotto il fermo (nome della sottofase o del momento, es. «Costruzione bassa»), modificabile.
+  - Poi, in background: il fermo come in F10a ma **sempre 16:9 e senza banner** (nel report il banner è rumore e la pagina è verticale), ridotto a JPEG 1600×900; la vista dall'alto nello stesso istante del video con `topDownSnapshot`, girata in modo che **la squadra del report attacchi verso destra** (`attackDirection`, come «Vista dall'alto: … attacca verso destra» di Impostazioni AI), in JPEG 1200 px. Senza pre-analisi il momento ha solo il fermo, a tutta larghezza.
+- **Cosa si salva** (`ReportDoc.moments`, al massimo 12):
+  - `{ id, project_id, video_id, t, match, date, minute, score?, title, observation, implication, still, field? }`.
+  - `match` e `date` dalla gara («Blackburn – Derby», data della gara); `minute` da `derive.matchMinute`; `score` = risultato in quell'istante dai gol ESPN della gara (`placeMatchEvents`), assente se la gara non ha la cronaca.
+  - `still` e `field` sono **nomi di file** nella cartella del report (`moment-<id>-fermo.jpg`, `moment-<id>-campo.jpg`), non immagini dentro il JSON: il report si salva a ogni modifica e resterebbe di molti MB.
+  - Rotte nuove: `PUT /api/reports/{id}/files/{name}` e `GET …/files/{name}` (solo nomi `moment-<id>-(fermo|campo).jpg`, solo JPEG, massimo 4 MB), `POST /api/reports/{id}/moments` che aggiunge il momento dal lato del motore (non si sovrascrive un salvataggio del report in corso). `reports.normalize` e `normalizeDoc` tengono `moments` allineati; togliere un momento toglie anche i suoi due file; eliminare il report li elimina con la cartella.
+- **Nel PDF**:
+  - Sezione nuova `momenti`, **ultima**: «N Momenti chiave». Esce solo se c'è almeno un momento (`printedSections`, niente riquadri vuoti) e si toglie con la casella «nel PDF» come le altre.
+  - Momenti in ordine di gara (data) e di tempo, spostabili a mano; prima dei momenti di ogni gara una riga con «Casa – Ospiti risultato · data».
+  - Ogni momento: sottotitolo «Titolo · 30' · 0–0»; sotto due colonne, fermo al 60% e vista dall'alto al 40% (alla stessa altezza); sotto un riquadro con l'osservazione (fino a tre righe) e, in grassetto, l'implicazione. Due momenti per pagina; **un momento non si spezza mai tra due pagine** (blocco `box` con `keep: true` → `KeepTogether` in `report_pdf`).
+  - Le immagini entrano nei blocchi come `{"type": "image", "report_file": "moment-….jpg"}`: le rotte del PDF e dell'anteprima le leggono dalla cartella del report prima di `build_pdf` (stesso controllo sul nome delle rotte dei file). Così l'anteprima non rimanda megabyte a ogni modifica.
+- **Modifica nel report** (come A7): clic sul momento nell'anteprima → pannello con titolo, osservazione, implicazione, «Sposta su / giù» e «Togli dal report». Osservazione o implicazione vuote mostrano il segnaposto solo nell'anteprima, mai nel PDF esportato.
+- **Claude**: non scrive i testi dei momenti (riceve solo numeri, mai immagini): nessun «Scrivi con Claude» sui momenti, e i loro id non entrano in `COMMENT_BLOCKS` / `claude.SECTIONS`.
+- **Esporta e importa una gara** (F8): un report che usa la gara porta con sé i file dei suoi momenti (`report/<n>/moment-<id>-(fermo|campo).jpg`), nell'elenco dei nomi ammessi e nel test di manomissione.
+- **Accettazione**:
+  - Test del motore: rotte dei file (nome non ammesso, non JPEG, troppo grande → 422; percorso fuori dalla cartella impossibile), `POST …/moments` (oltre 12 → 422), togliere un momento toglie i file, `normalize` tiene `moments`, `report_file` letto nel PDF, un `box` con `keep` non si spezza, archivio della gara con i file dei momenti e manomissione rifiutata.
+  - Test dell'interfaccia: report ammessi per una gara, titolo proposto dal tag sotto il fermo, verso della vista dall'alto per la squadra del report nei due tempi, risultato nell'istante dai gol ESPN, blocchi della sezione (ordine, sottotitolo, due colonne, senza vista dall'alto a tutta larghezza), `printedSections` senza momenti uguale a prima, segnaposto solo nell'anteprima. Il PDF di un report senza momenti resta identico a prima (istantanea di `report/__snapshots__/`).
+  - Schermate: la finestra «Aggiungi al report…», il pannello del momento e una pagina con due momenti, in `docs/screenshots/f10`.
+- **Fuori da questo blocco** (dopo l'esame, se servono): le frecce e le zone del fermo ridisegnate sulla vista dall'alto (le grafiche «sul campo» sono già in metri), un momento aggiunto da Analisi senza passare dal Montaggio, «Rifai la vista dall'alto» su un momento già salvato, e i testi dei momenti scritti da Claude guardando l'immagine.
+
 ---
 
 ## 4. Tagging a doppia prospettiva

@@ -64,6 +64,31 @@ def _seed(client, tmp_path: Path, media_dir: Path) -> dict:
     return {"pid": pid, "home": home, "videos": videos, "first": first, "second": second, "report": report, "store": store}
 
 
+JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 64
+
+
+def test_report_moments_travel_with_the_match(client, tmp_path, media_dir):
+    """F10b: the pictures of a report's key moments go in the file and come back with the report."""
+    seed = _seed(client, tmp_path, media_dir)
+    home, pid, report = seed["home"], seed["pid"], seed["report"]
+    reports = ReportStore(home)
+    reports.put_file(report["id"], "moment-m1-fermo.jpg", JPEG)
+    reports.put_file(report["id"], "moment-m1-campo.jpg", JPEG + b"campo")
+    reports.add_moment(report["id"], {"id": "m1", "project_id": pid, "video_id": seed["first"]["id"], "t": 1.0, "title": "Costruzione bassa",
+                                      "still": "moment-m1-fermo.jpg", "field": "moment-m1-campo.jpg"})
+    path = _export(client, pid, tmp_path / "Esportate")
+    with zipfile.ZipFile(path) as zf:
+        assert sorted(n for n in zf.namelist() if "moment" in n) == ["report/1/moment-m1-campo.jpg", "report/1/moment-m1-fermo.jpg"]
+    res = client.post("/api/projects/import", json={"path": str(path)})
+    assert res.status_code == 201, res.text
+    new_pid = res.json()["project"]["id"]
+    copy = next(r for r in reports.list() if r["id"] != report["id"])
+    doc = reports.get(copy["id"])
+    assert [m["id"] for m in doc["moments"]] == ["m1"]
+    assert doc["moments"][0]["project_id"] == new_pid
+    assert reports.file_path(copy["id"], "moment-m1-campo.jpg").read_bytes() == JPEG + b"campo"
+
+
 def _export(client, pid: str, folder: Path) -> Path:
     res = client.post(f"/api/projects/{pid}/export", json={"folder": str(folder)})
     assert res.status_code == 200, res.text
@@ -209,6 +234,9 @@ CASES = {
     "senza database": (lambda src, tmp: {"drop": ["project.db"]}, "non è una gara"),
     "pre-analisi senza gara": (lambda src, tmp: {"add": [("cache/analysis/abc123.json.gz", gzip.compress(b"{}"))]}, "pre-analisi"),
     "logo che non è un'immagine": (lambda src, tmp: {"add": [("loghi/espn-9.png", b"<svg/>")]}, "PNG"),
+    "immagine di un momento che non è un JPEG": (lambda src, tmp: {"add": [("report/1/moment-ab1-fermo.jpg", b"<svg/>")]}, "non è valida"),
+    "immagine di un report con un nome fuori elenco": (lambda src, tmp: {"add": [("report/1/moment-ab1-altro.jpg", JPEG)]}, "file inatteso"),
+    "immagine fuori dalla cartella del report": (lambda src, tmp: {"add": [("report/moment-ab1-fermo.jpg", JPEG)]}, "file inatteso"),
 }
 
 

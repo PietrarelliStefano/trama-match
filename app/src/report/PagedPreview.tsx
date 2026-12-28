@@ -133,7 +133,7 @@ export const PagedPreview = memo(function PagedPreview({ reportId, input, sectio
     return (
       <div className="report-pages-col">
         <div className="report-pages-bar"><span className="muted">Anteprima continua: le pagine vere si vedono nel PDF esportato.</span></div>
-        <ReportPreview blocks={fallbackBlocks} />
+        <ReportPreview blocks={fallbackBlocks} fileUrl={(name) => api.reportFileUrl(reportId, name)} />
       </div>
     );
   }

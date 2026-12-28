@@ -187,3 +187,7 @@
 /* Gli avvisi (traccia i giocatori, segui il giocatore) in basso sul video, non sopra la grafica. */
 .editor.drawing .editor-banner { position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: 6; }
 .draw-where { font-size: var(--fs-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* «Aggiungi il fermo al report» (F10b) */
+.to-report-fields { display: grid; gap: 14px; }
+.to-report-fields p { margin: 0; }

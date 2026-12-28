@@ -69,9 +69,12 @@ export function lensFrames(g: Graphic, length: number, fps: number, sceneAt: (lo
   return { square: !!g.square, frames };
 }
 
+/** A whole montage, one file per item, or one freeze frame as a picture (F10a). */
+export type ExportMode = "sequence" | "clips" | "still";
+
 export interface ExportRequest {
   name: string;
-  mode: "sequence" | "clips";
+  mode: ExportMode;
   folder: string;
   output: OutputOptions;
   items: PlanItem[];
@@ -117,14 +120,19 @@ export function overlaySpans(
 
 export async function buildRequest(
   items: Item[],
-  options: { name: string; mode: "sequence" | "clips"; folder: string; output: OutputOptions; format?: VideoFormat },
+  options: { name: string; mode: ExportMode; folder: string; output: OutputOptions; format?: VideoFormat; stillAt?: number },
   renderLayer: LayerRenderer,
   onProgress?: (done: number, total: number) => void,
   sink?: LayerSink,
   viewOf?: (item: Item) => GroundView | null,
   bannerOf?: (item: Item) => BannerInfo | null,
 ): Promise<ExportRequest> {
-  const { format, ...rest } = options;
+  const { format, stillAt, ...rest } = options;
+  // A picture (F10a): one frame, with the graphics as they are at `stillAt` of the freeze (where the playhead is).
+  const still = options.mode === "still" && stillAt !== undefined ? stillAt : null;
+  const frame = 1 / options.output.fps;
+  const pick = (spans: { start: number; end: number; at: number }[]) =>
+    still === null ? spans : spans.filter((s) => s.start <= still + 1e-6 && still < s.end - 1e-6).slice(0, 1).map(() => ({ start: 0, end: frame, at: still }));
   const cut = isVertical(format);
   const output: OutputOptions = cut
     ? { ...options.output, crop_width: outputSize(format, options.output.height).width, crop_height: outputSize(format, options.output.height).height }
@@ -138,11 +146,11 @@ export async function buildRequest(
   const spansOf = (it: Item, layer: PlanLayer) => {
     const length = itemLength(it);
     // The banner of a cut video is drawn on the cut video, at its size: alone in its layer.
-    if (layer === "post") return cut && it.kind !== "card" && bannerKey(it) ? overlaySpans([], length, output.fps, undefined, bannerKey(it)) : [];
+    if (layer === "post") return pick(cut && it.kind !== "card" && bannerKey(it) ? overlaySpans([], length, output.fps, undefined, bannerKey(it)) : []);
     const graphics = drawnGraphics(it);
     const list = graphics.filter((g) => inLayer(g, layer));
     const always = it.kind === "card" && layer === "over" ? `${it.label || "card"}|` : layer === "over" && !cut ? bannerKey(it) : "";
-    return overlaySpans(list, length, output.fps, (t) => trackClock(it, t), always, graphics, viewOf?.(it), (t) => videoTime(it, t), (t) => itemWindow(it, t, format));
+    return pick(overlaySpans(list, length, output.fps, (t) => trackClock(it, t), always, graphics, viewOf?.(it), (t) => videoTime(it, t), (t) => itemWindow(it, t, format)));
   };
   const overs = items.map((it) => spansOf(it, "over"));
   const unders = items.map((it) => spansOf(it, "under"));
@@ -174,15 +182,20 @@ export async function buildRequest(
       src_out: item.kind === "clip" ? item.src_out : 0,
       speed: item.kind === "clip" ? item.speed : 1,
       at: item.kind === "freeze" ? item.at : 0,
-      duration: item.kind === "clip" ? 0 : item.duration,
+      duration: item.kind === "clip" ? 0 : still !== null ? frame : item.duration,
       // A file per clip never carries transitions.
       transition: options.mode === "sequence" && index > 0 ? item.transition : "cut",
       transition_duration: item.transition_duration,
       overlays,
       under,
-      lenses: item.kind === "card" ? [] : item.graphics.filter((g) => g.type === "lens").map((g) => lensFrames(g, itemLength(item), output.fps,
-        (t) => sceneOf(item.graphics, trackClock(item, t), viewOf?.(item), videoTime(item, t), itemWindow(item, t, format)))),
-      ...(cut && item.kind !== "card" ? { crop: cropFrames(item.crop, itemLength(item), output.fps, format, (t) => videoTime(item, t)), post } : {}),
+      lenses: item.kind === "card" ? [] : item.graphics.filter((g) => g.type === "lens").map((g) => {
+        const sceneAt = (t: number) => sceneOf(item.graphics, trackClock(item, t), viewOf?.(item), videoTime(item, t), itemWindow(item, t, format));
+        if (still === null) return lensFrames(g, itemLength(item), output.fps, sceneAt);
+        const n = Math.min(Math.max(0, Math.floor(still * output.fps)), Math.ceil(itemLength(item) * output.fps) - 1);
+        const lens = lensFrames(g, itemLength(item), output.fps, sceneAt);
+        return { ...lens, frames: lens.frames.filter((row) => row[0] === n).map((row) => [0, ...row.slice(1)]) };
+      }).filter((lens) => lens.frames.length || still === null),
+      ...(cut && item.kind !== "card" ? { crop: cropFrames(item.crop, still !== null ? frame : itemLength(item), output.fps, format, (t) => videoTime(item, still ?? t)), post } : {}),
     });
   }
   return { ...rest, output, items: planItems, files };

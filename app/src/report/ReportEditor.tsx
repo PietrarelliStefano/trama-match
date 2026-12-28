@@ -7,6 +7,7 @@ import { blocks as buildBlocks, COMMENT_BLOCKS, dateIt, facts, score, type Compo
 import type { Computed } from "./compute";
 import { probableXI, playerLine } from "./formations";
 import { LineupsEditor } from "./LineupsEditor";
+import { MomentsEditor } from "./MomentsEditor";
 import { keepEdited, sheetFromRoster } from "./sheets";
 import { reportImages } from "./images";
 import { dayAfter, findProject, matchesFromProjects, sideOf } from "./inputs";
@@ -416,7 +417,8 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
   const gameTeams = [project.home_name, project.away_name].filter(Boolean);
   const espnReason = !doc.espn_league ? "Scegli la competizione ESPN." : !doc.team.trim() ? "Scrivi il nome della squadra." : "";
   const comment = (id: string, label: string) => <CommentField key={id} id={id} label={label} value={doc.comments?.[id] ?? ""} onChange={setComment} />;
-  const hasData = doc.matches.length > 0 || (doc.squad?.length ?? 0) > 0;
+  // Key moments alone make a report too (F10b): preview and PDF with them only.
+  const hasData = doc.matches.length > 0 || (doc.squad?.length ?? 0) > 0 || (doc.moments?.length ?? 0) > 0;
   hasDataRef.current = hasData;
   const showForm = !narrow || tab === "edit";
   const showPreview = narrow ? tab === "preview" : !hidden;
@@ -424,7 +426,7 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
   const allFields = panel.kind === "all" || (!narrow && hidden);
   const meta = EDITOR_SECTIONS.find((s) => s.id === section)!;
   const advice = computing ? "" : missingAdvice(section, { doc, computed, setPieces: shownSetPieces });
-  const inPdf = (["rosa", "overview", "dati", "formazioni", "inattive"] as string[]).includes(section) ? (section as ReportSection) : null;
+  const inPdf = (["rosa", "overview", "dati", "formazioni", "inattive", "momenti"] as string[]).includes(section) ? (section as ReportSection) : null;
   const prev = neighbour(section, -1);
   const next = neighbour(section, 1);
 
@@ -564,6 +566,8 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
         </div>
       </>
     );
+  } else if (section === "momenti") {
+    body = <MomentsEditor doc={doc} onChange={(moments) => patch({ moments })} onRemoved={(fresh) => patch({ moments: fresh.moments })} />;
   } else {
     body = (
       <textarea className="input report-notes" data-field="notes" value={doc.notes} onChange={(e) => patch({ notes: e.target.value })} placeholder="Osservazioni tue: entrano in fondo al PDF e Claude le tiene in conto." />
@@ -623,6 +627,8 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
       : <p className="muted">Questa voce non c'è più: apri tutti i campi della sezione.</p>;
   } else if (panel.kind === "match") {
     blockFields = <LineupsEditor doc={doc} computed={computed} onChange={changeMatch} only={panel.index} />;
+  } else if (panel.kind === "moment") {
+    blockFields = <MomentsEditor doc={doc} only={panel.id} onChange={(moments) => patch({ moments })} onRemoved={(fresh) => { patch({ moments: fresh.moments }); setPanel(sectionPanel("momenti")); }} />;
   } else if (panel.kind === "notes") {
     blockFields = (
       <textarea className="input report-notes" data-field="notes" value={doc.notes} onChange={(e) => patch({ notes: e.target.value })} placeholder="Osservazioni tue: entrano in fondo al PDF e Claude le tiene in conto." />
