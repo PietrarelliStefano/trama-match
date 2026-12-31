@@ -554,10 +554,25 @@ export function probableXI(sheets: MatchSheet[], squad: SquadRow[], formation = 
       }
     });
   });
+  // Starters chosen all together (Hungarian): place by place, a player regular elsewhere was taken by the first
+  // place where he had also played once, and the place he plays in every week got someone else.
+  const names: string[] = [];
+  for (const t of tally) for (const n of t.keys()) if (!names.some((m) => plain(m) === plain(n))) names.push(n);
+  const score = (j: number, name: string) => {
+    const hit = [...tally[j]].find(([n]) => plain(n) === plain(name))?.[1];
+    return hit ? hit.n + (hit.recent + 100) * 1e-4 : 0;
+  };
+  const size = Math.max(slots.length, names.length);
+  const pickName = hungarian(Array.from({ length: size }, (_, j) => Array.from({ length: size }, (_, i) => (j < slots.length && i < names.length ? -score(j, names[i]) : 0))));
   const used = new Set<string>();
+  const chosenAt = slots.map((_, j) => {
+    const name = names[pickName[j]];
+    return name && score(j, name) > 0 ? name : null;
+  });
+  for (const n of chosenAt) if (n) used.add(plain(n));
   const out: OverviewSlot[] = slots.map((q, j) => {
     const ranked = [...tally[j]].sort((a, b) => b[1].n - a[1].n || b[1].recent - a[1].recent);
-    const starter = ranked.find(([n]) => !used.has(plain(n)))?.[0] ?? q.name;
+    const starter = chosenAt[j] ?? ranked.find(([n]) => !used.has(plain(n)))?.[0] ?? q.name;
     used.add(plain(starter));
     return { x: q.x, y: q.y, starter, alternatives: "", _ranked: ranked.map(([n]) => n) } as OverviewSlot & { _ranked: string[] };
   });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Player } from "../api/types";
-import { applySubstitutions, drawnAttack, lineupsCollapsed, formationChoices, placesFit, inkOn, layoutLineup, matchClock, substitutionsDone, substitutionsOf, parseFormation, parsePos, shortName } from "./lineupLayout";
+import { applySubstitutions, drawnAttack, intoLines, lineupsCollapsed, formationChoices, placesFit, inkOn, layoutLineup, matchClock, substitutionsDone, substitutionsOf, parseFormation, parsePos, shortName } from "./lineupLayout";
 
 const p = (id: string, number: number, name: string, role: string, pos: string, starter = true): Player => ({
   id, team: "home", number, name, role, starter, position: 0, pos,
@@ -163,6 +163,35 @@ describe("metà campo in base al tempo", () => {
   it("con «attacca sempre a destra» il quadro non cambia", () => {
     expect(drawnAttack("left", true, true)).toBe(true);
     expect(drawnAttack("right", true, true)).toBe(true);
+  });
+});
+
+describe("linee con giocatori della stessa profondità", () => {
+  // A 3-5-2 whose wing-backs ESPN calls full-backs (LB / RB): five players at the depth of a defender.
+  const wingBacks: Player[] = [
+    p("gk", 1, "Portiere", "P", "G"),
+    p("rb", 2, "Esterno destro", "D", "RB"), p("cdr", 3, "Centrale destro", "D", "CD-R"), p("cd", 4, "Centrale", "D", "CD"),
+    p("cdl", 5, "Centrale sinistro", "D", "CD-L"), p("lb", 6, "Esterno sinistro", "D", "LB"),
+    p("cmr", 7, "Mezzala destra", "C", "CM-R"), p("cm", 8, "Regista", "C", "CM"), p("cml", 10, "Mezzala sinistra", "C", "CM-L"),
+    p("fr", 9, "Punta destra", "A", "F-R"), p("fl", 11, "Punta sinistra", "A", "F-L"),
+  ];
+
+  it("i centrali restano in difesa, gli esterni salgono a centrocampo", () => {
+    const lu = layoutLineup(wingBacks, "3-5-2", true);
+    const x = (id: string) => lu.spots.find((s) => s.player.id === id)!.x;
+    for (const id of ["cdl", "cd", "cdr"]) expect(x(id)).toBeCloseTo(x("cd"));
+    expect(x("lb")).toBeGreaterThan(x("cd") + 0.1);
+    expect(x("rb")).toBeGreaterThan(x("cd") + 0.1);
+    // Across the midfield line, left to right: wing-back, the three midfielders, wing-back.
+    const mid = lu.spots.filter((s) => Math.abs(s.x - x("cm")) < 0.06).sort((a, b) => a.y - b.y).map((s) => s.player.id);
+    expect(mid).toEqual(["lb", "cml", "cm", "cmr", "rb"]);
+  });
+
+  it("senza parità le linee non cambiano", () => {
+    const outfield = frosinone.filter((q) => q.starter && q.pos !== "G");
+    const sorted = [...outfield].sort((a, b) => a.id.localeCompare(b.id));
+    expect(intoLines(sorted, [11])).toEqual(sorted);
+    expect(layoutLineup(frosinone, "4-2-3-1", true).spots.map((s) => s.player.id)).toEqual(["gk", "lb", "cdl", "cdr", "rb", "lm", "rm", "aml", "am", "amr", "f"]);
   });
 });
 
