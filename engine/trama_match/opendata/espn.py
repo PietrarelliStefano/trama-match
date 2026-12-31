@@ -47,7 +47,8 @@ LEAGUES: dict[str, tuple[str, str]] = {
 _ROLES = {"G": "P", "GK": "P"}
 _DEFENCE = ("CD", "CB", "LB", "RB", "LWB", "RWB", "SW", "D")
 _MIDFIELD = ("DM", "CM", "AM", "LM", "RM", "M")
-_ATTACK = ("F", "CF", "LW", "RW", "ST", "S")
+# ESPN's wingers of a 4-3-3 are LF / RF (left and right forward).
+_ATTACK = ("F", "CF", "LW", "RW", "LF", "RF", "ST", "S")
 
 
 def role(position: str) -> str:
@@ -675,7 +676,7 @@ DETAIL_IT = {
     "G": "Portiere", "GK": "Portiere", "CD": "Difensore centrale", "CB": "Difensore centrale", "SW": "Difensore centrale",
     "LB": "Terzino sinistro", "RB": "Terzino destro", "LWB": "Esterno sinistro", "RWB": "Esterno destro",
     "DM": "Mediano", "CM": "Centrocampista", "LM": "Esterno sinistro", "RM": "Esterno destro", "AM": "Trequartista",
-    "LW": "Ala sinistra", "RW": "Ala destra", "F": "Punta centrale", "CF": "Punta centrale", "ST": "Punta centrale",
+    "LW": "Ala sinistra", "RW": "Ala destra", "LF": "Ala sinistra", "RF": "Ala destra", "F": "Punta centrale", "CF": "Punta centrale", "ST": "Punta centrale",
 }
 
 
