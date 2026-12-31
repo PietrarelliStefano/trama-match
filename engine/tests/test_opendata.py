@@ -198,6 +198,8 @@ def test_espn_lineup_roles_substitutions_and_minutes():
     pos = {p["name"]: p["pos"] for p in lu["home"]["players"]}
     assert pos["Espulso"] == "CM-L" and pos["Entrato"] == "RB" and pos["In panchina"] == ""
     assert espn.role("AM-R") == "C" and espn.role("CD-L") == "D" and espn.role("CF") == "A"
+    # The wingers of a 4-3-3 as ESPN writes them.
+    assert espn.role("LF") == "A" and espn.role("RF") == "A" and espn.DETAIL_IT["RF"] == "Ala destra"
 
 
 def test_espn_match_events_with_seconds_and_stoppage_time():

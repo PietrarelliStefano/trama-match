@@ -30,7 +30,7 @@ export interface Lineup {
 const DEPTH: Record<string, number> = {
   CD: 0, CB: 0, D: 0, LB: 0, RB: 0, LWB: 0.2, RWB: 0.2, SW: 0,
   DM: 1, CM: 1.5, M: 1.5, LM: 2, RM: 2, AM: 2.5,
-  LW: 3, RW: 3, F: 4.2, CF: 4, ST: 4.2, S: 4.2,
+  LW: 3, RW: 3, LF: 3, RF: 3, F: 4.2, CF: 4, ST: 4.2, S: 4.2,
 };
 // Depth of each role letter, when a player has no ESPN position (added by hand or from a paste).
 const ROLE_DEPTH: Record<string, number> = { D: 0, C: 1.5, A: 4 };
@@ -44,8 +44,8 @@ export function parsePos(pos: string): { base: string; side: number } {
   let side = 0;
   if (suffix === "L") side = -1;
   else if (suffix === "R") side = 1;
-  else if (/^L[BMW]/.test(base)) side = -2;
-  else if (/^R[BMW]/.test(base)) side = 2;
+  else if (/^L[BMWF]/.test(base)) side = -2;
+  else if (/^R[BMWF]/.test(base)) side = 2;
   return { base, side };
 }
 

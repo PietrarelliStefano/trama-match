@@ -195,6 +195,32 @@ describe("linee con giocatori della stessa profondità", () => {
   });
 });
 
+describe("4-3-3 con le ali LF / RF", () => {
+  // Lazio a Torino (28/11/2026) come la dà ESPN: mezzali LM / RM, ali LF / RF.
+  const lazio: Player[] = [
+    p("gk", 35, "Christos Mandas", "P", "G"),
+    p("cdl", 25, "Oliver Provstgaard", "D", "CD-L"), p("cdr", 5, "Danilho Doekhi", "D", "CD-R"),
+    p("lb", 23, "Alfonso Pedraza", "D", "LB"), p("rb", 15, "Romano Floriani", "D", "RB"),
+    p("cm", 21, "Reda Belahyane", "C", "CM"), p("lm", 7, "Fisayo Dele-Bashiru", "C", "LM"), p("rm", 16, "Davide Frattesi", "C", "RM"),
+    p("f", 14, "Tijjani Noslin", "A", "F"), p("lf", 10, "Mattia Zaccagni", "", "LF"), p("rf", 11, "Gustav Isaksen", "", "RF"),
+  ];
+
+  it("le ali stanno davanti, ai lati della punta; le mezzali a centrocampo", () => {
+    const lu = layoutLineup(lazio, "4-3-3", true);
+    const at = (id: string) => lu.spots.find((s) => s.player.id === id)!;
+    const line = (ids: string[]) => ids.map((id) => at(id).x);
+    const [mid, front] = [line(["lm", "cm", "rm"]), line(["lf", "f", "rf"])];
+    expect(Math.max(...mid)).toBeLessThan(Math.min(...front));
+    // Left to right as the team attacks (attacking right: the team's left is at the top, small y).
+    expect(at("lf").y).toBeLessThan(at("f").y);
+    expect(at("f").y).toBeLessThan(at("rf").y);
+    expect(at("lm").y).toBeLessThan(at("cm").y);
+    expect(at("cm").y).toBeLessThan(at("rm").y);
+    expect(parsePos("LF").side).toBe(-2);
+    expect(parsePos("RF").side).toBe(2);
+  });
+});
+
 describe("cambi", () => {
   const event = (players: string[], period: number, seconds: number, minute: string, side: "home" | "away" = "home", kind: "cambio" | "gol" = "cambio") =>
     ({ source: "key" as const, kind, period, seconds, minute, side, text: "", players });
