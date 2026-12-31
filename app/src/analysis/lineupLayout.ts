@@ -105,6 +105,29 @@ export function drawnAttack(direction: "left" | "right", flipped: boolean, teamR
 }
 
 /**
+ * The outfield players (deepest first) in line order. Where a line ends among players of the same depth, the
+ * central ones stay in the deeper line and the wide ones go up: in a 3-5-2 whose wing-backs ESPN calls LB and RB,
+ * the three centre-backs make the defence (cut by side, a full-back stayed in it and a centre-back went to midfield).
+ */
+export function intoLines(sorted: Player[], lines: number[]): Player[] {
+  const pool = [...sorted];
+  const out: Player[] = [];
+  for (const count of lines) {
+    if (pool.length <= count) {
+      out.push(...pool.splice(0));
+      break;
+    }
+    const edge = depthOf(pool[count - 1]);
+    const below = pool.filter((p) => depthOf(p) < edge);
+    const tied = pool.filter((p) => depthOf(p) === edge).sort((a, b) => Math.abs(sideOf(a)) - Math.abs(sideOf(b)) || sideOf(a) - sideOf(b));
+    const line = [...below, ...tied.slice(0, count - below.length)];
+    out.push(...line);
+    for (const p of line) pool.splice(pool.indexOf(p), 1);
+  }
+  return out;
+}
+
+/**
  * Places the starters. The goalkeeper stands on his own goal line; the outfield players are split into
  * the formation's lines (from the defence forward) and spread across each line, left to right as the
  * team sees them while attacking.
@@ -117,9 +140,10 @@ export function layoutLineup(players: Player[], formation: string, attacksRight:
   const keeper = starters.find((p) => p.role === "P" || parsePos(p.pos ?? "").base === "G" || parsePos(p.pos ?? "").base === "GK") ?? null;
   const outfield = starters.filter((p) => p !== keeper);
   // Deepest first: chunked by the formation's numbers, this gives the lines.
-  const sorted = [...outfield].sort((a, b) => depthOf(a) - depthOf(b) || sideOf(a) - sideOf(b));
+  let sorted = [...outfield].sort((a, b) => depthOf(a) - depthOf(b) || sideOf(a) - sideOf(b));
 
   let lines = parseFormation(formation) ?? [];
+  if (lines.reduce((s, n) => s + n, 0) === sorted.length) sorted = intoLines(sorted, lines);
   if (lines.reduce((s, n) => s + n, 0) !== sorted.length) {
     // No usable formation: lines from the roles (defence, midfield, attack).
     const count = (fn: (p: Player) => boolean) => sorted.filter(fn).length;

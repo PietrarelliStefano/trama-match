@@ -256,6 +256,25 @@ describe("formazioni", () => {
   });
 });
 
+describe("probabile formazione: titolari scelti insieme", () => {
+  it("un centrale che una volta ha fatto il terzino resta centrale, e il terzino titolare torna al suo posto", () => {
+    const swap = (s: MatchSheet, change: Record<string, Partial<MatchSheet["players"][number]>>) => {
+      s.players = s.players.map((p) => (change[p.name] ? { ...p, ...change[p.name] } : p));
+      s.players.push(sp("Mario Hermoso", 22, "", false));
+      if (change["Mario Hermoso"]) s.players[s.players.length - 1] = { ...s.players[s.players.length - 1], ...change["Mario Hermoso"] };
+      return s;
+    };
+    // Latest first: Ndicka at left-back once (Angeliño out), Angeliño there the week before, Hermoso there before that.
+    const s1 = swap(sheet(), { "Evan Ndicka": { pos: "LB" }, "Angeliño": { starter: false }, "Mario Hermoso": { starter: true, pos: "CD-L" } });
+    const s2 = sheet();
+    const s3 = swap(sheet(), { "Angeliño": { starter: false }, "Mario Hermoso": { starter: true, pos: "LB" } });
+    const xi = probableXI([s1, s2, s3], [])!;
+    const at = (name: string) => xi.slots.find((s) => s.starter === name);
+    expect(at("Evan Ndicka")!.x).toBeGreaterThan(at("Angeliño")!.x);   // Ndicka the centre-back, Angeliño out wide
+    expect(at("Mario Hermoso")).toBeUndefined();
+  });
+});
+
 describe("analisi dati (zone)", () => {
   it("dalla pre-analisi quando mancano i tag, dai tag quando ci sono", () => {
     const data = syntheticMatch(6000, 5);
