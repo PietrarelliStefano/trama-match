@@ -379,7 +379,7 @@ def _table(block: dict[str, Any], avail: float, what: str = "Tabella") -> Table:
         if head:
             # R1: column names as the video's labels, Barlow Condensed in capitals, quiet.
             face = _face(raw.upper(), "bar")
-            st = ParagraphStyle("h", parent=st, fontName=face, fontSize=max(6.5, cell.fontSize * 0.92), textColor=PAPER_MUTED)
+            st = ParagraphStyle("h", parent=st, fontName=face, fontSize=max(7.5, cell.fontSize), textColor=PAPER_MUTED)
             return Paragraph(escape(raw.upper()).replace("\n", "<br/>"), st)
         if raw and NUMERIC.fullmatch(raw.strip()):
             # Figures in the video's numbers: Barlow Condensed 800, a size up.
@@ -573,7 +573,7 @@ class FormStrip(Flowable):
             c.setFont(face, size)
             c.drawString(x, 6.2 * mm, opp)
             sub = " · ".join(v for v in (_clean(it.get("venue", "")), _clean(it.get("date", ""))) if v)
-            c.setFont(_text_faces(sub)[0], 7)
+            c.setFont(_text_faces(sub)[0], 8)
             c.setFillColor(PAPER_MUTED)
             c.drawString(x, 2.6 * mm, sub)
 
@@ -611,15 +611,15 @@ class KpiRow(Flowable):
             c.setFont(face, size)
             c.drawCentredString(x + w / 2, 8.5 * mm, value)
             label = _clean(it.get("label", "")).upper()
-            lw = pdfmetrics.stringWidth(label, _face(label, "bar"), 7) + 7 * 0.16 * max(0, len(label) - 1)
-            _spaced(c, label, x + (w - lw) / 2, 3.6 * mm, 7, brand.PAPER_MUTED, space=0.16)
+            lw = pdfmetrics.stringWidth(label, _face(label, "bar"), 8) + 8 * 0.16 * max(0, len(label) - 1)
+            _spaced(c, label, x + (w - lw) / 2, 3.4 * mm, 8, brand.PAPER_MUTED, space=0.16)
 
 
 class Compare(Flowable):
     """Team against opponents, row by row: the two figures at the ends, the label above a bar split in proportion
     (the team in its colour, the opponents in graphite), as the video's «Numeri» card."""
 
-    ROW = 8.6 * mm
+    ROW = 9.6 * mm
 
     def __init__(self, block: dict[str, Any]):
         super().__init__()
@@ -642,9 +642,9 @@ class Compare(Flowable):
             c.setFillColor(colour)
             c.rect(x, y - 0.4 * mm, 2.8 * mm, 2.8 * mm, stroke=0, fill=1)
             c.setFillColor(PAPER_MUTED)
-            c.setFont(_text_faces(text)[1], 7.5)
+            c.setFont(_text_faces(text)[1], 8.5)
             c.drawString(x + 4 * mm, y, text)
-            x += 8 * mm + pdfmetrics.stringWidth(text, _text_faces(text)[1], 7.5)
+            x += 8 * mm + pdfmetrics.stringWidth(text, _text_faces(text)[1], 8.5)
         num_w = 12 * mm
         for k, r in enumerate(self.rows):
             base = h - 6 * mm - (k + 1) * self.ROW
@@ -658,17 +658,17 @@ class Compare(Flowable):
             c.drawString(0, base + 1.2 * mm, team)
             c.drawRightString(self.aw, base + 1.2 * mm, opp)
             label = _clean(r.get("label", ""))
-            c.setFont(_text_faces(label)[1], 7)
+            c.setFont(_text_faces(label)[1], 8.5)
             c.setFillColor(PAPER_MUTED)
-            c.drawCentredString(self.aw / 2, base + 4.9 * mm, label)
+            c.drawCentredString(self.aw / 2, base + 5.6 * mm, label)
             x0, x1 = num_w, self.aw - num_w
             total = a + b
             gap = 0.6 * mm
             split = x0 + (x1 - x0 - gap) * (a / total if total else 0.5)
             c.setFillColor(th.accent)
-            c.rect(x0, base + 1.2 * mm, max(0.0, split - x0), 3.2 * mm, stroke=0, fill=1)
+            c.rect(x0, base + 1.2 * mm, max(0.0, split - x0), 3.0 * mm, stroke=0, fill=1)
             c.setFillColor(colors.HexColor("#2B2D31"))
-            c.rect(split + gap, base + 1.2 * mm, max(0.0, x1 - split - gap), 3.2 * mm, stroke=0, fill=1)
+            c.rect(split + gap, base + 1.2 * mm, max(0.0, x1 - split - gap), 3.0 * mm, stroke=0, fill=1)
 
 
 class Bars(Flowable):
@@ -695,9 +695,9 @@ class Bars(Flowable):
             c.setFillColor(fills[k])
             c.rect(x, 50 * mm - 3.8 * mm, 2.8 * mm, 2.8 * mm, stroke=0, fill=1)
             c.setFillColor(PAPER_MUTED)
-            c.setFont(_text_faces(text)[1], 7.5)
+            c.setFont(_text_faces(text)[1], 8.5)
             c.drawString(x + 4 * mm, 50 * mm - 3.4 * mm, text)
-            x += 8 * mm + pdfmetrics.stringWidth(text, _text_faces(text)[1], 7.5)
+            x += 8 * mm + pdfmetrics.stringWidth(text, _text_faces(text)[1], 8.5)
         values = [[float(v or 0) for v in sr.get("values") or []] for sr in self.series]
         top = max([1.0] + [v for vs in values for v in vs])
         n = max(1, len(self.labels))
@@ -720,8 +720,8 @@ class Bars(Flowable):
                     c.setFillColor(PAPER_INK)
                     c.setFont(_face(text, "number"), 9)
                     c.drawCentredString(x + bw / 2, base + bh + 1.2 * mm, text)
-            lw = pdfmetrics.stringWidth(label, _face(label, "bar"), 7) + 7 * 0.08 * max(0, len(label) - 1)
-            _spaced(c, label, i * col + (col - lw) / 2, base - 4 * mm, 7, brand.PAPER_MUTED, space=0.08)
+            lw = pdfmetrics.stringWidth(label, _face(label, "bar"), 8) + 8 * 0.08 * max(0, len(label) - 1)
+            _spaced(c, label, i * col + (col - lw) / 2, base - 4.2 * mm, 8, brand.PAPER_MUTED, space=0.08)
 
 
 class Cover(Flowable):
@@ -1160,7 +1160,7 @@ def _header_drawer(header: dict[str, Any] | None):
             while s > 7 and pdfmetrics.stringWidth(value, face, s) * 1.05 > 75 * mm:
                 s -= 0.5
             room_next = max(pdfmetrics.stringWidth(value, face, s) * 1.05, 35 * mm) + 8 * mm
-            _spaced(c, label, right, y0 + HEADER_H / 2 + 2.2 * mm, 6.5, brand.CARD_EYEBROW, right=True, space=0.18)
+            _spaced(c, label, right, y0 + HEADER_H / 2 + 2.2 * mm, 7, brand.CARD_EYEBROW, right=True, space=0.18)
             _spaced(c, value, right, y0 + HEADER_H / 2 - 3.6 * mm, s, brand.CARD_TITLE, right=True, space=0.05)
         x = block + 6 * mm
         room = right - room_next - x
@@ -1247,8 +1247,8 @@ def _build(blocks: list[dict[str, Any]], path: Path, tmp: Path, title: str, foot
             c.setLineWidth(0.5)
             c.line(MARGIN, 9 * mm, PAGE_W - MARGIN, 9 * mm)
             face = _text_faces(text)[0]
-            size = 6.8
-            while size > 5.5 and pdfmetrics.stringWidth(text, face, size) > FRAME_W - 30 * mm:
+            size = 7.5
+            while size > 6 and pdfmetrics.stringWidth(text, face, size) > FRAME_W - 30 * mm:
                 size -= 0.2
             c.setFont(face, size)
             c.setFillColor(PAPER_MUTED)

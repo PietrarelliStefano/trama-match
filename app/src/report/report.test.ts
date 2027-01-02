@@ -511,6 +511,16 @@ describe("composizione dei blocchi", () => {
     expect(t.widths!.reduce((x, y) => x + y, 0)).toBeCloseTo(1, 1);
   });
 
+  it("colonne senza dati fuori: mai 0,00 per tutti né colonne vuote (R1)", () => {
+    const t = squadTable([row("Noslin", { apps: 15, goals: 3, minutes: 900 }), row("Zaccagni", { apps: 14, goals: 3, minutes: 800 })], "2026-11-22") as Extract<ReportBlock, { type: "table" }>;
+    expect(t.columns).toEqual(["#", "Giocatori", "Pres", "Gol", "Min"]);
+    expect(t.rows[0]).toHaveLength(5);
+    expect(t.widths!.reduce((x, y) => x + y, 0)).toBeCloseTo(1, 5);
+    const some = squadTable([row("Noslin", { apps: 15, goals: 3, minutes: 900, shots: 9 }), row("Zaccagni", { apps: 14, minutes: 800 })], "2026-11-22") as Extract<ReportBlock, { type: "table" }>;
+    expect(some.columns).toContain("Tiri p90");
+    expect(some.columns).not.toContain("Assist p90");
+  });
+
   it("marcatori con autogol e rigori; intestazione senza prossima partita", () => {
     const s = sheet();
     s.goals.push({ minute: "80'", player: "Avversario 3", side: "home", own: true, penalty: false });

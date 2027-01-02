@@ -118,12 +118,15 @@ export function squadTable(rows: SquadRow[], day: string): ReportBlock {
       ];
     }),
   };
-  if (visible.some((r) => r.foot)) return table;
-  // The foot comes from FotMob only: with none read, its column would be a blank strip.
-  const foot = table.columns.indexOf("Piede");
-  const without = <T,>(list: T[]) => list.filter((_, k) => k !== foot);
-  const scale = 1 - table.widths![foot];
-  return { ...table, columns: without(table.columns), widths: without(table.widths!).map((w) => w / scale), align: without(table.align!), rows: table.rows.map(without) };
+  // A column with nothing in it is a source that did not answer (FotMob for the foot, ESPN stats of a league that
+  // has none), not a figure: left out, never printed as blanks or as 0,00 for everyone.
+  const optional = ["Nato il", "Naz", "Altezza", "Piede", "Tiri p90", "Assist p90", "Falli sub. p90"];
+  const empty = new Set(optional.map((name) => table.columns.indexOf(name)).filter((k) => table.rows.every((row) => !row[k] || /^0([,.]0+)?$/.test(row[k]))));
+  if (!empty.size) return table;
+  const without = <T,>(list: T[]) => list.filter((_, k) => !empty.has(k));
+  const kept = without(table.widths!);
+  const scale = kept.reduce((a, b) => a + b, 0);
+  return { ...table, columns: without(table.columns), widths: kept.map((w) => w / scale), align: without(table.align!), rows: table.rows.map(without) };
 }
 
 /** A7: while `blocks` composes the preview with placeholders (never for the export). */
@@ -665,6 +668,8 @@ export function facts(doc: ReportDoc, computed: Computed | null): Record<string,
   };
 }
 
+const SCORERS_SHOWN = 9;
+
 /** "ultime 5 partite fino al 18/12/2026". */
 function reportSpan(doc: ReportDoc): string {
   const played = doc.matches.filter((m) => m.goals_for != null && m.goals_against != null);
@@ -716,12 +721,19 @@ export function numberBlocks(doc: ReportDoc, words: ReportBlock[]): ReportBlock[
   if (n.bandMatches) {
     right.push({ type: "subheading", text: "Gol per fascia di minuti" });
     right.push({ type: "bars", labels: BAND_LABELS, series: [{ label: "Fatti", values: n.bands.map((b) => b.scored) }, { label: "Subiti", values: n.bands.map((b) => b.conceded) }] });
-    if (n.how.length) right.push({ type: "fields", items: [{ label: "Come nascono i gol", text: n.how.map((h) => `${h.label.toLowerCase()} ${h.count}`).join(", ") }] });
+    if (n.how.length) {
+      right.push({ type: "subheading", text: "Come nascono i gol" });
+      right.push({ type: "table", style: "plain", size: 8.5, columns: [], widths: [0.82, 0.18], align: ["left", "right"], rows: n.how.map((h) => [h.label, String(h.count)]) });
+    }
     if (n.bandMatches < n.form.length) right.push({ type: "note", text: `Minuti dei gol letti in ${n.bandMatches} partite su ${n.form.length}.` });
   }
   if (n.scorers.length) {
     right.push({ type: "subheading", text: "Marcatori" });
-    right.push({ type: "table", style: "plain", size: 8.5, columns: [], widths: [0.82, 0.18], align: ["left", "right"], rows: n.scorers.slice(0, 6).map((p) => [p.name, String(p.goals)]) });
+    right.push({ type: "table", style: "plain", size: 8.5, columns: [], widths: [0.82, 0.18], align: ["left", "right"], rows: [
+      ...n.scorers.slice(0, SCORERS_SHOWN).map((p) => [p.name, String(p.goals)]),
+      // All the goals add up: the rest in one line rather than a list that stops short.
+      ...(n.scorers.length > SCORERS_SHOWN ? [[`Altri ${n.scorers.length - SCORERS_SHOWN} giocatori`, String(n.scorers.slice(SCORERS_SHOWN).reduce((a, p) => a + p.goals, 0))]] : []),
+    ] });
   }
   out.push(...sideBySide(left, right, [0.55, 0.45]));
   const rows = n.form.slice().reverse();
