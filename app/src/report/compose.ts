@@ -556,6 +556,8 @@ function composeBlocks({ doc, computed, images, setPieces, today }: ComposeInput
 
   // 5 · Set pieces.
   if (on("inattive")) {
+    const start = out.length;
+    let printed = 0;
     out.push({ type: "pagebreak" }, title("inattive"));
     if (images.corner_left || images.corner_right) {
       out.push({ type: "subheading", text: "Corner a favore: zone di battuta" });
@@ -565,6 +567,7 @@ function composeBlocks({ doc, computed, images, setPieces, today }: ComposeInput
     if (setPieces) {
       const left = setPieceBlocks(setPieces.for, "for");
       const right = setPieceBlocks(setPieces.against, "against");
+      printed = left.length + right.length;
       const favore = [...left, ...comment(doc, "inattive_favore")];
       const contro = [...right, ...comment(doc, "inattive_contro")];
       const sides: ReportBlock[][] = [
@@ -576,6 +579,9 @@ function composeBlocks({ doc, computed, images, setPieces, today }: ComposeInput
         ? "Battitori dai giocatori indicati sui tag, rigoristi dai gol su rigore ESPN. Solo dati sicuri: i numeri stimati dalla pre-analisi (giocatori in area, marcatura) e i saltatori suggeriti dalle altezze restano fuori."
         : "Numeri dalla pre-analisi sulle palle inattive taggate (media dei giocatori in area e al limite, marcatura letta dal movimento dei difensori) e dai tag; saltatori suggeriti dalle altezze della rosa: stime, tutto modificabile." });
     }
+    // A short section (no corner maps, few lines: in safe mode often the penalty taker alone) follows the last
+    // match on its page when there is room, rather than a page of its own.
+    if (!images.corner_left && !images.corner_right && printed <= SHORT_SET_PIECES) out[start] = { type: "pagebreak", room: SHORT_SECTION_MM };
   }
   // 6 · Key moments (F10b): the freezes chosen in the Montaggio, two a page, a moment never split.
   if (on("momenti")) out.push({ type: "pagebreak" }, title("momenti"), ...momentBlocks(doc.moments ?? []));
@@ -669,6 +675,9 @@ export function facts(doc: ReportDoc, computed: Computed | null): Record<string,
 }
 
 const SCORERS_SHOWN = 9;
+/** Set pieces printing at most these many blocks, and the room they need below the last match. */
+const SHORT_SET_PIECES = 6;
+const SHORT_SECTION_MM = 90;
 
 /** "ultime 5 partite fino al 18/12/2026". */
 function reportSpan(doc: ReportDoc): string {

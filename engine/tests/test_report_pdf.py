@@ -250,3 +250,14 @@ def test_cover_and_header_titles_in_archivo_and_barlow_with_a_fallback(tmp_path)
     text = "".join(_text_pages(result.path))
     assert "BEŞIKTAŞ" in text and "TEAM REPORT" in text
     assert report_pdf._numbered("1 - ROSA") == ("1", "ROSA") and report_pdf._numbered("ROSA") == ("", "ROSA")
+
+
+def test_a_short_section_follows_on_the_same_page_when_there_is_room(tmp_path):
+    text = [{"type": "paragraph", "text": "Ultima gara."}]
+    tail = [{"type": "paragraph", "text": "Rigoristi: 10 Zaccagni."}]
+    soft = report_pdf.build_pdf(text + [{"type": "pagebreak", "room": 90}] + tail, tmp_path / "a.pdf", "R", "M")
+    hard = report_pdf.build_pdf(text + [{"type": "pagebreak"}] + tail, tmp_path / "b.pdf", "R", "M")
+    assert (soft.pages, hard.pages) == (1, 2)
+    # Without the room left, a new page as before.
+    full = [{"type": "spacer", "height": 200}] + text
+    assert report_pdf.build_pdf(full + [{"type": "pagebreak", "room": 90}] + tail, tmp_path / "c.pdf", "R", "M").pages == 2

@@ -745,7 +745,8 @@ type ReportBlockBody =
   /** `report_file`: a picture of the report's folder (a key moment), read by the engine in place of `src`. */
   | { type: "image"; src?: string; report_file?: string; caption?: string; width?: number; max_height?: number }
   | { type: "images"; items: { src: string; caption?: string }[]; width?: number; max_height?: number }
-  | { type: "pagebreak" }
+  /** With `room` (mm): a new page only when less than that is left on this one. */
+  | { type: "pagebreak"; room?: number }
   /** R1: `accent` is the colour of the whole report (the video's), `on_accent` the ink on it, `background` the dark. */
   | { type: "header"; home: string; away: string; home_logo?: string; away_logo?: string; home_color?: string; away_color?: string; lines: string[];
       team?: string; logo?: string; subtitle?: string; next?: string; accent?: string; on_accent?: string; background?: string; sources?: string }

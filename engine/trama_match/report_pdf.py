@@ -23,7 +23,7 @@ Block types:
 Titles (section, band, subheading, heading) never stay alone at the foot of a page: they move with what follows.
   {"type": "columns", "widths": [fractions], "items": [[block, …], …], "border"?}
   {"type": "box", "items": [block, …], "border"? (default true), "keep"? (never split across pages)}
-  {"type": "spacer", "height" (mm)} · {"type": "pagebreak"}
+  {"type": "spacer", "height" (mm)} · {"type": "pagebreak", "room"?: mm (a new page only if less is left)}
   R1 «Risultati e numeri»: {"type": "form", "items": [{"result", "score", "opponent", "venue", "date"}]} ·
   {"type": "kpis", "items": [{"value", "label"}]} · {"type": "compare", "team", "opponents",
   "rows": [{"label", "team", "opponents", "a", "b"}]} · {"type": "bars", "labels", "series": [{"label", "values"}]}
@@ -64,6 +64,7 @@ from reportlab.platypus import (
     ListItem,
     NextPageTemplate,
     PageBreak,
+    CondPageBreak,
     PageTemplate,
     Paragraph,
     Spacer,
@@ -1103,7 +1104,12 @@ def _block(b: dict[str, Any], out: list[Any], avail: float, what: str, marks: li
         except (TypeError, ValueError):
             pass
     elif kind == "pagebreak":
-        out.append(PageBreak())
+        room = b.get("room")
+        if isinstance(room, (int, float)) and 0 < room < 280:
+            # A short section that may follow on the same page: a new one only if it would not fit.
+            out += [CondPageBreak(float(room) * mm), Spacer(1, 6 * mm)]
+        else:
+            out.append(PageBreak())
 
 
 # -- page header --------------------------------------------------------------

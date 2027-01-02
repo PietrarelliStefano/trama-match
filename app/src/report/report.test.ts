@@ -355,6 +355,8 @@ describe("analisi dati (zone)", () => {
   });
 });
 
+type ComposeInputPieces = Parameters<typeof blocks>[0]["setPieces"];
+
 describe("palle inattive", () => {
   const plays: SetPlay[] = [
     { kind: "corner", own: true, side: 0, zone: "primo_palo", attBox: 5, attEdge: 3, defBox: 8, defEdge: 1, marking: "zona" },
@@ -462,6 +464,20 @@ describe("composizione dei blocchi", () => {
     expect(header.lines[0]).toBe("Stagione 2026-27 · Serie A – 12ª giornata");
     // Without pre-analysis: the ESPN formation, said so.
     expect(bs.some((b) => b.type === "columns" && JSON.stringify(b).includes("formazione iniziale ESPN"))).toBe(true);
+  });
+
+  it("palle inattive corte: seguono l'ultima gara se c'è spazio, lunghe su una pagina nuova", () => {
+    const d = doc({ comments: {} });
+    const penalty = { for: [{ kind: "text" as const, id: "penalties", title: "Rigoristi", text: "10 ZACCAGNI" }], against: [] };
+    const breakBefore = (setPieces: ComposeInputPieces, images = {}) => {
+      const bs = blocks({ doc: { ...d, set_pieces: setPieces }, computed: null, images, setPieces, today: "2026-11-14" });
+      const at = bs.findIndex((b) => b.type === "section" && /PALLE INATTIVE/.test(b.text));
+      return bs[at - 1];
+    };
+    expect(breakBefore(penalty)).toEqual({ type: "pagebreak", room: 90 });
+    const many = { for: Array.from({ length: 7 }, (_, i) => ({ ...penalty.for[0], id: `t${i}` })), against: [] };
+    expect(breakBefore(many)).toEqual({ type: "pagebreak" });
+    expect(breakBefore(penalty, { corner_left: "data:x" })).toEqual({ type: "pagebreak" });
   });
 
   it("niente riquadri vuoti: sezioni, mappe, righe e campi senza dati restano fuori", () => {
