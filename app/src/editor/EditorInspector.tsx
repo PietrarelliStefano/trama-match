@@ -64,6 +64,8 @@ interface Props {
   /** Vertical and square formats (F6): the window of each clip and freeze frame. */
   format?: VideoFormat;
   crop?: CropControls;
+  /** R2: «Spiegazione nel report» of the selected clip (editor/ClipReportNote.tsx). */
+  reportNote?: React.ReactNode;
 }
 
 export interface CropControls {
@@ -467,6 +469,8 @@ function ItemPanel(props: Props & { item: Item }) {
       {isVertical(props.format) && props.crop && item.kind !== "card" && <CropFields item={item} format={props.format} controls={props.crop} />}
 
       {props.banner?.on && item.kind !== "card" && <BannerFields {...props} />}
+
+      {item.kind !== "card" && props.reportNote}
 
       {clip && (
         <>

@@ -514,6 +514,32 @@ Interruttore per report «Solo dati sicuri», **acceso di base**: spento, tornan
 
 **Fuori da questo blocco**: xG e PPDA di Understat (sono stime di un modello esterno), classifica del campionato, confronto con la media del campionato.
 
+#### 3.5quater Ogni clip del video spiegata nel report (R2, gennaio 2027, approvata dall'analista il 2/1/2027)
+
+Richiesta dell'analista: «cercherei anche un legame tra video e report perché poi per ogni clip video ci deve essere la spiegazione dettagliata nel report». Scelte approvate: **due schede per pagina** con il fotogramma grande, **la spiegazione lunga solo nel report** (non nel video), **lo stesso titolo nel video e nella scheda** (si cambia in un posto e vale per entrambi).
+
+**Il legame**: il video montato e il report parlano delle stesse azioni con lo stesso numero e lo stesso titolo. Chi guarda la clip 07 nel video trova nel report la scheda 07; la scheda dice dove è nel video.
+- Il numero è quello del banner (`model.bannerInfos`): tagli e fermi immagine della stessa azione tengono il numero, i cartelli e le clip col banner nascosto non contano. Col banner spento le clip si numerano lo stesso, nell'ordine del video.
+- Titolo e descrizione breve sono `banner_title` / `banner_text` della clip (di base l'etichetta): si cambiano nel Montaggio e la scheda li legge dal montaggio a ogni apertura e a ogni PDF. La scheda prende le parole con cui il banner compare la prima volta.
+- I testi li scrive l'analista: Claude non scrive le spiegazioni e non riceve le immagini (le clip non sono in `claude.SECTIONS`).
+
+**Nel report: sezione «Le clip del video»** (settima, dopo Palle inattive e prima di Momenti chiave; si stampa solo se un montaggio collegato ha clip)
+- Si collegano fino a 6 montaggi (`ReportDoc.clip_links`: gara e montaggio), dalla sezione o dal Montaggio.
+- Una fascia per montaggio (nome, gara, data), poi una scheda per numero, mai spezzata: la barra del banner del video (`clipbar`: titolo e descrizione sulla barra grafite, minuto di gioco, risultato in quel momento da ESPN e «video 03:42» = dove inizia nel file esportato, il numero a due cifre sul blocco colore della squadra), il fotogramma (80 mm), la spiegazione e, in grassetto, «Cosa vuol dire».
+- Con «Solo dati sicuri» o senza, nessuna vista dall'alto nelle schede.
+- L'indice dice quante clip sono senza spiegazione o senza immagine. Le spiegazioni di clip tolte dal montaggio (o di un montaggio scollegato) restano nella sezione sotto «Clip non più nel montaggio», fuori dal PDF, finché l'analista non le elimina.
+
+**Dove vivono i dati**
+- La chiave di una clip è «id del montaggio : id del primo elemento della sua azione»; una spiegazione salvata su un altro elemento della stessa azione (il primo è stato tagliato via) si ritrova. Riordinare le clip cambia i numeri, non le spiegazioni.
+- `ReportDoc.clip_notes` (spiegazione fino a 4000 caratteri, «cosa vuol dire» fino a 2000) e `clip_images` (`clip-<12 esadecimali>.jpg` nella cartella del report) cambiano solo con `PUT /api/reports/{id}/clip-notes`, `DELETE /api/reports/{id}/clips/{chiave}` e l'export del fermo con `report.clip`: un salvataggio della pagina non li tocca, così il Montaggio e il report possono scrivere la stessa spiegazione.
+- Viaggiano con la gara esportata (`transfer.py`: immagini delle clip nell'elenco dei nomi ammessi, `clip_links` riportati sulla gara nuova all'importazione).
+
+**Nel Montaggio**, nell'inspector di clip e fermi: «Spiegazione nel report» (gli stessi due testi della scheda, salvati con la stessa rotta; se il montaggio non è collegato, «Collega a un report…» tra i report della squadra) e «Prepara le immagini per il report»: un fermo per numero, come i momenti chiave (JPEG 1600×900 nella cartella del report). Per ogni azione il fermo immagine che contiene, a metà, con le sue grafiche; senza fermo, il fotogramma a metà della clip senza grafiche (le grafiche di una clip seguono il tempo del video).
+
+**Com'è stato fatto** (2/1/2027): logica in `report/clips.ts` (`clipCards`, `pictureOf`, `orphanKeys`, `clipBlocks`), montaggi letti da `report/useClipMontages.ts`, pannello `report/ClipsEditor.tsx`, Montaggio in `editor/ClipReportNote.tsx`, barra nel PDF `report_pdf.ClipBar`, dati e rotte in `reports.py` (`set_clip_note`, `set_clip_image`, `remove_clip`).
+
+**Fuori da questo blocco**: QR code o link dal PDF al video (il video non sta online), il richiamo «vedi momento chiave 3» quando un momento viene da una clip collegata, il collegamento automatico del montaggio, titolo e descrizione modificabili dalla scheda del report (si cambiano nel Montaggio), testi scritti da Claude, sottotitoli nel video.
+
 
 ---
 

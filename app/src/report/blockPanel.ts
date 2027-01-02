@@ -18,12 +18,13 @@ export type BlockPanel =
   | { kind: "match"; section: "formazioni"; index: number; label: string }
   | { kind: "notes"; section: "note"; label: string }
   | { kind: "moment"; section: "momenti"; id: string; label: string }
+  | { kind: "clip"; section: "clip"; key: string; label: string }
   | { kind: "section"; section: EditorSection; label: string }
   | { kind: "all"; section: EditorSection; label: string };
 
 const sectionTitle = (id: EditorSection) => EDITOR_SECTIONS.find((s) => s.id === id)!.title;
 /** Sections whose fields are all in the panel of their title: the rest open «Tutti i campi». */
-const WIDE: EditorSection[] = ["setup", "cover"];
+const WIDE: EditorSection[] = ["setup", "cover", "clip"];
 
 /** What the panel shows for a click on the preview (or a choice in a section's list). */
 export function panelOf(t: Target): BlockPanel {
@@ -42,6 +43,8 @@ export function panelOf(t: Target): BlockPanel {
   if (t.section === "note") return { kind: "notes", section: "note", label: "Note dell'analista" };
   const moment = /^moment-([a-z0-9]+)$/.exec(f);
   if (t.section === "momenti" && moment) return { kind: "moment", section: "momenti", id: moment[1], label: "Momento chiave" };
+  const clip = /^clip-([a-z0-9]+:[a-z0-9]+)$/.exec(f);
+  if (t.section === "clip" && clip) return { kind: "clip", section: "clip", key: clip[1], label: "Clip del video" };
   // The squad table, the formations' summary, cover and setup: wider than the panel.
   if (f || WIDE.includes(t.section)) return { kind: "all", section: t.section, label: f ? t.label : sectionTitle(t.section) };
   return { kind: "section", section: t.section, label: sectionTitle(t.section) };
@@ -73,6 +76,7 @@ export function panelKey(p: BlockPanel): string {
     case "setpiece": return `sp:${p.side}:${p.id}`;
     case "match": return `match:${p.index}`;
     case "moment": return `moment:${p.id}`;
+    case "clip": return `clip:${p.key}`;
     default: return `${p.kind}:${p.section}`;
   }
 }

@@ -261,3 +261,25 @@ def test_a_short_section_follows_on_the_same_page_when_there_is_room(tmp_path):
     # Without the room left, a new page as before.
     full = [{"type": "spacer", "height": 200}] + text
     assert report_pdf.build_pdf(full + [{"type": "pagebreak", "room": 90}] + tail, tmp_path / "c.pdf", "R", "M").pages == 2
+
+
+def test_two_clip_cards_a_page_with_the_video_banner(tmp_path):
+    """R2: a clip's card is the banner of the video (number on the team's colour), its frame and the explanation;
+    two cards fit a page and a card is never split."""
+    buf = io.BytesIO()
+    PILImage.new("RGB", (1600, 900), (40, 120, 60)).save(buf, "JPEG")
+    frame = "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+    explanation = "Il portiere esce palla al piede e il mediano si abbassa tra i centrali: la prima pressione salta. " * 3
+    cards = [
+        {"type": "box", "keep": True, "border": False, "items": [
+            {"type": "clipbar", "number": f"{n:02d}", "title": "Uscita dal basso", "text": "Palla al portiere", "meta": "12' · 0–0 · video 00:42"},
+            {"type": "image", "src": frame, "max_height": 80},
+            {"type": "box", "items": [{"type": "paragraph", "text": explanation}, {"type": "paragraph", "text": "Pressare il centrale.", "bold": True}]},
+        ]}
+        for n in range(1, 5)
+    ]
+    result = report_pdf.build_pdf(cards, tmp_path / "clip.pdf", "Report", "")
+    assert result.pages == 2
+    pages = _text_pages(result.path)
+    assert "01" in pages[0] and "02" in pages[0] and "03" in pages[1]
+    assert "USCITA DAL BASSO" in pages[0] and "12' · 0–0" in pages[0].replace("’", "'")

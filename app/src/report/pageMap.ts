@@ -3,7 +3,7 @@
  * the page a section starts on, the section a place on a page belongs to, the field behind a click.
  *
  * Refs (set in compose.ts): `section:<id>` (cover and section titles), `comment:<comment id>`,
- * `field:<section>:<data-field of the form>`, `moment:<id>` (a key moment, F10b).
+ * `field:<section>:<data-field of the form>`, `moment:<id>` (a key moment, F10b), `clip:<montage>:<item>` (a clip of the video, R2).
  */
 import type { ReportMark } from "../api/types";
 import { COMMENT_BLOCKS } from "./compose";
@@ -22,6 +22,7 @@ export function targetOf(ref: string): Target | null {
     return block ? { section: block.section, field: `comment:${a}`, label: `Commento: ${block.label}` } : null;
   }
   if (kind === "moment" && a) return { section: "momenti", field: `moment-${a}`, label: "Momento chiave" };
+  if (kind === "clip" && a && rest.length) return { section: "clip", field: `clip-${a}:${rest.join(":")}`, label: "Clip del video" };
   if (kind === "field" && isSection(a) && rest.length) {
     const field = rest.join(":");
     return { section: a, field, label: FIELD_LABELS[field] ?? (field.startsWith("sp-") ? "Tabella delle palle inattive" : EDITOR_SECTIONS.find((s) => s.id === a)!.title) };

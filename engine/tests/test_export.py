@@ -341,3 +341,26 @@ def test_still_for_a_report_becomes_a_moment(client, media_dir: Path, tmp_path: 
     home = Path(client.get("/api/health").json()["home"])
     work = home / "progetti" / project["id"] / "cache" / "export"
     assert not (work.exists() and list(work.iterdir()))
+
+
+def test_still_for_a_report_clip_becomes_its_picture(client, media_dir: Path, tmp_path: Path):
+    """R2: the freeze of a clip of a montage goes to the report as the clip's picture, in place of the one it had."""
+    from trama_match.reports import clip_file
+    project, video = _project_with_video(client, media_dir)
+    rid = client.post("/api/reports", json={"name": "R", "team": "Casa"}).json()["id"]
+    base = f"/api/projects/{project['id']}/exports"
+    freeze = {"kind": "freeze", "video_id": video["id"], "at": 1.0, "duration": 0.04}
+    body = {"name": "Clip per «R»", "mode": "still", "output": {"width": 320, "height": 180, "quality": "media"},
+            "items": [freeze], "report": {"report_id": rid, "clip": "s1:i1"}}
+    moment = {"id": "k1", "still": "moment-k1-fermo.jpg"}
+    assert client.post(base, json={**body, "report": {"report_id": rid, "clip": "s1:i1", "moment": moment}}).status_code == 422
+    assert client.post(base, json={**body, "report": {"report_id": rid}}).status_code == 422
+    assert client.post(base, json={**body, "report": {"report_id": rid, "clip": "../x"}}).status_code == 422
+    for _ in range(2):
+        assert client.post(base, json=body).status_code == 202
+        done = wait_for(lambda: (j := client.get(base).json()[0])["status"] in {"done", "error"} and j, timeout=60)
+        assert done["status"] == "done", done["error"]
+    report = client.get(f"/api/reports/{rid}").json()
+    assert report["clip_images"] == {"s1:i1": clip_file("s1:i1")} and report["moments"] == []
+    picture = client.get(f"/api/reports/{rid}/files/{clip_file('s1:i1')}")
+    assert picture.status_code == 200 and picture.content.startswith(b"\xff\xd8\xff")

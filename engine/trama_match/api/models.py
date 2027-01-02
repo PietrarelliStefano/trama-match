@@ -262,9 +262,17 @@ class TeamMapIn(BaseModel):
 
 
 class ReportTargetIn(BaseModel):
-    """F10b: the freeze goes to a report as a key moment instead of a folder."""
+    """F10b: the freeze goes to a report as a key moment instead of a folder; R2: or as the picture of a clip."""
     report_id: str = Field(pattern=r"^[A-Za-z0-9]{1,40}$")
-    moment: dict[str, Any]
+    moment: dict[str, Any] | None = None
+    clip: str | None = Field(default=None, pattern=r"^[a-z0-9]{1,32}:[a-z0-9]{1,32}$")
+
+
+class ClipNoteIn(BaseModel):
+    """R2: the analyst's explanation of a clip of a montage."""
+    key: str = Field(pattern=r"^[a-z0-9]{1,32}:[a-z0-9]{1,32}$")
+    explanation: str = Field(default="", max_length=4000)
+    lesson: str = Field(default="", max_length=2000)
 
 
 class ExportIn(BaseModel):

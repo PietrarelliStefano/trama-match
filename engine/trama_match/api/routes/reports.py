@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, Response
 
 from ... import claude, report_pdf, reports as report_files
 from ..context import Context
-from ..models import PdfIn, SummaryIn
+from ..models import ClipNoteIn, PdfIn, SummaryIn
 
 
 def register(app: FastAPI, ctx: Context) -> None:
@@ -88,6 +88,24 @@ def register(app: FastAPI, ctx: Context) -> None:
                 for kind in ("fermo", "campo"):
                     reports.drop_file(report_id, f"moment-{mid}-{kind}.jpg")
             raise HTTPException(422, str(exc)) from exc
+
+    # -- clips of a montage (R2): explanations written in the report or in the Montaggio ----------
+
+    @app.put("/api/reports/{report_id}/clip-notes")
+    def put_clip_note(report_id: str, body: ClipNoteIn) -> dict[str, Any]:
+        _report(report_id)
+        try:
+            return reports.set_clip_note(report_id, body.key, body.explanation, body.lesson)
+        except report_files.ReportFileError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.delete("/api/reports/{report_id}/clips/{key}")
+    def remove_report_clip(report_id: str, key: str) -> dict[str, Any]:
+        _report(report_id)
+        try:
+            return reports.remove_clip(report_id, key)
+        except KeyError as exc:
+            raise HTTPException(404, "Clip non trovata") from exc
 
     @app.delete("/api/reports/{report_id}/moments/{moment_id}")
     def remove_report_moment(report_id: str, moment_id: str) -> dict[str, Any]:

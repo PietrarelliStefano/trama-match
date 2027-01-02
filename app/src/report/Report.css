@@ -20,7 +20,7 @@
 /* Paper preview: light, like the PDF (its own palette, in one place). */
 .paper {
   --paper-bg: #ffffff; --paper-ink: #16191d; --paper-muted: #5f6873; --paper-accent: #c98a1b;
-  --paper-head: #f1f3f5; --paper-rule: #8b95a1; --paper-line: #d5d9de; --paper-break: #c4c9cf;
+  --paper-head: #f1f3f5; --paper-card: #1f2023; --paper-card-ink: #f2f6fa; --paper-card-body: #b4bfcc; --paper-card-eyebrow: #9fb0c2; --paper-rule: #8b95a1; --paper-line: #d5d9de; --paper-break: #c4c9cf;
   overflow: auto; min-height: 0; background: var(--paper-bg); color: var(--paper-ink); border-radius: var(--r-md);
   padding: 28px 30px; font-size: var(--fs-md); line-height: 1.5; border-top: 3px solid var(--paper-accent);
 }
@@ -253,6 +253,17 @@
 
 /* Key moments (F10b) */
 .report-moments { display: grid; gap: 16px; }
+.report-clip-head { margin: 0; display: flex; gap: 8px; align-items: baseline; }
+.report-clip-head .num { font-size: 1.1rem; }
+.report-clip-links, .report-clip-orphans { display: grid; gap: 6px; }
+.report-clip-orphans h4 { margin: 8px 0 0; font: inherit; font-weight: 600; }
+.report-warn { margin: 0; }
+.report-clip-pic img { max-height: 240px; width: auto; max-width: 100%; }
+.paper-clipbar { display: flex; align-items: stretch; gap: 10px; background: var(--paper-card); color: var(--paper-card-ink); border-left: 6px solid var(--paper-accent); margin: 10px 0 4px; }
+.paper-clipbar > div { flex: 1; display: grid; padding: 4px 0; text-transform: uppercase; }
+.paper-clipbar > div span { text-transform: none; color: var(--paper-card-body); font-size: 0.85em; }
+.paper-clipbar em { font-style: normal; color: var(--paper-card-eyebrow); align-self: center; font-size: 0.8em; text-transform: uppercase; }
+.paper-clipbar strong { background: var(--paper-accent); color: var(--paper-card); padding: 4px 10px; font-size: 1.4em; display: grid; place-items: center; }
 .report-moment { display: grid; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 .report-moment:last-child { border-bottom: 0; }
 .report-moment-pics { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 6px; align-items: center; }

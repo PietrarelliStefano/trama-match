@@ -7,6 +7,7 @@ import type { MatchSheet, ReportBlock, ReportDoc, ReportMatch, ReportMoment, Rep
 import { shortName } from "../analysis/lineupLayout";
 import { METRIC_INFO, METRICS } from "../ai/teamMetrics";
 import type { Computed } from "./compute";
+import { clipBlocks, type ClipSection } from "./clips";
 import { alwaysStarters, backLines, lineupRows, MIN_STARTERS, sourceLabel, starters } from "./sheets";
 import { SECTIONS, seasonOf } from "./model";
 import { BAND_LABELS, figure, hasNumbers, numbersFacts, teamNumbers } from "./numbers";
@@ -232,13 +233,14 @@ export function hasTeamData(computed: Computed | null): boolean {
  * The sections that go in the PDF, in order: those the analyst kept, without «Analisi dati» and «Palle inattive»
  * when they have neither data nor comments (an empty page says nothing to who reads; the editor says what is missing).
  */
-export function printedSections({ doc, computed, images, setPieces }: Pick<ComposeInput, "doc" | "computed" | "setPieces"> & { images?: ReportImages }): ReportSection[] {
+export function printedSections({ doc, computed, images, setPieces, clips }: Pick<ComposeInput, "doc" | "computed" | "setPieces" | "clips"> & { images?: ReportImages }): ReportSection[] {
   const written = (id: ReportSection) => COMMENT_BLOCKS.some((b) => b.section === id && doc.comments?.[b.id]?.trim());
   return SECTIONS.map((s) => s.id).filter((id) => {
     if (doc.sections?.[id] === false) return false;
     if (id === "dati") return hasTeamData(computed) || written(id);
     if (id === "inattive") return hasSetPieces(doc, setPieces) || !!images?.corner_left || !!images?.corner_right || written(id);
     if (id === "momenti") return !!doc.moments?.length;
+    if (id === "clip") return !!clips?.some((c) => c.cards.length);
     if (id === "numeri") return hasNumbers(teamNumbers(doc.matches)) || written(id);
     return true;
   });
@@ -274,6 +276,8 @@ export interface ComposeInput {
   /** Set pieces as shown: the edited ones, else the computed ones (setPieces.defaultSetPieces). */
   setPieces: { for: SetPieceItem[]; against: SetPieceItem[] } | null;
   today: string;
+  /** R2: the linked montages and their cards (report/clips.ts); none while they load. */
+  clips?: ClipSection[];
 }
 
 export function headerLines(doc: ReportDoc): string[] {
@@ -301,8 +305,8 @@ export function blocks(input: ComposeInput, opts: { placeholders?: boolean } = {
   }
 }
 
-function composeBlocks({ doc, computed, images, setPieces, today }: ComposeInput): ReportBlock[] {
-  const printed = printedSections({ doc, computed, images, setPieces });
+function composeBlocks({ doc, computed, images, setPieces, today, clips }: ComposeInput): ReportBlock[] {
+  const printed = printedSections({ doc, computed, images, setPieces, clips });
   const on = (id: ReportSection) => printed.includes(id);
   // Numbered as printed: a section left out does not leave a hole in the index.
   const title = (id: ReportSection, suffix = "") => sectionTitle(id, printed.indexOf(id) + 1, suffix);
@@ -583,7 +587,13 @@ function composeBlocks({ doc, computed, images, setPieces, today }: ComposeInput
     // match on its page when there is room, rather than a page of its own.
     if (!images.corner_left && !images.corner_right && printed <= SHORT_SET_PIECES) out[start] = { type: "pagebreak", room: SHORT_SECTION_MM };
   }
-  // 6 · Key moments (F10b): the freezes chosen in the Montaggio, two a page, a moment never split.
+  // 7 · The clips of the video (R2): a card per number of the montage, two a page, never split.
+  if (on("clip")) {
+    out.push({ type: "pagebreak" }, title("clip"),
+      { type: "note", text: "Ogni scheda ha lo stesso numero e lo stesso titolo della clip nel video; il minuto è quello della partita, «video» il punto del montaggio in cui inizia." },
+      ...clipBlocks(doc, clips ?? [], placeholders));
+  }
+  // 8 · Key moments (F10b): the freezes chosen in the Montaggio, two a page, a moment never split.
   if (on("momenti")) out.push({ type: "pagebreak" }, title("momenti"), ...momentBlocks(doc.moments ?? []));
   if (doc.notes?.trim()) out.push({ type: "subheading", text: "Note dell'analista" }, { type: "paragraph", text: doc.notes, ref: "field:note:notes" });
   else if (placeholders) out.push({ type: "comment", text: "Note dell'analista: clic per scriverle", ref: "field:note:notes", placeholder: true });

@@ -334,6 +334,10 @@ export const api = {
   },
   addReportMoment: (id: string, moment: ReportMoment) => request<ReportDoc>("POST", `/api/reports/${enc(id)}/moments`, moment),
   removeReportMoment: (id: string, momentId: string) => request<ReportDoc>("DELETE", `/api/reports/${enc(id)}/moments/${enc(momentId)}`),
+  /** R2: the explanation of a clip of a montage (both texts empty takes it out); the report as the engine has it. */
+  putClipNote: (id: string, key: string, note: { explanation: string; lesson: string }) =>
+    request<ReportDoc>("PUT", `/api/reports/${enc(id)}/clip-notes`, { key, ...note }),
+  removeReportClip: (id: string, key: string) => request<ReportDoc>("DELETE", `/api/reports/${enc(id)}/clips/${enc(key)}`),
   reportSummary: (id: string, facts: unknown, only?: string[]) => request<ReportSummary>("POST", `/api/reports/${enc(id)}/summary`, { facts, ...(only ? { only } : {}) }),
 
   browse: (path?: string, kind: "video" | "data" | "archive" = "video") =>

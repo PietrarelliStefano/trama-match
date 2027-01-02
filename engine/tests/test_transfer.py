@@ -89,6 +89,27 @@ def test_report_moments_travel_with_the_match(client, tmp_path, media_dir):
     assert reports.file_path(copy["id"], "moment-m1-campo.jpg").read_bytes() == JPEG + b"campo"
 
 
+def test_report_clips_travel_with_the_match(client, tmp_path, media_dir):
+    """R2: the explanations and pictures of the clips of a montage come back with the report, linked to the new match."""
+    seed = _seed(client, tmp_path, media_dir)
+    home, pid, report = seed["home"], seed["pid"], seed["report"]
+    reports = ReportStore(home)
+    reports.save(report["id"], {**reports.get(report["id"]), "clip_links": [{"project_id": pid, "sequence_id": "abc123"}]})
+    reports.set_clip_note(report["id"], "abc123:item1", "Perché la costruzione funziona", "Cosa fare")
+    reports.set_clip_image(report["id"], "abc123:item1", JPEG + b"clip")
+    name = reports.get(report["id"])["clip_images"]["abc123:item1"]
+    path = _export(client, pid, tmp_path / "Esportate")
+    with zipfile.ZipFile(path) as zf:
+        assert f"report/1/{name}" in zf.namelist()
+    res = client.post("/api/projects/import", json={"path": str(path)})
+    assert res.status_code == 201, res.text
+    new_pid = res.json()["project"]["id"]
+    copy = reports.get(next(r for r in reports.list() if r["id"] != report["id"])["id"])
+    assert copy["clip_links"] == [{"project_id": new_pid, "sequence_id": "abc123"}]
+    assert copy["clip_notes"]["abc123:item1"]["explanation"] == "Perché la costruzione funziona"
+    assert reports.file_path(copy["id"], name).read_bytes() == JPEG + b"clip"
+
+
 def _export(client, pid: str, folder: Path) -> Path:
     res = client.post(f"/api/projects/{pid}/export", json={"folder": str(folder)})
     assert res.status_code == 200, res.text
@@ -237,6 +258,8 @@ CASES = {
     "immagine di un momento che non è un JPEG": (lambda src, tmp: {"add": [("report/1/moment-ab1-fermo.jpg", b"<svg/>")]}, "non è valida"),
     "immagine di un report con un nome fuori elenco": (lambda src, tmp: {"add": [("report/1/moment-ab1-altro.jpg", JPEG)]}, "file inatteso"),
     "immagine fuori dalla cartella del report": (lambda src, tmp: {"add": [("report/moment-ab1-fermo.jpg", JPEG)]}, "file inatteso"),
+    "immagine di una clip che non è un JPEG": (lambda src, tmp: {"add": [("report/1/clip-0123456789ab.jpg", b"<svg/>")]}, "non è valida"),
+    "immagine di una clip con un nome fuori elenco": (lambda src, tmp: {"add": [("report/1/clip-0123.jpg", JPEG)]}, "file inatteso"),
 }
 
 

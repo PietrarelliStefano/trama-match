@@ -6,6 +6,7 @@ import type { ReportDoc, ReportSection, SetPieceItem } from "../api/types";
 import { COMMENT_BLOCKS, hasSetPieces, hasTeamData } from "./compose";
 import { teamNumbers } from "./numbers";
 import type { Computed } from "./compute";
+import { imageOf, unexplained, type ClipCard } from "./clips";
 
 export type EditorSection = "setup" | "cover" | ReportSection | "note";
 
@@ -18,7 +19,8 @@ export const EDITOR_SECTIONS: { id: EditorSection; label: string; title: string;
   { id: "dati", number: 4, label: "Analisi dati", title: "Analisi dati" },
   { id: "formazioni", number: 5, label: "Formazioni", title: "Formazioni schierate" },
   { id: "inattive", number: 6, label: "Palle inattive", title: "Palle inattive" },
-  { id: "momenti", number: 7, label: "Momenti chiave", title: "Momenti chiave" },
+  { id: "clip", number: 7, label: "Clip del video", title: "Le clip del video" },
+  { id: "momenti", number: 8, label: "Momenti chiave", title: "Momenti chiave" },
   { id: "note", label: "Note", title: "Note dell'analista" },
 ];
 
@@ -38,6 +40,8 @@ export interface StatusInput {
   computed: Computed | null;
   /** The set pieces as shown (edited or computed). */
   setPieces: { for: SetPieceItem[]; against: SetPieceItem[] } | null;
+  /** R2: the cards of the linked montages; null while they load. */
+  clips?: ClipCard[] | null;
 }
 
 function missingComments(doc: ReportDoc, section: ReportSection): { missing: number; total: number } {
@@ -52,7 +56,7 @@ function commentStatus(doc: ReportDoc, section: ReportSection, done: string): Se
   return { state: "todo", text: `${total - missing} commenti su ${total}` };
 }
 
-export function sectionStatus(id: EditorSection, { doc, computed, setPieces }: StatusInput): SectionStatus {
+export function sectionStatus(id: EditorSection, { doc, computed, setPieces, clips }: StatusInput): SectionStatus {
   if (id !== "setup" && id !== "cover" && id !== "note" && doc.sections?.[id] === false) return { state: "off", text: STATE_LABEL.off };
   switch (id) {
     case "setup": {
@@ -100,6 +104,16 @@ export function sectionStatus(id: EditorSection, { doc, computed, setPieces }: S
     case "inattive": {
       if (!hasSetPieces(doc, setPieces)) return { state: "missing", text: "nessun dato" };
       return commentStatus(doc, "inattive", STATE_LABEL.ok);
+    }
+    case "clip": {
+      if (!doc.clip_links?.length) return { state: "none", text: "collega un montaggio" };
+      if (!clips) return { state: "none", text: "montaggi in caricamento" };
+      if (!clips.length) return { state: "missing", text: "nessuna clip nei montaggi" };
+      const silent = unexplained(doc, clips).length;
+      if (silent) return { state: "todo", text: `${silent} clip senza spiegazione` };
+      const bare = clips.filter((c) => !imageOf(doc, c)).length;
+      if (bare) return { state: "todo", text: bare === 1 ? "1 clip senza immagine" : `${bare} clip senza immagine` };
+      return { state: "ok", text: plural(clips.length, "clip", "clip") };
     }
     case "momenti": {
       const moments = doc.moments ?? [];

@@ -515,9 +515,30 @@ export interface ReportDoc {
    * `POST /api/reports/{id}/moments` and go out through `DELETE …/moments/{id}`: a save changes texts and order only.
    */
   moments?: ReportMoment[];
+  /** R2: the montages whose clips the report explains, at most 6 (reports.MAX_CLIP_LINKS). */
+  clip_links?: ReportClipLink[];
+  /**
+   * R2: the analyst's explanation of each clip, by «<montage id>:<item id>» (the first item of its number). Changed only
+   * through `PUT …/clip-notes` and `DELETE …/clips/{key}` (the Montaggio writes them too): a save never changes them.
+   */
+  clip_notes?: Record<string, ReportClipNote>;
+  /** R2: the picture of each clip (a frame of the video with its graphics), by the same key; only the engine sets them. */
+  clip_images?: Record<string, string>;
 }
 
-export type ReportSection = "rosa" | "overview" | "numeri" | "dati" | "formazioni" | "inattive" | "momenti";
+export interface ReportClipLink {
+  project_id: string;
+  sequence_id: string;
+}
+
+export interface ReportClipNote {
+  /** What happens and why (the long text, only in the report). */
+  explanation: string;
+  /** What it means for the next match. */
+  lesson: string;
+}
+
+export type ReportSection = "rosa" | "overview" | "numeri" | "dati" | "formazioni" | "inattive" | "clip" | "momenti";
 
 /** A freeze frame of a montage in the report: the picture, the top-down view at the same instant and what it says. */
 export interface ReportMoment {
@@ -759,6 +780,8 @@ type ReportBlockBody =
   | { type: "bars"; labels: string[]; series: { label: string; values: number[] }[] }
   | { type: "band"; text: string; color?: string; width?: number }
   | { type: "subheading"; text: string }
+  /** R2: the banner of a clip of the video, printed (number on the team's colour, title, short text, where it is). */
+  | { type: "clipbar"; number: string; title: string; text?: string; meta?: string }
   /** `placeholder`: an empty comment shown in the preview only (A7), never in the exported PDF. */
   | { type: "comment"; text: string; placeholder?: boolean }
   | { type: "fields"; items: { label: string; text: string }[] }

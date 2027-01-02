@@ -10,6 +10,7 @@ on reading (`normalize`), so they still open; the interface does the same.
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import re
 import secrets
@@ -19,7 +20,7 @@ from typing import Any
 
 
 VERSION = 2
-SECTIONS = ("rosa", "overview", "numeri", "dati", "formazioni", "inattive", "momenti")
+SECTIONS = ("rosa", "overview", "numeri", "dati", "formazioni", "inattive", "clip", "momenti")
 
 # Key moments (F10b): pictures kept next to report.json, flat in the folder (`delete` does not recurse).
 MAX_MOMENTS = 12
@@ -27,8 +28,49 @@ MAX_FILE_BYTES = 4 * 1024 * 1024
 MOMENT_ID = re.compile(r"[a-z0-9]{1,24}")
 MOMENT_FILE = re.compile(r"moment-([a-z0-9]{1,24})-(fermo|campo)\.jpg")
 _JPEG = b"\xff\xd8\xff"
+
+# R2, the clips of a montage explained in the report: a clip is «<sequence id>:<item id>» (the first item of its
+# banner number), its picture «clip-<12 hex>.jpg». Texts and pictures change only through their own routes.
+CLIP_KEY = re.compile(r"[a-z0-9]{1,32}:[a-z0-9]{1,32}")
+CLIP_FILE = re.compile(r"clip-[0-9a-f]{12}\.jpg")
+REPORT_FILE = re.compile(f"(?:{MOMENT_FILE.pattern})|(?:{CLIP_FILE.pattern})")
+MAX_CLIP_LINKS = 6
+MAX_CLIPS = 200
+_CLIP_TEXTS = (("explanation", 4000), ("lesson", 2000))
 _TEXT_FIELDS = (("project_id", 64), ("video_id", 64), ("match", 200), ("date", 20), ("minute", 12), ("title", 120),
                 ("observation", 2000), ("implication", 1000))
+
+
+def clip_file(key: str) -> str:
+    return f"clip-{hashlib.sha1(key.encode()).hexdigest()[:12]}.jpg"
+
+
+def _clip_links(raw: Any) -> list[dict[str, str]]:
+    out, seen = [], set()
+    for item in raw if isinstance(raw, list) else []:
+        if not isinstance(item, dict):
+            continue
+        pid, sid = item.get("project_id"), item.get("sequence_id")
+        if isinstance(pid, str) and isinstance(sid, str) and pid.isalnum() and sid.isalnum() and len(pid) <= 64 and len(sid) <= 64 and (pid, sid) not in seen:
+            seen.add((pid, sid))
+            out.append({"project_id": pid, "sequence_id": sid})
+    return out[:MAX_CLIP_LINKS]
+
+
+def _clip_notes(raw: Any) -> dict[str, dict[str, str]]:
+    out: dict[str, dict[str, str]] = {}
+    for key, note in (raw.items() if isinstance(raw, dict) else []):
+        if not isinstance(key, str) or not CLIP_KEY.fullmatch(key) or not isinstance(note, dict) or len(out) >= MAX_CLIPS:
+            continue
+        texts = {k: (note.get(k) or "")[:limit] if isinstance(note.get(k), str) else "" for k, limit in _CLIP_TEXTS}
+        if any(v.strip() for v in texts.values()):
+            out[key] = texts
+    return out
+
+
+def _clip_images(raw: Any) -> dict[str, str]:
+    return {k: v for k, v in (raw.items() if isinstance(raw, dict) else [])
+            if isinstance(k, str) and CLIP_KEY.fullmatch(k) and v == clip_file(k)}
 
 
 class ReportFileError(ValueError):
@@ -83,6 +125,9 @@ def normalize(doc: dict[str, Any]) -> dict[str, Any]:
     overview = out.get("overview") if isinstance(out.get("overview"), dict) else {}
     out["overview"] = {"formation": "", "slots": None, "injured": "", "suspended": "", "doubts": "", **overview}
     out["moments"] = _moments(out.get("moments"))
+    out["clip_links"] = _clip_links(out.get("clip_links"))
+    out["clip_notes"] = _clip_notes(out.get("clip_notes"))
+    out["clip_images"] = _clip_images(out.get("clip_images"))
     # R1 «Solo dati sicuri»: on unless the analyst turned it off.
     out["safe_only"] = out.get("safe_only") is not False
     sections = out.get("sections") if isinstance(out.get("sections"), dict) else {}
@@ -147,15 +192,24 @@ class ReportStore:
             report_id = secrets.token_hex(6)
             doc["created_at"] = now
             stored: list[dict[str, Any]] = []
+            before = None
         else:
             before = self.get(report_id)
             doc["created_at"] = before.get("created_at", now)
             stored = before["moments"]
         doc = normalize(doc)
+        if before is not None:
+            # R2: the explanations and pictures of the clips change only through their routes (the Montaggio writes
+            # them too): a save from a page that had an older copy does not undo them.
+            doc["clip_notes"], doc["clip_images"] = before["clip_notes"], before["clip_images"]
+        else:
+            # A new report keeps only the pictures that come with it (an imported match).
+            doc["clip_images"] = {k: v for k, v in doc["clip_images"].items() if v in (files or {})}
         if files is not None and not stored:
             for name, data in files.items():
                 self._check_file(name, data)
             doc["moments"] = [m for m in doc["moments"] if m["still"] in files]
+            files = {n: d for n, d in files.items() if MOMENT_FILE.fullmatch(n) or n in doc["clip_images"].values()}
             self._dir(report_id).mkdir(parents=True, exist_ok=True)
             for name, data in files.items():
                 (self._dir(report_id) / name).write_bytes(data)
@@ -185,7 +239,7 @@ class ReportStore:
 
     @staticmethod
     def _check_file(name: str, data: bytes) -> None:
-        if not MOMENT_FILE.fullmatch(name):
+        if not REPORT_FILE.fullmatch(name):
             raise ReportFileError("Nome di immagine non ammesso")
         if not data.startswith(_JPEG):
             raise ReportFileError("L'immagine deve essere un JPEG")
@@ -193,13 +247,15 @@ class ReportStore:
             raise ReportFileError("Immagine troppo grande (al massimo 4 MB)")
 
     def file_path(self, report_id: str, name: str) -> Path:
-        """Where a picture of a key moment is; only the names a moment can have, so never outside the folder."""
-        if not MOMENT_FILE.fullmatch(name):
+        """Where a picture of a key moment or a clip is; only the names they can have, so never outside the folder."""
+        if not REPORT_FILE.fullmatch(name):
             raise KeyError(name)
         self.get(report_id)
         return self._dir(report_id) / name
 
     def put_file(self, report_id: str, name: str, data: bytes) -> None:
+        if not MOMENT_FILE.fullmatch(name):
+            raise ReportFileError("Nome di immagine non ammesso")
         self._check_file(name, data)
         doc = self.get(report_id)
         mid = MOMENT_FILE.fullmatch(name)[1]
@@ -246,10 +302,53 @@ class ReportStore:
         if MOMENT_FILE.fullmatch(name):
             (self._dir(report_id) / name).unlink(missing_ok=True)
 
-    def moment_files(self, report_id: str) -> list[Path]:
-        """The pictures of the report's moments that are on disk (export of a match, F8)."""
+    # -- clips of a montage (R2) -----------------------------------------------------------------
+
+    def set_clip_note(self, report_id: str, key: str, explanation: str, lesson: str) -> dict[str, Any]:
+        """The analyst's explanation of a clip; both texts empty takes it out."""
+        if not CLIP_KEY.fullmatch(key):
+            raise ReportFileError("Clip non valida")
         doc = self.get(report_id)
-        names = [n for m in doc["moments"] for n in (m["still"], m["field"]) if n]
+        notes = dict(doc["clip_notes"])
+        notes[key] = {"explanation": explanation, "lesson": lesson}
+        notes = _clip_notes(notes)
+        if key not in notes:
+            notes.pop(key, None)
+        if len(notes) > len(doc["clip_notes"]) and len(notes) > MAX_CLIPS:
+            raise ReportFileError(f"Il report ha già {MAX_CLIPS} clip spiegate")
+        self._write(report_id, {**doc, "clip_notes": notes})
+        return self.get(report_id)
+
+    def set_clip_image(self, report_id: str, key: str, data: bytes) -> dict[str, Any]:
+        """The picture of a clip (a frame of the video, with its graphics), in place of the one it had."""
+        if not CLIP_KEY.fullmatch(key):
+            raise ReportFileError("Clip non valida")
+        name = clip_file(key)
+        self._check_file(name, data)
+        doc = self.get(report_id)
+        path = self._dir(report_id) / name
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_bytes(data)
+        tmp.replace(path)
+        self._write(report_id, {**doc, "clip_images": {**doc["clip_images"], key: name}})
+        return self.get(report_id)
+
+    def remove_clip(self, report_id: str, key: str) -> dict[str, Any]:
+        """Forgets a clip: its explanation and its picture."""
+        if not CLIP_KEY.fullmatch(key):
+            raise KeyError(key)
+        doc = self.get(report_id)
+        if key not in doc["clip_notes"] and key not in doc["clip_images"]:
+            raise KeyError(key)
+        self._write(report_id, {**doc, "clip_notes": {k: v for k, v in doc["clip_notes"].items() if k != key},
+                                "clip_images": {k: v for k, v in doc["clip_images"].items() if k != key}})
+        (self._dir(report_id) / clip_file(key)).unlink(missing_ok=True)
+        return self.get(report_id)
+
+    def moment_files(self, report_id: str) -> list[Path]:
+        """The pictures of the report's moments and clips that are on disk (export of a match, F8)."""
+        doc = self.get(report_id)
+        names = [n for m in doc["moments"] for n in (m["still"], m["field"]) if n] + list(doc["clip_images"].values())
         return [self._dir(report_id) / n for n in names if (self._dir(report_id) / n).is_file()]
 
     def _write(self, report_id: str, doc: dict[str, Any]) -> None:
@@ -289,7 +388,7 @@ def resolve_files(blocks: Any, folder: Path) -> Any:
     out = {k: resolve_files(v, folder) for k, v in blocks.items()}
     name = out.pop("report_file", None)
     if name is not None:
-        if not isinstance(name, str) or not MOMENT_FILE.fullmatch(name):
+        if not isinstance(name, str) or not REPORT_FILE.fullmatch(name):
             raise ReportFileError("Nome di immagine non ammesso")
         path = folder / name
         out["src"] = f"data:image/jpeg;base64,{base64.b64encode(path.read_bytes()).decode()}" if path.is_file() else ""

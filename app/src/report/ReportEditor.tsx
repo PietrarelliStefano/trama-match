@@ -8,6 +8,9 @@ import type { Computed } from "./compute";
 import { probableXI, playerLine } from "./formations";
 import { LineupsEditor } from "./LineupsEditor";
 import { MomentsEditor } from "./MomentsEditor";
+import { ClipsEditor } from "./ClipsEditor";
+import { clipCards, orphanKeys } from "./clips";
+import { useClipMontages } from "./useClipMontages";
 import { keepEdited, sheetFromRoster } from "./sheets";
 import { reportImages } from "./images";
 import { safeComputed, safeOnly, safeSetPieces } from "./safe";
@@ -245,9 +248,17 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
     };
   }, [view, shown]);
 
+  // R2: the montages explained in «Le clip del video», their cards numbered as in the video.
+  const clipMontages = useClipMontages(doc.clip_links ?? []);
+  const clipSections = useMemo(() => clipMontages.montages.map((m) => ({ montage: m, cards: clipCards(m, slow) })),
+    [clipMontages.montages, slow.clip_notes, slow.clip_images]); // eslint-disable-line react-hooks/exhaustive-deps
+  const cards = useMemo(() => clipSections.flatMap((c) => c.cards), [clipSections]);
+  const orphans = useMemo(() => orphanKeys(slow, cards, clipMontages.montages.map((m) => m.sequenceId)), [slow, cards, clipMontages.montages]);
+  const fromEngine = useCallback((fresh: ReportDoc) => patch({ clip_notes: fresh.clip_notes, clip_images: fresh.clip_images }), [patch]);
+
   const day = useMemo(today, []);
-  const input: ComposeInput = useMemo(() => ({ doc: view, computed: shown, images, setPieces: shownSetPieces, today: day }), [view, shown, images, shownSetPieces, day]);
-  const statuses = useMemo(() => sectionStatuses({ doc: slow, computed: shown, setPieces: shownSetPieces }), [slow, shown, shownSetPieces]);
+  const input: ComposeInput = useMemo(() => ({ doc: view, computed: shown, images, setPieces: shownSetPieces, today: day, clips: clipSections }), [view, shown, images, shownSetPieces, day, clipSections]);
+  const statuses = useMemo(() => sectionStatuses({ doc: slow, computed: shown, setPieces: shownSetPieces, clips: clipMontages.loading ? null : cards }), [slow, shown, shownSetPieces, clipMontages.loading, cards]);
 
   const link = (matches: ReportMatch[]) =>
     matches.map((m) => {
@@ -341,7 +352,8 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
       const full: ReportDoc = { ...doc, overview: { ...doc.overview!, formation: doc.overview?.formation || autoXI?.formation || "", slots: doc.overview?.slots ?? autoXI?.slots ?? null } };
       const safeData = safeComputed(full, computed);
       const im = await reportImages(full, safeData);
-      const final = buildBlocks({ doc: full, computed: safeData, images: im, setPieces, today: today() });
+      const clips = clipMontages.montages.map((m) => ({ montage: m, cards: clipCards(m, full) }));
+      const final = buildBlocks({ doc: full, computed: safeData, images: im, setPieces, today: today(), clips });
       const file = `Team Report ${doc.team} ${today()}.pdf`;
       const blob = await api.reportPdf(doc.id, { blocks: final, ...pdfTexts(doc.team), file_name: file });
       const url = URL.createObjectURL(blob);
@@ -422,7 +434,7 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
   const espnReason = !doc.espn_league ? "Scegli la competizione ESPN." : !doc.team.trim() ? "Scrivi il nome della squadra." : "";
   const comment = (id: string, label: string) => <CommentField key={id} id={id} label={label} value={doc.comments?.[id] ?? ""} onChange={setComment} />;
   // Key moments alone make a report too (F10b): preview and PDF with them only.
-  const hasData = doc.matches.length > 0 || (doc.squad?.length ?? 0) > 0 || (doc.moments?.length ?? 0) > 0;
+  const hasData = doc.matches.length > 0 || (doc.squad?.length ?? 0) > 0 || (doc.moments?.length ?? 0) > 0 || (doc.clip_links?.length ?? 0) > 0;
   hasDataRef.current = hasData;
   const showForm = !narrow || tab === "edit";
   const showPreview = narrow ? tab === "preview" : !hidden;
@@ -430,7 +442,7 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
   const allFields = panel.kind === "all" || (!narrow && hidden);
   const meta = EDITOR_SECTIONS.find((s) => s.id === section)!;
   const advice = computing ? "" : missingAdvice(section, { doc, computed: shown, setPieces: shownSetPieces });
-  const inPdf = (["rosa", "overview", "numeri", "dati", "formazioni", "inattive", "momenti"] as string[]).includes(section) ? (section as ReportSection) : null;
+  const inPdf = (["rosa", "overview", "numeri", "dati", "formazioni", "inattive", "clip", "momenti"] as string[]).includes(section) ? (section as ReportSection) : null;
   const prev = neighbour(section, -1);
   const next = neighbour(section, 1);
 
@@ -583,6 +595,9 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
         </div>
       </>
     );
+  } else if (section === "clip") {
+    body = <ClipsEditor doc={doc} cards={cards} montages={clipMontages.montages} failed={clipMontages.failed} orphans={orphans} projects={projects}
+      onLinks={(clip_links) => patch({ clip_links })} onEngine={fromEngine} />;
   } else if (section === "momenti") {
     body = <MomentsEditor doc={doc} onChange={(moments) => patch({ moments })} onRemoved={(fresh) => patch({ moments: fresh.moments })} />;
   } else {
@@ -644,6 +659,9 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
       : <p className="muted">Questa voce non c'è più: apri tutti i campi della sezione.</p>;
   } else if (panel.kind === "match") {
     blockFields = <LineupsEditor doc={doc} computed={computed} onChange={changeMatch} only={panel.index} />;
+  } else if (panel.kind === "clip") {
+    blockFields = <ClipsEditor doc={doc} cards={cards} montages={clipMontages.montages} failed={clipMontages.failed} orphans={[]} projects={projects} only={panel.key}
+      onLinks={(clip_links) => patch({ clip_links })} onEngine={fromEngine} />;
   } else if (panel.kind === "moment") {
     blockFields = <MomentsEditor doc={doc} only={panel.id} onChange={(moments) => patch({ moments })} onRemoved={(fresh) => { patch({ moments: fresh.moments }); setPanel(sectionPanel("momenti")); }} />;
   } else if (panel.kind === "notes") {
