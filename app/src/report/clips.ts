@@ -12,6 +12,7 @@ import { matchMinute } from "../analysis/derive";
 import type { ReportBlock, ReportClipNote, ReportDoc, Video } from "../api/types";
 import { scoreAt } from "../editor/toReport";
 import type { ClipItem, FreezeItem, Item, SequenceDoc } from "../editor/model";
+import type { MontageLook } from "./look";
 import { bannerInfos, layout, normalizeDoc as normalizeSequence } from "../editor/model";
 
 export const clipKey = (sequenceId: string, itemId: string): string => `${sequenceId}:${itemId}`;
@@ -50,6 +51,8 @@ export interface LoadedMontage {
   /** «Casa – Ospiti 1–2». */
   match: string;
   date: string;
+  /** R3: colours and crest of its «Logo e colori» (the report follows the first linked montage). */
+  look?: MontageLook;
 }
 
 const timeOf = (it: ClipItem | FreezeItem) => (it.kind === "clip" ? it.src_in : it.at);

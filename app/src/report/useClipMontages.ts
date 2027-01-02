@@ -8,6 +8,8 @@ import { api } from "../api/client";
 import type { MatchEvent, ReportClipLink } from "../api/types";
 import { matchLine } from "../editor/toReport";
 import type { LoadedMontage } from "./clips";
+import { normalizeDoc as normalizeSequence } from "../editor/model";
+import { montageLook } from "./look";
 
 export interface ClipMontages {
   montages: LoadedMontage[];
@@ -27,6 +29,7 @@ export async function loadMontage(link: ReportClipLink): Promise<LoadedMontage |
     videos: project.videos.map((v) => ({ id: v.id, part: v.part, kickoff_offset: v.kickoff_offset, second_half: v.second_half, position: v.position })),
     placed: events ? placeMatchEvents(events, project.videos) : null,
     match: matchLine(project, events), date: (project.match_date || "").slice(0, 10),
+    look: montageLook(seq.name, normalizeSequence(seq.doc).theme, project),
   };
 }
 

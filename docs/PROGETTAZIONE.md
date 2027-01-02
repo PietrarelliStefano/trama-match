@@ -540,6 +540,18 @@ Richiesta dell'analista: «cercherei anche un legame tra video e report perché 
 
 **Fuori da questo blocco**: QR code o link dal PDF al video (il video non sta online), il richiamo «vedi momento chiave 3» quando un momento viene da una clip collegata, il collegamento automatico del montaggio, titolo e descrizione modificabili dalla scheda del report (si cambiano nel Montaggio), testi scritti da Claude, sottotitoli nel video.
 
+#### 3.5quinquies Il report segue il montaggio collegato (R3, gennaio 2027, scelta dall'analista il 2/1/2027)
+
+Video e report devono restare coerenti anche quando colori e stemma si cambiano a mano. Tra «aspetto salvato per squadra» e «il report segue il montaggio», l'analista ha scelto il secondo.
+- Con almeno un montaggio collegato in «Le clip del video», il report prende colore, sfondo e stemma dal «Logo e colori» del **primo** montaggio collegato (quello che il suo banner disegna: scelte a mano comprese, stemma caricato compreso, «nome della squadra» = niente stemma). Valgono per copertina, intestazione, strisce delle sezioni, mappe e schede delle clip.
+- Nella «Copertina» il colore è spento e una riga dice da quale montaggio viene e che si cambia nel Montaggio.
+- Senza montaggio collegato tutto resta com'era: colore della copertina, altrimenti quello ESPN della squadra; stemma ESPN.
+- Un cambio fatto nel report non torna nel video (scelta consapevole). Nulla si salva nel report: il colore si legge dal montaggio a ogni apertura e a ogni PDF.
+
+**Com'è stato fatto**: `report/look.ts` (`montageLook`, `withLook`, `withLogo`), `LoadedMontage.look`, `compose.reportLook(doc, look)`.
+
+Nello stesso blocco: nell'inspector del Montaggio «Inizio» e «Fine» della clip stanno ognuno sulla sua riga (prima si accavallavano).
+
 
 ---
 

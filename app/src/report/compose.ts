@@ -8,6 +8,7 @@ import { shortName } from "../analysis/lineupLayout";
 import { METRIC_INFO, METRICS } from "../ai/teamMetrics";
 import type { Computed } from "./compute";
 import { clipBlocks, type ClipSection } from "./clips";
+import type { MontageLook } from "./look";
 import { alwaysStarters, backLines, lineupRows, MIN_STARTERS, sourceLabel, starters } from "./sheets";
 import { SECTIONS, seasonOf } from "./model";
 import { BAND_LABELS, figure, hasNumbers, numbersFacts, teamNumbers } from "./numbers";
@@ -194,7 +195,12 @@ function sectionTitle(id: ReportSection, number: number, suffix = ""): ReportBlo
  * The report's colours, the same as the video's banner and cards (R1): the team's colour made visible if too dark,
  * the ink on it, a near-black with a hint of it for the cover and the header.
  */
-export function reportLook(doc: ReportDoc): { accent: string; onAccent: string; background: string } {
+export function reportLook(doc: ReportDoc, montage?: MontageLook | null): { accent: string; onAccent: string; background: string } {
+  // R3: with a linked montage, its colours exactly as its banner draws them.
+  if (montage) {
+    const m = lookFrom("home", montage.accent, montage.background, null, true);
+    return { accent: m.accent, onAccent: m.onAccent, background: m.background };
+  }
   const look = lookFrom("home", doc.cover?.color || doc.squad_info?.color || "#e6ad46", undefined, null);
   return { accent: look.accent, onAccent: look.onAccent, background: look.background };
 }
@@ -278,6 +284,8 @@ export interface ComposeInput {
   today: string;
   /** R2: the linked montages and their cards (report/clips.ts); none while they load. */
   clips?: ClipSection[];
+  /** R3: the look of the first linked montage; the doc already carries its colour (look.withLook). */
+  look?: MontageLook | null;
 }
 
 export function headerLines(doc: ReportDoc): string[] {
@@ -305,7 +313,7 @@ export function blocks(input: ComposeInput, opts: { placeholders?: boolean } = {
   }
 }
 
-function composeBlocks({ doc, computed, images, setPieces, today, clips }: ComposeInput): ReportBlock[] {
+function composeBlocks({ doc, computed, images, setPieces, today, clips, look: montage }: ComposeInput): ReportBlock[] {
   const printed = printedSections({ doc, computed, images, setPieces, clips });
   const on = (id: ReportSection) => printed.includes(id);
   // Numbered as printed: a section left out does not leave a hole in the index.
@@ -313,7 +321,7 @@ function composeBlocks({ doc, computed, images, setPieces, today, clips }: Compo
   const n = doc.next;
   const season = doc.cover?.season || seasonOf(n?.date || doc.until || today);
   const colour = doc.cover?.color || doc.squad_info?.color || "#123a5a";
-  const look = reportLook(doc);
+  const look = reportLook(doc, montage);
   const safe = safeOnly(doc);
   const coach = doc.cover?.coach || doc.squad_info?.coach || "";
   const out: ReportBlock[] = [];

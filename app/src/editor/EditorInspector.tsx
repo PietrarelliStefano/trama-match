@@ -474,7 +474,7 @@ function ItemPanel(props: Props & { item: Item }) {
 
       {clip && (
         <>
-          <div className="ei-row">
+          <div className="ei-row ei-trim">
             <div className="field">
               <span>Inizio</span>
               <div className="ei-nudge">

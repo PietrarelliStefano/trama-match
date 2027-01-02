@@ -11,8 +11,9 @@ import { MomentsEditor } from "./MomentsEditor";
 import { ClipsEditor } from "./ClipsEditor";
 import { clipCards, orphanKeys } from "./clips";
 import { useClipMontages } from "./useClipMontages";
+import { withLogo, withLook, type MontageLook } from "./look";
 import { keepEdited, sheetFromRoster } from "./sheets";
-import { reportImages } from "./images";
+import { logoData, reportImages } from "./images";
 import { safeComputed, safeOnly, safeSetPieces } from "./safe";
 import { dayAfter, findProject, matchesFromProjects, sideOf } from "./inputs";
 import { DEFAULT_SPLIT, MIN_FORM, MIN_PREVIEW, NARROW_WIDTH, PANEL_WIDTH, panelWidthAt, splitAt } from "./layout";
@@ -220,14 +221,17 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
   const shown = useMemo(() => safeComputed(slow, computed), [slow.safe_only, computed]); // eslint-disable-line react-hooks/exhaustive-deps
   const setPieces = safeSetPieces(doc, doc.set_pieces ?? autoSetPieces);
   const shownSetPieces = useMemo(() => safeSetPieces(slow, slow.set_pieces ?? autoSetPieces), [slow, autoSetPieces]);
-  const view: ReportDoc = useMemo(() => ({
+  // R2/R3: the montages explained in «Le clip del video»; the report takes colour and crest from the first one.
+  const clipMontages = useClipMontages(doc.clip_links ?? []);
+  const look = clipMontages.montages[0]?.look ?? null;
+  const view: ReportDoc = useMemo(() => withLook({
     ...slow,
     overview: {
       ...slow.overview!,
       formation: slow.overview?.formation || autoXI?.formation || "",
       slots: slow.overview?.slots ?? autoXI?.slots ?? null,
     },
-  }), [slow, autoXI]);
+  }, look), [slow, autoXI, look]);
 
   const autoRef = useRef(autoSetPieces);
   autoRef.current = autoSetPieces;
@@ -240,16 +244,15 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
   useEffect(() => {
     let live = true;
     const t = setTimeout(() => {
-      reportImages(view, shown).then((im) => live && setImages(im)).catch((e) => live && setError(errorText(e)));
+      imagesWithLook(view, shown, look).then((im) => live && setImages(im)).catch((e) => live && setError(errorText(e)));
     }, 350);
     return () => {
       live = false;
       clearTimeout(t);
     };
-  }, [view, shown]);
+  }, [view, shown, look]);
 
-  // R2: the montages explained in «Le clip del video», their cards numbered as in the video.
-  const clipMontages = useClipMontages(doc.clip_links ?? []);
+  // R2: the cards of the linked montages, numbered as in the video.
   const clipSections = useMemo(() => clipMontages.montages.map((m) => ({ montage: m, cards: clipCards(m, slow) })),
     [clipMontages.montages, slow.clip_notes, slow.clip_images]); // eslint-disable-line react-hooks/exhaustive-deps
   const cards = useMemo(() => clipSections.flatMap((c) => c.cards), [clipSections]);
@@ -257,7 +260,7 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
   const fromEngine = useCallback((fresh: ReportDoc) => patch({ clip_notes: fresh.clip_notes, clip_images: fresh.clip_images }), [patch]);
 
   const day = useMemo(today, []);
-  const input: ComposeInput = useMemo(() => ({ doc: view, computed: shown, images, setPieces: shownSetPieces, today: day, clips: clipSections }), [view, shown, images, shownSetPieces, day, clipSections]);
+  const input: ComposeInput = useMemo(() => ({ doc: view, computed: shown, images, setPieces: shownSetPieces, today: day, clips: clipSections, look }), [view, shown, images, shownSetPieces, day, clipSections, look]);
   const statuses = useMemo(() => sectionStatuses({ doc: slow, computed: shown, setPieces: shownSetPieces, clips: clipMontages.loading ? null : cards }), [slow, shown, shownSetPieces, clipMontages.loading, cards]);
 
   const link = (matches: ReportMatch[]) =>
@@ -349,11 +352,11 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
     setError("");
     try {
       // The pictures of the current state, drawn now (the preview may still be waiting for its redraw).
-      const full: ReportDoc = { ...doc, overview: { ...doc.overview!, formation: doc.overview?.formation || autoXI?.formation || "", slots: doc.overview?.slots ?? autoXI?.slots ?? null } };
+      const full: ReportDoc = withLook({ ...doc, overview: { ...doc.overview!, formation: doc.overview?.formation || autoXI?.formation || "", slots: doc.overview?.slots ?? autoXI?.slots ?? null } }, look);
       const safeData = safeComputed(full, computed);
-      const im = await reportImages(full, safeData);
+      const im = await imagesWithLook(full, safeData, look);
       const clips = clipMontages.montages.map((m) => ({ montage: m, cards: clipCards(m, full) }));
-      const final = buildBlocks({ doc: full, computed: safeData, images: im, setPieces, today: today(), clips });
+      const final = buildBlocks({ doc: full, computed: safeData, images: im, setPieces, today: today(), clips, look });
       const file = `Team Report ${doc.team} ${today()}.pdf`;
       const blob = await api.reportPdf(doc.id, { blocks: final, ...pdfTexts(doc.team), file_name: file });
       const url = URL.createObjectURL(blob);
@@ -525,9 +528,10 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
           <label className="field"><span>Stagione</span><input className="input" value={doc.cover?.season ?? ""} placeholder="2026-27" onChange={(e) => patch((d) => ({ cover: { ...d.cover!, season: e.target.value } }))} /></label>
           <label className="field"><span>Allenatore</span><input className="input" value={doc.cover?.coach || doc.squad_info?.coach || ""} onChange={(e) => patch((d) => ({ cover: { ...d.cover!, coach: e.target.value } }))} /></label>
           <label className="field"><span>Colore della squadra</span>
-            <input className="input report-colour" type="color" value={doc.cover?.color || doc.squad_info?.color || "#123a5a"} onChange={(e) => patch((d) => ({ cover: { ...d.cover!, color: e.target.value } }))} />
+            <input className="input report-colour" type="color" disabled={!!look} value={look?.accent || doc.cover?.color || doc.squad_info?.color || "#123a5a"} onChange={(e) => patch((d) => ({ cover: { ...d.cover!, color: e.target.value } }))} />
           </label>
         </div>
+        {look && <p className="muted">Colore e stemma vengono dal montaggio collegato «{look.name}»: si cambiano nel Montaggio, in «Logo e colori», e valgono per video e report.</p>}
         <h4 className="report-sub">Prossima partita</h4>
         <NextMatchEditor doc={doc} onChange={(n) => patch({ next: n })} />
       </>
@@ -901,4 +905,12 @@ function ClaudeKey({ status, onChange }: { status: ClaudeStatus | null; onChange
       {error && <p className="report-error">{error}</p>}
     </div>
   );
+}
+
+/** The report's pictures with the montage's crest (R3), when a montage is linked. */
+async function imagesWithLook(doc: ReportDoc, computed: Computed | null, look: MontageLook | null): Promise<ReportImages> {
+  const images = await reportImages(doc, computed);
+  if (!look) return images;
+  const logo = look.logo?.startsWith("data:") ? look.logo : look.logo ? (await logoData(look.logo)) ?? null : null;
+  return withLogo(images, doc, logo);
 }
