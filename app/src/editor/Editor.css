@@ -105,6 +105,10 @@
 .ei-head { display: flex; align-items: center; gap: 8px; }
 .ei-sub { font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ei-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+/* Start and end of a clip: each on its own line, the two nudges and the time never wider than the inspector. */
+.ei-row.ei-trim { grid-template-columns: minmax(0, 1fr); }
+.ei-trim .ei-nudge { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 6px; }
+.ei-trim .ei-nudge .mono { text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ei .input, .ei .select, .ei input[type="range"] { min-width: 0; width: 100%; }
 .ei-nudge { display: flex; align-items: center; gap: 4px; font-size: var(--fs-sm); }
 .ei-nudge .btn { padding: 0 5px; }
