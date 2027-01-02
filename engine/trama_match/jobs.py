@@ -420,7 +420,7 @@ class JobRunner:
         if self.home is None:
             raise media.MediaError("Report non disponibili")
         reports = ReportStore(self.home)
-        report_id, moment = target["report_id"], target["moment"]
+        report_id, moment = target["report_id"], target.get("moment")
         image = cv2.imread(str(png))
         if image is None:
             raise media.MediaError("Fermo non letto")
@@ -431,6 +431,15 @@ class JobRunner:
         ok, jpeg = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 88])
         if not ok:
             raise media.MediaError("Fermo non convertito in JPEG")
+        if target.get("clip"):
+            # R2: the picture of a clip of a montage, in place of the one it had.
+            try:
+                reports.set_clip_image(report_id, target["clip"], jpeg.tobytes())
+            except KeyError as exc:
+                raise media.MediaError("Il report non c'è più") from exc
+            except ReportFileError as exc:
+                raise media.MediaError(str(exc)) from exc
+            return
         try:
             reports.put_file(report_id, moment["still"], jpeg.tobytes())
             reports.add_moment(report_id, moment)

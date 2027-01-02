@@ -2,7 +2,7 @@
  * The team report document (version 2, on the analyst's model): defaults, migration of older documents,
  * the sections and their colours. Same rules as engine/trama_match/reports.py `normalize`.
  */
-import type { ReportDoc, ReportMoment, ReportSection, SquadRow } from "../api/types";
+import type { ReportClipLink, ReportClipNote, ReportDoc, ReportMoment, ReportSection, SquadRow } from "../api/types";
 
 export const REPORT_VERSION = 2;
 
@@ -14,7 +14,8 @@ export const SECTIONS: { id: ReportSection; number: number; label: string; title
   { id: "dati", number: 4, label: "Analisi dati", title: "Analisi dati", source: "Tag confermati" },
   { id: "formazioni", number: 5, label: "Formazioni schierate", title: "Formazioni", source: "ESPN" },
   { id: "inattive", number: 6, label: "Palle inattive", title: "Palle inattive", source: "Tag ed ESPN" },
-  { id: "momenti", number: 7, label: "Momenti chiave", title: "Momenti chiave", source: "Scelti dall'analista" },
+  { id: "clip", number: 7, label: "Le clip del video", title: "Le clip del video", source: "Montaggio e analista" },
+  { id: "momenti", number: 8, label: "Momenti chiave", title: "Momenti chiave", source: "Scelti dall'analista" },
 ];
 
 /** At most this many key moments in a report (F10b), as reports.MAX_MOMENTS. */
@@ -47,6 +48,37 @@ function normalizeMoments(raw: unknown): ReportMoment[] {
     }
   }
   return out.slice(0, MAX_MOMENTS);
+}
+
+/** R2, as reports.py: the montages explained (at most 6), the key of a clip and the name of its picture. */
+export const MAX_CLIP_LINKS = 6;
+export const CLIP_KEY = /^[a-z0-9]{1,32}:[a-z0-9]{1,32}$/;
+const CLIP_FILE = /^clip-[0-9a-f]{12}\.jpg$/;
+const LINK_ID = /^[A-Za-z0-9]{1,64}$/;
+
+function normalizeClipLinks(raw: unknown): ReportClipLink[] {
+  const out: ReportClipLink[] = [];
+  for (const l of Array.isArray(raw) ? raw : []) {
+    if (!isObj(l) || typeof l.project_id !== "string" || typeof l.sequence_id !== "string") continue;
+    if (!LINK_ID.test(l.project_id) || !LINK_ID.test(l.sequence_id)) continue;
+    if (out.some((o) => o.project_id === l.project_id && o.sequence_id === l.sequence_id)) continue;
+    out.push({ project_id: l.project_id, sequence_id: l.sequence_id });
+  }
+  return out.slice(0, MAX_CLIP_LINKS);
+}
+
+function normalizeClipNotes(raw: unknown): Record<string, ReportClipNote> {
+  const out: Record<string, ReportClipNote> = {};
+  for (const [key, n] of Object.entries(isObj(raw) ? raw : {})) {
+    if (!CLIP_KEY.test(key) || !isObj(n)) continue;
+    const note = { explanation: text(n.explanation, 4000), lesson: text(n.lesson, 2000) };
+    if (note.explanation.trim() || note.lesson.trim()) out[key] = note;
+  }
+  return out;
+}
+
+function normalizeClipImages(raw: unknown): Record<string, string> {
+  return Object.fromEntries(Object.entries(isObj(raw) ? raw : {}).filter(([k, v]) => CLIP_KEY.test(k) && typeof v === "string" && CLIP_FILE.test(v))) as Record<string, string>;
 }
 
 export function emptyRow(name = ""): SquadRow {
@@ -88,6 +120,9 @@ export function normalizeDoc(raw: ReportDoc): ReportDoc {
   doc.set_pieces = doc.set_pieces ?? null;
   doc.safe_only = doc.safe_only !== false;
   doc.moments = normalizeMoments(doc.moments);
+  doc.clip_links = normalizeClipLinks(doc.clip_links);
+  doc.clip_notes = normalizeClipNotes(doc.clip_notes);
+  doc.clip_images = normalizeClipImages(doc.clip_images);
   const sections = isObj(doc.sections) ? (doc.sections as Record<string, unknown>) : {};
   doc.sections = Object.fromEntries(SECTIONS.map((s) => [s.id, sections[s.id] !== false])) as Record<ReportSection, boolean>;
   doc.version = REPORT_VERSION;

@@ -537,6 +537,57 @@ class SectionTitle(Flowable):
             _spaced(c, source, self.aw - 5 * mm, y + h / 2 - 2.6, 7.5, brand.CARD_EYEBROW, right=True)
 
 
+class ClipBar(Flowable):
+    """R2: the banner of a clip of the video, printed: title and short text on the graphite bar, where it is in the
+    match at the right, the clip's two-digit number on a block in the report's colour (as in the video)."""
+
+    def __init__(self, b: dict[str, Any]):
+        super().__init__()
+        self.number = _clean(str(b.get("number") or ""))[:3]
+        self.title, self.text, self.meta = _clean(b.get("title") or ""), _clean(b.get("text") or ""), _clean(b.get("meta") or "")
+        self.keepWithNext = 1
+
+    def wrap(self, aw: float, ah: float) -> tuple[float, float]:
+        self.aw = aw
+        self.h = (14.5 if self.text else 11) * mm
+        return aw, self.h + 3 * mm
+
+    def draw(self) -> None:
+        c = self.canv
+        th = theme()
+        h, y, block = self.h, 3 * mm, 15 * mm
+        c.setFillColor(colors.HexColor(brand.CARD_BAR))
+        c.rect(0, y, self.aw, h, stroke=0, fill=1)
+        c.setFillColor(th.accent)
+        c.rect(0, y, 2.2 * mm, h, stroke=0, fill=1)
+        c.rect(self.aw - block, y, block, h, stroke=0, fill=1)
+        if self.number:
+            size = 21.0
+            c.setFillColor(th.on_accent)
+            c.setFont(_face(self.number, "number"), size)
+            c.drawCentredString(self.aw - block / 2, y + h / 2 - size * 0.34, self.number)
+        meta = self.meta.upper()
+        meta_w = pdfmetrics.stringWidth(meta, _face(meta, "bar"), 8.5) * 1.15 + 6 * mm if meta else 0
+        x, room = 6 * mm, self.aw - block - 6 * mm - meta_w - 4 * mm
+        title = self.title.upper()
+        size = 13.0
+        face = _face(title, "bar")
+        while size > 8 and pdfmetrics.stringWidth(title, face, size) + 0.12 * size * len(title) > room:
+            size -= 0.5
+        top = y + h - (5.6 if self.text else h / mm / 2 + 1.6) * mm
+        _spaced(c, title, x, top, size, brand.CARD_TITLE, space=0.12)
+        if self.text:
+            face = _text_faces(self.text)[0]
+            line = self.text
+            while line and pdfmetrics.stringWidth(line + "…", face, 8.5) > room:
+                line = line[:-1]
+            c.setFont(face, 8.5)
+            c.setFillColor(colors.HexColor(brand.CARD_BODY))
+            c.drawString(x, y + 3.2 * mm, line if line == self.text else line.rstrip() + "…")
+        if meta:
+            _spaced(c, meta, self.aw - block - 4 * mm, y + h / 2 - 2.9, 8.5, brand.CARD_EYEBROW, right=True)
+
+
 class FormStrip(Flowable):
     """The last results as in the video's «Numeri» card: a bar on top (the colour for a win, grey for a draw, ink
     for a defeat), the letter and the score large, the opponent, venue and date."""
@@ -993,6 +1044,9 @@ def _block(b: dict[str, Any], out: list[Any], avail: float, what: str, marks: li
     elif kind == "subheading":
         if b.get("text"):
             out.append(SubHeading(b["text"]))
+    elif kind == "clipbar":
+        if b.get("title") or b.get("number"):
+            out.append(ClipBar(b))
     elif kind == "form":
         if b.get("items"):
             out += [FormStrip(b["items"]), Spacer(1, 3)]

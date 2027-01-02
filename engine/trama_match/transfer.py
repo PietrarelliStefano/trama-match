@@ -45,7 +45,7 @@ NOT_OURS = "Questo file non è una gara esportata da Trama Match."
 _ANALYSIS = re.compile(r"cache/analysis/([A-Za-z0-9]{1,64})\.json\.gz")
 _REPORT = re.compile(r"report/(\d{1,3})/report\.json")
 # The pictures of a report's key moments (F10b), next to its report.json.
-_REPORT_FILE = re.compile(r"report/(\d{1,3})/(moment-[a-z0-9]{1,24}-(?:fermo|campo)\.jpg)")
+_REPORT_FILE = re.compile(r"report/(\d{1,3})/(moment-[a-z0-9]{1,24}-(?:fermo|campo)\.jpg|clip-[0-9a-f]{12}\.jpg)")
 _LOGO = re.compile(r"loghi/(espn-\d{1,12}\.png)")
 _LOGO_NAME = re.compile(r"espn-\d{1,12}\.png")
 _PNG = b"\x89PNG\r\n\x1a\n"
@@ -111,8 +111,11 @@ def _reports_of(reports: ReportStore, project_id: str) -> list[tuple[Path, dict[
             doc = json.loads(file.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        matches = doc.get("matches") if isinstance(doc, dict) else None
-        if any(isinstance(m, dict) and m.get("project_id") == project_id for m in matches or []):
+        if not isinstance(doc, dict):
+            continue
+        # The matches of the report, or a montage of this match explained in it (R2).
+        linked = [*(doc.get("matches") or []), *(doc.get("clip_links") or [])]
+        if any(isinstance(m, dict) and m.get("project_id") == project_id for m in linked):
             out.append((file.parent, doc))
     return out
 
@@ -180,13 +183,15 @@ def _why(exc: OSError) -> str:
 
 
 def _moment_files(doc: dict[str, Any]) -> list[str]:
-    """The pictures a report's key moments name (checked as the report store checks them)."""
+    """The pictures a report's key moments and clips name (checked as the report store checks them)."""
     out = []
     for m in doc.get("moments") or []:
         for key in ("still", "field"):
             name = m.get(key) if isinstance(m, dict) else None
             if isinstance(name, str) and _REPORT_FILE.fullmatch(f"report/1/{name}"):
                 out.append(name)
+    images = doc.get("clip_images") if isinstance(doc.get("clip_images"), dict) else {}
+    out += [n for n in images.values() if isinstance(n, str) and _REPORT_FILE.fullmatch(f"report/1/{n}")]
     return out
 
 
@@ -371,7 +376,7 @@ def import_project(store: ProjectStore, reports: ReportStore, logos_dir: Path, z
         os.replace(folder, store.root / new_id)
         moved = True
         for n, doc in report_docs:
-            for match in [*(doc.get("matches") or []), *(doc.get("moments") or [])]:
+            for match in [*(doc.get("matches") or []), *(doc.get("moments") or []), *(doc.get("clip_links") or [])]:
                 if isinstance(match, dict) and match.get("project_id") == old_id:
                     match["project_id"] = new_id
             doc.pop("id", None)

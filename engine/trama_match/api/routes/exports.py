@@ -172,11 +172,17 @@ def register(app: FastAPI, ctx: Context) -> None:
                 report = ctx.reports.get(body.report.report_id)
             except KeyError as exc:
                 raise HTTPException(422, "Report non trovato") from exc
-            mid = body.report.moment.get("id")
-            if not isinstance(mid, str) or not MOMENT_ID.fullmatch(mid) or body.report.moment.get("still") != f"moment-{mid}-fermo.jpg":
-                raise HTTPException(422, "Momento non valido")
-            if len(report["moments"]) >= MAX_MOMENTS:
-                raise HTTPException(422, f"Il report ha già {MAX_MOMENTS} momenti chiave: togline uno prima")
+            if (body.report.moment is None) == (body.report.clip is None):
+                raise HTTPException(422, "Dì se l'immagine è un momento chiave o una clip")
+            if body.report.clip is not None:
+                if body.mode != "still":
+                    raise HTTPException(422, "L'immagine di una clip è un fermo")
+            else:
+                mid = body.report.moment.get("id")
+                if not isinstance(mid, str) or not MOMENT_ID.fullmatch(mid) or body.report.moment.get("still") != f"moment-{mid}-fermo.jpg":
+                    raise HTTPException(422, "Momento non valido")
+                if len(report["moments"]) >= MAX_MOMENTS:
+                    raise HTTPException(422, f"Il report ha già {MAX_MOMENTS} momenti chiave: togline uno prima")
         default_folder = default_export_folder(settings, project["name"])
         folder = Path(body.folder).expanduser() if body.folder else default_folder
         # A moment for a report is written to the report, not to a folder.

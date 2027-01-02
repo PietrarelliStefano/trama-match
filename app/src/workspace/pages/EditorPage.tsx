@@ -35,6 +35,7 @@ import { FileBrowser } from "../../components/FileBrowser";
 import { ExportDialog } from "../../editor/ExportDialog";
 import { startExport } from "../../editor/exportRunner";
 import { ToReportDialog } from "../../editor/ToReportDialog";
+import { ClipReportNote, useClipReports } from "../../editor/ClipReportNote";
 import { freezeHere, stillHint, stillName, type FreezeHere, type PlacedItem } from "../../editor/still";
 import { useExportRequest } from "../../lib/exportRequest";
 import { formatTime } from "../../lib/format";
@@ -164,6 +165,9 @@ export function EditorPage({ project }: { project: Project }) {
   };
 
   const placed = useMemo(() => layout(seq.doc), [seq.doc]);
+  // R2: the reports this montage is explained in («Spiegazione nel report», «Prepara le immagini per il report»).
+  const currentSeq = seq.list?.find((s) => s.id === seq.currentId) ?? null;
+  const clipReports = useClipReports(project, seq.currentId ?? "");
   const total = totalLength(placed);
   /** «Esporta…», ⇧⌘E, the menu: the window reads the montage from the engine, so the last change goes first. */
   const openExport = async (source?: "tags") => {
@@ -881,6 +885,7 @@ export function EditorPage({ project }: { project: Project }) {
           </div>
         )}
         <EditorInspector
+          reportNote={currentSeq && selectedItem ? <ClipReportNote project={project} seq={currentSeq} doc={seq.doc} itemId={selectedItem.id} reports={clipReports} /> : null}
           empty={!seq.doc.items.length}
           banner={seq.doc.banner}
           bannerInfo={selectedItem ? banners.get(selectedItem.id) ?? null : null}

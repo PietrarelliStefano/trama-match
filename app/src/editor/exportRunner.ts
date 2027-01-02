@@ -32,7 +32,7 @@ export interface ExportStart {
   /** «Metti in coda»: the night queue renders it (F7). */
   queued: boolean;
   /** F10b: a freeze that goes to a report as a key moment, not to the folder. */
-  report?: { report_id: string; moment: ReportMoment };
+  report?: { report_id: string; moment: ReportMoment } | { report_id: string; clip: string };
 }
 
 /** The parts that talk to the outside, replaced in the tests. */

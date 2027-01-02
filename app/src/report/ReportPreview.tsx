@@ -44,6 +44,14 @@ function Block({ b }: { b: ReportBlock }) {
       return <div className="paper-band" style={{ background: b.color, width: `${(b.width ?? 0.62) * 100}%` }}>{b.text}</div>;
     case "subheading":
       return <h3 className="paper-sub">{b.text}</h3>;
+    case "clipbar":
+      return (
+        <div className="paper-clipbar">
+          <div><b>{b.title}</b>{b.text && <span>{b.text}</span>}</div>
+          {b.meta && <em>{b.meta}</em>}
+          <strong className="num">{b.number}</strong>
+        </div>
+      );
     case "heading":
       return <h2>{b.text}</h2>;
     case "paragraph":

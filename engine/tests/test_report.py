@@ -271,3 +271,36 @@ def test_box_with_keep_moves_whole_to_the_next_page(tmp_path):
     loose = {**moment, "keep": False}
     loose_pages = {m["page"] for m in report_pdf.build_pdf([*filler, loose], tmp_path / "s.pdf", "R", "").marks if m["ref"] == "moment"}
     assert len(loose_pages) == 2   # without keep it would have been split
+
+
+def test_report_clip_notes_and_pictures(client):
+    """R2: explanations and pictures of the clips change only through their routes; a save never undoes them."""
+    from trama_match.reports import ReportStore, clip_file
+    rid = client.post("/api/reports", json={"name": "R", "team": "Casa"}).json()["id"]
+    base = f"/api/reports/{rid}"
+    doc = client.get(base).json()
+    assert doc["clip_links"] == [] and doc["clip_notes"] == {} and doc["clip_images"] == {}
+    # Links come from the page.
+    doc = client.put(base, json={**doc, "clip_links": [{"project_id": "p1", "sequence_id": "s1"}, {"project_id": "../x", "sequence_id": "s"}]}).json()
+    assert doc["clip_links"] == [{"project_id": "p1", "sequence_id": "s1"}]
+    # Notes only through their route, with a valid key.
+    assert client.put(f"{base}/clip-notes", json={"key": "../x", "explanation": "a"}).status_code == 422
+    res = client.put(f"{base}/clip-notes", json={"key": "s1:i1", "explanation": "Esce dal basso", "lesson": "Attaccare il terzino"})
+    assert res.status_code == 200 and res.json()["clip_notes"]["s1:i1"]["lesson"] == "Attaccare il terzino"
+    stale = {**doc, "clip_notes": {"s1:i1": {"explanation": "vecchio", "lesson": ""}, "s1:i9": {"explanation": "x", "lesson": ""}}}
+    saved = client.put(base, json=stale).json()
+    assert saved["clip_notes"] == {"s1:i1": {"explanation": "Esce dal basso", "lesson": "Attaccare il terzino"}}
+    # Pictures only from the engine (the export of a freeze), never through the files route.
+    assert client.put(f"{base}/files/{clip_file('s1:i1')}", content=JPEG).status_code == 422
+    home = Path(client.get("/api/health").json()["home"])
+    ReportStore(home).set_clip_image(rid, "s1:i1", JPEG)
+    assert client.get(f"{base}/files/{clip_file('s1:i1')}").content == JPEG
+    saved = client.put(base, json={**saved, "clip_images": {}}).json()
+    assert saved["clip_images"] == {"s1:i1": clip_file("s1:i1")}
+    # Both texts empty: the note goes, the picture stays.
+    assert client.put(f"{base}/clip-notes", json={"key": "s1:i1"}).json()["clip_notes"] == {}
+    # Taken out: picture too.
+    assert client.delete(f"{base}/clips/s1:i1").status_code == 200
+    assert not (home / "report" / rid / clip_file("s1:i1")).exists()
+    assert client.delete(f"{base}/clips/s1:i1").status_code == 404
+
