@@ -1,16 +1,18 @@
 """PDF of the team report, built offline from blocks composed by the interface.
 
 The same blocks drive the preview in the app, so what the analyst reads there is
-what ends up in the PDF. The layout follows the analyst's own model: a cover, a
-header with the two teams of the next match on every other page (two solid bands in their colours), numbered
-section titles, blue bars per phase, tables with a blue header row.
+what ends up in the PDF. The look is the video's (R1, `PROGETTAZIONE.md` §3.5ter): one colour, the team's, with the
+graphite of the suite; the page header is the video's banner in small (colour block, dark bar, colour block with the
+page number), section titles are «Regia» strips, labels and big numbers in Barlow Condensed, text in Inter.
 
 Block types:
-  {"type": "header", "home", "away", "home_logo"?, "away_logo"?, "home_color"?, "away_color"?, "lines": [str, …]}
-      (not drawn where it stands: the band at the top of every page but the cover)
+  {"type": "header", "home", "away", "home_logo"?, "away_logo"?, "home_color"?, "away_color"?, "lines": [str, …],
+      "team"?, "logo"?, "subtitle"?, "next"?, "accent"?, "on_accent"?, "background"?, "sources"?}
+      (not drawn where it stands: the band at the top of every page but the cover; `accent` is the colour of the
+      whole report, `on_accent` the ink on it)
   {"type": "cover", "title", "matchday", "season", "competition", "logo"?, "team", "color", "coach", "when",
-      "stadium", "sections": [{"label", "color"}]}  (a whole page)
-  {"type": "section", "text", "color"?} · {"type": "band", "text", "color"?} · {"type": "subheading", "text"}
+      "stadium", "sections": [{"label", "source"?}]}  (a whole page)
+  {"type": "section", "text", "number"?, "source"?} · {"type": "band", "text"} · {"type": "subheading", "text"}
   {"type": "title", "text", "subtitle"?, "logo"?} · {"type": "heading" | "paragraph" | "note" | "comment", "text"}
       (a paragraph with "bold": true is set in bold: the implication of a key moment)
   {"type": "bullets", "items"} · {"type": "fields", "items": [{"label", "text"}]}
@@ -22,6 +24,9 @@ Titles (section, band, subheading, heading) never stay alone at the foot of a pa
   {"type": "columns", "widths": [fractions], "items": [[block, …], …], "border"?}
   {"type": "box", "items": [block, …], "border"? (default true), "keep"? (never split across pages)}
   {"type": "spacer", "height" (mm)} · {"type": "pagebreak"}
+  R1 «Risultati e numeri»: {"type": "form", "items": [{"result", "score", "opponent", "venue", "date"}]} ·
+  {"type": "kpis", "items": [{"value", "label"}]} · {"type": "compare", "team", "opponents",
+  "rows": [{"label", "team", "opponents", "a", "b"}]} · {"type": "bars", "labels", "series": [{"label", "values"}]}
 Any block, nested ones too, may carry "ref" (a name chosen by the interface): build_pdf() then says where it was
 drawn (`PdfResult.marks`: page and rectangle), so the preview can lead from a place on the page to its field.
 `render_page()` gives a page of the written PDF as a picture (pypdfium2), for the preview in real pages.
@@ -30,6 +35,7 @@ drawn (`PdfResult.marks`: page and rectangle), so the preview can lead from a pl
 from __future__ import annotations
 
 import base64
+import contextvars
 import io
 import os
 import re
@@ -73,6 +79,36 @@ MUTED = colors.HexColor("#5f6873")
 LINE = colors.HexColor("#c9d3dc")
 # The model's palette: blue header rows and bars, dark-blue numbered cells.
 BLUE = colors.HexColor("#1d9bd7")
+# R1: the paper of the suite, the rules between rows, the quiet background of a comment.
+PAPER_INK = colors.HexColor(brand.PAPER_INK)
+PAPER_MUTED = colors.HexColor(brand.PAPER_MUTED)
+RULE = colors.HexColor(brand.PAPER_RULE)
+HAIRLINE = colors.HexColor("#E4DFD3")
+NOTE_BG = colors.HexColor("#FAF8F4")
+NEUTRAL_ACCENT = "#E6AD46"
+
+
+@dataclass(frozen=True)
+class Theme:
+    """The report's colour (the team's, as in the video), the ink on it and the dark of the cover."""
+    accent: colors.Color
+    on_accent: colors.Color
+    background: colors.Color
+
+
+def _theme_from(header: dict[str, Any] | None) -> Theme:
+    h = header or {}
+    accent = _colour(h.get("accent") or h.get("home_color"), colors.HexColor(NEUTRAL_ACCENT))
+    dark = 0.2126 * accent.red + 0.7152 * accent.green + 0.0722 * accent.blue < 0.55
+    on = _colour(h.get("on_accent"), colors.white if dark else colors.HexColor(brand.CARD_PHASE_INK))
+    return Theme(accent, on, _colour(h.get("background"), colors.HexColor(brand.CARD_BASE)))
+
+
+_THEME: contextvars.ContextVar[Theme | None] = contextvars.ContextVar("report_theme", default=None)
+
+
+def theme() -> Theme:
+    return _THEME.get() or _theme_from(None)
 BLUE_DARK = colors.HexColor("#123a5a")
 BLUE_TEXT = colors.HexColor("#1f5e8c")
 HEAD_BG = colors.HexColor("#eef3f7")
@@ -102,7 +138,7 @@ _fonts: tuple[str, str] | None = None
 
 
 def fonts() -> tuple[str, str]:
-    """(regular, bold) font names, registered once. Helvetica only if the bundled font is missing."""
+    """(regular, bold) of the text: Inter (R1, as the video), DejaVu if Inter is missing, Helvetica if both are."""
     global _fonts
     with _font_lock:
         if _fonts is None:
@@ -113,12 +149,42 @@ def fonts() -> tuple[str, str]:
                 _fonts = (FONT, FONT_BOLD)
             except Exception:  # noqa: BLE001 - a broken install still gives a (Latin-1) PDF
                 _fonts = ("Helvetica", "Helvetica-Bold")
+            try:
+                pdfmetrics.registerFont(TTFont(TEXT, str(FONTS_DIR / "Inter_Regular.ttf")))
+                pdfmetrics.registerFont(TTFont(TEXT_BOLD, str(FONTS_DIR / "Inter_SemiBold.ttf")))
+                pdfmetrics.registerFontFamily(TEXT, normal=TEXT, bold=TEXT_BOLD, italic=TEXT, boldItalic=TEXT_BOLD)
+                _fonts = (TEXT, TEXT_BOLD) if _fonts[0] == FONT else _fonts
+            except Exception:  # noqa: BLE001 - DejaVu stands in
+                pass
         return _fonts
+
+
+# Inter (Latin Extended-A subset) for the text; a text with a letter it lacks ("ș") is set in DejaVu instead.
+TEXT, TEXT_BOLD = "TramaText", "TramaText-Bold"
+
+
+def _text_faces(text: str) -> tuple[str, str]:
+    """(regular, bold) able to write every letter of `text`."""
+    regular, bold = fonts()
+    if regular != TEXT:
+        return regular, bold
+    glyphs = pdfmetrics.getFont(TEXT).face.charToGlyph
+    if all(ord(ch) in glyphs or ch in "\n\t" for ch in text):
+        return regular, bold
+    return (FONT, FONT_BOLD) if _dejavu_ok() else ("Helvetica", "Helvetica-Bold")
+
+
+def _dejavu_ok() -> bool:
+    try:
+        pdfmetrics.getFont(FONT)
+        return True
+    except KeyError:
+        return False
 
 
 # Identity 3.0 of the suite (BRAND §13): titles in Archivo, «Regia» bars in Barlow Condensed. Both are Latin-1
 # subsets, so a text with other letters ("Beşiktaş") is written in the bold body font instead.
-TITLE_FONT, BAR_FONT = "TramaTitle", "TramaBar"
+TITLE_FONT, BAR_FONT, NUMBER_FONT = "TramaTitle", "TramaBar", "TramaNumber"
 _display: dict[str, str] = {}
 
 
@@ -134,17 +200,24 @@ def _display_font(name: str, file: str) -> str | None:
 
 
 def _face(text: str, kind: str) -> str:
-    """The font for a title ("title", Archivo) or a bar ("bar", Barlow Condensed), if it has every letter of `text`."""
-    name = _display_font(TITLE_FONT, "Archivo_700Bold.ttf") if kind == "title" else _display_font(BAR_FONT, "BarlowCondensed_700Bold.ttf")
+    """The font for a title ("title", Archivo), a bar ("bar", Barlow Condensed 700) or a big number ("number", Barlow
+    Condensed 800), if it has every letter of `text`; else the bold text font."""
+    if kind == "title":
+        name = _display_font(TITLE_FONT, "Archivo_700Bold.ttf")
+    elif kind == "number":
+        name = _display_font(NUMBER_FONT, "BarlowCondensed_800ExtraBold.ttf") or _display_font(BAR_FONT, "BarlowCondensed_700Bold.ttf")
+    else:
+        name = _display_font(BAR_FONT, "BarlowCondensed_700Bold.ttf")
     if name:
         glyphs = pdfmetrics.getFont(name).face.charToGlyph
         if all(ord(ch) in glyphs for ch in text):
             return name
-    return fonts()[1]
+    return _text_faces(text)[1]
 
 
 # DejaVu Sans runs about 12% wider than Helvetica: its letters are set a little smaller.
 DEJAVU_FIT = 0.9
+INTER_FIT = 0.94
 
 # Characters some fonts lack, with a plain stand-in.
 _PLAIN = {"≥": ">=", "≤": "<=", "→": "›", "←": "‹", "⇄": "<->"}
@@ -157,18 +230,18 @@ def _clean(text: Any) -> str:
         for a, b in _PLAIN.items():
             out = out.replace(a, b)
         return out
-    face = pdfmetrics.getFont(regular).face
+    face = pdfmetrics.getFont(FONT if _dejavu_ok() else regular).face
     return "".join(ch if ch in "\n\t" or ord(ch) in face.charToGlyph else _PLAIN.get(ch, "?") for ch in out)
 
 
 def _make_styles() -> dict[str, ParagraphStyle]:
     regular, bold = fonts()
-    fit = DEJAVU_FIT if regular == FONT else 1.0
+    fit = DEJAVU_FIT if regular == FONT else INTER_FIT if regular == TEXT else 1.0
 
     def f(v: float) -> float:
         return round(v * fit, 2)
 
-    base = ParagraphStyle("base", fontName=regular, fontSize=f(9.5), leading=13.5, textColor=INK, alignment=TA_LEFT)
+    base = ParagraphStyle("base", fontName=regular, fontSize=f(9.5), leading=13.5, textColor=PAPER_INK, alignment=TA_LEFT)
     return {
         "title": ParagraphStyle("title", parent=base, fontName=bold, fontSize=f(22), leading=26, spaceAfter=4),
         "subtitle": ParagraphStyle("subtitle", parent=base, fontSize=f(11), leading=15, textColor=MUTED, spaceAfter=10),
@@ -181,14 +254,14 @@ def _make_styles() -> dict[str, ParagraphStyle]:
         "subheading": ParagraphStyle("subheading", parent=base, fontName=bold, fontSize=f(10.5), leading=14, spaceBefore=6,
                                      keepWithNext=1),
         "paragraph": ParagraphStyle("paragraph", parent=base, spaceAfter=6),
-        "comment": ParagraphStyle("comment", parent=base, fontSize=f(10), leading=13.5, spaceBefore=3, spaceAfter=8),
+        "comment": ParagraphStyle("comment", parent=base, fontSize=f(10), leading=14),
         # A7: an empty comment in the preview only (never sent by the export): grey, to be clicked.
-        "placeholder": ParagraphStyle("placeholder", parent=base, fontSize=f(9), leading=12, spaceBefore=3, spaceAfter=8, textColor=MUTED),
+        "placeholder": ParagraphStyle("placeholder", parent=base, fontSize=f(9), leading=12, textColor=PAPER_MUTED),
         # Notes and captions never under 7 pt.
-        "note": ParagraphStyle("note", parent=base, fontSize=max(7.0, f(8)), leading=10, textColor=MUTED, spaceAfter=4),
+        "note": ParagraphStyle("note", parent=base, fontSize=max(7.0, f(8)), leading=10, textColor=PAPER_MUTED, spaceAfter=4),
         "cell": ParagraphStyle("cell", parent=base, fontSize=f(8.5), leading=10.5),
         "cellhead": ParagraphStyle("cellhead", parent=base, fontName=bold, fontSize=f(8.5), leading=10.5),
-        "caption": ParagraphStyle("caption", parent=base, fontSize=max(7.0, f(8.5)), leading=10, textColor=MUTED, spaceBefore=2,
+        "caption": ParagraphStyle("caption", parent=base, fontSize=max(7.0, f(8.5)), leading=10, textColor=PAPER_MUTED, spaceBefore=2,
                                   alignment=TA_CENTER),
         "field": ParagraphStyle("field", parent=base, fontSize=f(9.5), leading=13),
     }
@@ -197,7 +270,7 @@ def _make_styles() -> dict[str, ParagraphStyle]:
 STYLES = _make_styles()
 PAGE_W, PAGE_H = A4
 MARGIN = 12 * mm
-HEADER_H = 25 * mm
+HEADER_H = 16 * mm
 TOP = HEADER_H + 6 * mm
 BOTTOM = 12 * mm
 FRAME_W = PAGE_W - 2 * MARGIN
@@ -208,7 +281,14 @@ MAX_IMAGE_H = FRAME_H - 12 - 30
 
 def _p(text: Any, style: str | ParagraphStyle, markup: bool = False) -> Paragraph:
     st = STYLES[style] if isinstance(style, str) else style
-    body = _clean(text) if markup else escape(_clean(text))
+    clean = _clean(text)
+    body = clean if markup else escape(clean)
+    if st.fontName in (TEXT, TEXT_BOLD):
+        regular, bold = _text_faces(re.sub(r"<[^>]+>", "", clean) if markup else clean)
+        if regular != TEXT:
+            st = ParagraphStyle(f"{st.name}-dv", parent=st, fontName=bold if st.fontName == TEXT_BOLD else regular,
+                                fontSize=round(st.fontSize * DEJAVU_FIT / INTER_FIT, 2))
+            body = body.replace(f'name="{TEXT_BOLD}"', f'name="{bold}"').replace(f'name="{TEXT}"', f'name="{regular}"')
     return Paragraph(body.replace("\n", "<br/>"), st)
 
 
@@ -269,6 +349,9 @@ def _image(src: str, width_frac: float, caption: str | None, avail: float, what:
 
 # -- tables ------------------------------------------------------------------
 
+# A cell with a figure only ("12", "3-1", "62%", "1-4-3-3", "77'"), written in the video's number font.
+NUMERIC = re.compile(r"[-+]?\d[\d.,]*(\s?[-–/:x×]\s?\d[\d.,]*)*\s?[%'°]?")
+
 def _table(block: dict[str, Any], avail: float, what: str = "Tabella") -> Table:
     columns = list(block.get("columns") or [])
     rows = [list(r) if isinstance(r, (list, tuple)) else [r] for r in (block.get("rows") or [])]
@@ -289,21 +372,34 @@ def _table(block: dict[str, Any], avail: float, what: str = "Tabella") -> Table:
 
     def para(text: Any, col: int, head: bool, colour: colors.Color | None = None) -> Paragraph:
         a = align[col] if col < len(align) else ("left" if col <= (1 if block.get("numbered") else 0) else "center")
-        st = ParagraphStyle("x", parent=cell, fontName=fonts()[1] if head or col in bold_cols else cell.fontName,
+        st = ParagraphStyle("x", parent=cell, fontName=fonts()[1] if col in bold_cols else cell.fontName,
                             alignment={"left": TA_LEFT, "center": TA_CENTER, "right": 2}.get(a, TA_LEFT),
-                            textColor=colour or (BLUE_TEXT if head and style_name == "model" else INK))
+                            textColor=colour or PAPER_INK)
+        raw = _clean(text)
+        if head:
+            # R1: column names as the video's labels, Barlow Condensed in capitals, quiet.
+            face = _face(raw.upper(), "bar")
+            st = ParagraphStyle("h", parent=st, fontName=face, fontSize=max(6.5, cell.fontSize * 0.92), textColor=PAPER_MUTED)
+            return Paragraph(escape(raw.upper()).replace("\n", "<br/>"), st)
+        if raw and NUMERIC.fullmatch(raw.strip()):
+            # Figures in the video's numbers: Barlow Condensed 800, a size up.
+            face = _face(raw, "number")
+            st = ParagraphStyle("n", parent=st, fontName=face, fontSize=cell.fontSize * 1.16, textColor=colour or PAPER_INK)
+            return Paragraph(escape(raw).replace("\n", "<br/>"), st)
         if col in bold_cols and not head and "\n" in str(text):
             # Bold first line only (the player's name; his role under it in plain text).
             first, rest = str(text).split("\n", 1)
-            plain = ParagraphStyle("y", parent=st, fontName=fonts()[0])
-            body = f'<font name="{fonts()[1]}">{escape(_clean(first))}</font><br/>{escape(_clean(rest)).replace(chr(10), "<br/>")}'
+            regular, bold = _text_faces(_clean(text))
+            plain = ParagraphStyle("y", parent=st, fontName=regular)
+            body = f'<font name="{bold}">{escape(_clean(first))}</font><br/>{escape(_clean(rest)).replace(chr(10), "<br/>")}'
             return Paragraph(body, plain)
         return _p(text, st)
 
     numbered = bool(block.get("numbered")) and style_name == "model"
+    th = theme()
     data = [[para(c, k, True) for k, c in enumerate(columns)]] if columns else []
     for row in rows:
-        data.append([para(c, k, False, colors.white if numbered and k == 0 else None) for k, c in enumerate(row)])
+        data.append([para(c, k, False, th.on_accent if numbered and k == 0 else None) for k, c in enumerate(row)])
     widths = block.get("widths")
     try:
         col_w = [avail * float(w) for w in widths] if widths and len(widths) == n else [avail / n] * n
@@ -320,20 +416,12 @@ def _table(block: dict[str, Any], avail: float, what: str = "Tabella") -> Table:
         ("LEFTPADDING", (0, 0), (-1, -1), 3),
         ("RIGHTPADDING", (0, 0), (-1, -1), 3),
     ]
-    if style_name == "model":
-        style += [("GRID", (0, 0), (-1, -1), 0.4, LINE)]
-        if columns:
-            style += [("LINEBELOW", (0, 0), (-1, 0), 0.9, BLUE_TEXT)]
-        if numbered and len(data) > head:
-            style += [("BACKGROUND", (0, head), (0, -1), BLUE_DARK)]
-    elif style_name == "grid":
-        style += [("GRID", (0, 0), (-1, -1), 0.6, INK)]
-        if columns:
-            style += [("BACKGROUND", (0, 0), (-1, 0), HEAD_BG)]
-    else:
-        style += [("LINEBELOW", (0, 0), (-1, -1), 0.4, LINE)]
-        if columns:
-            style += [("BACKGROUND", (0, 0), (-1, 0), HEAD_BG), ("LINEBELOW", (0, 0), (-1, 0), 0.8, MUTED)]
+    # R1: no grid, as the video's lists: thin rules between the rows, a dark one under the column names.
+    style += [("LINEBELOW", (0, head), (-1, -1), 0.4, HAIRLINE)]
+    if columns:
+        style += [("LINEBELOW", (0, 0), (-1, 0), 1.1, PAPER_INK), ("BOTTOMPADDING", (0, 0), (-1, 0), 2)]
+    if numbered and len(data) > head:
+        style += [("BACKGROUND", (0, head), (0, -1), th.accent)]
     for r, line in enumerate(block.get("shade") or []):
         for k, c in enumerate(line or []):
             if c:
@@ -345,80 +433,301 @@ def _table(block: dict[str, Any], avail: float, what: str = "Tabella") -> Table:
 # -- custom flowables -------------------------------------------------------
 
 class Band(Flowable):
-    """A coloured bar with white bold text (the model's «Fase offensiva»)."""
+    """A dark bar with the report's colour on its left and the text in Barlow capitals («Fase offensiva», a match)."""
 
-    def __init__(self, text: str, colour: colors.Color, width: float):
+    def __init__(self, text: str, colour: colors.Color | None, width: float):
         super().__init__()
-        self.text, self.colour, self.width_ = _clean(text), colour, width
-        self.height_ = 8 * mm
+        self.text, self.width_ = _clean(text), width
+        self.height_ = 7.5 * mm
         self.keepWithNext = 1
 
     def wrap(self, aw: float, ah: float) -> tuple[float, float]:
-        self.width_ = min(self.width_, aw)
-        return aw, self.height_ + 4
+        self.aw = aw
+        return aw, self.height_ + 5
 
     def draw(self) -> None:
         c = self.canv
-        c.setFillColor(self.colour)
-        c.rect(0, 2, self.width_, self.height_, stroke=0, fill=1)
-        c.setFillColor(colors.white)
-        c.setFont(fonts()[1], 11)
-        c.drawCentredString(self.width_ / 2, 2 + self.height_ / 2 - 4, self.text)
+        th = theme()
+        c.setFillColor(colors.HexColor(brand.CARD_BAR))
+        c.rect(0, 3, self.aw, self.height_, stroke=0, fill=1)
+        c.setFillColor(th.accent)
+        c.rect(0, 3, 2.2 * mm, self.height_, stroke=0, fill=1)
+        text = self.text.upper()
+        size = 11.5
+        face = _face(text, "bar")
+        while size > 7 and pdfmetrics.stringWidth(text, face, size) + 0.14 * size * len(text) > self.aw - 10 * mm:
+            size -= 0.5
+        _spaced(self.canv, text, 6 * mm, 3 + self.height_ / 2 - size * 0.34, size, brand.CARD_TITLE)
 
 
 class SubHeading(Flowable):
-    """Bold text with a fading line under it (the model's «Costruzione dal terzo difensivo»)."""
+    """A short line in the report's colour, then the title in Barlow capitals, quiet (as the video's labels)."""
 
     def __init__(self, text: str):
         super().__init__()
-        self.para = _p(text, "subheading")
+        self.text = _clean(text)
         self.keepWithNext = 1
 
     def wrap(self, aw: float, ah: float) -> tuple[float, float]:
         self.aw = aw
-        _, h = self.para.wrap(aw * 0.9, ah)
-        self.ph = h
-        return aw, h + 9
+        self.lines = _split_words(self.text.upper(), _face(self.text.upper(), "bar"), 10, aw - 9 * mm, 0.12)
+        return aw, 5 * mm + (len(self.lines) - 1) * 4.6 * mm + 2
 
     def draw(self) -> None:
-        self.para.drawOn(self.canv, 4, 7)
         c = self.canv
-        steps = 40
-        width = self.aw * 0.6
-        for k in range(steps):
-            c.setStrokeColor(_tint(BLUE, k / steps))
-            c.setLineWidth(1.6)
-            c.line(width * k / steps, 3, width * (k + 1) / steps, 3)
+        top = 5 * mm + (len(self.lines) - 1) * 4.6 * mm
+        c.setFillColor(theme().accent)
+        c.rect(0, top - 3.1 * mm, 6 * mm, 1.1 * mm, stroke=0, fill=1)
+        for k, line in enumerate(self.lines):
+            _spaced(c, line, 8.5 * mm, top - 3.8 * mm - k * 4.6 * mm, 10, brand.PAPER_MUTED, space=0.12)
+
+
+def _split_words(text: str, face: str, size: float, room: float, space: float) -> list[str]:
+    """Lines of a spaced-out Barlow text that fit `room`."""
+    width = lambda t: pdfmetrics.stringWidth(t, face, size) + size * space * max(0, len(t) - 1)  # noqa: E731
+    lines: list[str] = []
+    for word in text.split():
+        if lines and width(f"{lines[-1]} {word}") <= room:
+            lines[-1] = f"{lines[-1]} {word}"
+        else:
+            lines.append(word)
+    return lines or [""]
 
 
 class SectionTitle(Flowable):
-    """Numbered section title, centred, in Archivo on the paper, with a short bar in the section's colour under it."""
+    """A «Regia» strip, the video's banner: the number on a block in the report's colour, the title on a graphite
+    bar in Barlow capitals, the source at its right."""
 
-    def __init__(self, text: str, colour: colors.Color):
+    def __init__(self, text: str, colour: colors.Color | None = None, number: str = "", source: str = ""):
         super().__init__()
-        self.text, self.colour = _clean(text), colour
+        n, label = _numbered(_clean(text))
+        self.number = _clean(number) or n
+        self.text, self.source = label, _clean(source)
         self.keepWithNext = 1
 
     def wrap(self, aw: float, ah: float) -> tuple[float, float]:
         self.aw = aw
-        return aw, 10 * mm
+        return aw, 11 * mm + 4 * mm
 
     def draw(self) -> None:
         c = self.canv
-        face = _face(self.text, "title")
-        size = 15.0
-        while size > 9 and pdfmetrics.stringWidth(self.text, face, size) > self.aw:
+        th = theme()
+        h, y, block = 11 * mm, 4 * mm, 13 * mm
+        c.setFillColor(colors.HexColor(brand.CARD_BAR))
+        c.rect(0, y, self.aw, h, stroke=0, fill=1)
+        if self.number:
+            c.setFillColor(th.accent)
+            c.rect(0, y, block, h, stroke=0, fill=1)
+            c.setFillColor(th.on_accent)
+            size = 19.0
+            face = _face(self.number, "number")
+            c.setFont(face, size)
+            c.drawCentredString(block / 2, y + h / 2 - size * 0.34, self.number)
+        x = (block if self.number else 0) + 5 * mm
+        source = self.source.upper()
+        room = self.aw - x - (pdfmetrics.stringWidth(source, _face(source, "bar"), 7.5) * 1.2 + 8 * mm if source else 4 * mm)
+        text = self.text.upper()
+        size = 14.0
+        face = _face(text, "bar")
+        while size > 8 and pdfmetrics.stringWidth(text, face, size) + 0.14 * size * len(text) > room:
             size -= 0.5
-        c.setFont(face, size)
-        c.setFillColor(colors.HexColor(brand.PAPER_INK))
-        c.drawCentredString(self.aw / 2, 4.2 * mm, self.text)
-        c.setFillColor(self.colour)
-        c.rect(self.aw / 2 - 11 * mm, 1.6 * mm, 22 * mm, 1.2 * mm, stroke=0, fill=1)
+        _spaced(c, text, x, y + h / 2 - size * 0.34, size, brand.CARD_TITLE)
+        if source:
+            _spaced(c, source, self.aw - 5 * mm, y + h / 2 - 2.6, 7.5, brand.CARD_EYEBROW, right=True)
+
+
+class FormStrip(Flowable):
+    """The last results as in the video's «Numeri» card: a bar on top (the colour for a win, grey for a draw, ink
+    for a defeat), the letter and the score large, the opponent, venue and date."""
+
+    def __init__(self, items: list[dict[str, Any]]):
+        super().__init__()
+        self.items = [i for i in items if isinstance(i, dict)][:8]
+
+    def wrap(self, aw: float, ah: float) -> tuple[float, float]:
+        self.aw = aw
+        return aw, 21 * mm
+
+    def draw(self) -> None:
+        c = self.canv
+        th = theme()
+        n = max(1, len(self.items))
+        gap = 2 * mm
+        w = (self.aw - gap * (n - 1)) / n
+        for k, it in enumerate(self.items):
+            x = k * (w + gap)
+            result = _clean(it.get("result", ""))[:1]
+            c.setFillColor(th.accent if result == "V" else PAPER_INK if result == "P" else RULE)
+            c.rect(x, 21 * mm - 1.2 * mm, w, 1.2 * mm, stroke=0, fill=1)
+            c.setFillColor(PAPER_INK)
+            c.setFont(_face(result or "-", "number"), 22)
+            c.drawString(x, 11.5 * mm, result or "–")
+            score = _clean(it.get("score", ""))
+            c.setFont(_face(score, "number"), 15)
+            c.drawString(x + (pdfmetrics.stringWidth(result or "–", _face(result or "-", "number"), 22) + 1.6 * mm), 11.5 * mm, score)
+            opp = _clean(it.get("opponent", ""))
+            face = _text_faces(opp)[1]
+            size = 8.0
+            while size > 6 and pdfmetrics.stringWidth(opp, face, size) > w:
+                size -= 0.25
+            c.setFont(face, size)
+            c.drawString(x, 6.2 * mm, opp)
+            sub = " · ".join(v for v in (_clean(it.get("venue", "")), _clean(it.get("date", ""))) if v)
+            c.setFont(_text_faces(sub)[0], 7)
+            c.setFillColor(PAPER_MUTED)
+            c.drawString(x, 2.6 * mm, sub)
+
+
+class KpiRow(Flowable):
+    """A row of big figures between two rules (points, goals…), Barlow 800 with a spaced label under each."""
+
+    def __init__(self, items: list[dict[str, Any]]):
+        super().__init__()
+        self.items = [i for i in items if isinstance(i, dict)][:6]
+
+    def wrap(self, aw: float, ah: float) -> tuple[float, float]:
+        self.aw = aw
+        return aw, 20 * mm
+
+    def draw(self) -> None:
+        c = self.canv
+        n = max(1, len(self.items))
+        w = self.aw / n
+        top, bottom = 19 * mm, 1 * mm
+        c.setStrokeColor(RULE)
+        c.setLineWidth(0.6)
+        c.line(0, top, self.aw, top)
+        c.line(0, bottom, self.aw, bottom)
+        for k, it in enumerate(self.items):
+            x = k * w
+            if k:
+                c.line(x, bottom, x, top)
+            value = _clean(it.get("value", ""))
+            face = _face(value, "number")
+            size = 26.0
+            while size > 12 and pdfmetrics.stringWidth(value, face, size) > w - 4 * mm:
+                size -= 1
+            c.setFillColor(PAPER_INK)
+            c.setFont(face, size)
+            c.drawCentredString(x + w / 2, 8.5 * mm, value)
+            label = _clean(it.get("label", "")).upper()
+            lw = pdfmetrics.stringWidth(label, _face(label, "bar"), 7) + 7 * 0.16 * max(0, len(label) - 1)
+            _spaced(c, label, x + (w - lw) / 2, 3.6 * mm, 7, brand.PAPER_MUTED, space=0.16)
+
+
+class Compare(Flowable):
+    """Team against opponents, row by row: the two figures at the ends, the label above a bar split in proportion
+    (the team in its colour, the opponents in graphite), as the video's «Numeri» card."""
+
+    ROW = 8.6 * mm
+
+    def __init__(self, block: dict[str, Any]):
+        super().__init__()
+        self.rows = [r for r in block.get("rows") or [] if isinstance(r, dict)]
+        self.team = _clean(block.get("team", ""))
+        self.opponents = _clean(block.get("opponents", ""))
+
+    def wrap(self, aw: float, ah: float) -> tuple[float, float]:
+        self.aw = aw
+        return aw, 6 * mm + self.ROW * len(self.rows)
+
+    def draw(self) -> None:
+        c = self.canv
+        th = theme()
+        h = 6 * mm + self.ROW * len(self.rows)
+        # Legend.
+        y = h - 3.4 * mm
+        x = 0.0
+        for colour, text in ((th.accent, self.team), (colors.HexColor("#2B2D31"), self.opponents)):
+            c.setFillColor(colour)
+            c.rect(x, y - 0.4 * mm, 2.8 * mm, 2.8 * mm, stroke=0, fill=1)
+            c.setFillColor(PAPER_MUTED)
+            c.setFont(_text_faces(text)[1], 7.5)
+            c.drawString(x + 4 * mm, y, text)
+            x += 8 * mm + pdfmetrics.stringWidth(text, _text_faces(text)[1], 7.5)
+        num_w = 12 * mm
+        for k, r in enumerate(self.rows):
+            base = h - 6 * mm - (k + 1) * self.ROW
+            team, opp = _clean(r.get("team", "")), _clean(r.get("opponents", ""))
+            try:
+                a, b = max(0.0, float(r.get("a") or 0)), max(0.0, float(r.get("b") or 0))
+            except (TypeError, ValueError):
+                a = b = 0.0
+            c.setFillColor(PAPER_INK)
+            c.setFont(_face(team, "number"), 11)
+            c.drawString(0, base + 1.2 * mm, team)
+            c.drawRightString(self.aw, base + 1.2 * mm, opp)
+            label = _clean(r.get("label", ""))
+            c.setFont(_text_faces(label)[1], 7)
+            c.setFillColor(PAPER_MUTED)
+            c.drawCentredString(self.aw / 2, base + 4.9 * mm, label)
+            x0, x1 = num_w, self.aw - num_w
+            total = a + b
+            gap = 0.6 * mm
+            split = x0 + (x1 - x0 - gap) * (a / total if total else 0.5)
+            c.setFillColor(th.accent)
+            c.rect(x0, base + 1.2 * mm, max(0.0, split - x0), 3.2 * mm, stroke=0, fill=1)
+            c.setFillColor(colors.HexColor("#2B2D31"))
+            c.rect(split + gap, base + 1.2 * mm, max(0.0, x1 - split - gap), 3.2 * mm, stroke=0, fill=1)
+
+
+class Bars(Flowable):
+    """Grouped bars (goals scored and conceded by 15 minutes): the first series in the colour, the second in
+    graphite, the figure over each bar, the labels under a base line."""
+
+    def __init__(self, block: dict[str, Any]):
+        super().__init__()
+        self.labels = [_clean(x) for x in block.get("labels") or []]
+        self.series = [sr for sr in block.get("series") or [] if isinstance(sr, dict)][:3]
+
+    def wrap(self, aw: float, ah: float) -> tuple[float, float]:
+        self.aw = aw
+        return aw, 50 * mm
+
+    def draw(self) -> None:
+        c = self.canv
+        th = theme()
+        fills = [th.accent, colors.HexColor("#2B2D31"), RULE]
+        # Legend.
+        x = 0.0
+        for k, sr in enumerate(self.series):
+            text = _clean(sr.get("label", ""))
+            c.setFillColor(fills[k])
+            c.rect(x, 50 * mm - 3.8 * mm, 2.8 * mm, 2.8 * mm, stroke=0, fill=1)
+            c.setFillColor(PAPER_MUTED)
+            c.setFont(_text_faces(text)[1], 7.5)
+            c.drawString(x + 4 * mm, 50 * mm - 3.4 * mm, text)
+            x += 8 * mm + pdfmetrics.stringWidth(text, _text_faces(text)[1], 7.5)
+        values = [[float(v or 0) for v in sr.get("values") or []] for sr in self.series]
+        top = max([1.0] + [v for vs in values for v in vs])
+        n = max(1, len(self.labels))
+        base, height = 6 * mm, 50 * mm - 6 * mm - 12 * mm
+        col = self.aw / n
+        bw = (col - 2 * mm - 0.8 * mm * (len(values) - 1)) / max(1, len(values))
+        c.setStrokeColor(PAPER_INK)
+        c.setLineWidth(0.7)
+        c.line(0, base, self.aw, base)
+        for i, label in enumerate(self.labels):
+            x0 = i * col + 1 * mm
+            for k, vs in enumerate(values):
+                v = vs[i] if i < len(vs) else 0
+                bh = height * v / top
+                x = x0 + k * (bw + 0.8 * mm)
+                if v:
+                    c.setFillColor(fills[k])
+                    c.rect(x, base, bw, bh, stroke=0, fill=1)
+                    text = f"{v:g}"
+                    c.setFillColor(PAPER_INK)
+                    c.setFont(_face(text, "number"), 9)
+                    c.drawCentredString(x + bw / 2, base + bh + 1.2 * mm, text)
+            lw = pdfmetrics.stringWidth(label, _face(label, "bar"), 7) + 7 * 0.08 * max(0, len(label) - 1)
+            _spaced(c, label, i * col + (col - lw) / 2, base - 4 * mm, 7, brand.PAPER_MUTED, space=0.08)
 
 
 class Cover(Flowable):
-    """The first page, in the suite's frame (BRAND e1): a graphite block with the eyebrow, title and matchday, a bar in
-    the team's colour, crest and team on the paper, the match, the sections as «Regia» strips, the Trama pitch below."""
+    """The first page, as the video's title card: the team's dark all over, the eyebrow with a line in the team's
+    colour, the team's name large in Barlow, «Team report» in the colour, the crest, the next match, the sections as
+    «Regia» strips with their sources, the Trama pitch at the foot and a bar in the colour under it."""
 
     def __init__(self, block: dict[str, Any], what: str):
         super().__init__()
@@ -430,74 +739,75 @@ class Cover(Flowable):
 
     def draw(self) -> None:
         c = self.canv
-        regular, bold = fonts()
         b = self.b
-        # Page coordinates: the flowable sits in the cover frame, which is the whole page.
-        team = _colour(b.get("color"), colors.HexColor(brand.PITCH_TEAM_B))
+        th = theme()
         w, h = PAGE_W, PAGE_H
         left = 18 * mm
         c.saveState()
-        # Graphite block.
-        block_h = 92 * mm
-        c.setFillColor(colors.HexColor(brand.CARD_BASE))
-        c.rect(0, h - block_h, w, block_h, stroke=0, fill=1)
+        c.setFillColor(th.background)
+        c.rect(0, 0, w, h, stroke=0, fill=1)
+        # Eyebrow: a line in the colour, competition and season; the programme at the right.
         eyebrow = " · ".join(x for x in (_clean(b.get("competition", "")), _clean(b.get("season", ""))) if x).upper()
-        _spaced(c, eyebrow or "TEAM REPORT", left, h - 22 * mm, 11, brand.CARD_EYEBROW)
+        c.setFillColor(th.accent)
+        c.rect(left, h - 21.2 * mm, 10 * mm, 1.2 * mm, stroke=0, fill=1)
+        _spaced(c, eyebrow or "TEAM REPORT", left + 14 * mm, h - 22 * mm, 11, brand.CARD_EYEBROW)
         _spaced(c, "TRAMA MATCH", w - left, h - 22 * mm, 9, brand.CARD_FAINT, right=True)
-        title = _clean(b.get("title") or "Team Report")
-        _fit_string(c, title, left, h - 50 * mm, "title", 40, w - 2 * left, brand.CARD_TITLE)
-        matchday = _clean(b.get("matchday", ""))
-        if matchday:
-            _fit_string(c, matchday, left, h - 64 * mm, "title", 20, w - 2 * left, brand.CARD_BODY)
-        # The team's colour under the block.
-        c.setFillColor(team)
-        c.rect(0, h - block_h - 3 * mm, w, 3 * mm, stroke=0, fill=1)
-        # Crest.
-        top = h - block_h - 14 * mm
-        box = box_h(len(b.get("sections") or []))
+        # The team, large; the crest at its right when there is one.
+        crest_w = 52 * mm if self.logo else 0
+        name = _clean(b.get("team", "")).upper() or "TEAM REPORT"
+        _fit_string(c, name, left - 1 * mm, h - 95 * mm, "number", 110, w - 2 * left - crest_w - (8 * mm if crest_w else 0), brand.CARD_TITLE)
         if self.logo:
             reader, iw, ih = self.logo
+            box = crest_w
             lw, lh = (box, box * ih / iw) if iw >= ih else (box * iw / ih, box)
-            c.drawImage(reader, (w - lw) / 2, top - box + (box - lh) / 2, lw, lh, mask="auto")
-        # Team, coach, match.
-        y = top - box - 14 * mm
-        name = _clean(b.get("team", ""))
-        if name:
-            _fit_string(c, name, w / 2, y, "title", 30, w - 2 * left, brand.PAPER_INK, centre=True)
-        y -= 10 * mm
+            c.drawImage(reader, w - left - box + (box - lw) / 2, h - 105 * mm + (box - lh) / 2, lw, lh, mask="auto")
+        title = _clean(b.get("title") or "Team report").upper()
+        kind = " · ".join(x for x in (title, _clean(b.get("matchday", "")).upper()) if x)
+        _fit_string(c, kind, left, h - 112 * mm, "bar", 30, w - 2 * left, _hex(th.accent))
+        # The next match in three columns under a thin rule.
+        y = h - 128 * mm
+        c.setStrokeColor(colors.Color(1, 1, 1, alpha=0.16))
+        c.setLineWidth(0.6)
+        c.line(left, y, w - left, y)
+        cols = [("PROSSIMA PARTITA", _clean(b.get("next", "")) or name), ("QUANDO", _clean(b.get("when", ""))),
+                ("DOVE", _clean(b.get("stadium", "")))]
         if b.get("coach"):
-            c.setFillColor(colors.HexColor(brand.PAPER_MUTED))
-            c.setFont(regular, 13)
-            c.drawCentredString(w / 2, y, _clean(f"Allenatore: {b['coach']}"))
-        y -= 11 * mm
-        c.setFillColor(colors.HexColor(brand.PAPER_INK))
-        if b.get("when"):
-            c.setFont(bold, 14)
-            c.drawCentredString(w / 2, y, _clean(b["when"]))
-        y -= 7 * mm
-        if b.get("stadium"):
-            c.setFont(regular, 11)
-            c.drawCentredString(w / 2, y, _clean(b["stadium"]))
-        # Sections as «Regia» strips: the number on a block in the section's colour, the name on a dark bar.
+            cols.append(("ALLENATORE", _clean(b["coach"])))
+        cols = [col for col in cols if col[1]]
+        colw = (w - 2 * left) / max(1, len(cols))
+        for k, (label, value) in enumerate(cols):
+            x = left + k * colw
+            _spaced(c, label, x, y - 7 * mm, 7.5, brand.CARD_FAINT)
+            _fit_string(c, value.upper(), x, y - 14 * mm, "bar", 14, colw - 4 * mm, brand.CARD_TITLE)
+        # Sections as «Regia» strips: the number on the colour, the name on the bar, the source at the right.
         sections = b.get("sections") or []
-        strip_h, gap = 8 * mm, 2.5 * mm
-        y = max(y - 14 * mm, PITCH_STRIP + 8 * mm + (strip_h + gap) * (len(sections) - 1))
+        strip_h, gap = 9 * mm, 2.2 * mm
+        # Under the next match, never into the pitch at the foot.
+        y = max(PITCH_STRIP + 10 * mm + (strip_h + gap) * (len(sections) - 1), h - 162 * mm)
         for s in sections:
-            col = _colour(s.get("color"), team)
             number, label = _numbered(_clean(s.get("label", "")))
             x0, block = left, 12 * mm
-            c.setFillColor(col)
+            c.setFillColor(th.accent)
             c.rect(x0, y, block, strip_h, stroke=0, fill=1)
             c.setFillColor(colors.HexColor(brand.CARD_BAR))
             c.rect(x0 + block, y, w - 2 * left - block, strip_h, stroke=0, fill=1)
             if number:
-                c.setFillColor(colors.white if _dark(col) else colors.HexColor(brand.CARD_PHASE_INK))
-                c.setFont(_face(number, "bar"), 15)
+                c.setFillColor(th.on_accent)
+                c.setFont(_face(number, "number"), 15)
                 c.drawCentredString(x0 + block / 2, y + strip_h / 2 - 5, number)
             _spaced(c, label.upper(), x0 + block + 4 * mm, y + strip_h / 2 - 4, 11.5, brand.CARD_TITLE)
+            source = _clean(s.get("source", "")).upper()
+            if source:
+                _spaced(c, source, w - left - 4 * mm, y + strip_h / 2 - 2.8, 8, brand.CARD_FAINT, right=True)
             y -= strip_h + gap
         _cover_pitch(c, w)
+        c.setFillColor(th.accent)
+        c.rect(0, 0, w, 1.6 * mm, stroke=0, fill=1)
         c.restoreState()
+
+
+def _hex(c: colors.Color) -> str:
+    return "#%02X%02X%02X" % (round(c.red * 255), round(c.green * 255), round(c.blue * 255))
 
 
 PITCH_STRIP = 40 * mm
@@ -530,12 +840,12 @@ def _cover_pitch(c: Any, w: float) -> None:
         c.circle(x0 + (end + sign * 11) * k, Y(34), 1.2, stroke=0, fill=1)
 
 
-def _spaced(c: Any, text: str, x: float, y: float, size: float, colour: str, right: bool = False) -> None:
+def _spaced(c: Any, text: str, x: float, y: float, size: float, colour: str, right: bool = False, space: float = 0.14) -> None:
     """A «Regia» bar text: Barlow Condensed in capitals, spaced out (PDF character spacing, not ctx.letterSpacing)."""
     if not text:
         return
     face = _face(text, "bar")
-    space = size * 0.14
+    space = size * space
     width = pdfmetrics.stringWidth(text, face, size) + space * (len(text) - 1)
     t = c.beginText()
     t.setTextOrigin(x - width if right else x, y)
@@ -616,10 +926,23 @@ def _mark(flow: Any, ref: str, marks: list[dict[str, Any]]) -> None:
 # -- blocks -> flowables -------------------------------------------------------
 
 def _boxed(inner: list[Any], width: float, border: bool = True) -> Table:
+    """A framed part: R1 draws it as a comment, a bar in the report's colour at its left on a quiet background."""
     t = Table([[inner]], colWidths=[width])
     t.setStyle(TableStyle([("FONTNAME", (0, 0), (-1, -1), fonts()[0]), ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                           ("LEFTPADDING", (0, 0), (-1, -1), 5), ("RIGHTPADDING", (0, 0), (-1, -1), 5),
-                           *([("BOX", (0, 0), (-1, -1), 0.8, INK)] if border else [])]))
+                           ("LEFTPADDING", (0, 0), (-1, -1), 8 if border else 5), ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+                           ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
+                           *([("BACKGROUND", (0, 0), (-1, -1), NOTE_BG), ("LINEBEFORE", (0, 0), (0, -1), 3.4, theme().accent)]
+                             if border else [])]))
+    return t
+
+
+def _noted(para: Paragraph, width: float, quiet: bool = False) -> Table:
+    """A comment: the bar in the report's colour, the quiet background (grey bar for a placeholder of the preview)."""
+    t = Table([[para]], colWidths=[width])
+    t.setStyle(TableStyle([("FONTNAME", (0, 0), (-1, -1), fonts()[0]), ("LEFTPADDING", (0, 0), (-1, -1), 9),
+                           ("RIGHTPADDING", (0, 0), (-1, -1), 6), ("TOPPADDING", (0, 0), (-1, -1), 4),
+                           ("BOTTOMPADDING", (0, 0), (-1, -1), 5), ("BACKGROUND", (0, 0), (-1, -1), NOTE_BG),
+                           ("LINEBEFORE", (0, 0), (0, -1), 3.4, RULE if quiet else theme().accent)]))
     return t
 
 
@@ -662,14 +985,30 @@ def _block(b: dict[str, Any], out: list[Any], avail: float, what: str, marks: li
             out.extend(text)
     elif kind == "section":
         if b.get("text"):
-            out.append(SectionTitle(b["text"], _colour(b.get("color"), colors.HexColor(brand.PITCH_TEAM_B))))
+            out.append(SectionTitle(b["text"], None, str(b.get("number") or ""), str(b.get("source") or "")))
     elif kind == "band":
         if b.get("text"):
-            out.append(Band(b["text"], _colour(b.get("color"), BLUE), avail * float(b.get("width") or 0.62)))
+            out.append(Band(b["text"], None, avail))
     elif kind == "subheading":
         if b.get("text"):
             out.append(SubHeading(b["text"]))
-    elif kind in ("heading", "paragraph", "note", "comment"):
+    elif kind == "form":
+        if b.get("items"):
+            out += [FormStrip(b["items"]), Spacer(1, 3)]
+    elif kind == "kpis":
+        if b.get("items"):
+            out += [Spacer(1, 3), KpiRow(b["items"]), Spacer(1, 4)]
+    elif kind == "compare":
+        if b.get("rows"):
+            out += [Compare(b), Spacer(1, 3)]
+    elif kind == "bars":
+        if b.get("labels") and b.get("series"):
+            out += [Bars(b), Spacer(1, 3)]
+    elif kind == "comment":
+        if b.get("text"):
+            out.append(_noted(_p(b["text"], "placeholder" if b.get("placeholder") else "comment"), avail, quiet=bool(b.get("placeholder"))))
+            out.append(Spacer(1, 6))
+    elif kind in ("heading", "paragraph", "note"):
         if b.get("text") and kind == "paragraph" and b.get("bold"):
             out.append(_p("<b>" + escape(_clean(b["text"])).replace("\n", "<br/>") + "</b>", kind, markup=True))
         elif b.get("text"):
@@ -677,9 +1016,11 @@ def _block(b: dict[str, Any], out: list[Any], avail: float, what: str, marks: li
     elif kind == "fields":
         for item in b.get("items") or []:
             if isinstance(item, dict) and item.get("label"):
-                label = escape(_clean(item["label"]))
+                label = _clean(item["label"]).upper()
                 text = escape(_clean(item.get("text") or "")).replace("\n", "<br/>")
-                out.append(_p(f'<u><font color="#1f5e8c">{label}</font></u>: {text}', "field", markup=True))
+                # R1: the label as the video's, Barlow capitals in the quiet ink, the value in the text font.
+                face = _face(label, "bar")
+                out.append(_p(f'<font name="{face}" color="{brand.PAPER_MUTED}" size="8">{escape(label)}</font>&nbsp;&nbsp;{text}', "field", markup=True))
     elif kind == "bullets":
         items = [ListItem(_p(i, "paragraph"), leftIndent=10) for i in b.get("items") or [] if i]
         if items:
@@ -735,10 +1076,12 @@ def _block(b: dict[str, Any], out: list[Any], avail: float, what: str, marks: li
                      ("LEFTPADDING", (0, 0), (-1, -1), pad), ("RIGHTPADDING", (0, 0), (-1, -1), pad),
                      ("TOPPADDING", (0, 0), (-1, -1), 2), ("BOTTOMPADDING", (0, 0), (-1, -1), 2)]
             if b.get("border"):
-                style += [("GRID", (0, 0), (-1, -1), 0.6, INK)]
+                # R1: thin paper rules, no black frame.
+                style += [("LINEABOVE", (0, 0), (-1, 0), 1.1, PAPER_INK), ("LINEBELOW", (0, 0), (-1, -1), 0.5, RULE),
+                          ("LINEAFTER", (0, 0), (-2, -1), 0.5, RULE)]
             for k, bg in enumerate(b.get("backgrounds") or []):
                 if bg and k < len(parts):
-                    style.append(("BACKGROUND", (k, 0), (k, 0), _colour(bg, ROW_BG)))
+                    style.append(("BACKGROUND", (k, 0), (k, 0), NOTE_BG))
             row.setStyle(TableStyle(style))
             out.append(row)
             out.append(Spacer(1, 3))
@@ -766,61 +1109,75 @@ def _block(b: dict[str, Any], out: list[Any], avail: float, what: str, marks: li
 # -- page header --------------------------------------------------------------
 
 def _header_drawer(header: dict[str, Any] | None):
-    """The top of every page but the cover: a graphite band (BRAND e1) with each team's crest, name and colour, the
-    match lines between, and the two colours as a thin bar under it."""
-    regular, bold = fonts()
+    """The top of every page but the cover, as the video's banner: a block in the report's colour with the crest (or
+    the team's initials), a dark bar with the team and the report's line, the next match at its right, a block in the
+    colour with the page number; a thin bar in the colour under it."""
     if not header:
         return None
-    home_logo = _reader(header.get("home_logo"), "Intestazione (stemma casa)")
-    away_logo = _reader(header.get("away_logo"), "Intestazione (stemma ospiti)")
-    home_c = _colour(header.get("home_color"), colors.HexColor(brand.CARD_FAINT))
-    away_c = _colour(header.get("away_color"), colors.HexColor(brand.CARD_FAINT))
-    lines = [_clean(x) for x in (header.get("lines") or []) if x][:4]
-    home, away = _clean(header.get("home", "")), _clean(header.get("away", ""))
+    team = _clean(header.get("team") or header.get("home") or "")
+    logo = _reader(header.get("logo") if header.get("team") else header.get("home_logo"), "Intestazione (stemma)")
+    lines = [_clean(x) for x in (header.get("lines") or []) if x]
+    subtitle = _clean(header.get("subtitle") or (lines[0] if lines else ""))
+    nxt = _clean(header.get("next") or (f"{header.get('home', '')} – {header.get('away', '')}" if header.get("away") else ""))
+    initials = "".join(w[0] for w in team.split()[:3]).upper() if len(team.split()) > 1 else team[:3].upper()
 
     def draw(c, doc) -> None:  # noqa: ANN001 - reportlab callback
+        th = theme()
         c.saveState()
-        top = PAGE_H
-        y0 = top - HEADER_H
-        mid = PAGE_W / 2
-        c.setFillColor(colors.HexColor(brand.CARD_BASE))
+        y0 = PAGE_H - HEADER_H
+        block = HEADER_H
+        c.setFillColor(th.background)
         c.rect(0, y0, PAGE_W, HEADER_H, stroke=0, fill=1)
-        # The teams' colours under the band: one bar, or two halves when there is a next match.
-        bar = 1.6 * mm
-        c.setFillColor(home_c)
-        c.rect(0, y0 - bar, PAGE_W if not away else mid, bar, stroke=0, fill=1)
-        if away:
-            c.setFillColor(away_c)
-            c.rect(mid, y0 - bar, mid, bar, stroke=0, fill=1)
-        size = 17 * mm
-        for logo, x in ((home_logo, 6 * mm), (away_logo, PAGE_W - 6 * mm - size)):
-            if logo:
-                reader, iw, ih = logo
-                lw, lh = (size, size * ih / iw) if iw >= ih else (size * iw / ih, size)
-                c.drawImage(reader, x + (size - lw) / 2, y0 + (HEADER_H - lh) / 2, lw, lh, mask="auto")
-        plate = 90 * mm if lines else 0
-        room = mid - plate / 2 - 27 * mm - 2 * mm if away or lines else PAGE_W - 60 * mm
-        for text, x, right in ((home, 27 * mm, False), (away, PAGE_W - 27 * mm, True)):
-            if not text:
-                continue
-            face = _face(text, "title")
-            s = 14.0
-            while s > 7 and pdfmetrics.stringWidth(text, face, s) > room:
+        c.setFillColor(th.accent)
+        c.rect(0, y0, block, HEADER_H, stroke=0, fill=1)
+        c.rect(PAGE_W - block, y0, block, HEADER_H, stroke=0, fill=1)
+        c.rect(0, y0 - 1.2 * mm, PAGE_W, 1.2 * mm, stroke=0, fill=1)
+        if logo:
+            reader, iw, ih = logo
+            size = block - 4 * mm
+            lw, lh = (size, size * ih / iw) if iw >= ih else (size * iw / ih, size)
+            c.drawImage(reader, (block - lw) / 2, y0 + (HEADER_H - lh) / 2, lw, lh, mask="auto")
+        elif initials:
+            c.setFillColor(th.on_accent)
+            face = _face(initials, "number")
+            s = 15.0
+            while s > 7 and pdfmetrics.stringWidth(initials, face, s) > block - 3 * mm:
                 s -= 0.5
-            c.setFillColor(colors.HexColor(brand.CARD_TITLE))
             c.setFont(face, s)
-            (c.drawRightString if right else c.drawString)(x, y0 + HEADER_H / 2 - s * 0.35, text)
-        n = len(lines)
-        for k, line in enumerate(lines):
-            s = 9.0
-            while s > 6.5 and pdfmetrics.stringWidth(line, bold, s) > plate - 4 * mm:
+            c.drawCentredString(block / 2, y0 + HEADER_H / 2 - s * 0.34, initials)
+        c.setFillColor(th.on_accent)
+        number = str(doc.page)
+        c.setFont(_face(number, "number"), 20)
+        c.drawCentredString(PAGE_W - block / 2, y0 + HEADER_H / 2 - 7, number.zfill(2))
+        # The next match at the right of the bar, then the team and the report's line in what is left.
+        right = PAGE_W - block - 6 * mm
+        room_next = 0.0
+        if nxt:
+            label = "PROSSIMA PARTITA"
+            value = nxt.upper()
+            face = _face(value, "bar")
+            s = 11.0
+            while s > 7 and pdfmetrics.stringWidth(value, face, s) * 1.05 > 75 * mm:
                 s -= 0.5
-            c.setFillColor(colors.HexColor(brand.CARD_TITLE if k == 0 else brand.CARD_BODY))
-            c.setFont(bold if k == 0 else regular, s)
-            c.drawCentredString(mid, y0 + HEADER_H / 2 + (n / 2 - k - 0.75) * 11, line)
-        c.setFont(regular, 7)
-        c.setFillColor(colors.HexColor(brand.PAPER_MUTED))
-        c.drawRightString(PAGE_W - MARGIN, 6 * mm, str(doc.page))
+            room_next = max(pdfmetrics.stringWidth(value, face, s) * 1.05, 35 * mm) + 8 * mm
+            _spaced(c, label, right, y0 + HEADER_H / 2 + 2.2 * mm, 6.5, brand.CARD_EYEBROW, right=True, space=0.18)
+            _spaced(c, value, right, y0 + HEADER_H / 2 - 3.6 * mm, s, brand.CARD_TITLE, right=True, space=0.05)
+        x = block + 6 * mm
+        room = right - room_next - x
+        title = f"{team.upper()} · TEAM REPORT" if team else "TEAM REPORT"
+        face = _face(title, "bar")
+        s = 14.0
+        while s > 8 and pdfmetrics.stringWidth(title, face, s) * 1.07 > room:
+            s -= 0.5
+        _spaced(c, title, x, y0 + HEADER_H / 2 + (0.4 * mm if subtitle else -s * 0.34), s, brand.CARD_TITLE, space=0.06)
+        if subtitle:
+            reg = _text_faces(subtitle)[0]
+            t = 7.5
+            while t > 6 and pdfmetrics.stringWidth(subtitle, reg, t) > room:
+                t -= 0.25
+            c.setFont(reg, t)
+            c.setFillColor(colors.HexColor(brand.CARD_BODY))
+            c.drawString(x, y0 + HEADER_H / 2 - 5 * mm, subtitle)
         c.restoreState()
 
     return draw
@@ -854,10 +1211,20 @@ def build_pdf(blocks: list[dict[str, Any]], path: Path, title: str, footer: str,
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.stem}.{uuid.uuid4().hex}.tmp.pdf")
-    regular, _ = fonts()
     footer_text = _clean(footer)
     header = next((b for b in blocks if isinstance(b, dict) and b.get("type") == "header"), None)
+    token = _THEME.set(_theme_from(header))
+    try:
+        return _build(blocks, path, tmp, title, footer_text, header, max_pages)
+    finally:
+        _THEME.reset(token)
+
+
+def _build(blocks: list[dict[str, Any]], path: Path, tmp: Path, title: str, footer_text: str,
+           header: dict[str, Any] | None, max_pages: int | None) -> PdfResult:
+    regular, _ = fonts()
     head = _header_drawer(header)
+    sources = _clean((header or {}).get("sources") or "")
     has_cover = any(isinstance(b, dict) and b.get("type") == "cover" for b in blocks)
     marks: list[dict[str, Any]] = []
 
@@ -866,18 +1233,27 @@ def build_pdf(blocks: list[dict[str, Any]], path: Path, title: str, footer: str,
             head(c, doc)
         else:
             c.saveState()
-            c.setStrokeColor(BLUE)
+            c.setStrokeColor(theme().accent)
             c.setLineWidth(1.2)
             c.line(MARGIN, PAGE_H - 12 * mm, PAGE_W - MARGIN, PAGE_H - 12 * mm)
             c.setFont(regular, 7)
             c.setFillColor(MUTED)
             c.drawRightString(PAGE_W - MARGIN, 6 * mm, str(doc.page))
             c.restoreState()
-        if footer_text:
+        text = " · ".join(x for x in (f"Fonti: {sources}" if sources else "", footer_text) if x)
+        if text:
             c.saveState()
-            c.setFont(regular, 7)
-            c.setFillColor(MUTED)
-            c.drawString(MARGIN, 6 * mm, footer_text)
+            c.setStrokeColor(RULE)
+            c.setLineWidth(0.5)
+            c.line(MARGIN, 9 * mm, PAGE_W - MARGIN, 9 * mm)
+            face = _text_faces(text)[0]
+            size = 6.8
+            while size > 5.5 and pdfmetrics.stringWidth(text, face, size) > FRAME_W - 30 * mm:
+                size -= 0.2
+            c.setFont(face, size)
+            c.setFillColor(PAPER_MUTED)
+            c.drawString(MARGIN, 5.5 * mm, text)
+            _spaced(c, "TRAMA MATCH", PAGE_W - MARGIN, 5.5 * mm, 7, brand.PAPER_MUTED, right=True)
             c.restoreState()
 
     top = TOP if head else 18 * mm

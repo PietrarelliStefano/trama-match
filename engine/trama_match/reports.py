@@ -19,7 +19,7 @@ from typing import Any
 
 
 VERSION = 2
-SECTIONS = ("rosa", "overview", "dati", "formazioni", "inattive", "momenti")
+SECTIONS = ("rosa", "overview", "numeri", "dati", "formazioni", "inattive", "momenti")
 
 # Key moments (F10b): pictures kept next to report.json, flat in the folder (`delete` does not recurse).
 MAX_MOMENTS = 12
@@ -83,6 +83,8 @@ def normalize(doc: dict[str, Any]) -> dict[str, Any]:
     overview = out.get("overview") if isinstance(out.get("overview"), dict) else {}
     out["overview"] = {"formation": "", "slots": None, "injured": "", "suspended": "", "doubts": "", **overview}
     out["moments"] = _moments(out.get("moments"))
+    # R1 «Solo dati sicuri»: on unless the analyst turned it off.
+    out["safe_only"] = out.get("safe_only") is not False
     sections = out.get("sections") if isinstance(out.get("sections"), dict) else {}
     out["sections"] = {k: bool(sections.get(k, True)) for k in SECTIONS}
     # The written summary of version 1 becomes the comments of the blocks it spoke about.

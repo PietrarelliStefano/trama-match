@@ -21,6 +21,7 @@ MODEL = "claude-opus-5-5"
 SECTIONS = {
     "rosa": "La rosa: chi gioca di più, età, marcatori e tiratori.",
     "overview": "Sistema di gioco abituale, titolari e alternative, cambi di modulo.",
+    "numeri": "Risultati e numeri: forma, medie a partita contro gli avversari, quando segna e subisce, come nascono i gol.",
     "costruzione": "Costruzione dal basso: dove finisce il primo passaggio, lato preferito.",
     "ingressi_area": "Ingressi in area: da quali zone e in che modo (passaggio, conduzione, cross).",
     "cross": "Cross: da dove partono e dove arrivano.",

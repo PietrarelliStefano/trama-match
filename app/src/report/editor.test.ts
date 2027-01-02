@@ -45,11 +45,11 @@ describe("section status", () => {
     expect(sectionStatus("formazioni", input).state).toBe("todo");
   });
   it("complete with data and comments; a section left out of the PDF says so", () => {
-    const comments = Object.fromEntries(["rosa", "overview", "costruzione", "ingressi_area", "cross", "recuperi", "assetto", "progressione_concessa", "ingressi_concessi", "cross_concessi", "formazioni", "inattive_favore", "inattive_contro"].map((k) => [k, "x"]));
+    const comments = Object.fromEntries(["rosa", "overview", "numeri", "costruzione", "ingressi_area", "cross", "recuperi", "assetto", "progressione_concessa", "ingressi_concessi", "cross_concessi", "formazioni", "inattive_favore", "inattive_contro"].map((k) => [k, "x"]));
     const d = doc({ matches: [match({ sheet })], squad: [emptyRow("Svilar")], next, comments, cover: { season: "2026-27", coach: "Gasperini", color: "" }, notes: "nota" });
     const input = { doc: d, computed: computed(1), setPieces: { for: [table], against: [] } };
     const s = sectionStatuses(input);
-    expect(Object.values(s).map((x) => x.state)).toEqual(["ok", "ok", "ok", "ok", "ok", "ok", "ok", "none", "ok"]);
+    expect(Object.values(s).map((x) => x.state)).toEqual(["ok", "ok", "ok", "ok", "ok", "ok", "ok", "ok", "none", "ok"]);
     expect(s.rosa.text).toBe("1 giocatore");
     expect(sectionStatus("dati", { ...input, doc: { ...d, sections: { ...d.sections!, dati: false } } })).toEqual({ state: "off", text: "non nel PDF" });
     expect(sectionStatus("dati", { ...input, doc: { ...d, comments: { ...comments, cross: " " } } }).text).toBe("7 commenti su 8");

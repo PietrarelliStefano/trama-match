@@ -4,6 +4,7 @@
  */
 import type { ReportDoc, ReportSection, SetPieceItem } from "../api/types";
 import { COMMENT_BLOCKS, hasSetPieces, hasTeamData } from "./compose";
+import { teamNumbers } from "./numbers";
 import type { Computed } from "./compute";
 
 export type EditorSection = "setup" | "cover" | ReportSection | "note";
@@ -13,10 +14,11 @@ export const EDITOR_SECTIONS: { id: EditorSection; label: string; title: string;
   { id: "cover", label: "Copertina", title: "Copertina e prossima partita" },
   { id: "rosa", number: 1, label: "Rosa", title: "Rosa e statistiche" },
   { id: "overview", number: 2, label: "Overview", title: "Team overview" },
-  { id: "dati", number: 3, label: "Analisi dati", title: "Analisi dati" },
-  { id: "formazioni", number: 4, label: "Formazioni", title: "Formazioni schierate" },
-  { id: "inattive", number: 5, label: "Palle inattive", title: "Palle inattive" },
-  { id: "momenti", number: 6, label: "Momenti chiave", title: "Momenti chiave" },
+  { id: "numeri", number: 3, label: "Numeri", title: "Risultati e numeri" },
+  { id: "dati", number: 4, label: "Analisi dati", title: "Analisi dati" },
+  { id: "formazioni", number: 5, label: "Formazioni", title: "Formazioni schierate" },
+  { id: "inattive", number: 6, label: "Palle inattive", title: "Palle inattive" },
+  { id: "momenti", number: 7, label: "Momenti chiave", title: "Momenti chiave" },
   { id: "note", label: "Note", title: "Note dell'analista" },
 ];
 
@@ -77,6 +79,11 @@ export function sectionStatus(id: EditorSection, { doc, computed, setPieces }: S
       const sheets = doc.matches.some((m) => m.sheet);
       if (!sheets && !doc.overview?.slots?.length) return { state: "missing", text: "servono le formazioni" };
       return commentStatus(doc, "overview", STATE_LABEL.ok);
+    }
+    case "numeri": {
+      const n = teamNumbers(doc.matches);
+      if (!n.form.length) return { state: "missing", text: "nessuna partita giocata" };
+      return commentStatus(doc, "numeri", plural(n.form.length, "partita", "partite"));
     }
     case "dati": {
       if (!computed?.zones?.matches) return { state: "missing", text: "nessuna gara collegata" };

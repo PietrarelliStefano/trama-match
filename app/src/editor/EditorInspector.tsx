@@ -441,10 +441,18 @@ function ItemPanel(props: Props & { item: Item }) {
   return (
     <div className="ei">
       <div className="ei-head">
-        <span className="badge">{item.kind === "freeze" ? "Fermo immagine" : item.kind === "card" ? (item.lineup ? "Cartello formazione" : "Cartello") : "Clip"}</span>
+        <span className="badge">{item.kind === "freeze" ? "Fermo immagine" : item.kind === "card" ? (item.numbers ? "Cartello numeri" : item.lineup ? "Cartello formazione" : "Cartello") : "Clip"}</span>
         <span className="muted tabular">{formatTime(itemLength(item))}</span>
       </div>
-      {item.kind === "card" && item.lineup ? <><LineupFields card={item.lineup} {...props} /><StudioLookFields {...props} /></>
+      {item.kind === "card" && item.numbers ? <>
+        <label className="field">
+          <span>Intestazione</span>
+          <input id="ei-numbers-label" className="input" value={item.numbers.label} onChange={(e) => onItem({ numbers: { ...item.numbers!, label: e.target.value } })} />
+        </label>
+        <p className="muted ei-note">Risultati e medie vengono da ESPN, contati come nella pagina «Risultati e numeri» del report. Sono fissati nel cartello: per aggiornarli aggiungi un nuovo cartello «Numeri».</p>
+        <StudioLookFields {...props} />
+      </>
+      : item.kind === "card" && item.lineup ? <><LineupFields card={item.lineup} {...props} /><StudioLookFields {...props} /></>
       : item.kind === "card" && item.title ? <><TitleFields title={item.title} onItem={onItem} /><StudioLookFields {...props} /></> : (
       <label className="field">
         <span>Titolo</span>

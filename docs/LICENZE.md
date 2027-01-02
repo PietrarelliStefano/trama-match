@@ -52,6 +52,7 @@ Roboflow serve solo a etichettare e addestrare (regola in CLAUDE.md). Va control
 | React, React DOM | MIT | 🟢 |
 | lucide-react | ISC | 🟢 |
 | Inter, Barlow Condensed, JetBrains Mono (`@fontsource`) | SIL Open Font License 1.1 (i pacchetti `@fontsource` sono MIT, i font OFL) | 🟢 |
+| Inter, Archivo e Barlow Condensed nel PDF (`engine/trama_match/fonts/`, sottoinsiemi dei file originali) | SIL Open Font License 1.1 (testo in `fonts/OFL.txt`) | 🟢 |
 | DejaVu Sans (PDF, `engine/trama_match/fonts/`) | Licenza Bitstream Vera / DejaVu (libera, anche commerciale; la licenza è già nel repo) | 🟢 |
 | Vite, TypeScript, Vitest, ESLint (solo sviluppo) | MIT / Apache-2.0 | 🟢 (non distribuiti) |
 | `vendor/trama/` e `brand/trama-mark.svg` | Della suite Trama (nostra) | 🟢 |

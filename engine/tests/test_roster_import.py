@@ -176,4 +176,7 @@ def test_headers_volleys_and_free_kicks_are_goals():
     doc["keyEvents"] = [play("goal---header", "239", "Uno", 600), play("goal---free-kick", "112", "Due", 1200),
                         play("goal", "112", "Tre", 1800)]
     assert [g["player"] for g in espn.match_sheet(doc, "home")["goals"]] == ["Uno", "Due", "Tre"]
+    # R1 «come nascono i gol»: the kind of goal travels with it.
+    assert [g["how"] for g in espn.match_sheet(doc, "home")["goals"]] == ["testa", "punizione", ""]
+    assert espn.goal_how("penalty---scored") == "rigore" and espn.goal_how("own-goal") == "autogol"
     assert [e["kind"] for e in espn.match_events(doc, espn.home_team(doc))] == ["gol"] * 3

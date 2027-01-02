@@ -506,6 +506,8 @@ export interface ReportDoc {
   comments?: Record<string, string>;
   /** Set-piece tables and texts as edited; null = computed from the data. */
   set_pieces?: SetPieceDoc | null;
+  /** R1 «Solo dati sicuri»: on unless false; off, the blocks estimated from the video come back, labelled. */
+  safe_only?: boolean;
   /** Sections included in the PDF. */
   sections?: Record<ReportSection, boolean>;
   /**
@@ -515,7 +517,7 @@ export interface ReportDoc {
   moments?: ReportMoment[];
 }
 
-export type ReportSection = "rosa" | "overview" | "dati" | "formazioni" | "inattive" | "momenti";
+export type ReportSection = "rosa" | "overview" | "numeri" | "dati" | "formazioni" | "inattive" | "momenti";
 
 /** A freeze frame of a montage in the report: the picture, the top-down view at the same instant and what it says. */
 export interface ReportMoment {
@@ -657,7 +659,8 @@ export interface MatchSheet {
   players: SheetPlayer[];
   opponents: SheetPlayer[];
   subs: { minute: string; period: number; side: "" | TeamSide; in: string; out: string; seconds: number | null }[];
-  goals: { minute: string; player: string; side: "" | TeamSide; own: boolean; penalty: boolean }[];
+  /** `how`: «rigore», «autogol», «testa», «punizione» or "" (ESPN play type; missing in sheets read before R1). */
+  goals: { minute: string; player: string; side: "" | TeamSide; own: boolean; penalty: boolean; how?: string }[];
   /** Where it comes from: ESPN when not said, the project's roster («rosa») or written by the analyst («mano»). */
   source?: "rosa" | "mano";
   /** Changed by the analyst: loading from ESPN again leaves it as it is. */
@@ -743,9 +746,16 @@ type ReportBlockBody =
   | { type: "image"; src?: string; report_file?: string; caption?: string; width?: number; max_height?: number }
   | { type: "images"; items: { src: string; caption?: string }[]; width?: number; max_height?: number }
   | { type: "pagebreak" }
-  | { type: "header"; home: string; away: string; home_logo?: string; away_logo?: string; home_color?: string; away_color?: string; lines: string[] }
-  | { type: "cover"; title: string; matchday: string; season: string; competition: string; logo?: string; team: string; color: string; coach: string; when: string; stadium: string; sections: { label: string; color: string }[] }
-  | { type: "section"; text: string; color?: string }
+  /** R1: `accent` is the colour of the whole report (the video's), `on_accent` the ink on it, `background` the dark. */
+  | { type: "header"; home: string; away: string; home_logo?: string; away_logo?: string; home_color?: string; away_color?: string; lines: string[];
+      team?: string; logo?: string; subtitle?: string; next?: string; accent?: string; on_accent?: string; background?: string; sources?: string }
+  | { type: "cover"; title: string; matchday: string; season: string; competition: string; logo?: string; team: string; color: string; coach: string; when: string; stadium: string; next?: string; sections: { label: string; source?: string }[] }
+  | { type: "section"; text: string; number?: string; source?: string }
+  /** R1 «Risultati e numeri»: the last results, a row of big figures, team against opponents, grouped bars. */
+  | { type: "form"; items: { result: string; score: string; opponent: string; venue: string; date: string }[] }
+  | { type: "kpis"; items: { value: string; label: string }[] }
+  | { type: "compare"; team: string; opponents: string; rows: { label: string; team: string; opponents: string; a: number; b: number }[] }
+  | { type: "bars"; labels: string[]; series: { label: string; values: number[] }[] }
   | { type: "band"; text: string; color?: string; width?: number }
   | { type: "subheading"; text: string }
   /** `placeholder`: an empty comment shown in the preview only (A7), never in the exported PDF. */

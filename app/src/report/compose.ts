@@ -9,6 +9,9 @@ import { METRIC_INFO, METRICS } from "../ai/teamMetrics";
 import type { Computed } from "./compute";
 import { alwaysStarters, backLines, lineupRows, MIN_STARTERS, sourceLabel, starters } from "./sheets";
 import { SECTIONS, seasonOf } from "./model";
+import { BAND_LABELS, figure, hasNumbers, numbersFacts, teamNumbers } from "./numbers";
+import { safeOnly } from "./safe";
+import { lookFrom } from "../editor/theme";
 import { grid, lanes, sourceText, ATTACK_GRID, BOX_GRID, BUILD_GRID, type Collected } from "./zones";
 
 /** m:ss of a duration, rounded to the second before splitting (59.6 s is "1:00", never "0:60"). */
@@ -66,6 +69,7 @@ export function formationsText(list: string[]): string {
 export const COMMENT_BLOCKS: { id: string; label: string; section: (typeof SECTIONS)[number]["id"] }[] = [
   { id: "rosa", label: "Rosa", section: "rosa" },
   { id: "overview", label: "Team overview", section: "overview" },
+  { id: "numeri", label: "Risultati e numeri", section: "numeri" },
   { id: "costruzione", label: "Costruzione dal basso", section: "dati" },
   { id: "ingressi_area", label: "Ingressi in area", section: "dati" },
   { id: "cross", label: "Cross", section: "dati" },
@@ -176,10 +180,19 @@ const sideBySide = (left: ReportBlock[], right: ReportBlock[], widths: [number, 
 /** Matchday in words: "12ª Giornata". */
 export const matchdayText = (n: number | null | undefined, capital = true) => (n ? `${n}ª ${capital ? "Giornata" : "giornata"}` : "");
 
-/** Section title: "1 - La Rosa – 2026-27". */
+/** Section title as a «Regia» strip (R1): number, "LA ROSA – 2026-27", the source at the right. */
 function sectionTitle(id: ReportSection, number: number, suffix = ""): ReportBlock {
   const s = SECTIONS.find((x) => x.id === id)!;
-  return { type: "section", text: `${number} - ${s.title.toUpperCase()}${suffix ? ` – ${suffix}` : ""}`, color: s.color, ref: `section:${id}` };
+  return { type: "section", number: String(number), text: `${number} - ${s.title.toUpperCase()}${suffix ? ` – ${suffix}` : ""}`, source: `Fonte: ${s.source}`, ref: `section:${id}` };
+}
+
+/**
+ * The report's colours, the same as the video's banner and cards (R1): the team's colour made visible if too dark,
+ * the ink on it, a near-black with a hint of it for the cover and the header.
+ */
+export function reportLook(doc: ReportDoc): { accent: string; onAccent: string; background: string } {
+  const look = lookFrom("home", doc.cover?.color || doc.squad_info?.color || "#e6ad46", undefined, null);
+  return { accent: look.accent, onAccent: look.onAccent, background: look.background };
 }
 
 /** "Marcatori: 27° Hermoso (R), 30° a.g. Walukiewicz (R)…". */
@@ -223,6 +236,7 @@ export function printedSections({ doc, computed, images, setPieces }: Pick<Compo
     if (id === "dati") return hasTeamData(computed) || written(id);
     if (id === "inattive") return hasSetPieces(doc, setPieces) || !!images?.corner_left || !!images?.corner_right || written(id);
     if (id === "momenti") return !!doc.moments?.length;
+    if (id === "numeri") return hasNumbers(teamNumbers(doc.matches)) || written(id);
     return true;
   });
 }
@@ -243,7 +257,6 @@ function setPieceBlocks(items: SetPieceItem[], side: "for" | "against"): ReportB
         columns: ["", ...it.columns],
         widths: [0.46, ...it.columns.map(() => 0.54 / it.columns.length)],
         rows: rows.map((r) => [r.label, ...r.cells]),
-        shade: rows.map((r) => [null, ...r.cells.map(() => "#f6e3e3")]),
         bold: [1, 2, 3],
       });
     }
@@ -293,6 +306,8 @@ function composeBlocks({ doc, computed, images, setPieces, today }: ComposeInput
   const n = doc.next;
   const season = doc.cover?.season || seasonOf(n?.date || doc.until || today);
   const colour = doc.cover?.color || doc.squad_info?.color || "#123a5a";
+  const look = reportLook(doc);
+  const safe = safeOnly(doc);
   const coach = doc.cover?.coach || doc.squad_info?.coach || "";
   const out: ReportBlock[] = [];
   // Header band of every page: the next match, else the team alone.
@@ -301,14 +316,20 @@ function composeBlocks({ doc, computed, images, setPieces, today }: ComposeInput
     home: n ? n.home : doc.team, away: n ? n.away : "",
     ...(n ? { home_logo: images.home_logo, away_logo: images.away_logo, home_color: n.team_is_home ? colour : n.home_color || "", away_color: n.team_is_home ? n.away_color || "" : colour } : { home_logo: images.logo, home_color: colour }),
     lines: headerLines(doc),
+    team: doc.team, ...(images.logo ? { logo: images.logo } : {}),
+    subtitle: [doc.league || n?.competition || "", season ? `Stagione ${season}` : "", reportSpan(doc)].filter(Boolean).join(" · "),
+    next: n ? [`${n.home} – ${n.away}`, n.date ? shortDay(n.date) : "", n.time].filter(Boolean).join(" · ") : "",
+    accent: look.accent, on_accent: look.onAccent, background: look.background,
+    sources: reportSources(doc, safe),
   });
   out.push({
     type: "cover", ref: "section:cover", title: "Team Report", matchday: matchdayText(n?.matchday), season: season ? `Stagione ${season}` : "",
     competition: n?.competition || doc.league || "", ...(images.logo ? { logo: images.logo } : {}), team: doc.team, color: colour,
     coach: coach ? coach.replace(/(\S+)$/, (s) => s.toUpperCase()) : "",
-    when: n ? `${longDay(n.date)}${n.time ? ` – h.${n.time.replace(":", ".")}` : ""}` : "",
-    stadium: n ? [n.stadium ? `Stadio «${n.stadium}»` : "", n.city].filter(Boolean).join(", ") : "",
-    sections: SECTIONS.filter((s) => on(s.id)).map((s, k) => ({ label: `${k + 1} – ${s.label.toUpperCase()}`, color: s.color })),
+    when: n ? [n.date ? shortDay(n.date) : "", n.time].filter(Boolean).join(" · ") : "",
+    stadium: n ? [n.stadium, matchdayText(n.matchday, false)].filter(Boolean).join(" · ") : "",
+    next: n ? `${n.home} – ${n.away}` : "",
+    sections: SECTIONS.filter((s) => on(s.id)).map((s, k) => ({ label: `${k + 1} – ${s.label.toUpperCase()}`, source: s.source })),
   });
 
   // 1 · Squad and figures.
@@ -347,7 +368,10 @@ function composeBlocks({ doc, computed, images, setPieces, today }: ComposeInput
     if (absences.length) out.push({ type: "fields", ref: "field:overview:absences", items: absences });
   }
 
-  // 3 · Data analysis.
+  // 3 · Results and figures (R1): ESPN only.
+  if (on("numeri")) out.push({ type: "pagebreak" }, title("numeri"), ...numberBlocks(doc, comment(doc, "numeri")));
+
+  // 4 · Data analysis.
   const z = computed?.zones;
   if (on("dati")) {
     out.push({ type: "pagebreak" }, title("dati"));
@@ -376,7 +400,7 @@ function composeBlocks({ doc, computed, images, setPieces, today }: ComposeInput
     }
     const mt = computed?.metrics;
     if (mt) {
-      out.push({ type: "subheading", text: "Assetto medio (dalla pre-analisi)" });
+      out.push({ type: "subheading", text: "Assetto medio (stima dalla pre-analisi)" });
       out.push({
         type: "table", style: "model", size: 8.5,
         columns: ["Fase", ...METRICS.map((k) => `${METRIC_INFO[k].label.replace("–", " – ")} (m)`)],
@@ -415,7 +439,7 @@ function composeBlocks({ doc, computed, images, setPieces, today }: ComposeInput
       const hg = m.venue === "casa" ? m.goals_for : m.goals_against;
       const ag = m.venue === "casa" ? m.goals_against : m.goals_for;
       return [
-        { type: "section", text: `${sheet.home} – ${sheet.away}${hg != null && ag != null ? ` ${hg}-${ag}` : ""}`, color: "#c0262d" },
+        { type: "band", text: `${sheet.home} – ${sheet.away}${hg != null && ag != null ? ` ${hg}-${ag}` : ""}` },
         { type: "subheading", text: [`${doc.league || n?.competition || ""}${m.matchday ? ` – ${matchdayText(m.matchday, false)}` : ""} (${dateIt(m.date)})`, sheet.formation ? `S.d.g.: 1-${sheet.formation}${coachText}` : "senza distinta: giocatori senza nome, moduli letti dalla pre-analisi"].join(" - ") },
       ];
     };
@@ -545,7 +569,9 @@ function composeBlocks({ doc, computed, images, setPieces, today }: ComposeInput
         ...(contro.length ? [[{ type: "heading" as const, text: "CONTRO" }, ...contro]] : []),
       ];
       if (sides.length) out.push({ type: "columns", widths: sides.map(() => 1 / sides.length), border: true, items: sides });
-      out.push({ type: "note", text: "Numeri dalla pre-analisi sulle palle inattive taggate (media dei giocatori in area e al limite, marcatura letta dal movimento dei difensori) e dai tag; saltatori suggeriti dalle altezze della rosa. Tutto modificabile." });
+      out.push({ type: "note", text: safe && !doc.set_pieces
+        ? "Battitori dai giocatori indicati sui tag, rigoristi dai gol su rigore ESPN. Solo dati sicuri: i numeri stimati dalla pre-analisi (giocatori in area, marcatura) e i saltatori suggeriti dalle altezze restano fuori."
+        : "Numeri dalla pre-analisi sulle palle inattive taggate (media dei giocatori in area e al limite, marcatura letta dal movimento dei difensori) e dai tag; saltatori suggeriti dalle altezze della rosa: stime, tutto modificabile." });
     }
   }
   // 6 · Key moments (F10b): the freezes chosen in the Montaggio, two a page, a moment never split.
@@ -634,6 +660,89 @@ export function facts(doc: ReportDoc, computed: Computed | null): Record<string,
       : "nessuna partita collegata",
     assetto_medio_m: computed?.metrics?.values,
     palle_inattive: computed?.setPlays.plays.length ? { letti: computed.setPlays.plays.length, a_favore: computed.setPlays.plays.filter((p) => p.own).length } : undefined,
+    risultati_e_numeri: ((n) => (hasNumbers(n) ? numbersFacts(n) : undefined))(teamNumbers(doc.matches)),
     note_dell_analista: doc.notes || undefined,
   };
+}
+
+/** "ultime 5 partite fino al 18/12/2026". */
+function reportSpan(doc: ReportDoc): string {
+  const played = doc.matches.filter((m) => m.goals_for != null && m.goals_against != null);
+  if (!played.length) return "";
+  const last = played.map((m) => m.date).sort().at(-1) as string;
+  return `ultime ${played.length} partit${played.length === 1 ? "a" : "e"} fino al ${dateIt(last)}`;
+}
+
+/** "Mer 6 gen": the next match in the header, short. */
+function shortDay(iso: string): string {
+  const d = new Date(`${iso}T12:00:00Z`);
+  if (Number.isNaN(d.getTime())) return iso;
+  return `${DAYS[d.getUTCDay()].slice(0, 3)} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`;
+}
+
+/** The sources in the footer of every page: what the report is made of, said once. */
+function reportSources(doc: ReportDoc, safe: boolean): string {
+  const list = [...new Set([...(doc.sources ?? []), ...(doc.squad_info?.sources ?? [])])].filter(Boolean);
+  const own = doc.matches.some((m) => m.project_id) ? ["tag dell'analista"] : [];
+  return [...(list.length ? list : ["ESPN"]), ...own].join(", ") + (safe ? " · solo dati sicuri" : " · con stime dalla pre-analisi");
+}
+
+/** «Risultati e numeri» (R1): form, figures per match against the opponents, when and how the goals came. */
+export function numberBlocks(doc: ReportDoc, words: ReportBlock[]): ReportBlock[] {
+  const n = teamNumbers(doc.matches);
+  if (!hasNumbers(n)) return words;
+  const out: ReportBlock[] = [];
+  out.push({ type: "subheading", text: `Forma · ultime ${n.form.length}` });
+  out.push({
+    type: "form", ref: "section:numeri",
+    items: n.form.map((m) => ({ result: m.result || "", score: `${m.goals_for}–${m.goals_against}`, opponent: m.opponent.replace(/^AS /, ""), venue: m.venue === "casa" ? "C" : m.venue === "trasferta" ? "T" : "", date: dateIt(m.date).slice(0, 5) })),
+  });
+  const formations = doc.matches.map((m) => m.sheet?.formation || m.formation || "").filter(Boolean);
+  const top = formations.length ? formationsText(formations).split(",")[0].trim() : "";
+  out.push({
+    type: "kpis",
+    items: [
+      { value: String(n.points), label: `punti su ${n.form.length * 3}` },
+      { value: String(n.goalsFor), label: "gol fatti" },
+      { value: String(n.goalsAgainst), label: "gol subiti" },
+      ...(top ? [{ value: top.replace(/\s*\(.*$/, ""), label: `modulo${/\((\d+)\)/.exec(top) ? ` (${/\((\d+)\)/.exec(top)![1]} su ${formations.length})` : ""}` }] : []),
+    ],
+  });
+  const left: ReportBlock[] = [
+    { type: "subheading", text: "Media a partita" },
+    { type: "compare", team: doc.team, opponents: "Avversari", rows: n.comparisons.map((c) => ({ label: c.label, team: figure(c.team, c.decimals), opponents: figure(c.opponents, c.decimals), a: c.team, b: c.opponents })) },
+  ];
+  const right: ReportBlock[] = [];
+  if (n.bandMatches) {
+    right.push({ type: "subheading", text: "Gol per fascia di minuti" });
+    right.push({ type: "bars", labels: BAND_LABELS, series: [{ label: "Fatti", values: n.bands.map((b) => b.scored) }, { label: "Subiti", values: n.bands.map((b) => b.conceded) }] });
+    if (n.how.length) right.push({ type: "fields", items: [{ label: "Come nascono i gol", text: n.how.map((h) => `${h.label.toLowerCase()} ${h.count}`).join(", ") }] });
+    if (n.bandMatches < n.form.length) right.push({ type: "note", text: `Minuti dei gol letti in ${n.bandMatches} partite su ${n.form.length}.` });
+  }
+  if (n.scorers.length) {
+    right.push({ type: "subheading", text: "Marcatori" });
+    right.push({ type: "table", style: "plain", size: 8.5, columns: [], widths: [0.82, 0.18], align: ["left", "right"], rows: n.scorers.slice(0, 6).map((p) => [p.name, String(p.goals)]) });
+  }
+  out.push(...sideBySide(left, right, [0.55, 0.45]));
+  const rows = n.form.slice().reverse();
+  const byDate = new Map(doc.matches.map((m) => [m.date, m]));
+  const box = (m: ReportMatch | undefined, k: "possesso" | "tiri" | "tiri_in_porta" | "corner") => {
+    const a = m?.box_for?.[k];
+    const b = m?.box_against?.[k];
+    if (a == null) return "–";
+    return k === "possesso" ? `${Math.round(a)}%` : `${Math.round(a)}-${b == null ? "–" : Math.round(b)}`;
+  };
+  out.push({ type: "subheading", text: "Partita per partita" });
+  out.push({
+    type: "table", style: "model", size: 8.5,
+    columns: ["Data", "Avversario", "Ris.", "Modulo", "Poss.", "Tiri", "In porta", "Corner"],
+    widths: [0.1, 0.26, 0.1, 0.12, 0.1, 0.11, 0.11, 0.1], align: ["left", "left", "center", "center", "right", "right", "right", "right"],
+    rows: rows.map((f) => {
+      const m = byDate.get(f.date);
+      return [dateIt(f.date).slice(0, 5), `${f.opponent}${f.venue ? ` (${f.venue === "casa" ? "C" : "T"})` : ""}`, `${f.result} ${f.goals_for}-${f.goals_against}`.trim(), m?.sheet?.formation || m?.formation || "–", box(m, "possesso"), box(m, "tiri"), box(m, "tiri_in_porta"), box(m, "corner")];
+    }),
+  });
+  out.push(...words);
+  out.push({ type: "note", text: `Fonte: ESPN (risultati, statistiche di squadra, marcatori e minuti dei gol), ${doc.league || "campionato"}. Tiri e corner: squadra-avversari.` });
+  return out;
 }

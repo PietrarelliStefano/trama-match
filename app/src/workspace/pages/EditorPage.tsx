@@ -2,13 +2,15 @@ import { ChevronDown, CircleHelp, FilePlus2, ImageDown, Info, Pause, PenLine, Pl
 import { Icon } from "../../components/Icon";
 import { isConfirmed } from "../../analysis/tagging";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api } from "../../api/client";
+import { api, ApiError } from "../../api/client";
+import { numbersCard } from "../../editor/numbersCard";
+import { dayAfter } from "../../report/inputs";
 import type { Player, Project, TagEvent, Video } from "../../api/types";
 import { buildCodebook, type CodebookSettings } from "../../analysis/codebook";
 import { newId } from "../../analysis/tagging";
 import { Bin, binEntries, type BinEntry } from "../../editor/Bin";
 import { EditorHelp, EditorInspector, rememberedCredits } from "../../editor/EditorInspector";
-import { alphaAt, bannerFonts, GRAPHIC_LABELS, lineupAssets, titleAssets, pointsAt, rebase, sceneOf, settledAt, trackHandles } from "../../editor/graphics";
+import { alphaAt, bannerFonts, GRAPHIC_LABELS, lineupAssets, numbersAssets, titleAssets, pointsAt, rebase, sceneOf, settledAt, trackHandles } from "../../editor/graphics";
 import { GraphicBar } from "../../editor/GraphicBar";
 import { arrowAction, canNudge, offersFollow } from "../../editor/inspectorModel";
 import { studioLook } from "../../editor/theme";
@@ -16,7 +18,7 @@ import { cropFromTrack, FORMATS, isVertical, type Crop, type VideoFormat } from 
 import { lineupFromRoster, movePlayer } from "../../editor/lineupCard";
 import { shouldLoad, useGroundViews } from "../../editor/useGroundViews";
 import {
-  addGraphic, addGraphics, addItems, applyTheme, bannerInfos, cardIndex, playheadFor, newTitleCard, setBanner, clipFromEvent, clipFromVideo, connectMarkers, findGraphic, insertFreeze, isStale, layout, mergeTrack, moveGraphic, moveItem, newCard, newLineupCard, setLineup,
+  addGraphic, addGraphics, addItems, applyTheme, bannerInfos, cardIndex, playheadFor, newTitleCard, setBanner, clipFromEvent, clipFromVideo, connectMarkers, findGraphic, insertFreeze, isStale, layout, mergeTrack, moveGraphic, moveItem, newCard, newLineupCard, newNumbersCard, setLineup,
   keyframeCount, itemLength, setFormat, patchGraphic, removeGraphic, removeItem, removeWithGroup, setDuration, setGroupFill, splitAt, totalLength, trackClock, trimItem, updateGraphic, updateGraphics, updateItem, normalizeDoc, videoTime, type Graphic, type Item,
 } from "../../editor/model";
 import { SequenceTimeline } from "../../editor/SequenceTimeline";
@@ -41,6 +43,7 @@ import "../../editor/Editor.css";
 import { Select } from "../../components/Select";
 import { canDraw, drawingWhere, escapeStep } from "../../editor/drawMode";
 
+const errorText = (e: unknown) => (e instanceof ApiError ? e.message : String(e));
 
 /** Arrow keys on a slider or a list move that control, not the playhead. */
 function ownsArrows(target: EventTarget | null): boolean {
@@ -235,7 +238,8 @@ export function EditorPage({ project }: { project: Project }) {
   useEffect(() => {
     // The same for title cards; the crest shows up as soon as it is decoded.
     for (const it of seq.doc.items) {
-      if (it.kind === "card" && it.lineup) void lineupAssets(it.lineup, look);
+      if (it.kind === "card" && it.numbers) void numbersAssets(it.numbers, look);
+      else if (it.kind === "card" && it.lineup) void lineupAssets(it.lineup, look);
       else if (it.kind === "card" && it.title) void titleAssets(it.title, look);
     }
   }, [seq.doc.items, look]);
@@ -252,7 +256,7 @@ export function EditorPage({ project }: { project: Project }) {
   };
 
   /** A new card goes into the montage and under the playhead, selected: the viewer shows it while it is written. */
-  const insertCard = useCallback((card: Item, kind: "title" | "card" | "lineup", label: string) => {
+  const insertCard = useCallback((card: Item, kind: "title" | "card" | "lineup" | "numbers", label: string) => {
     const at = cardIndex(docRef.current, kind, getTime(), selectedItemId);
     seq.edit((doc) => addItems(doc, [card], at), { label });
     setCardMenu(false);
@@ -284,6 +288,27 @@ export function EditorPage({ project }: { project: Project }) {
     const card = newLineupCard(lineupOf(players));
     insertCard(card, "lineup", "Formazione");
   }, [insertCard, players, lineupOf]);
+
+  /** «Numeri»: the team's last matches up to this one, from ESPN, counted as the report counts them. */
+  const [numbersBusy, setNumbersBusy] = useState(false);
+  const addNumbers = useCallback(async () => {
+    const side = look.side;
+    const team = (side === "home" ? project.home_name : project.away_name) ?? "";
+    if (!project.espn_league || !team) return;
+    setNumbersBusy(true);
+    try {
+      const form = await api.teamForm(project.espn_league, team, project.match_date ? dayAfter(project.match_date) : undefined);
+      if (!form.matches.length) {
+        notify(`Nessuna partita giocata di ${form.team} in ${form.league_name}: cartello non aggiunto`);
+        return;
+      }
+      insertCard(newNumbersCard(numbersCard(form.matches, { side, team: form.team || team, competition: form.league_name })), "numbers", "Numeri");
+    } catch (e) {
+      notify(`Numeri non caricati: ${errorText(e)}`);
+    } finally {
+      setNumbersBusy(false);
+    }
+  }, [insertCard, look.side, project]);
 
   /** «Rileggi dalla rosa»: the roster may have been changed in Gara since this page was opened. */
   const resetLineup = useCallback(async (itemId: string) => {
@@ -731,6 +756,12 @@ export function EditorPage({ project }: { project: Project }) {
                     <span className="muted">{hasRoster
                       ? "Gli undici sul campo, panchina e allenatore, prima della clip alla testina"
                       : "Questa squadra non ha ancora una rosa (si importa in Prepara): undici vuoto da scrivere a mano"}</span>
+                  </button>
+                  <button id="editor-numbers" role="menuitem" onClick={() => void addNumbers()} disabled={!project.espn_league || numbersBusy}>
+                    <b>Numeri</b>
+                    <span className="muted">{project.espn_league
+                      ? (numbersBusy ? "Carico le partite da ESPN…" : "Ultimi risultati e medie contro gli avversari, da ESPN, come nel report")
+                      : "Serve la partita riconosciuta su ESPN (Prepara › Partita e rose)"}</span>
                   </button>
                 </div>
               )}

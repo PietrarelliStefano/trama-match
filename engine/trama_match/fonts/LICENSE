@@ -2,6 +2,11 @@ Archivo (Archivo_700Bold.ttf) and Barlow Condensed (BarlowCondensed_700Bold.ttf)
 report (identity 3.0 of the Trama suite), copied from the suite's packages/tokens/fonts/pdf (Latin-1 subset; letters
 outside it fall back to DejaVu Sans). SIL Open Font License 1.1, text in OFL.txt.
 
+Inter (Inter_Regular.ttf, Inter_SemiBold.ttf), https://rsms.me/inter/, release 4.1: body text of the PDF report
+(R1), subset to Latin-1, Latin Extended-A and punctuation; letters outside it fall back to DejaVu Sans. Barlow
+Condensed ExtraBold (BarlowCondensed_800ExtraBold.ttf): the figures of the PDF, converted from the @fontsource
+package (latin subset). Both under the SIL Open Font License 1.1, text in OFL.txt.
+
 DejaVu Sans (DejaVuSans.ttf, DejaVuSans-Bold.ttf), https://dejavu-fonts.github.io/
 Used by trama_match/report_pdf.py for the PDF report (full Latin Extended: ć č ğ ł ș …).
 

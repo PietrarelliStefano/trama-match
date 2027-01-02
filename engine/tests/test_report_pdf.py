@@ -34,11 +34,13 @@ def _long_report() -> list[dict]:
 
 def test_bundled_font_has_the_latin_extended_letters():
     regular, bold = report_pdf.fonts()
-    assert regular == report_pdf.FONT and bold == report_pdf.FONT_BOLD   # not the Helvetica fallback
-    for name in (regular, bold):
-        face = report_pdf.pdfmetrics.getFont(name).face
-        missing = [ch for n in NAMES for ch in n if ord(ch) not in face.charToGlyph]
-        assert missing == []
+    # R1: Inter for the text, as the video; DejaVu for a text with a letter Inter lacks (never Helvetica).
+    assert regular == report_pdf.TEXT and bold == report_pdf.TEXT_BOLD
+    for n in NAMES:
+        for name in report_pdf._text_faces(n):
+            face = report_pdf.pdfmetrics.getFont(name).face
+            assert [ch for ch in n if ord(ch) not in face.charToGlyph] == []
+    assert report_pdf._text_faces("Dumitrescu Ștefan")[0] == report_pdf.FONT
     assert (report_pdf.FONTS_DIR / "LICENSE").is_file()
     assert report_pdf._clean("Vlahović ≥ 3") == "Vlahović ≥ 3"
     assert report_pdf._clean("chiave \U0001d11e") == "chiave ?"   # a character the font lacks
@@ -50,7 +52,7 @@ def test_unicode_names_are_written_with_the_embedded_font(tmp_path):
               {"type": "bullets", "items": [f"{NAMES[0]} segna di testa"]}]
     path = report_pdf.build(blocks, tmp_path / "nomi.pdf", "Report " + NAMES[0], "MatchMind · " + NAMES[2])
     raw = path.read_bytes()
-    assert b"DejaVuSans" in raw and b"/Helvetica" not in raw
+    assert b"Inter" in raw and b"/Helvetica" not in raw
     if shutil.which("pdftotext"):
         text = subprocess.run(["pdftotext", str(path), "-"], capture_output=True, text=True, check=True).stdout
         for n in NAMES:
@@ -64,7 +66,7 @@ def test_no_shrinking_any_more_and_shared_styles_untouched(tmp_path):
     # The team report has no page limit: a limit only gives a warning, the layout is the same.
     assert free.pages == limited.pages > 3 and free.warning is None and "pagine" in limited.warning
     assert report_pdf.page_count(free.path) == free.pages
-    assert report_pdf.STYLES["paragraph"].fontSize == report_pdf._make_styles()["paragraph"].fontSize == 8.55
+    assert report_pdf.STYLES["paragraph"].fontSize == report_pdf._make_styles()["paragraph"].fontSize == 8.93
     assert report_pdf.build(blocks[:3], tmp_path / "p.pdf", "R", "M") == tmp_path / "p.pdf"
     assert not list(tmp_path.glob("*.tmp.pdf")) and not list(tmp_path.glob(".*.tmp.pdf"))
 
@@ -136,7 +138,7 @@ def test_titles_never_stay_alone_at_the_foot_of_a_page(tmp_path):
     pages = _text_pages(result.path)
     assert result.pages == 2
     assert "ANALISI DATI" not in pages[0] and "Fase offensiva" not in pages[0] and "Costruzione" not in pages[0]
-    assert "ANALISI DATI" in pages[1] and "Costruzione dal basso" in pages[1]
+    assert "ANALISI DATI" in pages[1] and "COSTRUZIONE DAL BASSO" in pages[1]
 
 
 def test_picture_height_limit_and_real_arrow(tmp_path):
@@ -152,8 +154,10 @@ def test_picture_height_limit_and_real_arrow(tmp_path):
     assert report_pdf.STYLES["note"].fontSize >= 7 and report_pdf.STYLES["caption"].fontSize >= 7
 
 
-def test_header_graphite_band_with_the_teams_colours_under_it(tmp_path):
-    header = {"type": "header", "home": "Parma", "away": "AS Roma", "home_color": "#f5d400", "away_color": "#990a2c",
+def test_header_is_the_video_banner_in_the_reports_colour(tmp_path):
+    # R1: colour block at the left, the dark bar, a thin bar in the colour under it (as the video's banner).
+    header = {"type": "header", "home": "Parma", "away": "AS Roma", "team": "Parma", "accent": "#f5d400",
+              "background": "#0e1216", "next": "Parma – AS Roma · 21 nov · 18:00",
               "lines": ["Stagione 2026-27 · Serie A – 12ª giornata", "Sabato 21 novembre 2026 – h.18.00"]}
     result = report_pdf.build_pdf([header, {"type": "paragraph", "text": "Testo"}], tmp_path / "b.pdf", "Report", "")
     if not shutil.which("pdftoppm"):
@@ -161,16 +165,20 @@ def test_header_graphite_band_with_the_teams_colours_under_it(tmp_path):
     subprocess.run(["pdftoppm", "-r", "50", "-png", "-singlefile", str(result.path), str(tmp_path / "b")], check=True)
     im = PILImage.open(tmp_path / "b.png").convert("RGB")
     w, _ = im.size
-    # 8 mm from the top: the graphite of the suite's frame (BRAND e1), the same under both names.
+    yellow = lambda p: abs(p[0] - 0xF5) < 14 and abs(p[1] - 0xD4) < 14 and p[2] < 40  # noqa: E731
     y = int(8 / 25.4 * 50)
-    for x in (0.25, 0.75):
-        assert all(abs(v - 0x12) < 10 for v in im.getpixel((int(w * x), y)))
-    # Just under the band (25 mm + half of the 1.6 mm bar): the two teams' colours, solid.
-    y = int(25.8 / 25.4 * 50)
-    left, right = im.getpixel((int(w * 0.25), y)), im.getpixel((int(w * 0.75), y))
-    assert abs(left[0] - 0xF5) < 12 and abs(left[1] - 0xD4) < 12 and left[2] < 40      # solid yellow, not a tint
-    assert abs(right[0] - 0x99) < 12 and right[1] < 40 and abs(right[2] - 0x2C) < 12   # solid red
-    assert "Parma" in "".join(_text_pages(result.path))
+    assert yellow(im.getpixel((2, y))) and yellow(im.getpixel((w - 3, y)))           # the two colour blocks
+    assert all(v < 0x20 for v in im.getpixel((int(w * 0.45), y)))                     # the dark bar
+    assert yellow(im.getpixel((int(w * 0.5), int(16.6 / 25.4 * 50))))                 # the bar under it
+    text = "".join(_text_pages(result.path))
+    assert "PARMA" in text and "PROSSIMA PARTITA" in text
+
+
+def test_theme_falls_back_to_the_home_colour_and_picks_a_readable_ink():
+    th = report_pdf._theme_from({"home_color": "#f5d400"})
+    assert report_pdf._hex(th.accent) == "#F5D400" and report_pdf._hex(th.on_accent) == report_pdf.brand.CARD_PHASE_INK
+    assert report_pdf._hex(report_pdf._theme_from({"accent": "#123a5a"}).on_accent) == "#FFFFFF"
+    assert report_pdf._hex(report_pdf._theme_from(None).accent) == report_pdf.NEUTRAL_ACCENT
 
 
 def test_marks_say_where_the_blocks_with_a_ref_were_drawn(tmp_path):
@@ -238,7 +246,7 @@ def test_cover_and_header_titles_in_archivo_and_barlow_with_a_fallback(tmp_path)
     ]
     result = report_pdf.build_pdf(blocks, tmp_path / "c.pdf", "Report", "")
     raw = result.path.read_bytes()
-    assert b"Archivo" in raw and b"BarlowCondensed" in raw
+    assert b"BarlowCondensed" in raw
     text = "".join(_text_pages(result.path))
-    assert "Beşiktaş" in text and "Team Report" in text
+    assert "BEŞIKTAŞ" in text and "TEAM REPORT" in text
     assert report_pdf._numbered("1 - ROSA") == ("1", "ROSA") and report_pdf._numbered("ROSA") == ("", "ROSA")

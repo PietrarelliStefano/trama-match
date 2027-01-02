@@ -461,11 +461,11 @@ Idea presa da un report professionale visto dall'analista (28/12/2026): pagine c
   - Schermate: la finestra «Aggiungi al report…», il pannello del momento e una pagina con due momenti, in `docs/screenshots/f10`.
 - **Fuori da questo blocco** (dopo l'esame, se servono): le frecce e le zone del fermo ridisegnate sulla vista dall'alto (le grafiche «sul campo» sono già in metri), un momento aggiunto da Analisi senza passare dal Montaggio, «Rifai la vista dall'alto» su un momento già salvato, e i testi dei momenti scritti da Claude guardando l'immagine.
 
-#### 3.5ter Report e video con la stessa identità, solo dati sicuri (R1, gennaio 2027, proposta)
+#### 3.5ter Report e video con la stessa identità, solo dati sicuri (R1, gennaio 2027, approvata dall'analista il 2/1/2027)
 
 Richiesta dell'analista (2/1/2027): «migliorare l'estetica del report pdf e la completezza di dati, tenendo solo le cose sicure. voglio che graficamente il video che generiamo e il report siano coerenti e di impatto». Pagine di esempio con i dati veri ESPN della Lazio in `docs/screenshots/r1/` (copertina, «Risultati e numeri», «Formazioni», cartello «Numeri» del video, banner del video, più `report-esempio.pdf`): i numeri delle sezioni negli esempi sono indicativi.
 
-**Come leggo «solo le cose sicure»** (da confermare): nel PDF entra solo ciò che viene da una fonte ufficiale (ESPN: risultati, distinte, cambi, minuti, marcatori, cartellini, statistiche di squadra) o da una decisione dell'analista (tag confermati, battitori indicati sui tag, testi scritti o accettati, momenti scelti). Resta fuori ciò che il programma stima dal video senza che l'analista lo abbia controllato.
+**Come leggo «solo le cose sicure»** (confermato dall'analista): nel PDF entra solo ciò che viene da una fonte ufficiale (ESPN: risultati, distinte, cambi, minuti, marcatori, cartellini, statistiche di squadra) o da una decisione dell'analista (tag confermati, battitori indicati sui tag, testi scritti o accettati, momenti scelti). Resta fuori ciò che il programma stima dal video senza che l'analista lo abbia controllato.
 
 **Cosa entra, cosa esce, da quale fonte**
 
@@ -491,7 +491,7 @@ Interruttore per report «Solo dati sicuri», **acceso di base**: spento, tornan
 
 **Stile comune a report e video** (linguaggio «Regia», lo stesso dei cartelli e del banner di oggi)
 - Un solo colore della squadra per tutto: lo stesso `StudioLook` del montaggio (colore ESPN della squadra, reso visibile se troppo scuro; stemma ESPN). Nel report sparisce l'arcobaleno delle sezioni (rosso, arancio, giallo, verde, blu, viola) e il blu fisso `#1d9bd7` delle fasce. Su carta il colore della squadra fa solo da riempimento (con l'inchiostro scuro sopra se è chiaro), mai da testo.
-- Grafite `#111213` / `#1F2023` e scuro della squadra (`darkFrom`) come nel video; carta bianca per le pagine interne; campo Trama scuro `#14281A` per tutti i campi, compresa la vista dall'alto dei momenti (oggi verde acceso).
+- Grafite `#111213` / `#1F2023` e scuro della squadra (`darkFrom`) come nel video; carta bianca per le pagine interne; campo Trama scuro `#14281A` per tutti i campi (la vista dall'alto dei momenti lo usa già).
 - Caratteri: Barlow Condensed in maiuscolo spaziato per titoli, etichette e numeri grandi (come banner e cartelli); Inter per il testo (al posto di DejaVu, che resta solo per le lettere che mancano). Si aggiungono i TTF di Inter 400/600 e Barlow Condensed 800 (licenza OFL) in `engine/trama_match/fonts/`.
 - **Intestazione di pagina = il banner del video in piccolo**: blocco colore con lo stemma a sinistra, barra scura con squadra e «ultime 5 partite fino al…», prossima partita, blocco colore col numero di pagina a destra, filo colore sotto.
 - **Titolo di sezione = striscia «Regia»**: numero sul blocco colore, nome sulla barra grafite, fonte a destra («FONTE ESPN», «TAG CONFERMATI»).
@@ -500,7 +500,7 @@ Interruttore per report «Solo dati sicuri», **acceso di base**: spento, tornan
 
 **Video**
 - Banner, cartello titolo e cartello formazione restano come sono (sono già la base dello stile): cambia solo che prendono lo stesso colore e stemma del report della squadra.
-- **Nuovo cartello «Numeri»** (pulsante accanto a «Titolo» e «Formazione»): forma delle ultime 5, punti, gol fatti e subiti, sette medie a confronto con gli avversari, fonte in basso. Stessi numeri e stesso calcolo della pagina «Risultati e numeri» del report (una funzione sola), disponibile in 16:9, 9:16 e 1:1 come gli altri cartelli. È un'istantanea: i numeri restano quelli del giorno in cui si crea.
+- **Nuovo cartello «Numeri»** (voce del menu «Cartello», accanto a «Titolo» e «Formazione»; serve la partita riconosciuta su ESPN): forma delle ultime 5 fino alla data della gara, punti, gol fatti e subiti, cinque medie a confronto con gli avversari (possesso, tiri, tiri in porta, corner, passaggi riusciti %), fonte in basso. Si cambia solo l'intestazione. Stessi numeri e stesso calcolo della pagina «Risultati e numeri» del report (una funzione sola), disponibile in 16:9, 9:16 e 1:1 come gli altri cartelli. È un'istantanea: i numeri restano quelli del giorno in cui si crea.
 
 **Come si fa (in breve)**
 - Motore: `report_pdf.py` (intestazione, striscia di sezione, tabelle, commenti, copertina, piè di pagina con fonte; colori dal tema del report invece delle costanti blu), `brand.py` invariato, font nuovi.
@@ -509,6 +509,8 @@ Interruttore per report «Solo dati sicuri», **acceso di base**: spento, tornan
 **Accettazione**
 - Test: con «Solo dati sicuri» nessun blocco stimato nel PDF (mappe da pre-analisi, assetto medio, formazioni dal tracking, saltatori e marcature calcolati); spento, tornano con l'etichetta. Calcolo dei numeri contro due gare ESPN vere in cache (medie, fasce, tipi di gol). Il cartello «Numeri» dà gli stessi valori della pagina. Un report vecchio si apre (tema e interruttore arrivano di base).
 - Istantanee dei blocchi e dei cartelli aggiornate; schermate prima/dopo del PDF e del cartello in `docs/screenshots/r1/`.
+
+**Com'è stato fatto** (2/1/2027): numeri in `report/numbers.ts` (`teamNumbers`, fasce e tipi di gol solo sulle gare la cui distinta ESPN ha tutti i gol del risultato), filtro dei dati sicuri in `report/safe.ts` (`safeComputed`, `safeSetPieces`; le mappe sicure sono `Computed.zonesSafe`, solo tag), tipo di gol ESPN in `espn.goal_how`, cartello in `editor/numbersCard.ts` + `graphics.drawNumbersCard`. Claude riceve i numeri della sezione (`facts.risultati_e_numeri`) e, in modo sicuro, solo ciò che il PDF stampa.
 
 **Fuori da questo blocco**: xG e PPDA di Understat (sono stime di un modello esterno), classifica del campionato, confronto con la media del campionato.
 

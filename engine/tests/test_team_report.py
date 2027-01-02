@@ -130,11 +130,11 @@ def test_pdf_with_every_block_type_more_than_three_pages_fonts_embedded(tmp_path
     res = report_pdf.build_pdf(_all_blocks(), tmp_path / "team.pdf", "Team Report AS Roma", "MatchMind · Team Report")
     assert res.pages > 3 and res.warning is None and report_pdf.page_count(res.path) == res.pages
     raw = res.path.read_bytes()
-    assert b"DejaVuSans" in raw and b"/Helvetica" not in raw
+    assert b"Inter" in raw and b"/Helvetica" not in raw
     assert res.path.stat().st_size < 2_000_000
     if shutil.which("pdftotext"):
         text = subprocess.run(["pdftotext", str(res.path), "-"], capture_output=True, text=True, check=True).stdout
-        for n in ("Vlahović", "Çalhanoğlu", "Łukasz", "Ștefan", "Dvořák", "Team Report", "Allenatore: Gian Piero GASPERINI", "PALLE INATTIVE"):
+        for n in ("Vlahović", "Çalhanoğlu", "Łukasz", "Ștefan", "Dvořák", "TEAM REPORT", "ALLENATORE", "GIAN PIERO GASPERINI", "PALLE INATTIVE"):
             assert n in text
         # The header band is on every page but the cover.
         assert text.count("Stagione 2026-27 · Serie A") == res.pages - 1
