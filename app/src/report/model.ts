@@ -6,13 +6,15 @@ import type { ReportDoc, ReportMoment, ReportSection, SquadRow } from "../api/ty
 
 export const REPORT_VERSION = 2;
 
-export const SECTIONS: { id: ReportSection; number: number; label: string; title: string; color: string }[] = [
-  { id: "rosa", number: 1, label: "Rosa e statistiche", title: "La Rosa", color: "#e8231f" },
-  { id: "overview", number: 2, label: "Team overview", title: "Team overview", color: "#e46c0a" },
-  { id: "dati", number: 3, label: "Analisi dati", title: "Analisi dati", color: "#d4ac0d" },
-  { id: "formazioni", number: 4, label: "Formazioni schierate", title: "Formazioni schierate", color: "#1fa04a" },
-  { id: "inattive", number: 5, label: "Palle inattive", title: "Palle inattive", color: "#2a9fd8" },
-  { id: "momenti", number: 6, label: "Momenti chiave", title: "Momenti chiave", color: "#7d3c98" },
+/** The sections in the PDF's order. R1: one colour for all (the team's), so no colour of their own here. */
+export const SECTIONS: { id: ReportSection; number: number; label: string; title: string; source: string }[] = [
+  { id: "rosa", number: 1, label: "Rosa e statistiche", title: "La rosa", source: "ESPN" },
+  { id: "overview", number: 2, label: "Team overview", title: "Team overview", source: "ESPN e analista" },
+  { id: "numeri", number: 3, label: "Risultati e numeri", title: "Risultati e numeri", source: "ESPN" },
+  { id: "dati", number: 4, label: "Analisi dati", title: "Analisi dati", source: "Tag confermati" },
+  { id: "formazioni", number: 5, label: "Formazioni schierate", title: "Formazioni", source: "ESPN" },
+  { id: "inattive", number: 6, label: "Palle inattive", title: "Palle inattive", source: "Tag ed ESPN" },
+  { id: "momenti", number: 7, label: "Momenti chiave", title: "Momenti chiave", source: "Scelti dall'analista" },
 ];
 
 /** At most this many key moments in a report (F10b), as reports.MAX_MOMENTS. */
@@ -84,6 +86,7 @@ export function normalizeDoc(raw: ReportDoc): ReportDoc {
   }
   doc.comments = comments;
   doc.set_pieces = doc.set_pieces ?? null;
+  doc.safe_only = doc.safe_only !== false;
   doc.moments = normalizeMoments(doc.moments);
   const sections = isObj(doc.sections) ? (doc.sections as Record<string, unknown>) : {};
   doc.sections = Object.fromEntries(SECTIONS.map((s) => [s.id, sections[s.id] !== false])) as Record<ReportSection, boolean>;

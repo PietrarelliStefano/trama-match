@@ -1,5 +1,5 @@
 /** Turns a sequence into the render plan the engine executes. */
-import { bannerFonts, drawAll, drawBanner, drawCard, inLayer, lensAt, lineupAssets, sceneOf, stateKey, titleAssets, type CutWindow, type Layer, type Scene } from "./graphics";
+import { bannerFonts, drawAll, drawBanner, drawCard, inLayer, lensAt, lineupAssets, numbersAssets, sceneOf, stateKey, titleAssets, type CutWindow, type Layer, type Scene } from "./graphics";
 import type { GroundView } from "./ground";
 import type { StudioLook } from "./theme";
 import { drawnGraphics, itemLength, trackClock, videoTime, type BannerInfo, type Graphic, type Item } from "./model";
@@ -223,7 +223,8 @@ export function canvasRenderer(
   const full = make(width, height);
   const cut = isVertical(format) ? make(outputSize(format, height).width, outputSize(format, height).height) : full;
   return async (item, local, layer) => {
-    if (item.kind === "card" && item.lineup && layer !== "under") await lineupAssets(item.lineup, look);
+    if (item.kind === "card" && item.numbers && layer !== "under") await numbersAssets(item.numbers, look);
+    else if (item.kind === "card" && item.lineup && layer !== "under") await lineupAssets(item.lineup, look);
     else if (item.kind === "card" && item.title && layer !== "under") await titleAssets(item.title, look);
     const canvas = item.kind === "card" || layer === "post" ? cut : full;
     const [w, h] = [canvas.width, canvas.height];

@@ -338,6 +338,12 @@ describe("analisi dati (zone)", () => {
     expect(c.shapes.p1.analysed).toBe(true);
     expect(c.metrics?.values.in.line).toBeGreaterThan(0);
     expect(c.zones.matches).toBe(1);
+    // R1: the same maps from the confirmed tags only, never more episodes than with the pre-analysis.
+    expect(c.zonesSafe?.matches).toBe(1);
+    for (const k of ["buildUp", "entries", "crosses", "recoveries", "progression"] as const) {
+      expect(c.zonesSafe!.team[k].ai).toBe(0);
+      expect(c.zonesSafe!.team[k].items.length).toBeLessThanOrEqual(c.zones.team[k].items.length);
+    }
     expect(JSON.parse(JSON.stringify(c)).zones.matches).toBe(1);   // plain data: crosses the worker boundary
     // Tracking without an ESPN sheet (open data, anonymous teams): shapes without names, formations from the data.
     const anon = computeReport([{ ...m, sheet: null }]).shapes.p1;
@@ -345,9 +351,11 @@ describe("analisi dati (zone)", () => {
     expect(anon.stretches[0].fp?.players.every((p) => p.name === "")).toBe(true);
     const d = doc({ matches: [{ date: "2026-11-14", opponent: "Team B", venue: "casa", goals_for: null, goals_against: null, result: "", project_id: "p1", side: "home" }] });
     const bs = blocks({ doc: d, computed: { ...c, shapes: { p1: anon } }, images: {}, setPieces: null, today: "2026-11-14" });
-    expect(bs.some((b) => b.type === "section" && b.text.startsWith("AS Roma – Team B"))).toBe(true);
+    expect(bs.some((b) => b.type === "band" && b.text.startsWith("AS Roma – Team B"))).toBe(true);
   });
 });
+
+type ComposeInputPieces = Parameters<typeof blocks>[0]["setPieces"];
 
 describe("palle inattive", () => {
   const plays: SetPlay[] = [
@@ -439,13 +447,14 @@ describe("composizione dei blocchi", () => {
     expect(types(bs).slice(0, 3)).toEqual(["header", "cover", "section"]);
     const cover = bs[1] as Extract<ReportBlock, { type: "cover" }>;
     expect(cover).toMatchObject({ matchday: "12ª Giornata", season: "Stagione 2026-27", team: "AS Roma", competition: "Serie A" });
-    expect(cover.when).toBe("Sabato 21 novembre 2026 – h.18.00");
-    expect(cover.sections.map((s) => s.label)).toEqual(["1 – ROSA E STATISTICHE", "2 – TEAM OVERVIEW", "3 – FORMAZIONI SCHIERATE"]);
+    expect(cover.when).toBe("Sab 21 nov · 18:00");
+    expect(cover.sections.map((s) => s.label)).toEqual(["1 – ROSA E STATISTICHE", "2 – TEAM OVERVIEW", "3 – RISULTATI E NUMERI", "4 – FORMAZIONI SCHIERATE"]);
     const sections = flat(bs).filter((b): b is Extract<ReportBlock, { type: "section" }> => b.type === "section").map((b) => b.text);
     expect(sections[0]).toBe("1 - LA ROSA – 2026-27");
-    expect(sections).toContain("3 - FORMAZIONI SCHIERATE");
+    expect(sections).toContain("3 - RISULTATI E NUMERI");
+    expect(sections).toContain("4 - FORMAZIONI");
     expect(sections.some((s) => s.includes("ANALISI DATI"))).toBe(false);
-    expect(sections).toContain("AS Roma – Genoa 2-1");
+    expect(flat(bs).some((b) => b.type === "band" && b.text === "AS Roma – Genoa 2-1")).toBe(true);
     expect(flat(bs).some((b) => b.type === "fields" && b.items.some((f) => f.label === "Marcatori" && f.text.includes("Dovbyk")))).toBe(true);
     // Substitutions with a real arrow.
     expect(flat(bs).some((b) => b.type === "fields" && b.items.some((f) => f.label === "Cambi" && f.text.includes("Shomurodov → Dovbyk")))).toBe(true);
@@ -457,13 +466,27 @@ describe("composizione dei blocchi", () => {
     expect(bs.some((b) => b.type === "columns" && JSON.stringify(b).includes("formazione iniziale ESPN"))).toBe(true);
   });
 
+  it("palle inattive corte: seguono l'ultima gara se c'è spazio, lunghe su una pagina nuova", () => {
+    const d = doc({ comments: {} });
+    const penalty = { for: [{ kind: "text" as const, id: "penalties", title: "Rigoristi", text: "10 ZACCAGNI" }], against: [] };
+    const breakBefore = (setPieces: ComposeInputPieces, images = {}) => {
+      const bs = blocks({ doc: { ...d, set_pieces: setPieces }, computed: null, images, setPieces, today: "2026-11-14" });
+      const at = bs.findIndex((b) => b.type === "section" && /PALLE INATTIVE/.test(b.text));
+      return bs[at - 1];
+    };
+    expect(breakBefore(penalty)).toEqual({ type: "pagebreak", room: 90 });
+    const many = { for: Array.from({ length: 7 }, (_, i) => ({ ...penalty.for[0], id: `t${i}` })), against: [] };
+    expect(breakBefore(many)).toEqual({ type: "pagebreak" });
+    expect(breakBefore(penalty, { corner_left: "data:x" })).toEqual({ type: "pagebreak" });
+  });
+
   it("niente riquadri vuoti: sezioni, mappe, righe e campi senza dati restano fuori", () => {
     const d = doc({ overview: { ...doc().overview!, injured: "", suspended: "", doubts: "Dybala" }, comments: {} });
     const zero = { kind: "table" as const, id: "corner_against", title: "CORNER", columns: ["Da sinistra"], rows: [{ label: "A UOMO", cells: [""] }, { label: "LETTI", cells: ["0"] }] };
     const some = { ...zero, id: "corner", title: "Corner a favore", rows: [{ label: "A UOMO", cells: [" "] }, { label: "LETTI", cells: ["3"] }] };
     const only = { for: [{ kind: "text" as const, id: "jumpers", title: "Saltatori", text: "5 NDICKA (192)" }], against: [zero] };
     // The suggested jumpers alone do not make a section; written by the analyst, they do.
-    expect(printedSections({ doc: d, computed: null, setPieces: only })).toEqual(["rosa", "overview", "formazioni"]);
+    expect(printedSections({ doc: d, computed: null, setPieces: only })).toEqual(["rosa", "overview", "numeri", "formazioni"]);
     expect(printedSections({ doc: { ...d, set_pieces: only }, computed: null, setPieces: only })).toContain("inattive");
     expect(printedSections({ doc: { ...d, comments: { cross: "Tanti cross da destra." } }, computed: null, setPieces: null })).toContain("dati");
     const bs = flat(blocks({ doc: d, computed: null, images: {}, setPieces: { for: [some], against: [zero] }, today: "2026-11-14" }));
@@ -477,7 +500,7 @@ describe("composizione dei blocchi", () => {
   });
 
   it("le sezioni tolte non entrano; commenti sotto i blocchi", () => {
-    const d = doc({ sections: { rosa: true, overview: false, dati: false, formazioni: false, inattive: false, momenti: false }, comments: { rosa: "Rosa giovane." } });
+    const d = doc({ sections: { rosa: true, overview: false, numeri: false, dati: false, formazioni: false, inattive: false, momenti: false }, comments: { rosa: "Rosa giovane." } });
     const bs = blocks({ doc: d, computed: null, images: {}, setPieces: null, today: "2026-11-14" });
     const sections = bs.filter((b) => b.type === "section");
     expect(sections).toHaveLength(1);
@@ -502,6 +525,16 @@ describe("composizione dei blocchi", () => {
     expect(t.columns).not.toContain("Piede");
     expect(t.rows[0]).toHaveLength(t.columns.length);
     expect(t.widths!.reduce((x, y) => x + y, 0)).toBeCloseTo(1, 1);
+  });
+
+  it("colonne senza dati fuori: mai 0,00 per tutti né colonne vuote (R1)", () => {
+    const t = squadTable([row("Noslin", { apps: 15, goals: 3, minutes: 900 }), row("Zaccagni", { apps: 14, goals: 3, minutes: 800 })], "2026-11-22") as Extract<ReportBlock, { type: "table" }>;
+    expect(t.columns).toEqual(["#", "Giocatori", "Pres", "Gol", "Min"]);
+    expect(t.rows[0]).toHaveLength(5);
+    expect(t.widths!.reduce((x, y) => x + y, 0)).toBeCloseTo(1, 5);
+    const some = squadTable([row("Noslin", { apps: 15, goals: 3, minutes: 900, shots: 9 }), row("Zaccagni", { apps: 14, minutes: 800 })], "2026-11-22") as Extract<ReportBlock, { type: "table" }>;
+    expect(some.columns).toContain("Tiri p90");
+    expect(some.columns).not.toContain("Assist p90");
   });
 
   it("marcatori con autogol e rigori; intestazione senza prossima partita", () => {

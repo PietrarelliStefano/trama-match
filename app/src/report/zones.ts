@@ -244,7 +244,7 @@ const label = (e: TagEvent, group: string): string => {
 };
 
 /** One team's actions in one match: tags where the analyst tagged that kind, else the pre-analysis. */
-function collect(tags: TagEvent[], videos: Video[], actor: TeamSide, out: TeamZones): void {
+function collect(tags: TagEvent[], videos: Video[], actor: TeamSide, out: TeamZones, tagsOnly = false): void {
   const byVideo = (e: TagEvent) => videos.find((v) => v.a.videoId === e.video_id) ?? null;
   const add = <T>(c: Collected<T>, fromTags: () => T[], fromAi: () => T[]) => {
     const t = fromTags();
@@ -253,7 +253,8 @@ function collect(tags: TagEvent[], videos: Video[], actor: TeamSide, out: TeamZo
       c.tag += 1;
       return;
     }
-    const a = fromAi();
+    // R1 «Solo dati sicuri»: nothing read from the pre-analysis alone.
+    const a = tagsOnly ? [] : fromAi();
     if (a.length) {
       c.items.push(...a);
       c.ai += 1;
@@ -321,15 +322,16 @@ const empty = (): TeamZones => ({
   progression: { items: [], tag: 0, ai: 0 },
 });
 
-export function zones(inputs: ZoneInput[]): ZoneData {
+/** `tagsOnly` (R1): only the analyst's confirmed tags, never the pre-analysis where they are missing. */
+export function zones(inputs: ZoneInput[], tagsOnly = false): ZoneData {
   const out: ZoneData = { matches: 0, analysed: 0, team: empty(), conceded: empty() };
   for (const input of inputs) {
     out.matches += 1;
     const videos = input.analyses.map((a) => video(a, input.rules));
     if (videos.length) out.analysed += 1;
     const tags = input.events.filter((e) => isConfirmed(e) && e.status !== "rejected");
-    collect(tags, videos, input.side, out.team);
-    collect(tags, videos, other(input.side), out.conceded);
+    collect(tags, videos, input.side, out.team, tagsOnly);
+    collect(tags, videos, other(input.side), out.conceded, tagsOnly);
   }
   return out;
 }

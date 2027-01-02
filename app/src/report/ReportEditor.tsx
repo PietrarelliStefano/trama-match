@@ -10,6 +10,7 @@ import { LineupsEditor } from "./LineupsEditor";
 import { MomentsEditor } from "./MomentsEditor";
 import { keepEdited, sheetFromRoster } from "./sheets";
 import { reportImages } from "./images";
+import { safeComputed, safeOnly, safeSetPieces } from "./safe";
 import { dayAfter, findProject, matchesFromProjects, sideOf } from "./inputs";
 import { DEFAULT_SPLIT, MIN_FORM, MIN_PREVIEW, NARROW_WIDTH, PANEL_WIDTH, panelWidthAt, splitAt } from "./layout";
 import { autoName, isAutoName, withAutoName } from "./listing";
@@ -212,8 +213,10 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
   const sheets = useMemo(() => slow.matches.flatMap((m) => (m.sheet ? [{ ...m.sheet, side: m.side ?? m.sheet.side }] : [])), [slow.matches]);
   const autoXI = useMemo(() => probableXI(sheets, slow.squad ?? [], slow.overview?.formation ?? ""), [sheets, slow.squad, slow.overview?.formation]);
   const autoSetPieces: SetPieceDoc = useMemo(() => defaultSetPieces(computed?.setPlays ?? { plays: [], tags: [] }, slow.squad ?? [], sheets), [computed, slow.squad, sheets]);
-  const setPieces = doc.set_pieces ?? autoSetPieces;
-  const shownSetPieces = slow.set_pieces ?? autoSetPieces;
+  // R1 «Solo dati sicuri»: what may be printed, from what was computed and from the set pieces.
+  const shown = useMemo(() => safeComputed(slow, computed), [slow.safe_only, computed]); // eslint-disable-line react-hooks/exhaustive-deps
+  const setPieces = safeSetPieces(doc, doc.set_pieces ?? autoSetPieces);
+  const shownSetPieces = useMemo(() => safeSetPieces(slow, slow.set_pieces ?? autoSetPieces), [slow, autoSetPieces]);
   const view: ReportDoc = useMemo(() => ({
     ...slow,
     overview: {
@@ -234,17 +237,17 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
   useEffect(() => {
     let live = true;
     const t = setTimeout(() => {
-      reportImages(view, computed).then((im) => live && setImages(im)).catch((e) => live && setError(errorText(e)));
+      reportImages(view, shown).then((im) => live && setImages(im)).catch((e) => live && setError(errorText(e)));
     }, 350);
     return () => {
       live = false;
       clearTimeout(t);
     };
-  }, [view, computed]);
+  }, [view, shown]);
 
   const day = useMemo(today, []);
-  const input: ComposeInput = useMemo(() => ({ doc: view, computed, images, setPieces: shownSetPieces, today: day }), [view, computed, images, shownSetPieces, day]);
-  const statuses = useMemo(() => sectionStatuses({ doc: slow, computed, setPieces: shownSetPieces }), [slow, computed, shownSetPieces]);
+  const input: ComposeInput = useMemo(() => ({ doc: view, computed: shown, images, setPieces: shownSetPieces, today: day }), [view, shown, images, shownSetPieces, day]);
+  const statuses = useMemo(() => sectionStatuses({ doc: slow, computed: shown, setPieces: shownSetPieces }), [slow, shown, shownSetPieces]);
 
   const link = (matches: ReportMatch[]) =>
     matches.map((m) => {
@@ -293,7 +296,7 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
     setBusy("claude");
     setError("");
     try {
-      const out = (await api.reportSummary(doc.id, facts(view, computed))) as unknown as Record<string, unknown>;
+      const out = (await api.reportSummary(doc.id, facts(view, shown))) as unknown as Record<string, unknown>;
       patch((d) => {
         const comments = { ...(d.comments ?? {}) };
         for (const b of COMMENT_BLOCKS) {
@@ -315,7 +318,7 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
     setError("");
     const before = doc.comments?.[id] ?? "";
     try {
-      const out = (await api.reportSummary(doc.id, facts(view, computed), [id])) as unknown as Record<string, unknown>;
+      const out = (await api.reportSummary(doc.id, facts(view, shown), [id])) as unknown as Record<string, unknown>;
       const text = typeof out[id] === "string" ? (out[id] as string).trim() : "";
       if (!text) {
         notify("Claude non ha trovato abbastanza dati per questo commento.");
@@ -336,8 +339,9 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
     try {
       // The pictures of the current state, drawn now (the preview may still be waiting for its redraw).
       const full: ReportDoc = { ...doc, overview: { ...doc.overview!, formation: doc.overview?.formation || autoXI?.formation || "", slots: doc.overview?.slots ?? autoXI?.slots ?? null } };
-      const im = await reportImages(full, computed);
-      const final = buildBlocks({ doc: full, computed, images: im, setPieces, today: today() });
+      const safeData = safeComputed(full, computed);
+      const im = await reportImages(full, safeData);
+      const final = buildBlocks({ doc: full, computed: safeData, images: im, setPieces, today: today() });
       const file = `Team Report ${doc.team} ${today()}.pdf`;
       const blob = await api.reportPdf(doc.id, { blocks: final, ...pdfTexts(doc.team), file_name: file });
       const url = URL.createObjectURL(blob);
@@ -425,8 +429,8 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
   // «Tutti i campi»: the whole form of the section (also «Solo i campi», the preview hidden).
   const allFields = panel.kind === "all" || (!narrow && hidden);
   const meta = EDITOR_SECTIONS.find((s) => s.id === section)!;
-  const advice = computing ? "" : missingAdvice(section, { doc, computed, setPieces: shownSetPieces });
-  const inPdf = (["rosa", "overview", "dati", "formazioni", "inattive", "momenti"] as string[]).includes(section) ? (section as ReportSection) : null;
+  const advice = computing ? "" : missingAdvice(section, { doc, computed: shown, setPieces: shownSetPieces });
+  const inPdf = (["rosa", "overview", "numeri", "dati", "formazioni", "inattive", "momenti"] as string[]).includes(section) ? (section as ReportSection) : null;
   const prev = neighbour(section, -1);
   const next = neighbour(section, 1);
 
@@ -494,6 +498,12 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
         {computing ? <p className="muted">Calcolo mappe e formazioni dalle gare collegate…</p> : computed && (
           <p className="muted">Dalle gare collegate: {computed.zones.matches} {computed.zones.matches === 1 ? "gara" : "gare"}, {computed.zones.analysed} con pre-analisi AI, {computed.setPlays.plays.length} {computed.setPlays.plays.length === 1 ? "palla inattiva letta" : "palle inattive lette"}.</p>
         )}
+        <label className="report-include">
+          <input type="checkbox" checked={safeOnly(doc)} onChange={(e) => patch({ safe_only: e.target.checked })} /> Solo dati sicuri
+        </label>
+        <p className="muted">{safeOnly(doc)
+          ? "Nel PDF solo dati ESPN e tue scelte (tag confermati, testi, momenti). Restano fuori le stime dalla pre-analisi: assetto medio, formazioni lette dal tracking, mappe senza tag, marcature e saltatori calcolati."
+          : "Nel PDF anche le stime dalla pre-analisi (assetto medio, formazioni dal tracking, mappe senza tag, marcature e saltatori calcolati), ognuna con la sua etichetta."}</p>
       </>
     );
   } else if (section === "cover") {
@@ -523,6 +533,13 @@ export function ReportEditor({ initial, project, onSaved, isDeleted, onBack }: E
       <>
         <OverviewEditor doc={doc} auto={autoXI} onChange={(overview) => patch({ overview })} />
         {comment("overview", "Commento")}
+      </>
+    );
+  } else if (section === "numeri") {
+    body = (
+      <>
+        <p className="muted">Forma, medie a partita contro gli avversari, gol per fascia di minuti e marcatori: solo dati ESPN delle partite in «Squadra e partite». Gli stessi numeri vanno nel cartello «Numeri» del Montaggio.</p>
+        {comment("numeri", "Commento ai numeri")}
       </>
     );
   } else if (section === "dati") {

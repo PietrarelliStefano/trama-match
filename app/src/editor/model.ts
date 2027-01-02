@@ -6,6 +6,7 @@ import type { TagEvent } from "../api/types";
 import { newId } from "../analysis/tagging";
 import { translate } from "./graphics";
 import { lineupLabel, normalizeLineup, type LineupCard } from "./lineupCard";
+import { normalizeNumbers, numbersLabel, type NumbersCard } from "./numbersCard";
 import type { StudioLook, StudioTheme } from "./theme";
 import { normalizeFormat, type Crop, type VideoFormat } from "./crop";
 
@@ -142,6 +143,8 @@ export interface CardItem extends ItemBase {
   title?: TitleCard;
   /** The line-up card: the eleven on a pitch, bench and coach. */
   lineup?: LineupCard;
+  /** The «Numeri» card: last results and averages against the opponents, as the report counts them. */
+  numbers?: NumbersCard;
 }
 
 export type Item = ClipItem | FreezeItem | CardItem;
@@ -181,6 +184,7 @@ export const ANIM_PRESETS = [0.3, 0.5, 1, 1.5, 2, 3];
 export const CARD_LENGTH = 2.5;
 export const TITLE_LENGTH = 2;
 export const LINEUP_LENGTH = 5;
+export const NUMBERS_LENGTH = 6;
 
 export function itemLength(item: Item): number {
   return item.kind === "clip" ? Math.max(0.04, (item.src_out - item.src_in) / item.speed) : item.duration;
@@ -295,6 +299,11 @@ export function newTitleCard(from: { team: string; competition: string; matchDat
 /** A card showing a line-up; it is named after what it says. */
 export function newLineupCard(lineup: LineupCard): CardItem {
   return { ...newCard(lineupLabel(lineup)), duration: LINEUP_LENGTH, lineup };
+}
+
+/** A card with the team's last results and averages; it is named after the team. */
+export function newNumbersCard(numbers: NumbersCard): CardItem {
+  return { ...newCard(numbersLabel(numbers)), duration: NUMBERS_LENGTH, numbers };
 }
 
 /** Changes the line-up of a card, and its name in the timeline with it. */
@@ -446,7 +455,7 @@ export function playheadFor(placed: Placed[], itemId: string): number | null {
  * The index a new card is inserted at. A title opens the montage, unless an item is selected (then it opens
  * that one); the other cards go before the clip under the playhead (after it, if it is a card), or at the end.
  */
-export function cardIndex(doc: SequenceDoc, kind: "title" | "card" | "lineup", t: number, selectedItemId: string | null = null): number {
+export function cardIndex(doc: SequenceDoc, kind: "title" | "card" | "lineup" | "numbers", t: number, selectedItemId: string | null = null): number {
   if (kind === "title") {
     const selected = selectedItemId ? doc.items.findIndex((it) => it.id === selectedItemId) : -1;
     return Math.max(0, selected);
@@ -640,9 +649,11 @@ export function normalizeDoc(raw: unknown): SequenceDoc {
     items: items.map((it) => {
       const base: Partial<Item> = it;
       const lineup = (base as Partial<CardItem>).lineup;
+      const numbers = (base as Partial<CardItem>).numbers;
       return {
         ...base,
         ...(base.kind === "card" && lineup ? { lineup: normalizeLineup(lineup) } : {}),
+        ...(base.kind === "card" && numbers ? { numbers: normalizeNumbers(numbers) } : {}),
         transition: base.transition ?? "cut",
         transition_duration: base.transition_duration ?? 0.5,
         graphics: base.graphics ?? [],

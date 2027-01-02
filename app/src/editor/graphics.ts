@@ -6,6 +6,7 @@ import { apply, invert, type GroundView, type Mat } from "./ground";
 import { lookFrom, luminance, mix, type StudioLook } from "./theme";
 import type { BannerInfo, CardItem, TitleCard, Graphic, GraphicType, Keyframe, Point } from "./model";
 import { fitName, type LineupCard } from "./lineupCard";
+import type { NumbersCard } from "./numbersCard";
 import { inkOn } from "../analysis/lineupLayout";
 import { field, swatches } from "../../../vendor/trama/tokens";
 
@@ -1196,7 +1197,11 @@ export function drawAll(
 /** The whole picture of a title card: background and centred text. */
 export const inLayer = (g: Graphic, layer: Layer) => (layer === "under" ? !!g.under : !g.under || darkens(g) || !!g.cone && g.type === "spotlight" || !!g.beam);
 
-export function drawCard(ctx: CanvasRenderingContext2D, card: Pick<CardItem, "label" | "title" | "lineup">, w: number, h: number, withBackground = true, look?: StudioLook) {
+export function drawCard(ctx: CanvasRenderingContext2D, card: Pick<CardItem, "label" | "title" | "lineup" | "numbers">, w: number, h: number, withBackground = true, look?: StudioLook) {
+  if (card.numbers) {
+    drawNumbersCard(ctx, card.numbers, w, h, look);
+    return;
+  }
   if (card.lineup) {
     drawLineupCard(ctx, card.lineup, w, h, look);
     return;
@@ -2258,4 +2263,218 @@ export function markerNear(graphics: Graphic[], p: Point, scene: Scene): Graphic
     if (Math.hypot(p.x - c.x, (p.y - c.y) * (9 / 16)) <= tol) return g;
   }
   return null;
+}
+
+/** Width of a text written by `fillSpaced`. */
+function spacedWidth(ctx: CanvasRenderingContext2D, text: string, space: number): number {
+  let width = 0;
+  for (const ch of text) width += ctx.measureText(ch).width + space;
+  return Math.max(0, width - space);
+}
+
+/** Fonts and crest of a «Numeri» card: wait for these before drawing it for export. */
+export async function numbersAssets(c: NumbersCard, look?: StudioLook): Promise<void> {
+  const caps = `${c.label}${c.team}${c.form.map((f) => f.opponent).join("")}${c.rows.map((r) => r.label).join("")}${c.kpis.map((k) => k.label).join("")}IN CASAIN TRASFERTASQUADRAAVVERSARI`.toUpperCase();
+  await Promise.all([
+    document.fonts.load(BANNER_NUMBER.replace("{size}", "92"), `${c.team.toUpperCase()}VNP0123456789-,%`),
+    document.fonts.load(BANNER_TITLE.replace("{size}", "30"), caps || "a"),
+    document.fonts.load(BANNER_TEXT.replace("{size}", "24"), `${c.span}${c.source}` || "a"),
+    look?.logo ? logoReady(look.logo) : undefined,
+  ]);
+}
+
+/** The header shared by the three shapes: crest, small heading, team and the span under it. Returns where it ends. */
+function drawNumbersHeader(ctx: CanvasRenderingContext2D, c: NumbersCard, look: StudioLook, inks: LineupInks, s: number, left: number, right: number, top: number): number {
+  const crest = drawCardCrest(ctx, look, left + 62 * s, top + 130 * s, 124 * s, 124 * s);
+  const textX = crest ? left + 156 * s : left;
+  ctx.textBaseline = "alphabetic";
+  ctx.textAlign = "left";
+  ctx.fillStyle = inks.accentText;
+  ctx.fillRect(textX, top + 86 * s, 56 * s, 6 * s);
+  ctx.fillStyle = inks.soft;
+  ctx.font = BANNER_TITLE.replace("{size}", String(30 * s));
+  fillSpaced(ctx, c.label.toUpperCase(), textX + 76 * s, top + 100 * s, 5.2 * s);
+  const team = c.team.toUpperCase();
+  ctx.fillStyle = inks.strong;
+  ctx.font = BANNER_NUMBER.replace("{size}", String(sizeToFit(ctx, BANNER_NUMBER, [team], 92 * s, right - textX)));
+  ctx.fillText(team, textX, top + 196 * s);
+  if (c.span) {
+    ctx.fillStyle = inks.soft;
+    ctx.font = BANNER_TEXT.replace("{size}", String(sizeToFit(ctx, BANNER_TEXT, [c.span], 26 * s, right - textX)));
+    ctx.fillText(c.span, textX, top + 240 * s);
+  }
+  return top + 280 * s;
+}
+
+/** One played match: the result in a block (the team's colour for a win), the score, the opponent. */
+function drawFormTile(ctx: CanvasRenderingContext2D, f: NumbersCard["form"][number], x: number, y: number, tw: number, th: number, s: number, look: StudioLook, inks: LineupInks) {
+  ctx.fillStyle = inks.rule(0.06);
+  ctx.fillRect(x, y, tw, th);
+  const pad = Math.min(18 * s, tw * 0.1);
+  // The opponent and where it was played take the bottom of the tile; the block has what is left.
+  const block = Math.max(20 * s, Math.min(th * 0.42, tw * 0.36, th - 2 * pad - 70 * s));
+  const win = f.result === "V";
+  ctx.fillStyle = win ? look.accent : f.result === "N" ? inks.rule(0.28) : inks.rule(0.12);
+  ctx.fillRect(x + pad, y + pad, block, block);
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = win ? look.onAccent : inks.strong;
+  ctx.font = BANNER_NUMBER.replace("{size}", String(block * 0.72));
+  ctx.fillText(f.result || "–", x + pad + block / 2, y + pad + block / 2 + block * 0.04);
+  ctx.textAlign = "left";
+  ctx.fillStyle = inks.strong;
+  const scoreRoom = tw - block - 3 * pad;
+  ctx.font = BANNER_NUMBER.replace("{size}", String(sizeToFit(ctx, BANNER_NUMBER, [f.score], block * 0.86, scoreRoom)));
+  ctx.fillText(f.score, x + 2 * pad + block, y + pad + block / 2 + block * 0.04);
+  ctx.textBaseline = "alphabetic";
+  const opponent = f.opponent.toUpperCase();
+  const room = tw - 2 * pad;
+  ctx.fillStyle = inks.strong;
+  ctx.font = BANNER_TITLE.replace("{size}", String(sizeToFit(ctx, BANNER_TITLE, [opponent], 30 * s, room)));
+  ctx.fillText(opponent, x + pad, y + th - pad - 30 * s);
+  ctx.fillStyle = inks.faint;
+  ctx.font = BANNER_TITLE.replace("{size}", String(20 * s));
+  fillSpaced(ctx, f.away ? "IN TRASFERTA" : "IN CASA", x + pad, y + th - pad, 2.4 * s);
+}
+
+/** A big figure over its name. */
+function drawKpi(ctx: CanvasRenderingContext2D, k: NumbersCard["kpis"][number], x: number, y: number, kw: number, size: number, s: number, inks: LineupInks, accent: boolean) {
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+  ctx.fillStyle = accent ? inks.accentText : inks.strong;
+  ctx.font = BANNER_NUMBER.replace("{size}", String(sizeToFit(ctx, BANNER_NUMBER, [k.value], size, kw)));
+  ctx.fillText(k.value, x, y + size * 0.8);
+  ctx.fillStyle = inks.soft;
+  ctx.font = BANNER_TITLE.replace("{size}", String(24 * s));
+  fillSpaced(ctx, k.label.toUpperCase(), x, y + size * 0.8 + 38 * s, 3.6 * s);
+}
+
+/** Team against opponents on one figure: the two values at the ends and a bar split by their share. */
+function drawNumbersRow(ctx: CanvasRenderingContext2D, r: NumbersCard["rows"][number], x: number, y: number, rw: number, rowH: number, s: number, look: StudioLook, inks: LineupInks) {
+  const valueSize = Math.min(52 * s, rowH * 0.5);
+  const base = y + valueSize * 0.82;
+  ctx.textBaseline = "alphabetic";
+  ctx.font = BANNER_NUMBER.replace("{size}", String(valueSize));
+  ctx.textAlign = "left";
+  ctx.fillStyle = inks.strong;
+  ctx.fillText(r.team, x, base);
+  ctx.textAlign = "right";
+  ctx.fillStyle = inks.soft;
+  ctx.fillText(r.opponents, x + rw, base);
+  const label = r.label.toUpperCase();
+  ctx.font = BANNER_TITLE.replace("{size}", String(Math.min(28 * s, rowH * 0.3)));
+  ctx.fillStyle = inks.soft;
+  ctx.textAlign = "left";
+  const space = 4 * s;
+  fillSpaced(ctx, label, x + rw / 2 - spacedWidth(ctx, label, space) / 2, base - valueSize * 0.12, space);
+  const barY = base + Math.min(18 * s, rowH * 0.16);
+  const barH = Math.max(2, Math.min(10 * s, rowH * 0.09));
+  const split = rw * r.share;
+  ctx.fillStyle = look.accent;
+  ctx.fillRect(x, barY, Math.max(0, split - 3 * s), barH);
+  ctx.fillStyle = inks.rule(0.2);
+  ctx.fillRect(x + split + 3 * s, barY, Math.max(0, rw - split - 3 * s), barH);
+}
+
+/** «SQUADRA» and «AVVERSARI» over the rows. */
+function drawRowsHeading(ctx: CanvasRenderingContext2D, team: string, x: number, y: number, rw: number, s: number, inks: LineupInks) {
+  ctx.textBaseline = "alphabetic";
+  ctx.font = BANNER_TITLE.replace("{size}", String(22 * s));
+  ctx.fillStyle = inks.faint;
+  ctx.textAlign = "left";
+  const own = (team || "Squadra").toUpperCase();
+  ctx.font = BANNER_TITLE.replace("{size}", String(sizeToFit(ctx, BANNER_TITLE, [own], 22 * s, rw * 0.45)));
+  fillSpaced(ctx, own, x, y, 3.2 * s);
+  ctx.font = BANNER_TITLE.replace("{size}", String(22 * s));
+  const other = "AVVERSARI";
+  fillSpaced(ctx, other, x + rw - spacedWidth(ctx, other, 3.2 * s), y, 3.2 * s);
+  ctx.fillStyle = inks.rule(0.16);
+  ctx.fillRect(x, y + 14 * s, rw, Math.max(1, s));
+}
+
+function drawNumbersSource(ctx: CanvasRenderingContext2D, c: NumbersCard, x: number, y: number, s: number, inks: LineupInks) {
+  if (!c.source) return;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+  ctx.fillStyle = inks.faint;
+  ctx.font = BANNER_TEXT.replace("{size}", String(20 * s));
+  ctx.fillText(c.source, x, y);
+}
+
+/**
+ * The «Numeri» card, opaque like the line-up card, in the look of the banner: 16:9 measures at 1080p,
+ * the vertical and the square ones on their short side (1080).
+ */
+export function drawNumbersCard(ctx: CanvasRenderingContext2D, c: NumbersCard, w: number, h: number, look: StudioLook = NEUTRAL_LOOK) {
+  const shape = lineupShape(w, h);
+  const inks = lineupInks(look);
+  const s = shape === "16:9" ? h / 1080 : w / 1080;
+  ctx.save();
+  ctx.fillStyle = look.background;
+  ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = look.accent;
+  ctx.fillRect(0, h - 10 * s, w, 10 * s);
+  const gap = 16 * s;
+
+  if (shape === "16:9") {
+    const left = (120 / 1920) * w;
+    const right = w - left;
+    const headerEnd = drawNumbersHeader(ctx, c, look, inks, s, left, right, 0);
+    // The last matches on the left, points and goals on the right; the comparisons under them.
+    const formRight = left + (right - left) * 0.62;
+    const n = Math.max(1, c.form.length);
+    const tw = (formRight - left - gap * (n - 1)) / n;
+    const th = 190 * s;
+    c.form.forEach((f, i) => drawFormTile(ctx, f, left + i * (tw + gap), headerEnd + 20 * s, tw, th, s, look, inks));
+    const kx = formRight + 60 * s;
+    const kw = (right - kx - 2 * 40 * s) / 3;
+    c.kpis.forEach((k, i) => drawKpi(ctx, k, kx + i * (kw + 40 * s), headerEnd + 30 * s, kw, 120 * s, s, inks, i === 0));
+    const rowsTop = headerEnd + 20 * s + th + 70 * s;
+    if (c.rows.length) {
+      drawRowsHeading(ctx, c.team, left, rowsTop, right - left, s, inks);
+      const bottom = h - 80 * s;
+      const rowH = Math.min(112 * s, (bottom - rowsTop - 40 * s) / c.rows.length);
+      // Two columns when there is not room for one under the other.
+      const columns = rowH < 76 * s ? 2 : 1;
+      const perColumn = Math.ceil(c.rows.length / columns);
+      const colW = (right - left - (columns - 1) * 80 * s) / columns;
+      const rh = columns === 1 ? rowH : Math.min(112 * s, (bottom - rowsTop - 40 * s) / perColumn);
+      c.rows.forEach((r, i) => drawNumbersRow(ctx, r, left + Math.floor(i / perColumn) * (colW + 80 * s), rowsTop + 40 * s + (i % perColumn) * rh, colW, rh, s, look, inks));
+    }
+    drawNumbersSource(ctx, c, left, h - 36 * s, s, inks);
+    ctx.restore();
+    return;
+  }
+
+  // Vertical and square: everything one under the other, measured on the short side.
+  const tall = shape === "9:16";
+  const margin = 60 * s;
+  const right = w - margin;
+  // On the square the points and goals go on the right of the header, to leave room to the rows.
+  const kpisAside = !tall && c.kpis.length > 0;
+  const headerEnd = drawNumbersHeader(ctx, c, look, inks, s, margin, kpisAside ? right - 450 * s : right, tall ? 100 * s : 0);
+  if (kpisAside) {
+    const [kw, kgap] = [136 * s, 16 * s];
+    c.kpis.forEach((k, i) => drawKpi(ctx, k, right - 3 * kw - 2 * kgap + i * (kw + kgap), 96 * s, kw, 96 * s, s, inks, i === 0));
+  }
+  const n = Math.max(1, c.form.length);
+  const tw = (right - margin - gap * (n - 1)) / n;
+  const th = (tall ? 190 : 160) * s;
+  const formTop = headerEnd + (tall ? 30 : 0) * s;
+  c.form.forEach((f, i) => drawFormTile(ctx, f, margin + i * (tw + gap), formTop, tw, th, s, look, inks));
+  let y = formTop + th + (tall ? 60 : 52) * s;
+  if (c.kpis.length && !kpisAside) {
+    const kw = (right - margin - 2 * 40 * s) / 3;
+    const size = 120 * s;
+    c.kpis.forEach((k, i) => drawKpi(ctx, k, margin + i * (kw + 40 * s), y, kw, size, s, inks, i === 0));
+    y += size * 0.8 + 100 * s;
+  }
+  const bottom = tall ? h - BANNER_SAFE_BOTTOM * s : h - 60 * s;
+  if (c.rows.length) {
+    drawRowsHeading(ctx, c.team, margin, y, right - margin, s, inks);
+    const rowH = Math.min(140 * s, (bottom - y - 40 * s) / c.rows.length);
+    c.rows.forEach((r, i) => drawNumbersRow(ctx, r, margin, y + 40 * s + i * rowH, right - margin, rowH, s, look, inks));
+  }
+  drawNumbersSource(ctx, c, margin, tall ? bottom + 40 * s : h - 28 * s, s, inks);
+  ctx.restore();
 }

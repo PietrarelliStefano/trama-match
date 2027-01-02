@@ -149,7 +149,9 @@ def test_placeholder_comment_is_drawn_grey_only_when_marked(tmp_path):
 
     flows = report_pdf.flowables([{"type": "comment", "text": "Commento vuoto: clic per scriverlo", "placeholder": True},
                                   {"type": "comment", "text": "Pressa alto."}])
-    assert [f.style.name for f in flows] == ["placeholder", "comment"]
+    # R1: each comment is a framed paragraph (a bar at the left) followed by a spacer.
+    paras = [f._cellvalues[0][0] for f in flows if isinstance(f, report_pdf.Table)]
+    assert [p.style.name for p in paras] == ["placeholder", "comment"]
 
 
 JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 64
@@ -231,6 +233,16 @@ def test_normalize_keeps_moments():
     assert doc["moments"][1]["field"] is None and doc["moments"][1]["score"] is None
     assert doc["sections"]["momenti"] is True
     assert reports.normalize({})["moments"] == []
+
+
+def test_normalize_safe_only_and_the_numbers_section():
+    """R1: «Solo dati sicuri» is on unless turned off; «Risultati e numeri» is a section like the others."""
+    from trama_match import reports
+    assert reports.normalize({})["safe_only"] is True
+    assert reports.normalize({"safe_only": False})["safe_only"] is False
+    assert reports.normalize({"safe_only": "no"})["safe_only"] is True
+    assert reports.normalize({})["sections"]["numeri"] is True
+    assert reports.normalize({"sections": {"numeri": False}})["sections"]["numeri"] is False
 
 
 def test_report_file_in_the_pdf_and_a_moment_never_split(client):

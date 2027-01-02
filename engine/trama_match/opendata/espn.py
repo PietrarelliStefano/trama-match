@@ -816,6 +816,14 @@ def _player_stats(entry: dict[str, Any]) -> dict[str, float]:
     return out
 
 
+# How a goal was scored, from ESPN's play type (the report's «come nascono i gol»); "" = any other goal.
+GOAL_HOW = {"penalty---scored": "rigore", "own-goal": "autogol", "goal---header": "testa", "goal---free-kick": "punizione"}
+
+
+def goal_how(play_type: str) -> str:
+    return GOAL_HOW.get(play_type, "")
+
+
 def match_sheet(doc: dict[str, Any], side: str) -> dict[str, Any]:
     """What the report draws of one match for the team on `side`: both line-ups with positions, the substitutions
     with minutes, the goals (own goals and penalties marked), per-player figures of the team."""
@@ -832,6 +840,7 @@ def match_sheet(doc: dict[str, Any], side: str) -> dict[str, Any]:
     subs, goals = [], []
     for k in doc.get("keyEvents") or []:
         kind = _play_type(k)
+        raw_kind = (k.get("type") or {}).get("type") or ""
         team = k.get("team") or {}
         who = "home" if str(team.get("id", "")) == home["id"] else "away" if team else ""
         names = [p["athlete"]["displayName"] for p in k.get("participants") or [] if p.get("athlete", {}).get("displayName")]
@@ -842,7 +851,7 @@ def match_sheet(doc: dict[str, Any], side: str) -> dict[str, Any]:
                          "seconds": _elapsed(period, (k.get("clock") or {}).get("value"), minute)})
         elif kind in ("goal", "own-goal", "penalty---scored") and names:
             goals.append({"minute": minute, "player": names[0], "side": who, "own": kind == "own-goal",
-                          "penalty": kind == "penalty---scored"})
+                          "penalty": kind == "penalty---scored", "how": goal_how(raw_kind)})
     return {
         "home": lu["home"]["team"], "away": lu["away"]["team"], "side": side,
         "formation": lu[side]["formation"], "opp_formation": lu[other]["formation"],

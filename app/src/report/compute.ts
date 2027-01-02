@@ -32,6 +32,8 @@ export interface MetricsSummary {
 
 export interface Computed {
   zones: ZoneData;
+  /** The same maps from the confirmed tags only (R1 «Solo dati sicuri»); missing = no tags read. */
+  zonesSafe?: ZoneData;
   shapes: Record<string, MatchShapes>;
   metrics: MetricsSummary | null;
   setPlays: SetPieceInput;
@@ -47,6 +49,7 @@ interface MetricSums {
 export interface MatchPart {
   id: string;
   zones: ZoneData;
+  zonesSafe?: ZoneData;
   shapes: MatchShapes | null;
   metrics: MetricSums | null;
   setPlays: SetPieceInput;
@@ -132,14 +135,19 @@ export function matchPart(m: LoadedMatch): MatchPart {
     const anon = matchShapes(anonymousSheet(m.side), m.analyses, m.videos, m.rules);
     if (anon.analysed) shapes = { ...anon, anonymous: true };
   }
+  const input = { events: m.events, side: m.side, analyses: m.analyses, ...(m.rules ? { rules: m.rules } : {}) };
   return {
     id: m.id,
-    zones: zones([{ events: m.events, side: m.side, analyses: m.analyses, ...(m.rules ? { rules: m.rules } : {}) }]),
+    zones: zones([input]),
+    zonesSafe: zones([input], true),
     shapes,
     metrics: metricSums(m),
     setPlays: setPlaysOf([m]),
   };
 }
+
+/** No episode, the same match counts: what a part without `zonesSafe` gives. */
+const zonesOfNothing = (z: ZoneData): ZoneData => ({ ...zones([]), matches: z.matches, analysed: z.analysed });
 
 /** The parts of the matches, in the report's order, into what the report shows. */
 export function mergeParts(parts: MatchPart[]): Computed {
@@ -147,6 +155,7 @@ export function mergeParts(parts: MatchPart[]): Computed {
   for (const p of parts) if (p.shapes) shapes[p.id] = p.shapes;
   return {
     zones: mergeZones(parts.map((p) => p.zones)),
+    zonesSafe: mergeZones(parts.map((p) => p.zonesSafe ?? zonesOfNothing(p.zones))),
     shapes,
     metrics: mergeMetrics(parts.map((p) => p.metrics)),
     setPlays: { plays: parts.flatMap((p) => p.setPlays.plays), tags: parts.flatMap((p) => p.setPlays.tags) },

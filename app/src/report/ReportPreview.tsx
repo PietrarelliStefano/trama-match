@@ -39,7 +39,7 @@ function Block({ b }: { b: ReportBlock }) {
         </header>
       );
     case "section":
-      return <h2 className="paper-section" style={{ color: b.color }}>{b.text}</h2>;
+      return <h2 className="paper-section">{b.text}</h2>;
     case "band":
       return <div className="paper-band" style={{ background: b.color, width: `${(b.width ?? 0.62) * 100}%` }}>{b.text}</div>;
     case "subheading":
@@ -101,6 +101,15 @@ function Block({ b }: { b: ReportBlock }) {
       return <div className="paper-box">{b.items.map((x, j) => <Block key={j} b={x} />)}</div>;
     case "spacer":
       return <div style={{ height: `${b.height}mm` }} />;
+    // R1 «Risultati e numeri»: plain in this fallback (the real pages come from the engine).
+    case "form":
+      return <p className="paper-p">{b.items.map((f) => `${f.result} ${f.score} ${f.opponent}`).join(" · ")}</p>;
+    case "kpis":
+      return <p className="paper-p"><b>{b.items.map((k) => `${k.value} ${k.label}`).join(" · ")}</b></p>;
+    case "compare":
+      return <div className="paper-fields">{b.rows.map((r) => <p key={r.label}>{r.label}: {r.team} – {r.opponents}</p>)}</div>;
+    case "bars":
+      return <div className="paper-fields">{b.series.map((s) => <p key={s.label}>{s.label}: {s.values.join(" · ")}</p>)}</div>;
     default:
       return null;
   }
@@ -144,7 +153,7 @@ function CoverPage({ c }: { c: Cover }) {
       {c.coach && <p className="paper-cover-coach">Allenatore: {c.coach}</p>}
       {c.when && <p className="paper-cover-when">{c.when}</p>}
       {c.stadium && <p className="paper-cover-stadium">{c.stadium}</p>}
-      <div className="paper-cover-tabs">{c.sections.map((s) => <span key={s.label} style={{ background: s.color }}>{s.label}</span>)}</div>
+      <div className="paper-cover-tabs">{c.sections.map((s) => <span key={s.label} style={{ background: c.color }}>{s.label}</span>)}</div>
     </section>
   );
 }
